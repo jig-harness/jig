@@ -145,10 +145,7 @@ export interface ObjectiveSpec {
  * the urgent only, or what carries one of the labels and has at least the
  * priority (1 Urgent to 4 Low). */
 export type UnallocatedPolicy =
-  | "start"
-  | "hold"
-  | "hold-unless-urgent"
-  | UnallocatedFilter;
+  "start" | "hold" | "hold-unless-urgent" | UnallocatedFilter;
 
 export interface UnallocatedFilter {
   readonly labels?: readonly string[];

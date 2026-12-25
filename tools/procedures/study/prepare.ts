@@ -196,8 +196,7 @@ async function readyRun(
 
 /** A study that can run, or everything that keeps it from running. */
 export type Readiness =
-  | { ready: Ready; blockers: [] }
-  | { ready: null; blockers: Blocker[] };
+  { ready: Ready; blockers: [] } | { ready: null; blockers: Blocker[] };
 
 const blocked = (blockers: Blocker[]): Readiness => ({
   ready: null,

@@ -14,8 +14,7 @@ import { jsonBytes, MAX_FEED_REPLY_BYTES } from "./icon-budget.ts";
 import type { Batch } from "./recovered-feed.ts";
 
 export type Delta =
-  | { readonly row: ViewerRowUpdate }
-  | { readonly gone: string };
+  { readonly row: ViewerRowUpdate } | { readonly gone: string };
 /** Updates and removals in one part of a batch, as the contract allows. */
 const MAX_DELTAS = 200;
 

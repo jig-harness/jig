@@ -148,8 +148,7 @@ export interface RecordedRun {
 /** Why the fence moves. A restore names the authority generation it gives the
  * Hub, which must be higher than every one recorded before. */
 export type FenceAdvance =
-  | "reconcile"
-  | { readonly authorityGeneration: number };
+  "reconcile" | { readonly authorityGeneration: number };
 
 /** Coordinator changes require credentials separate from the hub writer. */
 export interface RecoveryCoordinatorPort {

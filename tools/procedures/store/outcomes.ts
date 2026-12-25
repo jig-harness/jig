@@ -14,11 +14,7 @@ import { normalizeScope } from "./identity.ts";
 import type { RecheckRecord } from "./records.ts";
 
 export type Verdict =
-  | "pending"
-  | "overdue"
-  | "improved"
-  | "regressed"
-  | "inconclusive";
+  "pending" | "overdue" | "improved" | "regressed" | "inconclusive";
 
 export type RecheckEffect = "resolves" | "finds-cause" | "none";
 

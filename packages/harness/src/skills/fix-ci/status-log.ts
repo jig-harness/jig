@@ -45,8 +45,7 @@ const FIELD = "ci.log_command";
 
 /** What the command answered for one status: its log, or why it has none. */
 export type StatusLog =
-  | { kind: "log"; text: string }
-  | { kind: "gone"; reason: string };
+  { kind: "log"; text: string } | { kind: "gone"; reason: string };
 
 /** The deadline of one run, or a failure naming the variable that is unusable. */
 export function logCommandSeconds(): Outcome<number, "invalid-config"> {

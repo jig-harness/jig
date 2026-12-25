@@ -30,8 +30,7 @@ export function resetPersonalAccounts() {
   current = initial;
 }
 type Choice =
-  | { action: "Add" }
-  | { action: "Reconnect" | "Remove"; account: Connection };
+  { action: "Add" } | { action: "Reconnect" | "Remove"; account: Connection };
 
 export default function PersonalAccounts() {
   const [accounts, setAccounts] = useState(current);

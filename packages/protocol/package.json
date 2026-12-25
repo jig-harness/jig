@@ -54,6 +54,6 @@
     "typecheck": "bun ../../tools/packages/task.ts typecheck"
   },
   "dependencies": {
-    "typebox": "1.4.9"
+    "typebox": "1.4.12"
   }
 }

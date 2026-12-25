@@ -392,8 +392,7 @@ function newTarget(key: string, issue: IssueRead | null): Target {
 }
 
 type Receipt =
-  | { id: string; ref: string }
-  | { id: string; target: Target; text: string };
+  { id: string; ref: string } | { id: string; target: Target; text: string };
 
 /**
  * Where each event of one append goes. Every issue the store holds is a

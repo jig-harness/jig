@@ -20,8 +20,7 @@ export type MessageReader = Pick<
 >;
 
 type Answer =
-  | { readonly reply: ViewerAnswer<"inbox.list"> }
-  | { readonly error: unknown };
+  { readonly reply: ViewerAnswer<"inbox.list"> } | { readonly error: unknown };
 
 const when = new Intl.DateTimeFormat("en-US", {
   month: "short",

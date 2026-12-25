@@ -11,9 +11,7 @@ import { load as loadYaml } from "./vendor/js-yaml.mjs";
 /** A folder's YAML files; `missing` when the folder does not exist, `error`
  * when it exists but cannot be read. */
 export type Listing =
-  | { files: string[] }
-  | { missing: true }
-  | { error: string };
+  { files: string[] } | { missing: true } | { error: string };
 
 const YAML_FILE = /\.ya?ml$/;
 const ACTION_FILE = /^action\.ya?ml$/;

@@ -45,9 +45,7 @@ const ALWAYS_READ = [ORG_DEFAULT_PATH, CHECKPOINT_PATH];
 
 /** A file's text, null when the commit has no such file, the ID of its content, or why none can be told. */
 type FileRead =
-  | { text: string | null }
-  | { blob: string }
-  | { problem: string };
+  { text: string | null } | { blob: string } | { problem: string };
 
 /** One commit and the files to read in it. */
 interface Wanted {

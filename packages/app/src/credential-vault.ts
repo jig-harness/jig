@@ -83,12 +83,7 @@ interface Session {
   readonly minutes: number;
 }
 export type VaultStatus =
-  | "unavailable"
-  | "empty"
-  | "locked"
-  | "open"
-  | "other-viewer"
-  | "damaged";
+  "unavailable" | "empty" | "locked" | "open" | "other-viewer" | "damaged";
 export interface VaultState {
   readonly status: VaultStatus;
   readonly unlock: boolean;

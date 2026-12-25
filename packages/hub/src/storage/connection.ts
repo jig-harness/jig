@@ -118,9 +118,7 @@ export type StorageRefusal =
  *   I/O, read-only database, full disk, closed connection, or contention on a
  *   read method that does not return a `Decision`). */
 export type HubStorageErrorCode =
-  | "invalid-input"
-  | "invalid-database"
-  | "storage-error";
+  "invalid-input" | "invalid-database" | "storage-error";
 
 export class HubStorageError extends Error {
   readonly code: HubStorageErrorCode;

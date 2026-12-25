@@ -148,8 +148,7 @@ const saidOf = (error: unknown): string =>
 
 /** A mise file's text, `undefined` when absent, or why it cannot be read. */
 export type MiseFileRead =
-  | { readonly text?: string }
-  | { readonly reason: string };
+  { readonly text?: string } | { readonly reason: string };
 
 /** The text of the mise file `name` at `dir`. */
 function readMiseFile(dir: string, name: string): MiseFileRead {

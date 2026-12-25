@@ -12,10 +12,7 @@ import { createHash } from "node:crypto";
 import { canonical } from "../../design/hub-storage/replay-delivery.ts";
 
 export type Decision =
-  | "admitted"
-  | "stale-revision"
-  | "effect-forbidden"
-  | "already-consumed";
+  "admitted" | "stale-revision" | "effect-forbidden" | "already-consumed";
 export type SettlementDecision = "recorded" | "reconciliation-proof-invalid";
 
 /** One structured occurrence the inventory digest and page digest bind. */

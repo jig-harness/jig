@@ -48,11 +48,7 @@ import type {
 import { Defect } from "../../../../../../../plugin/shared/outcome.ts";
 
 export type TerminalStateCategory =
-  | "state"
-  | "class-label"
-  | "tombstone"
-  | "driver-only"
-  | "helper";
+  "state" | "class-label" | "tombstone" | "driver-only" | "helper";
 
 /**
  * What `drive.ts`'s closing report (`closing-report/v1`, written at its stop)
@@ -773,8 +769,7 @@ export function driverOnlyExitCode(name: DriverOnlyStateName): number {
  * than hand-writing `11`/`13` as independent literals.
  */
 export type OutOfBandStateName =
-  | "SESSION_LEASE_HELD"
-  | "DRIVE_HELD_BY_OTHER_WORKTREE";
+  "SESSION_LEASE_HELD" | "DRIVE_HELD_BY_OTHER_WORKTREE";
 
 /**
  * `TERMINAL_STATES[name].exitCode` for an `OutOfBandStateName`, throwing —

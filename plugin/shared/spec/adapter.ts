@@ -43,10 +43,7 @@ export interface AdapterRead {
 
 /** The sections of an issue body the resolver recognises. */
 export type BodySectionKind =
-  | "spec"
-  | "requirements"
-  | "acceptance"
-  | "verification";
+  "spec" | "requirements" | "acceptance" | "verification";
 
 /**
  * The files of a checked file reference. Each file is checked on its own

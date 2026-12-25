@@ -55,10 +55,7 @@ export interface TimedOutRecovery {
 
 /** The recovery's answer on a live head. */
 export type LiveRecovery =
-  | Recovery
-  | "listing-cut-short"
-  | RecoveryReadFailure
-  | TimedOutRecovery;
+  Recovery | "listing-cut-short" | RecoveryReadFailure | TimedOutRecovery;
 
 /** Whether the recovery asks its caller to poll again before going on. */
 export function recoveryWaits(recovery: LiveRecovery): boolean {

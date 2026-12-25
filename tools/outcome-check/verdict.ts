@@ -25,11 +25,7 @@ import {
 import type { Finding, Goal, Observation } from "./handoff.ts";
 
 export type Status =
-  | "pending"
-  | "overdue"
-  | "improved"
-  | "regressed"
-  | "inconclusive";
+  "pending" | "overdue" | "improved" | "regressed" | "inconclusive";
 
 export interface Verdict {
   status: Status;

@@ -42,8 +42,7 @@ export interface ThreadComments {
 
 /** A review thread, or the failed read's class with its reason for a person. */
 export type ThreadRead =
-  | { ok: true; value: ThreadComments }
-  | { ok: false; failure: OutboundFailure };
+  { ok: true; value: ThreadComments } | { ok: false; failure: OutboundFailure };
 
 function parseComment(comment: unknown): CommentLike | null {
   if (

@@ -64,11 +64,7 @@ const MEAN_OF_PASSES = 20;
  * `unknown` when neither reported nor priced, counted at its reservation.
  */
 export type CostSource =
-  | "reserved"
-  | "reported"
-  | "priced"
-  | "flat"
-  | "unknown";
+  "reserved" | "reported" | "priced" | "flat" | "unknown";
 
 /** One launch on a provider account, as its row keeps it. */
 export interface ProviderPass {

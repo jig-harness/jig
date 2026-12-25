@@ -47,8 +47,7 @@ import { schemaFindings } from "./schema-compatibility.ts";
 const NOTES_DIR = "changes";
 
 export type MergeBase =
-  | { ok: true; commit: string; ref: string }
-  | { ok: false; reason: string };
+  { ok: true; commit: string; ref: string } | { ok: false; reason: string };
 
 /** git's answer: its output, or why it failed, in its own words. */
 type GitAnswer = { ok: true; stdout: string } | { ok: false; why: string };

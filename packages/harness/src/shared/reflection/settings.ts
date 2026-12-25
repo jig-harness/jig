@@ -63,8 +63,7 @@ export interface ReflectionSettings {
  * while it was on.
  */
 export type Reflection =
-  | ReflectionSettings
-  | { on: false; journal?: string | null };
+  ReflectionSettings | { on: false; journal?: string | null };
 
 const DEFAULTS = {
   store: "filesystem" as StoreKind,

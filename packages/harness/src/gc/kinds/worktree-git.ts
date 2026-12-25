@@ -401,8 +401,7 @@ export async function requestsForCommit(
  * they still hold the worktree.
  */
 export type HolderReading =
-  | { held: boolean; shells?: string[] }
-  | { held: null; unknown: string };
+  { held: boolean; shells?: string[] } | { held: null; unknown: string };
 
 /**
  * Reads one `lsof +D` run over the worktree. `lsof` exits 1 whenever it

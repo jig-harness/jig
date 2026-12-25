@@ -38,8 +38,7 @@ const wellFormed = () => new RegExp(REF_PATTERN, "g");
 const tokenLike = () => /\{\s*(?:opt(?:ion)?|call)\s*:[^}]*\}?/gi;
 
 export type RefPart =
-  | { kind: "text"; text: string }
-  | { kind: "ref"; call?: string; opt?: string };
+  { kind: "text"; text: string } | { kind: "ref"; call?: string; opt?: string };
 
 /** Split text into literal runs and reference tokens. Concatenating the text runs and the plain form of each reference gives `plainText`. */
 export function splitRefs(text: string): RefPart[] {

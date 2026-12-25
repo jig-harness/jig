@@ -17,8 +17,7 @@ export interface Failure<Code extends string = string> {
 }
 
 export type Outcome<T, Code extends string = string> =
-  | { ok: true; value: T }
-  | { ok: false; failure: Failure<Code> };
+  { ok: true; value: T } | { ok: false; failure: Failure<Code> };
 
 export function ok<T>(value: T): { ok: true; value: T } {
   return { ok: true, value };

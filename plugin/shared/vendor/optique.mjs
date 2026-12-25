@@ -1,5 +1,5 @@
 // @bun
-// Optique (@optique/core) 1.3.6, MIT License (optique.LICENSE), bundled by `bun tools/plugin/vendor-optique.ts`; do not edit.
+// Optique (@optique/core) 1.4.0, MIT License (optique.LICENSE), bundled by `bun tools/plugin/vendor-optique.ts`; do not edit.
 // node_modules/@optique/core/dist/displaywidth.js
 var ansiRegex = /\x1B(?:\[[0-9;:]*[@-~]|\][^\x1B\x07]*(?:\x1B\\|\x07))/g;
 function stripAnsi(text) {
@@ -95,7 +95,7 @@ var defaultTerminalTheme = {
     children: [plain(ctx.text)]
   }),
   programName: (_term, ctx) => styled(ctx.text, { bold: true }),
-  label: (term, ctx) => term.kind === "usageSummary" || term.kind === "choices" ? plain(ctx.text) : styled(ctx.text, {
+  label: (term, ctx) => term.kind === "usageSummary" || term.kind === "choices" || term.kind === "aliases" ? plain(ctx.text) : styled(ctx.text, {
     bold: true,
     dim: true
   }),
@@ -105,7 +105,9 @@ var defaultTerminalTheme = {
     "defaultPrefix",
     "defaultSuffix",
     "choicesPrefix",
-    "choicesSuffix"
+    "choicesSuffix",
+    "aliasesPrefix",
+    "aliasesSuffix"
   ].includes(term.kind) ? plain(ctx.text) : styled(ctx.text, { dim: true }),
   errorLabel: (_term, ctx) => plain(ctx.text),
   annotationStyles: {
@@ -422,7 +424,9 @@ function cacheTerminalTheme(theme = {}) {
     errorLabel: cache(theme.errorLabel ?? defaultTerminalTheme.errorLabel),
     annotationStyles: theme.annotationStyles == null ? undefined : {
       default: theme.annotationStyles.default == null ? undefined : { ...theme.annotationStyles.default },
-      choices: theme.annotationStyles.choices == null ? undefined : { ...theme.annotationStyles.choices }
+      choices: theme.annotationStyles.choices == null ? undefined : { ...theme.annotationStyles.choices },
+      environment: theme.annotationStyles.environment == null ? undefined : { ...theme.annotationStyles.environment },
+      aliases: theme.annotationStyles.aliases == null ? undefined : { ...theme.annotationStyles.aliases }
     }
   };
 }
@@ -518,6 +522,12 @@ function values(values$1) {
     values: [...values$1]
   };
 }
+function envVar(envVar$1) {
+  return {
+    type: "envVar",
+    envVar: envVar$1
+  };
+}
 function commandLine(commandLine$1) {
   return {
     type: "commandLine",
@@ -581,7 +591,9 @@ function renderMessage(msg, options, theme, ambient) {
       const isAfterLineBreak = prevWasLineBreak;
       prevWasLineBreak = false;
       if (term.type === "text") {
-        const rawText = isAfterLineBreak ? term.text.replace(/^\n(?!\n)/, "") : term.text;
+        const textWithLf = term.text.replace(/\r\n?/g, `
+`);
+        const rawText = isAfterLineBreak ? textWithLf.replace(/^\n(?!\n)/, "") : textWithLf;
         if (rawText.includes(`
 
 `)) {
@@ -616,8 +628,8 @@ function renderMessage(msg, options, theme, ambient) {
           const normalizedText = rawText.replace(/\n/g, " ");
           if (normalizedText.trim() === "" && normalizedText.length > 0)
             yield {
-              text: " ",
-              width: 1,
+              text: normalizedText,
+              width: getDisplayWidth(normalizedText),
               scopes: [],
               trimOnWrap: true
             };
@@ -865,6 +877,478 @@ function isInjectedAnnotationWrapper(value) {
   return value != null && typeof value === "object" && (injectedAnnotationWrappers.has(value) || hasInjectedAnnotationWrapperShape(value));
 }
 
+// node_modules/@optique/core/dist/internal/command-doc-policy.js
+var policyKey = /* @__PURE__ */ Symbol("commandDocPolicy");
+var barePolicyKey = /* @__PURE__ */ Symbol("bareCommandDocPolicy");
+function policy(exec) {
+  return exec?.[policyKey];
+}
+function samePath(a, b) {
+  return a.length === b.length && a.every((part, i) => part === b[i]);
+}
+function trackCommandDocPolicy(exec) {
+  return {
+    ...exec,
+    [policyKey]: { records: [] }
+  };
+}
+function matchCommandDocPolicy(exec, id, showUsage) {
+  const current = policy(exec);
+  if (exec == null || current == null)
+    return exec;
+  const scope = {
+    id,
+    path: [...exec.path],
+    parent: current.active,
+    showUsage
+  };
+  return {
+    ...exec,
+    [policyKey]: {
+      ...current,
+      records: [...current.records, scope]
+    }
+  };
+}
+function enterCommandDocPolicy(exec, id) {
+  const current = policy(exec);
+  if (exec == null || current == null)
+    return exec;
+  const active = current.records.findLast((scope) => scope.id === id && samePath(scope.path, exec.path));
+  return {
+    ...exec,
+    [policyKey]: {
+      ...current,
+      active
+    }
+  };
+}
+function mergeCommandDocPolicy(parent, child, merged) {
+  const parentPolicy = policy(parent);
+  const childPolicy = policy(child);
+  if (parentPolicy == null && childPolicy == null)
+    return merged;
+  return {
+    ...merged,
+    [policyKey]: {
+      active: parentPolicy?.active,
+      records: childPolicy?.records ?? []
+    }
+  };
+}
+function withoutCommandDocPolicySubtree(exec, path) {
+  const current = policy(exec);
+  if (exec == null || current == null)
+    return exec;
+  const retained = /* @__PURE__ */ new Set;
+  const records = current.records.filter((scope) => {
+    const inside = scope.path.length >= path.length && path.every((part, i) => part === scope.path[i]);
+    if (inside || scope.parent != null && !retained.has(scope.parent))
+      return false;
+    retained.add(scope);
+    return true;
+  });
+  let active = current.active;
+  while (active != null && !retained.has(active))
+    active = active.parent;
+  return {
+    ...exec,
+    [policyKey]: {
+      active,
+      records
+    }
+  };
+}
+function getCommandDocPolicy(exec) {
+  let scope = policy(exec)?.records.at(-1);
+  while (scope != null) {
+    if (scope.showUsage != null)
+      return scope.showUsage;
+    scope = scope.parent;
+  }
+  return;
+}
+function defineBareCommandDocPolicy(parser, showUsage) {
+  Object.defineProperty(parser, barePolicyKey, {
+    value: showUsage,
+    enumerable: true
+  });
+}
+function getBareCommandDocPolicy(parser) {
+  const value = Reflect.get(parser, barePolicyKey);
+  return typeof value === "boolean" ? value : undefined;
+}
+
+// node_modules/@optique/core/dist/internal/command-usage.js
+var commandUsageIds = /* @__PURE__ */ new WeakMap;
+function identifyCommandUsage(term, id) {
+  commandUsageIds.set(term, id);
+  return term;
+}
+function getCommandUsageId(term) {
+  return commandUsageIds.get(term);
+}
+function copyCommandUsageId(source, target) {
+  const id = commandUsageIds.get(source);
+  if (id != null)
+    commandUsageIds.set(target, id);
+  return target;
+}
+function scopeCommandUsageId(scope, id) {
+  let scoped = scope.get(id);
+  if (scoped == null) {
+    scoped = {};
+    scope.set(id, scoped);
+  }
+  return scoped;
+}
+function scopeCommandUsage(usage, scope) {
+  return usage.map((term) => {
+    if (term.type === "command") {
+      const id = getCommandUsageId(term);
+      return id == null ? term : identifyCommandUsage({ ...term }, scopeCommandUsageId(scope, id));
+    }
+    if (term.type === "optional" || term.type === "multiple" || term.type === "sequence")
+      return {
+        ...term,
+        terms: scopeCommandUsage(term.terms, scope)
+      };
+    if (term.type === "exclusive")
+      return {
+        ...term,
+        terms: term.terms.map((branch) => scopeCommandUsage(branch, scope))
+      };
+    return term;
+  });
+}
+
+// node_modules/@optique/core/dist/internal/command-doc-metadata.js
+var selectedCommandUsage = /* @__PURE__ */ new WeakMap;
+function getSelectedCommandUsage(metadata) {
+  return metadata == null ? [] : selectedCommandUsage.get(metadata) ?? [];
+}
+function withSelectedCommandUsage(metadata, selected) {
+  const result = withOrigin(metadata ?? {}, metadata?.origin ?? "entry");
+  selectedCommandUsage.set(result, selected);
+  return result;
+}
+function scopeCommandDocMetadata(metadata, scope) {
+  return metadata == null ? undefined : withSelectedCommandUsage(metadata, getSelectedCommandUsage(metadata).map((id) => scopeCommandUsageId(scope, id)));
+}
+function withOrigin(metadata, origin) {
+  const result = { ...metadata };
+  selectedCommandUsage.set(result, getSelectedCommandUsage(metadata));
+  Object.defineProperty(result, "origin", {
+    value: origin,
+    enumerable: false
+  });
+  return result;
+}
+var commandDocMetadata = Symbol.for("@optique/core/commandDocMetadata");
+var commandDocCarrier = Symbol.for("@optique/core/commandDocMetadataCarrier");
+function getCommandDocMetadata(docs) {
+  const carrier = docs.fragments[commandDocCarrier];
+  if (carrier != null) {
+    const brief = docs.brief === carrier.brief ? carrier.metadata.brief : docs.brief;
+    const origin = carrier.metadata.origin ?? "entry";
+    const customPage = origin === "entry" && (docs.brief !== carrier.brief || docs.footer !== carrier.footer);
+    const description = origin === "entry" && !customPage || docs.description === carrier.description ? carrier.metadata.description : docs.description;
+    const footer = docs.footer === carrier.footer ? carrier.metadata.footer : docs.footer;
+    return withSelectedCommandUsage(withOrigin({
+      ...brief == null ? {} : { brief },
+      ...description == null ? {} : { description },
+      ...footer == null ? {} : { footer }
+    }, customPage ? "custom" : origin), getSelectedCommandUsage(carrier.metadata));
+  }
+  const metadata = docs[commandDocMetadata];
+  if (metadata != null)
+    return metadata;
+  return docs.brief != null || docs.description != null || docs.footer != null ? withOrigin({
+    brief: docs.brief,
+    description: docs.description,
+    footer: docs.footer
+  }, "custom") : undefined;
+}
+function withCommandDocMetadata(docs, metadata) {
+  if (metadata == null)
+    return docs;
+  metadata = withOrigin(metadata, metadata.origin ?? "entry");
+  const fragments = [...docs.fragments];
+  Object.defineProperty(fragments, commandDocCarrier, { value: {
+    metadata,
+    brief: docs.brief,
+    description: docs.description,
+    footer: docs.footer
+  } });
+  const result = {
+    ...docs,
+    fragments
+  };
+  Object.defineProperty(result, commandDocMetadata, { value: metadata });
+  return result;
+}
+function collectCommandPageMetadata(current, docs, includeCustom = false) {
+  const next = getCommandDocMetadata(docs);
+  if (next == null)
+    return current;
+  const origin = next.origin ?? "entry";
+  if (origin === "entry" || origin === "custom" && !includeCustom)
+    return current ?? withOrigin({}, "entry");
+  if (current?.origin === "command" && origin !== "command")
+    return current;
+  if (current?.origin !== origin)
+    current = undefined;
+  const brief = current?.brief ?? next.brief;
+  const description = current?.description ?? next.description;
+  const footer = current?.footer ?? next.footer;
+  return withOrigin({
+    ...brief == null ? {} : { brief },
+    ...description == null ? {} : { description },
+    ...footer == null ? {} : { footer }
+  }, origin);
+}
+function collectCommandDocMetadata(current, docs, includeCustom = false, scope) {
+  const next = getCommandDocMetadata(docs);
+  const selected = getSelectedCommandUsage(next);
+  const result = collectCommandPageMetadata(current, docs, includeCustom);
+  const combined = [...getSelectedCommandUsage(current), ...scope == null ? selected : selected.map((id) => scopeCommandUsageId(scope, id))];
+  return combined.length === 0 ? result : withSelectedCommandUsage(result, combined);
+}
+
+// node_modules/@optique/core/dist/internal/usage.js
+var EMPTY = {
+  visible: false,
+  omissible: true,
+  hidesRequired: false
+};
+function isHiddenLeaf(term, isHidden) {
+  return (term.type === "argument" || term.type === "option" || term.type === "command" || term.type === "passthrough") && isHidden(term.hidden);
+}
+function isDegenerateLeaf(term) {
+  return term.type === "option" && term.names.length === 0 || term.type === "command" && term.name === "" || term.type === "argument" && term.metavar.length === 0 || term.type === "literal" && term.value === "";
+}
+function projectTerms(terms, isHidden) {
+  let visible = false;
+  let omissible = true;
+  let hidesRequired = false;
+  for (const term of terms) {
+    const projection = projectTerm(term, isHidden);
+    hidesRequired ||= projection.hidesRequired;
+    if (!projection.visible)
+      continue;
+    visible = true;
+    omissible &&= projection.omissible;
+  }
+  return {
+    visible,
+    omissible,
+    hidesRequired
+  };
+}
+function projectBranch(branch, isHidden) {
+  const first = branch[0];
+  if (first?.type === "command" && isHidden(first.hidden))
+    return {
+      ...EMPTY,
+      hidesRequired: true
+    };
+  return projectTerms(branch, isHidden);
+}
+function projectTerm(term, isHidden) {
+  if (isHiddenLeaf(term, isHidden))
+    return {
+      ...EMPTY,
+      hidesRequired: term.type !== "passthrough"
+    };
+  if (isDegenerateLeaf(term))
+    return EMPTY;
+  switch (term.type) {
+    case "argument":
+    case "option":
+    case "command":
+    case "literal":
+      return {
+        visible: true,
+        omissible: false,
+        hidesRequired: false
+      };
+    case "passthrough":
+    case "ellipsis":
+      return {
+        visible: true,
+        omissible: true,
+        hidesRequired: false
+      };
+    case "optional": {
+      const inner = projectTerms(term.terms, isHidden);
+      return {
+        ...inner,
+        omissible: true,
+        hidesRequired: false
+      };
+    }
+    case "sequence":
+      return projectTerms(term.terms, isHidden);
+    case "multiple": {
+      const inner = projectTerms(term.terms, isHidden);
+      return {
+        ...inner,
+        omissible: term.min < 1 || inner.omissible,
+        hidesRequired: term.min > 0 && inner.hidesRequired
+      };
+    }
+    case "exclusive": {
+      let visible = false;
+      let omissible = false;
+      let hidesRequired = false;
+      for (const branch of term.terms) {
+        const projection = projectBranch(branch, isHidden);
+        hidesRequired ||= projection.hidesRequired;
+        if (!projection.visible)
+          continue;
+        visible = true;
+        omissible ||= projection.omissible;
+      }
+      return {
+        visible,
+        omissible,
+        hidesRequired
+      };
+    }
+  }
+}
+function unwrapSingleOptional(terms, isHidden) {
+  if (projectTerms(terms, isHidden).hidesRequired)
+    return;
+  const visible = terms.filter((t) => projectTerm(t, isHidden).visible);
+  if (visible.length !== 1)
+    return;
+  const [only] = visible;
+  if (only.type !== "optional")
+    return;
+  const inner = projectTerms(only.terms, isHidden);
+  if (!inner.visible || inner.hidesRequired)
+    return;
+  if (inner.omissible)
+    return unwrapSingleOptional(only.terms, isHidden);
+  return only.terms;
+}
+function resolveTerms(terms, isHidden) {
+  return terms.map((term) => resolveTerm(term, isHidden));
+}
+function resolveTerm(term, isHidden) {
+  switch (term.type) {
+    case "optional":
+      return {
+        type: "optional",
+        terms: resolveTerms(term.terms, isHidden)
+      };
+    case "sequence":
+      return {
+        type: "sequence",
+        terms: resolveTerms(term.terms, isHidden)
+      };
+    case "multiple": {
+      const terms = resolveTerms(term.terms, isHidden);
+      const resolved = {
+        type: "multiple",
+        terms,
+        min: term.min
+      };
+      if (term.acceptsEmpty == null)
+        return resolved;
+      const projection = projectTerm(resolved, isHidden);
+      if (!projection.visible || projection.omissible === term.acceptsEmpty)
+        return resolved;
+      if (term.acceptsEmpty)
+        return {
+          type: "optional",
+          terms: [resolved]
+        };
+      if (term.min < 1)
+        return resolved;
+      const required = unwrapSingleOptional(terms, isHidden);
+      return required == null ? resolved : {
+        ...resolved,
+        terms: required
+      };
+    }
+    case "exclusive": {
+      const branches = term.terms.map((branch) => resolveTerms(branch, isHidden));
+      const resolved = {
+        type: "exclusive",
+        terms: branches
+      };
+      if (term.acceptsEmpty == null)
+        return resolved;
+      const projection = projectTerm(resolved, isHidden);
+      if (!projection.visible || projection.omissible === term.acceptsEmpty)
+        return resolved;
+      if (term.acceptsEmpty) {
+        const visible = branches.filter((branch) => projectBranch(branch, isHidden).visible);
+        return {
+          type: "optional",
+          terms: visible.length === 1 ? visible[0] : [{
+            type: "exclusive",
+            terms: visible
+          }]
+        };
+      }
+      const required = [];
+      for (const branch of branches) {
+        const branchProjection = projectBranch(branch, isHidden);
+        if (!branchProjection.visible || !branchProjection.omissible) {
+          required.push(branch);
+          continue;
+        }
+        const unwrapped = unwrapSingleOptional(branch, isHidden);
+        if (unwrapped == null)
+          return resolved;
+        required.push(unwrapped);
+      }
+      return {
+        type: "exclusive",
+        terms: required
+      };
+    }
+    default:
+      return term;
+  }
+}
+function resolveUsageForDisplay(usage, isHidden) {
+  return resolveTerms(usage, isHidden);
+}
+function forgetEmptyInput(usage) {
+  return usage.map(forgetEmptyInputTerm);
+}
+function forgetEmptyInputTerm(term) {
+  switch (term.type) {
+    case "optional":
+      return {
+        type: "optional",
+        terms: forgetEmptyInput(term.terms)
+      };
+    case "sequence":
+      return {
+        type: "sequence",
+        terms: forgetEmptyInput(term.terms)
+      };
+    case "multiple":
+      return {
+        type: "multiple",
+        terms: forgetEmptyInput(term.terms),
+        min: term.min
+      };
+    case "exclusive":
+      return {
+        type: "exclusive",
+        terms: term.terms.map(forgetEmptyInput)
+      };
+    default:
+      return term;
+  }
+}
+
 // node_modules/@optique/core/dist/validate.js
 var CONTROL_CHAR_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
 var CONTROL_CHAR_RE_GLOBAL = new RegExp(CONTROL_CHAR_RE.source, "g");
@@ -1073,18 +1557,30 @@ function formatUsage(programName, usage, options = {}) {
     theme: cacheTerminalTheme(options.theme)
   };
   validateProgramName(programName);
-  usage = normalizeUsage(filterUsageForDisplay(usage));
+  return formatUsageLines(programName, normalizeUsage(filterUsageForDisplay(resolveUsageForDisplay(usage, isUsageHidden))), normalizeUsage(filterUsageForDisplay(forgetEmptyInput(usage))), options);
+}
+function formatUsageLines(programName, usage, declared, options) {
   if (options.expandCommands) {
-    const lastTerm = usage.at(-1);
+    let lastTerm = usage.at(-1);
+    const declaredLast = declared.at(-1);
+    if (lastTerm?.type === "optional" && declaredLast?.type === "exclusive") {
+      if (lastTerm.terms.length === 1 && lastTerm.terms[0].type === "exclusive")
+        lastTerm = lastTerm.terms[0];
+      else if (lastTerm.terms[0]?.type === "command")
+        lastTerm = {
+          type: "exclusive",
+          terms: [lastTerm.terms]
+        };
+    }
     if (usage.length > 0 && usage.slice(0, -1).every((t) => t.type === "command") && lastTerm.type === "exclusive" && lastTerm.terms.every((t) => t.length > 0 && (t[0].type === "command" || t[0].type === "option" || t[0].type === "argument" || t[0].type === "optional" && t[0].terms.length === 1 && (t[0].terms[0].type === "command" || t[0].terms[0].type === "option" || t[0].terms[0].type === "argument")))) {
+      const declaredBranches = declaredLast?.type === "exclusive" && declaredLast.terms.length === lastTerm.terms.length ? declaredLast.terms : undefined;
       const lines = [];
-      for (let command of lastTerm.terms) {
+      for (const [index, command] of lastTerm.terms.entries()) {
         const firstTerm = command[0];
         if (firstTerm?.type === "command" && isUsageHidden(firstTerm.hidden))
           continue;
-        if (usage.length > 1)
-          command = [...usage.slice(0, -1), ...command];
-        lines.push(formatUsage(programName, command, options));
+        const line = normalizeUsage(filterUsageForDisplay([...usage.slice(0, -1), ...command]));
+        lines.push(formatUsageLines(programName, line, declaredBranches == null ? line : normalizeUsage(filterUsageForDisplay([...declared.slice(0, -1), ...declaredBranches[index]])), options));
       }
       if (lines.length > 0)
         return lines.join(`
@@ -1127,7 +1623,8 @@ function normalizeUsageTerm(term) {
     return {
       type: "multiple",
       terms: normalizeUsage(term.terms),
-      min: term.min
+      min: term.min,
+      ...acceptsEmptyOf(term)
     };
   else if (term.type === "sequence")
     return {
@@ -1138,7 +1635,7 @@ function normalizeUsageTerm(term) {
     const terms = [];
     for (const usage of term.terms) {
       const normalized = normalizeUsage(usage);
-      if (normalized.length >= 1 && normalized[0].type === "exclusive") {
+      if (normalized.length >= 1 && normalized[0].type === "exclusive" && normalized[0].acceptsEmpty == null) {
         const rest = normalized.slice(1);
         for (const subUsage of normalized[0].terms)
           terms.push([...subUsage, ...rest]);
@@ -1147,7 +1644,8 @@ function normalizeUsageTerm(term) {
     }
     return {
       type: "exclusive",
-      terms
+      terms,
+      ...acceptsEmptyOf(term)
     };
   } else {
     if (term.type === "option")
@@ -1157,14 +1655,17 @@ function normalizeUsageTerm(term) {
       };
     else if (term.type === "command") {
       if (term.usageLine == null || typeof term.usageLine === "function")
-        return { ...term };
-      return {
+        return copyCommandUsageId(term, { ...term });
+      return copyCommandUsageId(term, {
         ...term,
         usageLine: cloneUsage(term.usageLine)
-      };
+      });
     }
     return { ...term };
   }
+}
+function acceptsEmptyOf(term) {
+  return term.acceptsEmpty == null ? {} : { acceptsEmpty: term.acceptsEmpty };
 }
 function isNonDegenerateTerm(term) {
   if (term.type === "option")
@@ -1173,6 +1674,8 @@ function isNonDegenerateTerm(term) {
     return term.name !== "";
   if (term.type === "argument")
     return term.metavar.length > 0;
+  if ((term.type === "multiple" || term.type === "exclusive") && term.acceptsEmpty != null)
+    return true;
   if (term.type === "optional" || term.type === "multiple" || term.type === "exclusive" || term.type === "sequence")
     return term.terms.length > 0;
   return true;
@@ -1208,17 +1711,17 @@ function cloneUsageTerm(term) {
       };
     case "command": {
       if (term.usageLine == null || typeof term.usageLine === "function")
-        return {
+        return copyCommandUsageId(term, {
           ...term,
           ...term.aliases != null ? { aliases: [...term.aliases] } : {},
           ...term.hiddenAliases != null ? { hiddenAliases: [...term.hiddenAliases] } : {}
-        };
-      return {
+        });
+      return copyCommandUsageId(term, {
         ...term,
         ...term.aliases != null ? { aliases: [...term.aliases] } : {},
         ...term.hiddenAliases != null ? { hiddenAliases: [...term.hiddenAliases] } : {},
         usageLine: term.usageLine.map(cloneUsageTerm)
-      };
+      });
     }
     case "optional":
       return {
@@ -1229,12 +1732,14 @@ function cloneUsageTerm(term) {
       return {
         type: "multiple",
         terms: term.terms.map(cloneUsageTerm),
-        min: term.min
+        min: term.min,
+        ...acceptsEmptyOf(term)
       };
     case "exclusive":
       return {
         type: "exclusive",
-        terms: term.terms.map((u) => u.map(cloneUsageTerm))
+        terms: term.terms.map((u) => u.map(cloneUsageTerm)),
+        ...acceptsEmptyOf(term)
       };
     case "sequence":
       return {
@@ -1278,7 +1783,8 @@ function filterUsageForDisplay(usage, isHidden = isUsageHidden) {
         terms.push({
           type: "multiple",
           terms: filtered,
-          min: term.min
+          min: term.min,
+          ...acceptsEmptyOf(term)
         });
       continue;
     }
@@ -1292,7 +1798,8 @@ function filterUsageForDisplay(usage, isHidden = isUsageHidden) {
       if (filteredBranches.length > 0)
         terms.push({
           type: "exclusive",
-          terms: filteredBranches
+          terms: filteredBranches,
+          ...acceptsEmptyOf(term)
         });
       continue;
     }
@@ -1338,7 +1845,7 @@ function formatUsageTerm(term, options = {}) {
     theme: cacheTerminalTheme(options.theme)
   };
   const hiddenCheck = options.context === "doc" ? isDocHidden : isUsageHidden;
-  const visibleTerms = filterUsageForDisplay([term], hiddenCheck);
+  const visibleTerms = filterUsageForDisplay(resolveUsageForDisplay([term], hiddenCheck), hiddenCheck);
   if (visibleTerms.length < 1)
     return "";
   return wrapUsageTokens(formatUsageTermInternal(visibleTerms[0], options), options);
@@ -1544,7 +2051,7 @@ function measureAnnotation(prefix, suffix) {
     suffix,
     prefixMetrics,
     suffixMetrics,
-    minWidth: Math.max(prefixMetrics.maxLineWidth, suffixMetrics.maxLineWidth, suffixMetrics.firstLineWidth + 1)
+    minWidth: Math.max(measureText(trimLeadingSpace(prefix)).maxLineWidth, suffixMetrics.maxLineWidth, suffixMetrics.firstLineWidth + 1)
   };
 }
 function spaceAfterLabel(label) {
@@ -1728,9 +2235,99 @@ function deduplicateDocFragments(fragments) {
 function cloneDocEntry(entry) {
   return {
     term: cloneUsageTerm(entry.term),
+    ...entry.envVars != null && { envVars: [...entry.envVars] },
     ...entry.description != null && { description: cloneMessage(entry.description) },
     ...entry.default != null && { default: cloneMessage(entry.default) },
-    ...entry.choices != null && { choices: cloneMessage(entry.choices) }
+    ...entry.choices != null && { choices: cloneMessage(entry.choices) },
+    ...entry.showAliases != null && { showAliases: entry.showAliases }
+  };
+}
+function deriveEnvironmentSection(page, options = {}) {
+  const bindings = /* @__PURE__ */ new Map;
+  const purposes = /* @__PURE__ */ new Map;
+  for (const section of page.sections)
+    for (const entry of section.entries) {
+      if (isDocEntryHidden(entry))
+        continue;
+      const rendered = formatUsageTerm(entry.term, { context: "doc" });
+      if (rendered.trim() === "")
+        continue;
+      const term = entry.term;
+      const reference = term.type === "option" ? [optionNames(term.names), ...term.metavar == null ? [] : [text(" "), metavar(term.metavar)]] : term.type === "argument" ? [metavar(term.metavar)] : term.type === "command" ? [commandLine(term.name)] : [text(rendered)];
+      for (const name of entry.envVars ?? []) {
+        if (name === "")
+          continue;
+        let references = bindings.get(name);
+        if (references == null) {
+          references = /* @__PURE__ */ new Map;
+          bindings.set(name, references);
+        }
+        references.set(rendered, reference);
+      }
+    }
+  for (const binding of page.environmentBindings ?? []) {
+    if (binding.name === "" || isDocHidden(binding.hidden))
+      continue;
+    if (!bindings.has(binding.name))
+      bindings.set(binding.name, /* @__PURE__ */ new Map);
+    const description = binding.description;
+    if (description == null || description.length === 0)
+      continue;
+    let descriptions = purposes.get(binding.name);
+    if (descriptions == null) {
+      descriptions = /* @__PURE__ */ new Map;
+      purposes.set(binding.name, descriptions);
+    }
+    const key = JSON.stringify(description.map((term) => {
+      switch (term.type) {
+        case "text":
+          return [term.type, term.text];
+        case "optionName":
+          return [term.type, term.optionName];
+        case "optionNames":
+          return [term.type, term.optionNames];
+        case "metavar":
+          return [term.type, term.metavar];
+        case "value":
+          return [term.type, term.value];
+        case "values":
+          return [term.type, term.values];
+        case "envVar":
+          return [term.type, term.envVar];
+        case "commandLine":
+          return [term.type, term.commandLine];
+        case "lineBreak":
+          return [term.type];
+        case "url":
+          return [term.type, term.url.href];
+      }
+    }));
+    descriptions.set(key, description);
+  }
+  const collected = Array.from(bindings).filter(([, references]) => !options.onlyUnreferenced || references.size === 0);
+  if (collected.length === 0)
+    return;
+  const title = options.title ?? "Environment";
+  validateLabel(title);
+  return {
+    title,
+    entries: collected.map(([name, references]) => {
+      const purpose = Array.from(purposes.get(name)?.values() ?? []).flatMap((description$1, i) => i === 0 ? description$1 : [{ type: "lineBreak" }, ...description$1]);
+      const refs = Array.from(references.values()).flatMap((ref, i) => i === 0 ? ref : [text(", "), ...ref]);
+      const description = purpose.length === 0 ? refs : refs.length === 0 ? purpose : [
+        ...purpose,
+        { type: "lineBreak" },
+        text("CLI: "),
+        ...refs
+      ];
+      return {
+        term: {
+          type: "literal",
+          value: name
+        },
+        ...description.length > 0 && { description }
+      };
+    })
   };
 }
 function classifySection(section) {
@@ -1757,6 +2354,21 @@ function formatDocPage(programName, page, options = {}) {
   const opaqueFormatter = options.messageFormatter != null && !messageRenderers.has(options.messageFormatter);
   const defaultAmbient = options.theme?.annotationStyles?.default ?? { dim: true };
   const choicesAmbient = options.theme?.annotationStyles?.choices ?? { dim: true };
+  const environmentAmbient = options.theme?.annotationStyles?.environment ?? { dim: true };
+  const environmentStyle = styleCode(environmentAmbient);
+  const aliasesAmbient = options.theme?.annotationStyles?.aliases ?? { dim: true };
+  const aliasesStyle = styleCode(aliasesAmbient);
+  const showAliasesByDefault = options.showAliases != null && options.showAliases !== false;
+  const aliasesContent = (entry) => {
+    if (entry.term.type !== "command")
+      return [];
+    if (!(entry.showAliases ?? showAliasesByDefault))
+      return [];
+    return (entry.term.aliases ?? []).filter((alias) => alias !== "").flatMap((alias, i) => i === 0 ? [text(alias)] : [text(", "), text(alias)]);
+  };
+  const environmentPlacement = typeof options.showEnvironment === "object" ? options.showEnvironment.placement ?? "inline" : options.showEnvironment ? "inline" : undefined;
+  const showInlineEnvironment = environmentPlacement === "inline" || environmentPlacement === "both";
+  const environmentContent = (entry) => [...new Set(entry.envVars ?? [])].filter((name) => name !== "").flatMap((name, i) => i === 0 ? [envVar(name)] : [text(", "), envVar(name)]);
   const labelCache = /* @__PURE__ */ new Map;
   const label = (label$1, kind) => {
     const key = `${kind}:${label$1}`;
@@ -1766,7 +2378,7 @@ function formatDocPage(programName, page, options = {}) {
         type: "label",
         label: label$1,
         kind
-      }, options.theme, options.colors, undefined, kind === "choices" ? choicesAmbient : undefined);
+      }, options.theme, options.colors, undefined, kind === "choices" ? choicesAmbient : kind === "aliases" ? aliasesAmbient : undefined);
       labelCache.set(key, rendered);
     }
     return rendered;
@@ -1780,18 +2392,18 @@ function formatDocPage(programName, page, options = {}) {
         type: "syntaxPunctuation",
         punctuation: punctuation$1,
         kind
-      }, options.theme, options.colors, undefined, kind.startsWith("default") ? defaultAmbient : kind.startsWith("choices") ? choicesAmbient : undefined);
+      }, options.theme, options.colors, undefined, kind.startsWith("default") ? defaultAmbient : kind.startsWith("choices") ? choicesAmbient : kind.startsWith("aliases") ? aliasesAmbient : undefined);
       punctuationCache.set(key, rendered);
     }
     return rendered;
   };
-  const usageLabel = page.usage != null && options.showUsage !== false ? spaceAfterLabel(label("Usage:", "usage")) : "";
+  const showUsage = options.showUsage ?? page.showUsage ?? true;
+  const usageLabel = page.usage != null && showUsage ? spaceAfterLabel(label("Usage:", "usage")) : "";
   const usageLabelWidth = measureText(usageLabel).lastLineWidth;
   const defaultStyle = styleCode(options.theme?.annotationStyles?.default ?? { dim: true });
   const choicesStyle = styleCode(options.theme?.annotationStyles?.choices ?? { dim: true });
   validateProgramName(programName);
   const termIndent = options.termIndent ?? 2;
-  const showUsage = options.showUsage ?? true;
   if (options.maxWidth != null && (!Number.isFinite(options.maxWidth) || !Number.isInteger(options.maxWidth)))
     throw new TypeError(`maxWidth must be a finite integer, got ${options.maxWidth}.`);
   const filteredSections = page.sections.map((s) => ({
@@ -1801,9 +2413,16 @@ function formatDocPage(programName, page, options = {}) {
       return rendered.trim() !== "";
     })
   }));
-  page = {
+  const environmentSection = environmentPlacement != null ? deriveEnvironmentSection({
     ...page,
     sections: filteredSections
+  }, {
+    onlyUnreferenced: environmentPlacement === "inline",
+    title: typeof options.showEnvironment === "object" ? options.showEnvironment.sectionTitle : undefined
+  }) : undefined;
+  page = {
+    ...page,
+    sections: environmentSection == null ? filteredSections : [...filteredSections, environmentSection]
   };
   if (typeof options.showChoices === "object" && options.showChoices.maxItems != null) {
     const maxItems = options.showChoices.maxItems;
@@ -1811,12 +2430,23 @@ function formatDocPage(programName, page, options = {}) {
       throw new RangeError(`showChoices.maxItems must be at least 1, but got ${maxItems}.`);
   }
   const hasContent = (msg) => Array.isArray(msg) && msg.length > 0;
-  const needsDescriptionColumn = (entry) => hasContent(entry.description) || (options.showDefault === true || typeof options.showDefault === "object") && hasContent(entry.default) || (options.showChoices === true || typeof options.showChoices === "object") && hasContent(entry.choices);
+  const needsDescriptionColumn = (entry) => hasContent(entry.description) || (options.showDefault === true || typeof options.showDefault === "object") && hasContent(entry.default) || (options.showChoices === true || typeof options.showChoices === "object") && hasContent(entry.choices) || showInlineEnvironment && hasContent(environmentContent(entry)) || hasContent(aliasesContent(entry));
   const annotations = /* @__PURE__ */ new Map;
   const annotation = (kind) => {
     const cached = annotations.get(kind);
     if (cached != null)
       return cached;
+    if (kind === "environment") {
+      const layout$1 = measureAnnotation(" [env: ", "]");
+      annotations.set(kind, layout$1);
+      return layout$1;
+    }
+    if (kind === "aliases") {
+      const config$1 = typeof options.showAliases === "object" ? options.showAliases : {};
+      const layout$1 = measureAnnotation(punctuation(config$1.prefix ?? " (", "aliasesPrefix") + label(config$1.label ?? "aliases: ", "aliases"), punctuation(config$1.suffix ?? ")", "aliasesSuffix"));
+      annotations.set(kind, layout$1);
+      return layout$1;
+    }
     const config = kind === "default" ? options.showDefault : options.showChoices;
     const prefix = punctuation(typeof config === "object" ? config.prefix ?? (kind === "default" ? " [" : " (") : kind === "default" ? " [" : " (", kind === "default" ? "defaultPrefix" : "choicesPrefix");
     const suffix = punctuation(typeof config === "object" ? config.suffix ?? (kind === "default" ? "]" : ")") : kind === "default" ? "]" : ")", kind === "default" ? "defaultSuffix" : "choicesSuffix");
@@ -1856,9 +2486,14 @@ function formatDocPage(programName, page, options = {}) {
   if (options.maxWidth != null) {
     let minDescWidth = 1;
     if (needsDescColumn)
-      for (const kind of ["default", "choices"]) {
-        const enabled = kind === "default" ? options.showDefault : options.showChoices;
-        if (enabled && page.sections.some((section) => section.entries.some((entry) => hasContent(entry[kind]))))
+      for (const kind of [
+        "default",
+        "choices",
+        "environment",
+        "aliases"
+      ]) {
+        const enabled = kind === "default" ? options.showDefault : kind === "choices" ? options.showChoices : kind === "environment" ? showInlineEnvironment : true;
+        if (enabled && page.sections.some((section) => section.entries.some((entry) => hasContent(kind === "environment" ? environmentContent(entry) : kind === "aliases" ? aliasesContent(entry) : entry[kind]))))
           minDescWidth = Math.max(minDescWidth, annotation(kind).minWidth);
       }
     const splitEntryMin = termIndent + 2 + Math.max(2, 2 * minDescWidth - 1);
@@ -1935,7 +2570,7 @@ function formatDocPage(programName, page, options = {}) {
 `;
   }
   const comparator = options.sectionOrder ?? defaultSectionOrder;
-  const sections = page.sections.map((s, i) => ({
+  const sections = filteredSections.map((s, i) => ({
     section: s,
     index: i
   })).toSorted((a, b) => {
@@ -1944,6 +2579,8 @@ function formatDocPage(programName, page, options = {}) {
       return cmp;
     return a.index - b.index;
   }).map(({ section }) => section);
+  if (environmentSection != null)
+    sections.push(environmentSection);
   for (const section of sections) {
     if (section.entries.length < 1)
       continue;
@@ -1973,7 +2610,7 @@ function formatDocPage(programName, page, options = {}) {
       const extraTermOffset = descColumnWidth != null ? Math.max(0, termVisibleWidth - effectiveTermWidth) : 0;
       const descFormatOptions = {
         colors: options.colors,
-        quotes: !options.colors,
+        quotes: section === environmentSection ? false : !options.colors,
         maxWidth: descColumnWidth,
         initialWidth: extraTermOffset > 0 ? extraTermOffset : undefined
       };
@@ -1985,8 +2622,9 @@ function formatDocPage(programName, page, options = {}) {
       const appendAnnotation = (content, layout, style, ambient, quotes) => {
         let prefixText = layout.prefix;
         let prefix = placeText(prefixText, cursor, descColumnWidth, 1);
-        if (prefix.text !== layout.prefix) {
-          description += `
+        if (prefix.text !== layout.prefix || descColumnWidth != null && cursor.column === 0 && layout.prefixMetrics.firstLineWidth > descColumnWidth) {
+          if (cursor.column > 0)
+            description += `
 `;
           prefixText = trimLeadingSpace(layout.prefix);
           prefix = placeText(prefixText, {
@@ -2005,6 +2643,9 @@ function formatDocPage(programName, page, options = {}) {
         description += options.colors ? `${style}${annotationText}${style ? "\x1B[0m" : ""}` : annotationText;
         cursor = suffix.cursor;
       };
+      const aliases = aliasesContent(entry);
+      if (hasContent(aliases))
+        appendAnnotation(aliases, annotation("aliases"), aliasesStyle, aliasesAmbient, false);
       if (options.showDefault && hasContent(entry.default))
         appendAnnotation(entry.default, annotation("default"), defaultStyle, defaultAmbient, !options.colors);
       if (options.showChoices && hasContent(entry.choices)) {
@@ -2028,6 +2669,11 @@ function formatDocPage(programName, page, options = {}) {
             truncatedTerms = [...terms.slice(0, cutIndex), text(", ...")];
         }
         appendAnnotation(truncatedTerms, annotation("choices"), choicesStyle, choicesAmbient, false);
+      }
+      if (showInlineEnvironment) {
+        const content = environmentContent(entry);
+        if (hasContent(content))
+          appendAnnotation(content, annotation("environment"), environmentStyle, environmentAmbient, false);
       }
       const paddedTerm = ansiAwareRightPad(term, effectiveTermWidth);
       output += `${" ".repeat(termIndent)}${multilineReplacement ? indentLines(paddedTerm, termIndent) : paddedTerm}${description === "" ? "" : `  ${indentLines(description, termIndent + effectiveTermWidth + 2)}`}
@@ -2107,6 +2753,9 @@ function dispatchByMode(mode, syncFn, asyncFn) {
   if (mode === "async")
     return asyncFn();
   return syncFn();
+}
+function dispatchParserByMode(parser, syncFn, asyncFn) {
+  return dispatchByMode(parser.mode, () => syncFn(parser), () => asyncFn(parser));
 }
 function wrapForMode(mode, value) {
   if (mode === "async")
@@ -3681,23 +4330,115 @@ function serializePath(path) {
     return "";
   return path.map(serializeKey).join("");
 }
+function height(node$1) {
+  return node$1?.height ?? 0;
+}
+function node(key, entry, left, right) {
+  return {
+    key,
+    entry,
+    left,
+    right,
+    height: 1 + Math.max(height(left), height(right))
+  };
+}
+function balance(key, entry, left, right) {
+  if (height(left) - height(right) > 1 && left != null) {
+    const pivot = left.right;
+    if (height(pivot) > height(left.left) && pivot != null)
+      return node(pivot.key, pivot.entry, node(left.key, left.entry, left.left, pivot.left), node(key, entry, pivot.right, right));
+    return node(left.key, left.entry, left.left, node(key, entry, left.right, right));
+  }
+  if (height(right) - height(left) > 1 && right != null) {
+    const pivot = right.left;
+    if (height(pivot) > height(right.right) && pivot != null)
+      return node(pivot.key, pivot.entry, node(key, entry, left, pivot.left), node(right.key, right.entry, pivot.right, right.right));
+    return node(right.key, right.entry, node(key, entry, left, right.left), right.right);
+  }
+  return node(key, entry, left, right);
+}
+function setEntry(root, key, entry) {
+  if (root == null)
+    return node(key, entry, undefined, undefined);
+  if (key === root.key)
+    return entry === root.entry ? root : {
+      ...root,
+      entry
+    };
+  if (key < root.key) {
+    const left = setEntry(root.left, key, entry);
+    return left === root.left ? root : balance(root.key, root.entry, left, root.right);
+  }
+  const right = setEntry(root.right, key, entry);
+  return right === root.right ? root : balance(root.key, root.entry, root.left, right);
+}
+function popMin(root) {
+  if (root.left == null)
+    return [root, root.right];
+  const [minimum, left] = popMin(root.left);
+  return [minimum, balance(root.key, root.entry, left, root.right)];
+}
+function deleteEntry(root, key) {
+  if (root == null)
+    return;
+  if (key === root.key) {
+    if (root.left == null)
+      return root.right;
+    if (root.right == null)
+      return root.left;
+    const [successor, right$1] = popMin(root.right);
+    return balance(successor.key, successor.entry, root.left, right$1);
+  }
+  if (key < root.key) {
+    const left = deleteEntry(root.left, key);
+    return left === root.left ? root : balance(root.key, root.entry, left, root.right);
+  }
+  const right = deleteEntry(root.right, key);
+  return right === root.right ? root : balance(root.key, root.entry, root.left, right);
+}
+function inspectNode(root, lower, upper) {
+  if (root == null)
+    return {
+      size: 0,
+      height: 0
+    };
+  if (lower !== undefined && root.key <= lower || upper !== undefined && root.key >= upper)
+    throw new TypeError("Input trace keys are not strictly ordered.");
+  const left = inspectNode(root.left, lower, root.key);
+  const right = inspectNode(root.right, root.key, upper);
+  const actualHeight = 1 + Math.max(left.height, right.height);
+  if (root.height !== actualHeight || Math.abs(left.height - right.height) > 1)
+    throw new TypeError("Input trace heights or balance are invalid.");
+  return {
+    size: 1 + left.size + right.size,
+    height: actualHeight
+  };
+}
 var InputTraceImpl = class InputTraceImpl {
-  #entries;
-  constructor(entries) {
-    this.#entries = entries ?? /* @__PURE__ */ new Map;
+  #root;
+  constructor(root) {
+    this.#root = root;
   }
   get(path) {
-    return this.#entries.get(serializePath(path));
+    const key = serializePath(path);
+    let current = this.#root;
+    while (current != null) {
+      if (key === current.key)
+        return current.entry;
+      current = key < current.key ? current.left : current.right;
+    }
+    return;
   }
   set(path, entry) {
-    const copy = new Map(this.#entries);
-    copy.set(serializePath(path), entry);
-    return new InputTraceImpl(copy);
+    return new InputTraceImpl(setEntry(this.#root, serializePath(path), entry));
   }
   delete(path) {
-    const copy = new Map(this.#entries);
-    copy.delete(serializePath(path));
-    return new InputTraceImpl(copy);
+    return new InputTraceImpl(deleteEntry(this.#root, serializePath(path)));
+  }
+  static inspect(trace) {
+    if (!(trace instanceof InputTraceImpl))
+      throw new TypeError("Expected an Optique input trace.");
+    return inspectNode(trace.#root);
   }
 };
 function createInputTrace() {
@@ -3951,36 +4692,94 @@ function defineSourceBindingOnlyAnnotationCompletionParser(parser) {
     enumerable: false
   });
 }
-function findCommandInExclusive(term, commandName) {
+function findCommandInExclusiveMatching(term, commandName, selectedCommandUsage, requireSelectedIdentity = true) {
   if (term.type !== "exclusive")
     return null;
   for (const termGroup of term.terms) {
     const firstTerm = termGroup[0];
     if (firstTerm == null)
       continue;
-    const found = findCommandInCurrentUsageTerm(firstTerm, commandName, termGroup.slice(1));
+    const found = findCommandInCurrentUsageTerm(firstTerm, commandName, termGroup.slice(1), selectedCommandUsage, requireSelectedIdentity);
     if (found)
       return found;
   }
   return null;
 }
-function findCommandInUsageSequence(usage, commandName) {
+function hasSelectedLeadingCommand(usage, commandName, selectedCommandUsage) {
+  const first = usage[0];
+  if (first?.type === "command") {
+    const id = getCommandUsageId(first);
+    return commandTermMatches(first, commandName) && id != null && selectedCommandUsage.has(id);
+  }
+  if (first?.type === "sequence")
+    return first.terms.some((term) => hasSelectedLeadingCommand([term], commandName, selectedCommandUsage));
+  if (first?.type === "optional" || first?.type === "multiple")
+    return hasSelectedLeadingCommand(first.terms, commandName, selectedCommandUsage);
+  return first?.type === "exclusive" && first.terms.some((branch) => hasSelectedLeadingCommand(branch, commandName, selectedCommandUsage));
+}
+function applyWrappedCommandUsageLine(term, commandName, selectedCommandUsage) {
+  const candidates = [];
+  const visit = (terms, rebuild) => {
+    const first = terms[0];
+    if (first?.type === "command") {
+      const id = getCommandUsageId(first);
+      if (commandTermMatches(first, commandName) && id != null && selectedCommandUsage.has(id))
+        candidates.push({
+          command: first,
+          tail: terms.slice(1),
+          replace: (tail$1) => rebuild([first, ...tail$1])
+        });
+    } else if (first?.type === "sequence")
+      first.terms.forEach((child, index) => {
+        visit([child, ...first.terms.slice(index + 1)], (children) => rebuild([{
+          ...first,
+          terms: [...first.terms.slice(0, index), ...children]
+        }, ...terms.slice(1)]));
+      });
+    else if (first?.type === "optional" || first?.type === "multiple")
+      visit(first.terms, (children) => rebuild([{
+        ...first,
+        terms: children
+      }, ...terms.slice(1)]));
+    else if (first?.type === "exclusive")
+      first.terms.forEach((branch, index) => {
+        visit(branch, (children) => rebuild([{
+          ...first,
+          terms: first.terms.map((other, otherIndex) => otherIndex === index ? children : other)
+        }, ...terms.slice(1)]));
+      });
+  };
+  visit([term], (terms) => terms[0]);
+  if (candidates.length !== 1)
+    return term;
+  const { command, tail, replace } = candidates[0];
+  if (command.usageLine == null)
+    return term;
+  const customUsageLine = typeof command.usageLine === "function" ? command.usageLine(cloneUsage(tail)) : command.usageLine;
+  return replace(normalizeUsage(customUsageLine));
+}
+function findCommandInUsageSequence(usage, commandName, selectedCommandUsage, requireSelectedIdentity) {
   for (let index = 0;index < usage.length; index++) {
-    const found = findCommandInCurrentUsageTerm(usage[index], commandName, usage.slice(index + 1));
+    const found = findCommandInCurrentUsageTerm(usage[index], commandName, usage.slice(index + 1), selectedCommandUsage, requireSelectedIdentity);
     if (found)
       return found;
   }
   return null;
 }
-function findCommandInCurrentUsageTerm(term, commandName, trailingUsage) {
-  if (term.type === "command" && commandTermMatches(term, commandName))
+function findCommandInCurrentUsageTerm(term, commandName, trailingUsage, selectedCommandUsage, requireSelectedIdentity) {
+  if (term.type === "command" && commandTermMatches(term, commandName)) {
+    const id = getCommandUsageId(term);
+    if (id == null ? !requireSelectedIdentity : selectedCommandUsage.has(id))
+      return [term, ...trailingUsage];
+  }
+  if (requireSelectedIdentity && (term.type === "optional" || term.type === "multiple") && hasSelectedLeadingCommand(term.terms, commandName, selectedCommandUsage))
     return [term, ...trailingUsage];
   if (term.type === "exclusive") {
-    const found = findCommandInExclusive(term, commandName);
+    const found = findCommandInExclusiveMatching(term, commandName, selectedCommandUsage, requireSelectedIdentity);
     if (found)
       return [...found, ...trailingUsage];
   } else if (term.type === "sequence") {
-    const found = findCommandInUsageSequence(term.terms, commandName);
+    const found = findCommandInUsageSequence(term.terms, commandName, selectedCommandUsage, requireSelectedIdentity);
     if (found)
       return [...found, ...trailingUsage];
   }
@@ -4032,6 +4831,9 @@ function recordMatchedCommandArgIndices(usage, consumed, previousCommandPath, ne
     searchEnd = localIndex;
   }
 }
+function getDocPageForConsumedPrefix(parser, prefix) {
+  return dispatchParserByMode(parser, (sync) => getDocPageSyncImpl(sync, prefix, undefined, true), (async) => getDocPageAsyncImpl(async, prefix, undefined, true));
+}
 function getDocPage(parser, argsOrOptions, options) {
   const args = Array.isArray(argsOrOptions) ? argsOrOptions : [];
   const opts = Array.isArray(argsOrOptions) ? options : argsOrOptions ?? options;
@@ -4039,14 +4841,14 @@ function getDocPage(parser, argsOrOptions, options) {
     return getDocPageSyncImpl(parser, args, opts);
   return getDocPageAsyncImpl(parser, args, opts);
 }
-function getDocPageSyncImpl(parser, args, options) {
+function getDocPageSyncImpl(parser, args, options, useLastMatchedCommand = false) {
   const initialState = injectAnnotationsIntoState(parser.initialState, options);
-  const exec = {
+  const exec = trackCommandDocPolicy({
     usage: parser.usage,
     phase: "parse",
     path: [],
     trace: createInputTrace()
-  };
+  });
   let context = createParserContext({
     buffer: args,
     state: initialState,
@@ -4065,16 +4867,16 @@ function getDocPageSyncImpl(parser, args, options) {
     if (isBufferUnchanged(previousBuffer, context.buffer))
       break;
   }
-  return buildDocPage(parser, context, args, matchedCommandArgIndices);
+  return buildDocPage(parser, context, args, matchedCommandArgIndices, useLastMatchedCommand);
 }
-async function getDocPageAsyncImpl(parser, args, options) {
+async function getDocPageAsyncImpl(parser, args, options, useLastMatchedCommand = false) {
   const initialState = injectAnnotationsIntoState(parser.initialState, options);
-  const exec = {
+  const exec = trackCommandDocPolicy({
     usage: parser.usage,
     phase: "parse",
     path: [],
     trace: createInputTrace()
-  };
+  });
   let context = createParserContext({
     buffer: args,
     state: initialState,
@@ -4093,14 +4895,18 @@ async function getDocPageAsyncImpl(parser, args, options) {
     if (isBufferUnchanged(previousBuffer, context.buffer))
       break;
   }
-  return buildDocPage(parser, context, args, matchedCommandArgIndices);
+  return buildDocPage(parser, context, args, matchedCommandArgIndices, useLastMatchedCommand);
 }
-function buildDocPage(parser, context, args, matchedCommandArgIndices) {
+function buildDocPage(parser, context, args, matchedCommandArgIndices, useLastMatchedCommand = false) {
   let effectiveArgs = args;
-  let { brief, description, fragments, footer } = parser.getDocFragments({
+  let showUsage = getCommandDocPolicy(context.exec);
+  let matchedCommandPath = context.exec?.commandPath ?? [];
+  const docs = parser.getDocFragments({
     kind: "available",
     state: context.state
   }, undefined);
+  let selectedCommandUsage = getSelectedCommandUsage(getCommandDocMetadata(docs));
+  let { brief, description, fragments, footer, environmentBindings } = docs;
   if (args.length === 0 && Reflect.get(parser, Symbol.for("@optique/core/commandParser")) === true && fragments.length === 1 && fragments[0].type === "entry" && fragments[0].term.type === "command") {
     const cmdName = fragments[0].term.name;
     const matchedState = inheritAnnotations(context.state, ["matched", cmdName]);
@@ -4108,8 +4914,11 @@ function buildDocPage(parser, context, args, matchedCommandArgIndices) {
       kind: "available",
       state: matchedState
     }, undefined);
-    ({ brief, description, fragments, footer } = matched);
+    ({ brief, description, fragments, footer, environmentBindings } = matched);
+    selectedCommandUsage = getSelectedCommandUsage(getCommandDocMetadata(matched));
     effectiveArgs = [cmdName];
+    showUsage = getBareCommandDocPolicy(parser);
+    matchedCommandPath = [cmdName];
   }
   const buildingSections = [];
   let untitledSection = null;
@@ -4147,9 +4956,16 @@ function buildDocPage(parser, context, args, matchedCommandArgIndices) {
       }
     }
   const sections = buildingSections;
+  const selectedCommandUsageIds = new Set(selectedCommandUsage);
   const usage = [...normalizeUsage(parser.usage)];
   const maybeApplyCommandUsageLine = (term, arg, isLastArg, usageIndex) => {
-    if (term?.type !== "command" || !commandTermMatches(term, arg) || !isLastArg || term.usageLine == null)
+    if (!isLastArg)
+      return;
+    if (term?.type === "optional" || term?.type === "multiple" || term?.type === "exclusive") {
+      usage[usageIndex] = applyWrappedCommandUsageLine(term, arg, selectedCommandUsageIds);
+      return;
+    }
+    if (term?.type !== "command" || !commandTermMatches(term, arg) || term.usageLine == null)
       return;
     const defaultUsageLine = cloneUsage(usage.slice(usageIndex + 1));
     const customUsageLine = typeof term.usageLine === "function" ? term.usageLine(defaultUsageLine) : term.usageLine;
@@ -4159,6 +4975,12 @@ function buildDocPage(parser, context, args, matchedCommandArgIndices) {
   let i = 0;
   const consumedArgsCount = Math.max(0, effectiveArgs.length - context.buffer.length);
   const commandArgIndices = args.length > 0 ? matchedCommandArgIndices : null;
+  let usageOwnerIndex = effectiveArgs.length - 1;
+  if (useLastMatchedCommand && commandArgIndices != null && commandArgIndices.size > 0) {
+    usageOwnerIndex = -1;
+    for (const index of commandArgIndices)
+      usageOwnerIndex = Math.max(usageOwnerIndex, index);
+  }
   for (let argIndex = 0;argIndex < effectiveArgs.length; argIndex++) {
     const arg = effectiveArgs[argIndex];
     if (i >= usage.length)
@@ -4168,8 +4990,12 @@ function buildDocPage(parser, context, args, matchedCommandArgIndices) {
     if (!canSearchCommand)
       continue;
     let found = null;
-    for (let searchIndex = i;searchIndex < usage.length; searchIndex++) {
-      found = findCommandInCurrentUsageTerm(usage[searchIndex], arg, usage.slice(searchIndex + 1));
+    for (const requireSelectedIdentity of [true, false]) {
+      for (let searchIndex = i;searchIndex < usage.length; searchIndex++) {
+        found = findCommandInCurrentUsageTerm(usage[searchIndex], arg, usage.slice(searchIndex + 1), selectedCommandUsageIds, requireSelectedIdentity);
+        if (found != null)
+          break;
+      }
       if (found != null)
         break;
     }
@@ -4177,7 +5003,7 @@ function buildDocPage(parser, context, args, matchedCommandArgIndices) {
       usage.splice(i, usage.length - i, ...found);
       term = usage[i];
     }
-    maybeApplyCommandUsageLine(term, arg, argIndex === effectiveArgs.length - 1, i);
+    maybeApplyCommandUsageLine(term, arg, argIndex === usageOwnerIndex, i);
     if (found != null || term.type !== "sequence" || argIndex >= consumedArgsCount)
       i++;
   }
@@ -4190,75 +5016,67 @@ function buildDocPage(parser, context, args, matchedCommandArgIndices) {
       usage.splice(1, usage.length - 1, ...normalizedCustomUsageLine);
     }
   }
+  const visibleBindings = environmentBindings?.filter((binding) => !isDocHidden(binding.hidden)).map((binding) => ({
+    ...binding,
+    ...binding.description != null && { description: cloneMessage(binding.description) }
+  }));
   return {
-    usage: revealMatchedCommandUsage(usage, effectiveArgs, commandArgIndices ?? null),
+    ...showUsage != null && { showUsage },
+    ...visibleBindings != null && visibleBindings.length > 0 && { environmentBindings: visibleBindings },
+    usage: revealMatchedCommandUsage(usage, matchedCommandPath, selectedCommandUsageIds),
     sections,
     ...brief != null && { brief: cloneMessage(brief) },
     ...description != null && { description: cloneMessage(description) },
     ...footer != null && { footer: cloneMessage(footer) }
   };
 }
-function revealMatchedCommandUsage(usage, args, matchedCommandArgIndices) {
-  if (args.length < 1)
-    return usage;
-  const [revealed] = revealMatchedCommandUsageTerms(usage, args, matchedCommandArgIndices, 0);
-  return revealed;
+function revealMatchedCommandUsage(usage, matchedCommandPath, selectedCommandUsage) {
+  return revealMatchedCommandUsageTerms(usage, matchedCommandPath, 0, selectedCommandUsage)[0];
 }
-function revealMatchedCommandUsageTerms(usage, args, matchedCommandArgIndices, argIndex) {
+function revealMatchedCommandUsageTerms(usage, matchedCommandPath, pathIndex, selectedCommandUsage, allowNameFallback = true) {
   const terms = [];
-  let nextArgIndex = argIndex;
-  for (const term of usage) {
-    const [revealed, afterTermArgIndex] = revealMatchedCommandUsageTerm(term, args, matchedCommandArgIndices, nextArgIndex);
-    terms.push(revealed);
-    nextArgIndex = afterTermArgIndex;
-  }
-  return [terms, nextArgIndex];
-}
-function revealMatchedCommandUsageTerm(term, args, matchedCommandArgIndices, argIndex) {
-  if (term.type === "command") {
-    const nextArgIndex = findNextMatchedCommandArgIndex(args, matchedCommandArgIndices, argIndex);
-    if (nextArgIndex < args.length && commandTermMatches(term, args[nextArgIndex])) {
+  let nextPathIndex = pathIndex;
+  let nameFallbackEnabled = allowNameFallback;
+  for (let index = 0;index < usage.length; index++) {
+    const term = usage[index];
+    if (term.type === "command") {
+      const id = getCommandUsageId(term);
+      if (id != null) {
+        if (selectedCommandUsage.has(id)) {
+          const { hidden: _hidden$1, ...revealed$1 } = term;
+          terms.push(revealed$1);
+          if (term.name === matchedCommandPath[nextPathIndex])
+            nextPathIndex++;
+        } else
+          terms.push(term);
+        continue;
+      }
+      if (!nameFallbackEnabled || term.name !== matchedCommandPath[nextPathIndex]) {
+        nameFallbackEnabled = false;
+        terms.push(term);
+        continue;
+      }
       const { hidden: _hidden, ...revealed } = term;
-      return [revealed, nextArgIndex + 1];
-    }
-    return [term, argIndex];
+      terms.push(revealed);
+      nextPathIndex++;
+    } else if (term.type === "optional" || term.type === "multiple" || term.type === "sequence") {
+      const [nested, afterTerm] = revealMatchedCommandUsageTerms(term.terms, matchedCommandPath, nextPathIndex, selectedCommandUsage, nameFallbackEnabled);
+      terms.push({
+        ...term,
+        terms: nested
+      });
+      nextPathIndex = afterTerm;
+    } else if (term.type === "exclusive") {
+      const branches = term.terms.map((branch) => revealMatchedCommandUsageTerms(branch, matchedCommandPath, nextPathIndex, selectedCommandUsage, nameFallbackEnabled));
+      terms.push({
+        ...term,
+        terms: branches.map(([branch]) => branch)
+      });
+      nextPathIndex = Math.max(nextPathIndex, ...branches.map(([, afterBranch]) => afterBranch));
+    } else
+      terms.push(term);
   }
-  if (term.type === "sequence") {
-    const [terms, nextArgIndex] = revealMatchedCommandUsageTerms(term.terms, args, matchedCommandArgIndices, argIndex);
-    return [{
-      ...term,
-      terms
-    }, nextArgIndex];
-  }
-  if (term.type === "optional" || term.type === "multiple") {
-    const [terms, nextArgIndex] = revealMatchedCommandUsageTerms(term.terms, args, matchedCommandArgIndices, argIndex);
-    return [{
-      ...term,
-      terms
-    }, nextArgIndex];
-  }
-  if (term.type === "exclusive") {
-    let maxArgIndex = argIndex;
-    const terms = term.terms.map((branch) => {
-      const [revealed, nextArgIndex] = revealMatchedCommandUsageTerms(branch, args, matchedCommandArgIndices, argIndex);
-      if (nextArgIndex > maxArgIndex)
-        maxArgIndex = nextArgIndex;
-      return revealed;
-    });
-    return [{
-      ...term,
-      terms
-    }, maxArgIndex];
-  }
-  return [term, argIndex];
-}
-function findNextMatchedCommandArgIndex(args, matchedCommandArgIndices, start) {
-  if (matchedCommandArgIndices == null)
-    return start;
-  for (let index = start;index < args.length; index++)
-    if (matchedCommandArgIndices.has(index))
-      return index;
-  return args.length;
+  return [terms, nextPathIndex];
 }
 // node_modules/@optique/core/dist/annotation-state.js
 var annotationViewTargets = /* @__PURE__ */ new WeakMap;
@@ -4642,77 +5460,978 @@ function mergeJoinedFileSuggestions(target, source) {
   });
 }
 
-// node_modules/@optique/core/dist/internal/command-doc-metadata.js
-function withOrigin(metadata, origin) {
-  const result = { ...metadata };
-  Object.defineProperty(result, "origin", {
-    value: origin,
-    enumerable: false
-  });
-  return result;
+// node_modules/@optique/core/dist/internal/doc-metadata.js
+var nodes = /* @__PURE__ */ new WeakMap;
+var values2 = /* @__PURE__ */ new WeakMap;
+var usageSnapshots = /* @__PURE__ */ new WeakMap;
+var termSnapshots = /* @__PURE__ */ new WeakMap;
+function snapshotUsage(usage) {
+  const existing = usageSnapshots.get(usage);
+  if (existing != null)
+    return existing;
+  const snapshot = Object.freeze(usage.map(snapshotUsageTerm));
+  usageSnapshots.set(usage, snapshot);
+  return snapshot;
 }
-var commandDocMetadata = Symbol.for("@optique/core/commandDocMetadata");
-var commandDocCarrier = Symbol.for("@optique/core/commandDocMetadataCarrier");
-function getCommandDocMetadata(docs) {
-  const carrier = docs.fragments[commandDocCarrier];
-  if (carrier != null) {
-    const brief = docs.brief === carrier.brief ? carrier.metadata.brief : docs.brief;
-    const origin = carrier.metadata.origin ?? "entry";
-    const customPage = origin === "entry" && (docs.brief !== carrier.brief || docs.footer !== carrier.footer);
-    const description = origin === "entry" && !customPage || docs.description === carrier.description ? carrier.metadata.description : docs.description;
-    const footer = docs.footer === carrier.footer ? carrier.metadata.footer : docs.footer;
-    return withOrigin({
-      ...brief == null ? {} : { brief },
-      ...description == null ? {} : { description },
-      ...footer == null ? {} : { footer }
-    }, customPage ? "custom" : origin);
+function snapshotUsageTerm(term) {
+  const existing = termSnapshots.get(term);
+  if (existing != null)
+    return existing;
+  let snapshot;
+  switch (term.type) {
+    case "option":
+      snapshot = {
+        ...term,
+        names: Object.freeze([...term.names])
+      };
+      break;
+    case "command":
+      snapshot = {
+        ...term,
+        ...term.aliases != null && { aliases: Object.freeze([...term.aliases]) },
+        ...term.hiddenAliases != null && { hiddenAliases: Object.freeze([...term.hiddenAliases]) },
+        ...term.usageLine != null && typeof term.usageLine !== "function" && { usageLine: snapshotUsage(term.usageLine) }
+      };
+      break;
+    case "optional":
+    case "sequence":
+      snapshot = {
+        type: term.type,
+        terms: snapshotUsage(term.terms)
+      };
+      break;
+    case "multiple":
+      snapshot = {
+        type: "multiple",
+        terms: snapshotUsage(term.terms),
+        min: term.min,
+        ...term.acceptsEmpty != null && { acceptsEmpty: term.acceptsEmpty }
+      };
+      break;
+    case "exclusive":
+      snapshot = {
+        type: "exclusive",
+        terms: Object.freeze(term.terms.map(snapshotUsage)),
+        ...term.acceptsEmpty != null && { acceptsEmpty: term.acceptsEmpty }
+      };
+      break;
+    default:
+      snapshot = { ...term };
   }
-  const metadata = docs[commandDocMetadata];
-  if (metadata != null)
-    return metadata;
-  return docs.brief != null || docs.description != null || docs.footer != null ? withOrigin({
-    brief: docs.brief,
-    description: docs.description,
-    footer: docs.footer
-  }, "custom") : undefined;
+  Object.freeze(snapshot);
+  termSnapshots.set(term, snapshot);
+  return snapshot;
 }
-function withCommandDocMetadata(docs, metadata) {
-  if (metadata == null)
-    return docs;
-  metadata = withOrigin(metadata, metadata.origin ?? "entry");
-  const fragments = [...docs.fragments];
-  Object.defineProperty(fragments, commandDocCarrier, { value: {
-    metadata,
-    brief: docs.brief,
-    description: docs.description,
-    footer: docs.footer
-  } });
-  const result = {
-    ...docs,
-    fragments
+function captureDocValue(parser, metadata) {
+  values2.set(parser, Object.freeze({
+    ...metadata,
+    choices: metadata.choices == null ? undefined : Object.freeze(metadata.choices.slice())
+  }));
+  return parser;
+}
+function captureDocParser(parser, metadata) {
+  nodes.set(parser, {
+    ...metadata,
+    brief: metadata.brief == null ? undefined : cloneMessage(metadata.brief),
+    description: metadata.description == null ? undefined : cloneMessage(metadata.description),
+    footer: metadata.footer == null ? undefined : cloneMessage(metadata.footer),
+    defaultMessage: metadata.defaultMessage == null ? undefined : cloneMessage(metadata.defaultMessage),
+    usageLine: typeof metadata.usageLine === "function" || metadata.usageLine == null ? metadata.usageLine : snapshotUsage(metadata.usageLine),
+    children: metadata.children?.slice(),
+    aliases: metadata.aliases?.slice(),
+    hiddenAliases: metadata.hiddenAliases?.slice(),
+    usage: snapshotUsage(parser.usage)
+  });
+  return parser;
+}
+
+// node_modules/@optique/core/dist/internal/empty-input.js
+var UNCHANGED = Object.freeze({ unchanged: true });
+function resolveEmptyStepState(next, initialState) {
+  return "unchanged" in next ? initialState : next.state(initialState);
+}
+var emptyInputFactsKey = /* @__PURE__ */ Symbol("emptyInputFacts");
+function initialStateBinding(parser) {
+  let target = parser;
+  while (target != null) {
+    const descriptor = Object.getOwnPropertyDescriptor(target, "initialState");
+    if (descriptor != null)
+      return "value" in descriptor ? {
+        kind: "data",
+        value: descriptor.value
+      } : {
+        kind: "accessor",
+        get: descriptor.get
+      };
+    target = Object.getPrototypeOf(target);
+  }
+  return {
+    kind: "data",
+    value: undefined
   };
-  Object.defineProperty(result, commandDocMetadata, { value: metadata });
-  return result;
 }
-function collectCommandDocMetadata(current, docs, includeCustom = false) {
-  const next = getCommandDocMetadata(docs);
-  if (next == null)
-    return current;
-  const origin = next.origin ?? "entry";
-  if (origin === "entry" || origin === "custom" && !includeCustom)
-    return current ?? withOrigin({}, "entry");
-  if (current?.origin === "command" && origin !== "command")
-    return current;
-  if (current?.origin !== origin)
-    current = undefined;
-  const brief = current?.brief ?? next.brief;
-  const description = current?.description ?? next.description;
-  const footer = current?.footer ?? next.footer;
-  return withOrigin({
-    ...brief == null ? {} : { brief },
-    ...description == null ? {} : { description },
-    ...footer == null ? {} : { footer }
-  }, origin);
+function sameInitialState(a, b) {
+  return a.kind === "data" && b.kind === "data" ? Object.is(a.value, b.value) : a.kind === "accessor" && b.kind === "accessor" && a.get === b.get;
+}
+var UNKNOWN = Object.freeze({});
+function defineEmptyInputFacts(parser, facts) {
+  if (Object.keys(facts).length < 1) {
+    if (!Reflect.deleteProperty(parser, emptyInputFactsKey))
+      throw new TypeError("Cannot clear empty-input facts on this parser.");
+    return;
+  }
+  Object.defineProperty(parser, emptyInputFactsKey, {
+    value: {
+      facts: Object.freeze({ ...facts }),
+      parse: parser.parse,
+      complete: parser.complete,
+      mode: parser.mode,
+      initialState: initialStateBinding(parser)
+    },
+    configurable: true,
+    enumerable: false,
+    writable: false
+  });
+}
+function getEmptyInputFacts(parser) {
+  if (!Object.hasOwn(parser, emptyInputFactsKey))
+    return UNKNOWN;
+  const stored = parser[emptyInputFactsKey];
+  if (stored == null || stored.parse !== parser.parse || stored.complete !== parser.complete || stored.mode !== parser.mode || !sameInitialState(stored.initialState, initialStateBinding(parser)))
+    return UNKNOWN;
+  return stored.facts;
+}
+function acceptsEmptyInput(facts) {
+  if (facts.step === "failure")
+    return false;
+  if (facts.step == null)
+    return;
+  return facts.afterStep;
+}
+function failingStepFacts(fromInitial) {
+  return {
+    step: "failure",
+    fromInitial
+  };
+}
+function wrapInFreshArray(child, childInitialState) {
+  return { state: () => [resolveEmptyStepState(child, childInitialState)] };
+}
+function optionalLikeFacts(child, childInitialState, fromInitial) {
+  const facts = computeOptionalLikeFacts(child, childInitialState, fromInitial);
+  return child.probe !== undefined ? {
+    ...facts,
+    probe: computeOptionalLikeFacts(probeFacts(child), childInitialState, fromInitial)
+  } : facts;
+}
+function computeOptionalLikeFacts(child, childInitialState, fromInitial) {
+  if (child.step === "failure")
+    return {
+      step: "success",
+      next: UNCHANGED,
+      afterStep: fromInitial,
+      fromInitial
+    };
+  if (child.step == null)
+    return { fromInitial };
+  return {
+    step: child.step,
+    ...child.next == null ? {} : { next: wrapInFreshArray(child.next, childInitialState) },
+    afterStep: child.afterStep,
+    fromInitial
+  };
+}
+function multipleFacts(child, retainsItem, childInitialState, min) {
+  const facts = computeMultipleFacts(child, retainsItem, childInitialState, min);
+  return child.probe !== undefined ? {
+    ...facts,
+    probe: computeMultipleFacts(probeFacts(child), retainsItem, childInitialState, min)
+  } : facts;
+}
+function computeMultipleFacts(child, retainsItem, childInitialState, min) {
+  const fromInitial = min < 1;
+  if (child.step === "failure")
+    return min < 1 ? {
+      step: "success",
+      next: UNCHANGED,
+      afterStep: true,
+      fromInitial
+    } : {
+      step: "failure",
+      fromInitial
+    };
+  if (child.step == null || retainsItem == null)
+    return { fromInitial };
+  if (!retainsItem)
+    return {
+      step: "success",
+      next: UNCHANGED,
+      afterStep: min < 1,
+      fromInitial
+    };
+  return {
+    step: child.step,
+    ...child.next == null ? {} : { next: wrapInFreshArray(child.next, childInitialState) },
+    afterStep: child.afterStep == null ? undefined : min <= 1 && child.afterStep,
+    fromInitial
+  };
+}
+function selectZeroInputCandidate(branches) {
+  let index = -1;
+  let count = 0;
+  for (let i = 0;i < branches.length; i++) {
+    const branch = branches[i];
+    if (branch.matchesTokens)
+      continue;
+    if (branch.facts.step == null)
+      return;
+    if (branch.facts.step !== "success")
+      continue;
+    if (index < 0)
+      index = i;
+    count++;
+  }
+  return count === 1 ? { index } : null;
+}
+function exclusiveFromInitial(branches) {
+  const candidate = selectZeroInputCandidate(branches);
+  if (candidate === undefined)
+    return;
+  if (candidate === null)
+    return false;
+  return branches[candidate.index].facts.afterStep;
+}
+function exclusiveNextState(index) {
+  return { state: () => [index, {
+    success: true,
+    consumed: []
+  }] };
+}
+function orFacts(branches) {
+  const facts = computeOrFacts(branches);
+  return branches.some((c) => c.facts.probe !== undefined) ? {
+    ...facts,
+    probe: computeOrFacts(branches.map((b) => ({
+      ...b,
+      facts: probeFacts(b.facts)
+    })))
+  } : facts;
+}
+function computeOrFacts(branches) {
+  const candidate = selectZeroInputCandidate(branches);
+  if (candidate === undefined)
+    return {};
+  const fromInitial = exclusiveFromInitial(branches);
+  if (candidate === null)
+    return {
+      step: "failure",
+      fromInitial
+    };
+  return {
+    step: "success",
+    next: exclusiveNextState(candidate.index),
+    afterStep: branches[candidate.index].facts.afterStep,
+    fromInitial
+  };
+}
+function longestMatchFacts(branches) {
+  const facts = computeLongestMatchFacts(branches);
+  return branches.some((c) => c.facts.probe !== undefined) ? {
+    ...facts,
+    probe: computeLongestMatchFacts(branches.map((b) => ({
+      ...b,
+      facts: probeFacts(b.facts)
+    })))
+  } : facts;
+}
+function computeLongestMatchFacts(branches) {
+  const fromInitial = exclusiveFromInitial(branches);
+  let best = null;
+  for (let i = 0;i < branches.length; i++) {
+    const facts = branches[i].facts;
+    if (facts.step == null)
+      return { fromInitial };
+    if (facts.step === "failure")
+      continue;
+    if (best == null || best.facts.step === "provisional" && facts.step === "success")
+      best = {
+        index: i,
+        facts
+      };
+    if (best.facts.step === "success")
+      break;
+  }
+  if (best == null)
+    return {
+      step: "failure",
+      fromInitial
+    };
+  return {
+    step: "success",
+    next: exclusiveNextState(best.index),
+    afterStep: best.facts.afterStep,
+    fromInitial
+  };
+}
+function all(values) {
+  let unknown = false;
+  for (const value of values) {
+    if (value === false)
+      return false;
+    if (value == null)
+      unknown = true;
+  }
+  return unknown ? undefined : true;
+}
+function objectNextState(changed) {
+  if (changed.length < 1)
+    return UNCHANGED;
+  return { state: (initialState) => {
+    const record = initialState != null && typeof initialState === "object" ? { ...initialState } : {};
+    for (const [key, next] of changed)
+      record[key] = resolveEmptyStepState(next, record[key]);
+    return record;
+  } };
+}
+function objectFacts(children, keys) {
+  const completion = computeObjectFacts(children, keys);
+  if (!children.some((c) => c.facts.probe !== undefined))
+    return completion;
+  const probe = computeObjectFacts(children.map((c) => ({
+    ...c,
+    facts: probeFacts(c.facts)
+  })), keys);
+  return {
+    ...probe,
+    fromInitial: completion.fromInitial,
+    afterStep: probe.step === "success" ? completion.afterStep : undefined,
+    probe
+  };
+}
+function computeObjectFacts(children, keys) {
+  const fromInitial = all(children.map((c) => c.facts.fromInitial));
+  const outcomes = [];
+  const changed = [];
+  let nextKnown = true;
+  for (const [i, child] of children.entries()) {
+    const { step, next } = child.facts;
+    if (child.matchesTokens || step === "failure")
+      outcomes.push(child.facts.fromInitial);
+    else if (step == null) {
+      outcomes.push(undefined);
+      nextKnown = false;
+    } else if (next == null) {
+      nextKnown = false;
+      outcomes.push(child.facts.afterStep === child.facts.fromInitial ? child.facts.afterStep : undefined);
+    } else if ("unchanged" in next)
+      outcomes.push(child.facts.fromInitial);
+    else {
+      changed.push([keys[i], next]);
+      outcomes.push(child.facts.afterStep);
+    }
+  }
+  const accepted = all(outcomes);
+  if (accepted == null)
+    return { fromInitial };
+  if (!accepted)
+    return {
+      step: "failure",
+      fromInitial
+    };
+  return {
+    step: "success",
+    ...nextKnown ? { next: objectNextState(changed) } : {},
+    afterStep: true,
+    fromInitial
+  };
+}
+function withEmptyInputFacts(parser, facts) {
+  defineEmptyInputFacts(parser, facts);
+  return parser;
+}
+function probeFacts(facts) {
+  return facts.probe ?? facts;
+}
+
+// node_modules/@optique/core/dist/usage-internals.js
+function projectCommandUsage(usage, path, meta) {
+  if (path.length === 0)
+    return;
+  if (meta == null)
+    return projectCommandTerms(usage, path, 0);
+  const top = usage[0];
+  if (usage.length !== 1 || top.type !== "exclusive" || top.terms.length !== meta.alternativeCount + 1)
+    return;
+  const selected = projectCommandTerms(top.terms[meta.optionCount], path, 0);
+  if (selected == null)
+    return;
+  const options = top.terms.slice(0, meta.optionCount).filter((branch) => branch.some((term) => term.type === "option" && !isUsageHidden(term.hidden)));
+  return options.length === 0 ? selected : [{
+    type: "exclusive",
+    terms: [...options, selected]
+  }];
+}
+function containsCommand(usage) {
+  return usage.some((term) => {
+    switch (term.type) {
+      case "command":
+        return true;
+      case "exclusive":
+        return term.terms.some(containsCommand);
+      case "optional":
+      case "multiple":
+      case "sequence":
+        return containsCommand(term.terms);
+      default:
+        return false;
+    }
+  });
+}
+function firstCommandNames(usage) {
+  const hosts = usage.filter((term) => containsCommand([term]));
+  const first = hosts[0];
+  if (first == null)
+    return [];
+  if (first.type === "command")
+    return [first.name];
+  if (hosts.length !== 1)
+    return;
+  if (first.type === "sequence")
+    return firstCommandNames(first.terms);
+  if (first.type !== "exclusive")
+    return;
+  const names = [];
+  for (const branch of first.terms) {
+    const found = firstCommandNames(branch);
+    if (found == null)
+      return;
+    names.push(...found);
+  }
+  return names;
+}
+function projectCommandTerms(usage, path, offset) {
+  if (offset === path.length)
+    return usage;
+  const index = usage.findIndex((term) => containsCommand([term]));
+  if (index < 0)
+    return;
+  const host = usage[index];
+  const prefix = usage.slice(0, index);
+  const suffix = usage.slice(index + 1);
+  const orderedPrefix = prefix.some((term) => term.type === "option" || term.type === "argument" || term.type === "literal");
+  const preserveOrder = (terms$1) => orderedPrefix ? [{
+    type: "sequence",
+    terms: terms$1
+  }] : terms$1;
+  if (host.type === "command") {
+    if (host.name !== path[offset] || isUsageHidden(host.hidden))
+      return;
+    const rest = projectCommandTerms(suffix, path, offset + 1);
+    return rest == null ? undefined : preserveOrder([
+      ...prefix,
+      host,
+      ...rest
+    ]);
+  }
+  if (containsCommand(suffix))
+    return;
+  if (host.type === "sequence") {
+    const terms$1 = projectCommandTerms(host.terms, path, offset);
+    return terms$1 == null ? undefined : preserveOrder([
+      ...prefix,
+      {
+        ...host,
+        terms: terms$1
+      },
+      ...suffix
+    ]);
+  }
+  if (host.type !== "exclusive")
+    return;
+  let selected;
+  for (const branch of host.terms) {
+    const names = firstCommandNames(branch);
+    if (names == null)
+      return;
+    if (!names.includes(path[offset]))
+      continue;
+    if (selected != null)
+      return;
+    selected = branch;
+  }
+  if (selected == null)
+    return;
+  const terms = projectCommandTerms(selected, path, offset);
+  return terms == null ? undefined : preserveOrder([
+    ...prefix,
+    ...terms,
+    ...suffix
+  ]);
+}
+function collectLeadingCandidates(terms, optionNames, commandNames, includeHidden = false) {
+  if (!terms || !Array.isArray(terms))
+    return true;
+  for (const term of terms) {
+    if (term.type === "option") {
+      if (includeHidden || !isSuggestionHidden(term.hidden))
+        for (const name of term.names)
+          optionNames.add(name);
+      return false;
+    }
+    if (term.type === "command") {
+      if (includeHidden || !isSuggestionHidden(term.hidden)) {
+        commandNames.add(term.name);
+        for (const alias of term.aliases ?? [])
+          commandNames.add(alias);
+        for (const alias of term.hiddenAliases ?? [])
+          commandNames.add(alias);
+      }
+      return false;
+    }
+    if (term.type === "argument")
+      return false;
+    if (term.type === "optional") {
+      collectLeadingCandidates(term.terms, optionNames, commandNames, includeHidden);
+      continue;
+    }
+    if (term.type === "multiple") {
+      collectLeadingCandidates(term.terms, optionNames, commandNames, includeHidden);
+      if (term.min === 0)
+        continue;
+      return false;
+    }
+    if (term.type === "sequence") {
+      if (collectLeadingCandidates(term.terms, optionNames, commandNames, includeHidden))
+        continue;
+      return false;
+    }
+    if (term.type === "exclusive") {
+      let allSkippable = true;
+      for (const branch of term.terms) {
+        const branchSkippable = collectLeadingCandidates(branch, optionNames, commandNames, includeHidden);
+        allSkippable = allSkippable && branchSkippable;
+      }
+      if (allSkippable)
+        continue;
+      return false;
+    }
+  }
+  return true;
+}
+function extractLeadingCommandNames(usage) {
+  const options = /* @__PURE__ */ new Set;
+  const commands = /* @__PURE__ */ new Set;
+  collectLeadingCandidates(usage, options, commands);
+  return commands;
+}
+function collectActiveOptionNames(usage, commandPath, names, fromExclusive, includeDirectAfterCommandOptions) {
+  if (commandPath.length === 0) {
+    collectOptionNamesAtCurrentCommandDepth(usage, names, false);
+    return;
+  }
+  const [commandName, ...rest] = commandPath;
+  for (let i = 0;i < usage.length; i++) {
+    const term = usage[i];
+    if (term.type === "command" && term.name === commandName) {
+      const remainingUsage = usage.slice(i + 1);
+      if (rest.length === 0)
+        collectOptionNamesAtCurrentCommandDepth(remainingUsage, names, !fromExclusive && includeDirectAfterCommandOptions);
+      else
+        collectActiveOptionNames(remainingUsage, rest, names, fromExclusive, includeDirectAfterCommandOptions);
+    } else if (term.type === "exclusive")
+      for (const branch of term.terms)
+        collectActiveOptionNames(branch, commandPath, names, true, includeDirectAfterCommandOptions);
+    else if (term.type === "optional" || term.type === "multiple" || term.type === "sequence")
+      collectActiveOptionNames(term.terms, commandPath, names, fromExclusive, includeDirectAfterCommandOptions);
+  }
+}
+function collectOptionNamesAtCurrentCommandDepth(usage, names, afterMatchedCommand) {
+  for (const term of usage)
+    if (collectOptionNamesAtCurrentCommandDepthFromTerm(term, names, afterMatchedCommand))
+      return;
+}
+function collectOptionNamesAtCurrentCommandDepthFromTerm(term, names, afterMatchedCommand) {
+  switch (term.type) {
+    case "command":
+      return !afterMatchedCommand;
+    case "option":
+      if (term.metavar != null)
+        for (const name of term.names)
+          names.value.add(name);
+      else
+        for (const name of term.names)
+          names.flag.add(name);
+      return false;
+    case "optional":
+    case "multiple":
+    case "sequence":
+      collectOptionNamesAtCurrentCommandDepth(term.terms, names, afterMatchedCommand);
+      return false;
+    case "exclusive":
+      for (const branch of term.terms)
+        collectOptionNamesAtCurrentCommandDepth(branch, names, false);
+      return false;
+    case "argument":
+    case "literal":
+    case "passthrough":
+    case "ellipsis":
+      return false;
+  }
+}
+function collectRootOptionNames(usage, names, rootLeadingNames) {
+  for (const term of usage)
+    collectRootOptionNamesFromTerm(term, names, rootLeadingNames);
+}
+function collectRootOptionNamesFromTerm(term, names, rootLeadingNames) {
+  switch (term.type) {
+    case "option":
+      for (const name of term.names) {
+        if (!rootLeadingNames.has(name))
+          continue;
+        if (term.metavar != null)
+          names.value.add(name);
+        else
+          names.flag.add(name);
+      }
+      return;
+    case "optional":
+    case "multiple":
+    case "sequence":
+      collectRootOptionNames(term.terms, names, rootLeadingNames);
+      return;
+    case "exclusive":
+      for (const branch of term.terms)
+        collectRootOptionNames(branch, names, rootLeadingNames);
+      return;
+    case "argument":
+    case "command":
+    case "literal":
+    case "passthrough":
+    case "ellipsis":
+      return;
+  }
+}
+
+// node_modules/@optique/core/dist/short-option.js
+var optionScopeKey = /* @__PURE__ */ Symbol("optionScope");
+var optionPathKey = /* @__PURE__ */ Symbol("optionScopePath");
+var scopeSourceKey = /* @__PURE__ */ Symbol("optionScopeSource");
+var scopeLocations = /* @__PURE__ */ new WeakMap;
+var scopeBindings = /* @__PURE__ */ new WeakMap;
+function getScopeBindings(selections) {
+  let bindings = scopeBindings.get(selections);
+  if (bindings == null) {
+    bindings = /* @__PURE__ */ new WeakMap;
+    scopeBindings.set(selections, bindings);
+  }
+  return bindings;
+}
+function setSelection(selections, source, selected) {
+  if (selections.map.get(source) === selected)
+    return;
+  if (!selections.owned) {
+    const previous = selections.map;
+    selections.map = new Map(previous);
+    scopeBindings.set(selections.map, getScopeBindings(previous));
+    selections.owned = true;
+  }
+  selections.map.set(source, selected);
+}
+function bindScope(source, path, selections) {
+  const boundScopes = getScopeBindings(selections);
+  let node = boundScopes.get(source);
+  if (node == null) {
+    node = {
+      children: /* @__PURE__ */ new Map,
+      bound: (selections$1, arities, context) => source(selections$1, arities, context, [])
+    };
+    boundScopes.set(source, node);
+    scopeLocations.set(node.bound, []);
+  }
+  for (let i = 0;i < path.length; i++) {
+    let child = node.children.get(path[i]);
+    if (child == null) {
+      const occurrence = path.slice(0, i + 1);
+      child = {
+        children: /* @__PURE__ */ new Map,
+        bound: (selections$1, arities, context) => source(selections$1, arities, context, occurrence)
+      };
+      node.children.set(path[i], child);
+      scopeLocations.set(child.bound, occurrence);
+    }
+    node = child;
+  }
+  return node.bound;
+}
+function scopePath(context) {
+  return context.exec?.path ?? context[optionPathKey] ?? [];
+}
+function getChildOptionScope(context, segment, path) {
+  return { [optionPathKey]: path ?? [...scopePath(context), segment] };
+}
+var primitiveScopes = /* @__PURE__ */ new WeakMap;
+function parserScope(parser) {
+  const declared = parser[scopeSourceKey];
+  if (declared != null)
+    return declared;
+  let source = primitiveScopes.get(parser);
+  if (source == null) {
+    source = (_selections, arities) => {
+      if (arities != null)
+        collectOptionNamesAtCurrentCommandDepth(parser.usage, arities, false);
+      return parser.leadingNames;
+    };
+    primitiveScopes.set(parser, source);
+  }
+  return source;
+}
+function combinedOptionScope(parsers, segments) {
+  return (selections, arities, context, path = []) => new Set(parsers.flatMap((parser, index) => [...parserScope(parser)(selections, arities, context, segments == null ? path : [...path, segments[index]])]));
+}
+function repeatedOptionScope(parser) {
+  return (selections, arities, context, path = []) => {
+    const indices = /* @__PURE__ */ new Set;
+    const collect = (location) => {
+      if (location != null && path.every((segment, index) => location[index] === segment)) {
+        const index = location[path.length];
+        if (typeof index === "number")
+          indices.add(index);
+      }
+    };
+    for (const selected of selections.keys())
+      collect(scopeLocations.get(selected));
+    if (context != null)
+      collect(scopePath(context));
+    if (indices.size === 0)
+      indices.add(0);
+    return new Set([...indices].flatMap((index) => [...parserScope(parser)(selections, arities, context, [...path, index])]));
+  };
+}
+function selectableOptionScope(initial) {
+  const source = (selections, arities, context, path = []) => (selections.get(bindScope(source, path, selections)) ?? initial)(selections, arities, context, path);
+  return {
+    source,
+    select(context, selected) {
+      const selections = context[optionScopeKey]?.selections;
+      if (selections == null)
+        return;
+      setSelection(selections, bindScope(source, scopePath(context), selections.map), selected);
+    }
+  };
+}
+function getOptionScope(context) {
+  const scoped = context[optionScopeKey];
+  const names = scoped == null ? extractOptionNames(context.usage, true) : new Set([...scoped.names, ...[...scoped.sources].flatMap((source) => [...source(scoped.selections.map, undefined, context)])]);
+  return names;
+}
+var scopeUnions = /* @__PURE__ */ new WeakMap;
+function withScopeSource(sources, source) {
+  let unions = scopeUnions.get(sources);
+  if (unions == null) {
+    unions = /* @__PURE__ */ new WeakMap;
+    scopeUnions.set(sources, unions);
+  }
+  let combined = unions.get(source);
+  if (combined == null) {
+    combined = new Set([...sources, source]);
+    unions.set(source, combined);
+  }
+  return combined;
+}
+function withParserOptionScope(context, parser, segment) {
+  const inherited = context[optionScopeKey];
+  const selections = inherited?.selections ?? {
+    map: /* @__PURE__ */ new Map,
+    owned: true
+  };
+  const source = bindScope(parserScope(parser), segment == null ? scopePath(context) : [...scopePath(context), segment], selections.map);
+  if (inherited?.sources.has(source))
+    return context;
+  const sources = inherited == null ? new Set([source]) : withScopeSource(inherited.sources, source);
+  return {
+    ...context,
+    [optionScopeKey]: {
+      names: inherited?.names ?? /* @__PURE__ */ new Set,
+      sources,
+      selections
+    }
+  };
+}
+function forkOptionScope(context) {
+  const scoped = context[optionScopeKey];
+  if (scoped == null)
+    return context;
+  scoped.selections.owned = false;
+  const selections = {
+    map: scoped.selections.map,
+    owned: false
+  };
+  return {
+    ...context,
+    [optionScopeKey]: {
+      ...scoped,
+      selections
+    }
+  };
+}
+function adoptOptionScope(context, next) {
+  const own = context[optionScopeKey];
+  const child = next[optionScopeKey];
+  if (own != null && child != null && own.selections.map !== child.selections.map)
+    for (const [source, selected] of child.selections.map)
+      setSelection(own.selections, source, selected);
+  return context;
+}
+function scopeParser(parser, source = () => parser.leadingNames, prepare, isolate = false) {
+  const parse = parser.parse;
+  const suggest = parser.suggest;
+  Object.defineProperties(parser, {
+    [scopeSourceKey]: {
+      value: source,
+      enumerable: true
+    },
+    parse: {
+      enumerable: true,
+      configurable: true,
+      writable: true,
+      value: (context) => {
+        const scoped = withParserOptionScope(isolate ? forkOptionScope(context) : context, parser);
+        prepare?.(scoped);
+        return mapModeValue(parser.mode, parse.call(parser, scoped), (result) => {
+          if (!result.success)
+            return result;
+          let next = result.next;
+          if (isolate) {
+            adoptOptionScope(context, next);
+            const parent = context[optionScopeKey];
+            const child = next[optionScopeKey];
+            if (parent != null && child != null)
+              next = {
+                ...next,
+                [optionScopeKey]: {
+                  ...child,
+                  selections: parent.selections
+                }
+              };
+          }
+          return {
+            ...result,
+            next: {
+              ...next,
+              [optionPathKey]: scopePath(context)
+            }
+          };
+        });
+      }
+    },
+    suggest: {
+      enumerable: true,
+      configurable: true,
+      writable: true,
+      value: (context, prefix) => {
+        const scoped = withParserOptionScope(context, parser);
+        prepare?.(scoped);
+        return suggest.call(parser, scoped, prefix);
+      }
+    }
+  });
+  return parser;
+}
+function fullNameOwnsToken(context, token) {
+  if (!/^-[^-]/.test(token))
+    return false;
+  for (const name of getOptionScope(context))
+    if (name.startsWith("-") && !name.startsWith("--") && name.length > 2 && !/^-[^-]$/u.test(name) && (token === name || token.startsWith(`${name}=`)))
+      return true;
+  return false;
+}
+function attachedValuePrefix(context, prefix, optionNames) {
+  if (!/^-[^-]/.test(prefix))
+    return;
+  const scope = getOptionScope(context);
+  const names = {
+    value: /* @__PURE__ */ new Set,
+    flag: /* @__PURE__ */ new Set
+  };
+  const scoped = context[optionScopeKey];
+  if (scoped == null)
+    collectOptionNamesAtCurrentCommandDepth(context.usage, names, false);
+  else
+    for (const source of scoped.sources)
+      source(scoped.selections.map, names, context);
+  for (let index = 1;index < prefix.length; ) {
+    const character = String.fromCodePoint(prefix.codePointAt(index));
+    const nextIndex = index + character.length;
+    const remainder = `-${prefix.slice(index)}`;
+    for (const name of scope)
+      if (name.startsWith("-") && !name.startsWith("--") && name.length > 2 && !/^-[^-]$/u.test(name) && (name.startsWith(remainder) || remainder.startsWith(`${name}=`)))
+        return;
+    const short = `-${character}`;
+    if (optionNames.includes(short))
+      return {
+        head: prefix.slice(0, nextIndex),
+        value: prefix.slice(nextIndex)
+      };
+    if (!scope.has(short) || !names.flag.has(short) || names.value.has(short))
+      return;
+    index = nextIndex;
+  }
+  return;
+}
+function prefixSuggestion(head, suggestion) {
+  if (suggestion.kind === "file")
+    return {
+      ...suggestion,
+      pattern: head + (suggestion.pattern ?? ""),
+      prefix: head + (suggestion.prefix ?? "")
+    };
+  return {
+    kind: "literal",
+    text: head + suggestion.text,
+    ...suggestion.description != null ? { description: suggestion.description } : {}
+  };
+}
+
+// node_modules/@optique/core/dist/execution-context.js
+function withChildExecPath(exec, segment) {
+  if (exec == null)
+    return;
+  return {
+    ...exec,
+    path: [...exec.path ?? [], segment]
+  };
+}
+function mergeChildExec(parent, child) {
+  if (parent == null)
+    return child;
+  if (child == null)
+    return parent;
+  return mergeCommandDocPolicy(parent, child, {
+    ...parent,
+    trace: child.trace ?? parent.trace,
+    dependencyRuntime: child.dependencyRuntime ?? parent.dependencyRuntime,
+    dependencyRegistry: child.dependencyRegistry ?? parent.dependencyRegistry,
+    commandPath: child.commandPath ?? parent.commandPath,
+    preCompletedByParser: child.preCompletedByParser ?? parent.preCompletedByParser,
+    excludedSourceFields: child.excludedSourceFields ?? parent.excludedSourceFields
+  });
+}
+function withChildContext(context, segment, state, usage) {
+  const exec = withChildExecPath(context.exec, segment);
+  const dependencyRegistry = context.dependencyRegistry ?? exec?.dependencyRegistry;
+  return {
+    ...context,
+    ...getChildOptionScope(context, segment, exec?.path),
+    state,
+    ...usage != null ? { usage } : {},
+    ...exec != null ? {
+      exec: dependencyRegistry === exec.dependencyRegistry ? exec : {
+        ...exec,
+        dependencyRegistry
+      },
+      dependencyRegistry
+    } : {}
+  };
 }
 
 // node_modules/@optique/core/dist/internal/passthrough.js
@@ -4729,6 +6448,15 @@ function getPassThroughFailure(context, capturePriority$1 = -Infinity) {
   return hint?.buffer === context.buffer && hint.optionsTerminated === context.optionsTerminated && hint.failure.priority >= capturePriority$1 ? hint.failure : undefined;
 }
 function withPassThroughFailure(context, failure, capturePriority$1 = -Infinity) {
+  const incoming = context;
+  if (incoming[passThroughFailure]?.own != null) {
+    const { own: _own, ...hint } = incoming[passThroughFailure];
+    const stripped = {
+      ...context,
+      [passThroughFailure]: hint
+    };
+    context = stripped;
+  }
   const token = context.buffer[0];
   const existing = getPassThroughFailure(context);
   if (existing != null && existing.priority < capturePriority$1) {
@@ -4750,11 +6478,36 @@ function withPassThroughFailure(context, failure, capturePriority$1 = -Infinity)
   };
   return hinted;
 }
+function getOwnConsumingFailure(context) {
+  const hinted = context;
+  const hint = hinted[passThroughFailure];
+  return hint?.buffer === context.buffer && hint.optionsTerminated === context.optionsTerminated ? hint.own : undefined;
+}
+function withReturnedConsumingFailure(context, failure) {
+  const next = withPassThroughFailure(context, failure);
+  if (failure == null || getPassThroughFailure(next) == null)
+    return next;
+  const token = next.buffer[0];
+  if (next.optionsTerminated || token == null || token === "--" || !/^[-/+]/.test(token) || failure.failure.consumed < 1)
+    return next;
+  const hinted = next;
+  const hint = hinted[passThroughFailure];
+  if (hint == null)
+    return next;
+  const returned = {
+    ...next,
+    [passThroughFailure]: {
+      ...hint,
+      own: failure
+    }
+  };
+  return returned;
+}
 function retainConsumingFailureHint(current, context, next) {
   if (next.buffer !== context.buffer || next.optionsTerminated !== context.optionsTerminated)
     return current;
-  const hint = getPassThroughFailure(next);
-  return hint == null ? current : retainConsumingFailure(current, hint.failure, hint.priority);
+  const own = getOwnConsumingFailure(next);
+  return own == null || own === getOwnConsumingFailure(context) ? current : retainConsumingFailure(current, own.failure, own.priority);
 }
 var capturePriority = /* @__PURE__ */ Symbol("capturePriority");
 function hasPassThroughUsage(usage) {
@@ -4868,46 +6621,15 @@ function delegateKnownCompletion(wrapper, inner) {
     enumerable: true
   });
 }
-
-// node_modules/@optique/core/dist/execution-context.js
-function withChildExecPath(exec, segment) {
-  if (exec == null)
-    return;
-  return {
-    ...exec,
-    path: [...exec.path ?? [], segment]
-  };
-}
-function mergeChildExec(parent, child) {
-  if (parent == null)
-    return child;
-  if (child == null)
-    return parent;
-  return {
-    ...parent,
-    trace: child.trace ?? parent.trace,
-    dependencyRuntime: child.dependencyRuntime ?? parent.dependencyRuntime,
-    dependencyRegistry: child.dependencyRegistry ?? parent.dependencyRegistry,
-    commandPath: child.commandPath ?? parent.commandPath,
-    preCompletedByParser: child.preCompletedByParser ?? parent.preCompletedByParser,
-    excludedSourceFields: child.excludedSourceFields ?? parent.excludedSourceFields
-  };
-}
-function withChildContext(context, segment, state, usage) {
-  const exec = withChildExecPath(context.exec, segment);
-  const dependencyRegistry = context.dependencyRegistry ?? exec?.dependencyRegistry;
-  return {
-    ...context,
-    state,
-    ...usage != null ? { usage } : {},
-    ...exec != null ? {
-      exec: dependencyRegistry === exec.dependencyRegistry ? exec : {
-        ...exec,
-        dependencyRegistry
-      },
-      dependencyRegistry
-    } : {}
-  };
+function defineReachableChildren(parser, children, select) {
+  defineOptionMatch(parser, (state, token) => combineOptionMatches(select(state).map((child) => {
+    const match = getOptionMatch(child.parser, child.state, token);
+    return match == null || !child.continuesCommand ? match : {
+      ...match,
+      continuesCommand: true
+    };
+  })));
+  definePassThroughPriority(parser, children, (state, token) => combinePassThroughPriorities(select(state).map((child) => getPassThroughPriority(child.parser, child.state, token))));
 }
 
 // node_modules/@optique/core/dist/phase2-seed.js
@@ -5059,7 +6781,35 @@ function composeDependencyMetadata(inner, wrapperKind, options) {
   }
 }
 
+// node_modules/@optique/core/dist/extension.js
+var emptyTraits = Object.freeze({});
+function defineTraits(parser, traits) {
+  if (traits.inheritsAnnotations === true)
+    defineInheritedAnnotationParser(parser);
+  if (traits.completesFromSource === true)
+    Object.defineProperty(parser, unmatchedNonCliDependencySourceStateMarker, {
+      value: true,
+      configurable: true,
+      enumerable: true
+    });
+  if (traits.requiresSourceBinding === true)
+    Object.defineProperty(parser, annotationWrapperRequiresSourceBindingKey, {
+      value: true,
+      configurable: true,
+      enumerable: false
+    });
+}
+function getTraits(parser) {
+  const traits = {
+    ...Reflect.get(parser, inheritParentAnnotationsKey) === true ? { inheritsAnnotations: true } : {},
+    ...Reflect.get(parser, unmatchedNonCliDependencySourceStateMarker) === true ? { completesFromSource: true } : {},
+    ...Reflect.get(parser, annotationWrapperRequiresSourceBindingKey) === true ? { requiresSourceBinding: true } : {}
+  };
+  return Object.keys(traits).length > 0 ? traits : emptyTraits;
+}
+
 // node_modules/@optique/core/dist/modifiers.js
+var MULTIPLE_NATIVE_APPEND_THRESHOLD = 256;
 function isTerminalMultipleItemState(state) {
   const unwrapped = unwrapMultipleItemState(state).value;
   return unwrapped != null && typeof unwrapped === "object" && Object.hasOwn(unwrapped, "success") && typeof unwrapped.success === "boolean";
@@ -5078,6 +6828,9 @@ function isUnstartedMultipleItemState(state, originalState) {
     return false;
   const unwrappedOriginalState = unwrapMultipleItemState(originalState);
   return unwrappedState.value === unwrappedOriginalState.value && (unwrappedState.viaBoundCliWrapper || unwrappedOriginalState.viaBoundCliWrapper || unwrappedOriginalState.value != null && typeof unwrappedOriginalState.value === "object");
+}
+function completesOptionalLikeFallback(parser) {
+  return typeof parser.shouldDeferCompletion !== "function" && parser.dependencyMetadata?.source == null && parser[unmatchedNonCliDependencySourceStateMarker] !== true ? true : undefined;
 }
 function isBoundCliWrapperState(state) {
   return state != null && typeof state === "object" && Object.hasOwn(state, "hasCliValue") && typeof state.hasCliValue === "boolean" && (Object.hasOwn(state, "cliState") || state.hasCliValue === false);
@@ -5508,10 +7261,17 @@ function optional(parser) {
   defineParseLanes(optionalParser, adaptOptionalStyleParseLanes(parser));
   defineInheritedAnnotationParser(optionalParser);
   defineSourceBindingOnlyAnnotationCompletionParser(optionalParser);
-  defineOptionMatch(optionalParser, (state, token) => getOptionMatch(parser, normalizeOptionalLikeSuggestState(state, parser.initialState, parser), token));
-  definePassThroughPriority(optionalParser, [parser], (state, token) => getPassThroughPriority(parser, normalizeOptionalLikeSuggestState(state, parser.initialState, parser), token));
+  defineReachableChildren(optionalParser, [parser], (state) => [{
+    parser,
+    state: deriveOptionalInnerParseState(state, parser)
+  }]);
   defineKnownCompletionLookup(optionalParser, (state) => getKnownCompletion(parser, deriveOptionalInnerParseState(state, parser)));
-  return fluent(optionalParser);
+  const scopedOptionalParser = scopeParser(optionalParser, combinedOptionScope([parser]));
+  defineEmptyInputFacts(scopedOptionalParser, optionalLikeFacts(getEmptyInputFacts(parser), parser.initialState, completesOptionalLikeFallback(parser)));
+  return captureDocParser(fluent(scopedOptionalParser), {
+    kind: "optional",
+    children: [parser]
+  });
 }
 var WithDefaultError = class extends Error {
   errorMessage;
@@ -5748,10 +7508,19 @@ function withDefault(parser, defaultValue, options) {
   defineParseLanes(withDefaultParser, adaptOptionalStyleParseLanes(parser));
   defineInheritedAnnotationParser(withDefaultParser);
   defineSourceBindingOnlyAnnotationCompletionParser(withDefaultParser);
-  defineOptionMatch(withDefaultParser, (state, token) => getOptionMatch(parser, normalizeOptionalLikeSuggestState(state, parser.initialState, parser), token));
-  definePassThroughPriority(withDefaultParser, [parser], (state, token) => getPassThroughPriority(parser, normalizeOptionalLikeSuggestState(state, parser.initialState, parser), token));
+  defineReachableChildren(withDefaultParser, [parser], (state) => [{
+    parser,
+    state: deriveOptionalInnerParseState(state, parser)
+  }]);
   defineKnownCompletionLookup(withDefaultParser, (state) => getKnownCompletion(parser, deriveOptionalInnerParseState(state, parser)));
-  return fluent(withDefaultParser);
+  const scopedWithDefaultParser = scopeParser(withDefaultParser, combinedOptionScope([parser]));
+  defineEmptyInputFacts(scopedWithDefaultParser, optionalLikeFacts(getEmptyInputFacts(parser), parser.initialState, typeof defaultValue === "function" ? undefined : completesOptionalLikeFallback(parser)));
+  return captureDocParser(fluent(scopedWithDefaultParser), {
+    kind: "default",
+    children: [parser],
+    defaultValue,
+    defaultMessage: options?.message
+  });
 }
 function map(parser, transform) {
   const complete = (state, exec) => {
@@ -5819,6 +7588,7 @@ function map(parser, transform) {
     }
   };
   defineParseLanes(mappedParser, getOwnParseLanes(parser));
+  defineTraits(mappedParser, getTraits(parser));
   delete mappedParser.normalizeValue;
   delete mappedParser.validateValue;
   if ("placeholder" in parser)
@@ -5874,6 +7644,19 @@ function map(parser, transform) {
       mappedParser.dependencyMetadata = composed;
   }
   defineForwardedEffectfulSchedulingNodes(mappedParser, parser);
+  const innerFacts = getEmptyInputFacts(parser);
+  defineEmptyInputFacts(mappedParser, {
+    ...innerFacts.probe == null ? {} : { probe: {
+      step: innerFacts.probe.step,
+      next: innerFacts.probe.next,
+      ...innerFacts.probe.afterStep === false ? { afterStep: false } : {},
+      ...innerFacts.probe.fromInitial === false ? { fromInitial: false } : {}
+    } },
+    ...innerFacts.step == null ? {} : { step: innerFacts.step },
+    ...innerFacts.next == null ? {} : { next: innerFacts.next },
+    ...innerFacts.afterStep === false ? { afterStep: false } : {},
+    ...innerFacts.fromInitial === false ? { fromInitial: false } : {}
+  });
   return fluent(mappedParser);
 }
 var deferredValueBrand = Symbol.for("@optique/core/deferredValue");
@@ -5968,6 +7751,15 @@ function deferredValue(parser, fallback, options) {
   const deferredParser = Object.create(Object.getPrototypeOf(base), descriptors);
   return fluent(deferredParser);
 }
+function getMultipleEmptyInputFacts(parser, options) {
+  const min = options.min ?? 0;
+  if (options.max != null || !Number.isInteger(min) || min < 0)
+    return {};
+  const facts = getEmptyInputFacts(parser);
+  const childInitialState = parser.initialState;
+  const retainsItem = facts.step === "success" || facts.step === "provisional" ? facts.next == null ? undefined : !isUnstartedMultipleItemState(resolveEmptyStepState(facts.next, childInitialState), childInitialState) : false;
+  return multipleFacts(facts, retainsItem, childInitialState, min);
+}
 function multiple(parser, options = {}) {
   const syncParser = parser;
   const { min = 0, max = Infinity } = options;
@@ -6061,12 +7853,28 @@ function multiple(parser, options = {}) {
     parser,
     state
   }] : []);
+  const selectItems = (state) => {
+    const current = state.at(-1);
+    return [...current != null && !isTerminalMultipleItemState(current) ? [{
+      parser,
+      state: current,
+      index: state.length - 1,
+      fresh: false
+    }] : [], ...state.length < max ? [{
+      parser,
+      state: parser.initialState,
+      index: state.length,
+      fresh: true
+    }] : []];
+  };
   const canExtendMultipleItem = (state, itemIndex, exec) => state != null && !isTerminalMultipleItemState(state) && (isMatchedCommandParserState(parser, state) || parser.canSkip?.(state, withChildExecPath(exec, itemIndex)) !== true);
   const parseSync = (context) => {
-    const currentItemState = context.state.at(-1);
-    const currentItemIndex = context.state.length - 1;
-    const canExtendCurrent = canExtendMultipleItem(currentItemState, currentItemIndex, context.exec);
-    const canOpenFreshItem = context.state.length < max;
+    const items = selectItems(context.state);
+    const current = items.find((item) => !item.fresh);
+    const fresh = items.find((item) => item.fresh);
+    const currentItemState = current?.state;
+    const canExtendCurrent = current != null && canExtendMultipleItem(current.state, current.index, context.exec);
+    const canOpenFreshItem = fresh != null;
     if (!canExtendCurrent && !canOpenFreshItem)
       return {
         success: true,
@@ -6075,7 +7883,7 @@ function multiple(parser, options = {}) {
       };
     let added = !canExtendCurrent;
     let itemIndex = canExtendCurrent ? context.state.length - 1 : context.state.length;
-    const currentItemStateWithAnnotations = canExtendCurrent ? currentItemState : inheritAnnotations(context.state, syncParser.initialState);
+    const currentItemStateWithAnnotations = canExtendCurrent ? currentItemState : inheritAnnotations(context.state, fresh?.state ?? parser.initialState);
     let result = parseSyncWithUnwrappedFallback(withChildContext(context, itemIndex, currentItemStateWithAnnotations));
     if (!result.success) {
       if (result.consumed !== 0)
@@ -6140,7 +7948,7 @@ function multiple(parser, options = {}) {
       ...result.provisional ? { provisional: true } : {},
       next: {
         ...result.next,
-        state: annotateFreshArray(context.state, [...added ? context.state : context.state.slice(0, -1), nextItemState]),
+        state: annotateFreshArray(context.state, itemIndex < MULTIPLE_NATIVE_APPEND_THRESHOLD ? [...added ? context.state : context.state.slice(0, -1), nextItemState] : [...added ? context.state : context.state.slice(0, -1)].toSpliced(Infinity, 0, nextItemState)),
         ...mergedExec != null ? {
           trace: mergedExec.trace,
           exec: mergedExec,
@@ -6151,10 +7959,12 @@ function multiple(parser, options = {}) {
     };
   };
   const parseAsync = async (context) => {
-    const currentItemState = context.state.at(-1);
-    const currentItemIndex = context.state.length - 1;
-    const canExtendCurrent = canExtendMultipleItem(currentItemState, currentItemIndex, context.exec);
-    const canOpenFreshItem = context.state.length < max;
+    const items = selectItems(context.state);
+    const current = items.find((item) => !item.fresh);
+    const fresh = items.find((item) => item.fresh);
+    const currentItemState = current?.state;
+    const canExtendCurrent = current != null && canExtendMultipleItem(current.state, current.index, context.exec);
+    const canOpenFreshItem = fresh != null;
     if (!canExtendCurrent && !canOpenFreshItem)
       return {
         success: true,
@@ -6163,7 +7973,7 @@ function multiple(parser, options = {}) {
       };
     let added = !canExtendCurrent;
     let itemIndex = canExtendCurrent ? context.state.length - 1 : context.state.length;
-    const currentItemStateWithAnnotations = canExtendCurrent ? currentItemState : inheritAnnotations(context.state, parser.initialState);
+    const currentItemStateWithAnnotations = canExtendCurrent ? currentItemState : inheritAnnotations(context.state, fresh?.state ?? parser.initialState);
     let result = await parseAsyncWithUnwrappedFallback(withChildContext(context, itemIndex, currentItemStateWithAnnotations));
     if (!result.success) {
       if (result.consumed !== 0)
@@ -6228,7 +8038,7 @@ function multiple(parser, options = {}) {
       ...result.provisional ? { provisional: true } : {},
       next: {
         ...result.next,
-        state: annotateFreshArray(context.state, [...added ? context.state : context.state.slice(0, -1), nextItemState]),
+        state: annotateFreshArray(context.state, itemIndex < MULTIPLE_NATIVE_APPEND_THRESHOLD ? [...added ? context.state : context.state.slice(0, -1), nextItemState] : [...added ? context.state : context.state.slice(0, -1)].toSpliced(Infinity, 0, nextItemState)),
         ...mergedExec != null ? {
           trace: mergedExec.trace,
           exec: mergedExec,
@@ -6238,6 +8048,9 @@ function multiple(parser, options = {}) {
       consumed: result.consumed
     };
   };
+  const initialState = [];
+  const emptyInputFacts = getMultipleEmptyInputFacts(parser, options);
+  const acceptsEmpty = acceptsEmptyInput(emptyInputFacts);
   const resultParser = {
     mode: parser.mode,
     $valueType: [],
@@ -6246,11 +8059,12 @@ function multiple(parser, options = {}) {
     usage: [{
       type: "multiple",
       terms: parser.usage,
-      min
+      min,
+      ...acceptsEmpty == null ? {} : { acceptsEmpty }
     }],
     leadingNames: parser.leadingNames,
     acceptingAnyToken: min > 0 && (parser.acceptingAnyToken ?? false),
-    initialState: [],
+    initialState,
     canSkip(state, exec) {
       if (state.length < min)
         return false;
@@ -6491,7 +8305,20 @@ function multiple(parser, options = {}) {
         kind: "available",
         state: latestInnerState
       } : { kind: "unavailable" };
-      return syncParser.getDocFragments(innerState, defaultValue != null && defaultValue.length > 0 ? defaultValue[0] : undefined);
+      const docs = syncParser.getDocFragments(innerState, defaultValue != null && defaultValue.length > 0 ? defaultValue[0] : undefined);
+      if (state.kind === "unavailable" || state.state.length < 2)
+        return docs;
+      const metadata = getCommandDocMetadata(docs);
+      const selected = [...getSelectedCommandUsage(metadata)];
+      for (const itemState of state.state.slice(0, -1)) {
+        const itemInnerState = itemState != null && isInjectedAnnotationWrapper(itemState) ? unwrapInjectedWrapper(itemState) : itemState;
+        const itemDocs = syncParser.getDocFragments(itemInnerState === undefined ? { kind: "unavailable" } : {
+          kind: "available",
+          state: itemInnerState
+        }, defaultValue != null && defaultValue.length > 0 ? defaultValue[0] : undefined);
+        selected.push(...getSelectedCommandUsage(getCommandDocMetadata(itemDocs)));
+      }
+      return withCommandDocMetadata(docs, withSelectedCommandUsage(metadata, selected));
     }
   };
   function validateMultipleResult(result, deferredIndices, hasDeferred = false) {
@@ -6655,21 +8482,17 @@ function multiple(parser, options = {}) {
       enumerable: false
     });
   }
-  const matchingItem = (state) => {
-    const current = state.at(-1);
-    if (current != null && !isTerminalMultipleItemState(current))
-      return { state: unwrapInjectedWrapper(current) };
-    return state.length < max ? { state: parser.initialState } : undefined;
-  };
-  defineOptionMatch(resultParser, (state, token) => {
-    const item = matchingItem(state);
-    return item == null ? undefined : getOptionMatch(parser, item.state, token);
+  defineReachableChildren(resultParser, [parser], (state) => selectItems(state).map((item) => ({
+    parser,
+    state: unwrapInjectedWrapper(item.state)
+  })));
+  const scopedResultParser = scopeParser(resultParser, repeatedOptionScope(parser));
+  defineEmptyInputFacts(scopedResultParser, emptyInputFacts);
+  return captureDocParser(fluent(scopedResultParser), {
+    kind: "multiple",
+    children: [parser],
+    min
   });
-  definePassThroughPriority(resultParser, [parser], (state, token) => {
-    const item = matchingItem(state);
-    return item == null ? undefined : getPassThroughPriority(parser, item.state, token);
-  });
-  return fluent(resultParser);
 }
 function nonEmpty(parser) {
   const syncParser = parser;
@@ -6775,9 +8598,21 @@ function nonEmpty(parser) {
       enumerable: false
     });
   defineForwardedEffectfulSchedulingNodes(nonEmptyParser, parser);
-  defineOptionMatch(nonEmptyParser, (state, token) => getOptionMatch(parser, state, token));
-  definePassThroughPriority(nonEmptyParser, [parser], (state, token) => getPassThroughPriority(parser, state, token));
-  return fluent(nonEmptyParser);
+  defineReachableChildren(nonEmptyParser, [parser], (state) => [{
+    parser,
+    state
+  }]);
+  const scopedNonEmptyParser = scopeParser(nonEmptyParser, combinedOptionScope([parser]));
+  const innerFacts = getEmptyInputFacts(parser);
+  defineEmptyInputFacts(scopedNonEmptyParser, {
+    ...innerFacts.probe == null ? {} : { probe: {
+      step: "failure",
+      fromInitial: innerFacts.probe.fromInitial
+    } },
+    step: "failure",
+    ...innerFacts.fromInitial == null ? {} : { fromInitial: innerFacts.fromInitial }
+  });
+  return fluent(scopedNonEmptyParser);
 }
 var fluentParserMarker = Symbol.for("@optique/core/fluent");
 function fluent(parser) {
@@ -6839,6 +8674,32 @@ function fluent(parser) {
 // node_modules/@optique/core/dist/internal/command-alias.js
 var allowDuplicateLeadingCommandNamesKey = /* @__PURE__ */ Symbol("allowDuplicateLeadingCommandNames");
 var hiddenCommandAliasesKey = /* @__PURE__ */ Symbol("hiddenCommandAliases");
+
+// node_modules/@optique/core/dist/internal/failure.js
+function createDeferredFailure(consumed, createError) {
+  let settled;
+  return {
+    success: false,
+    consumed,
+    get error() {
+      if (settled == null)
+        try {
+          settled = {
+            kind: "value",
+            value: createError()
+          };
+        } catch (error) {
+          settled = {
+            kind: "throw",
+            error
+          };
+        }
+      if (settled.kind === "throw")
+        throw settled.error;
+      return settled.value;
+    }
+  };
+}
 
 // node_modules/@optique/core/dist/suggestion.js
 function levenshteinDistance(source, target) {
@@ -7068,64 +8929,6 @@ function deduplicateSuggestions(suggestions) {
   return order.map((key) => entries.get(key));
 }
 
-// node_modules/@optique/core/dist/usage-internals.js
-function collectLeadingCandidates(terms, optionNames, commandNames, includeHidden = false) {
-  if (!terms || !Array.isArray(terms))
-    return true;
-  for (const term of terms) {
-    if (term.type === "option") {
-      if (includeHidden || !isSuggestionHidden(term.hidden))
-        for (const name of term.names)
-          optionNames.add(name);
-      return false;
-    }
-    if (term.type === "command") {
-      if (includeHidden || !isSuggestionHidden(term.hidden)) {
-        commandNames.add(term.name);
-        for (const alias of term.aliases ?? [])
-          commandNames.add(alias);
-        for (const alias of term.hiddenAliases ?? [])
-          commandNames.add(alias);
-      }
-      return false;
-    }
-    if (term.type === "argument")
-      return false;
-    if (term.type === "optional") {
-      collectLeadingCandidates(term.terms, optionNames, commandNames, includeHidden);
-      continue;
-    }
-    if (term.type === "multiple") {
-      collectLeadingCandidates(term.terms, optionNames, commandNames, includeHidden);
-      if (term.min === 0)
-        continue;
-      return false;
-    }
-    if (term.type === "sequence") {
-      if (collectLeadingCandidates(term.terms, optionNames, commandNames, includeHidden))
-        continue;
-      return false;
-    }
-    if (term.type === "exclusive") {
-      let allSkippable = true;
-      for (const branch of term.terms) {
-        const branchSkippable = collectLeadingCandidates(branch, optionNames, commandNames, includeHidden);
-        allSkippable = allSkippable && branchSkippable;
-      }
-      if (allSkippable)
-        continue;
-      return false;
-    }
-  }
-  return true;
-}
-function extractLeadingCommandNames(usage) {
-  const options = /* @__PURE__ */ new Set;
-  const commands = /* @__PURE__ */ new Set;
-  collectLeadingCandidates(usage, options, commands);
-  return commands;
-}
-
 // node_modules/@optique/core/dist/constructs.js
 var EMPTY_LEADING_NAMES = /* @__PURE__ */ new Set;
 function isNonCliBoundSourceState(state, parser) {
@@ -7149,7 +8952,8 @@ function withDependencyRuntimeExec(usage, exec, runtime) {
 }
 function withChildContext$1(context, segment, state, parser, usage) {
   const childState = parser == null ? state : getWrappedChildParseState(context.state, state, parser);
-  return withChildContext(context, segment, childState, usage);
+  const child = withChildContext(context, segment, childState, usage);
+  return parser == null ? child : withParserOptionScope(child, parser);
 }
 function isUnmatchedDependencyState(state, parser) {
   if (state === undefined)
@@ -7604,7 +9408,8 @@ function applyHiddenToUsageTerm(term, hidden) {
     return {
       type: "multiple",
       terms: applyHiddenToUsage(term.terms, hidden),
-      min: term.min
+      min: term.min,
+      ...term.acceptsEmpty == null ? {} : { acceptsEmpty: term.acceptsEmpty }
     };
   if (term.type === "sequence")
     return {
@@ -7614,13 +9419,14 @@ function applyHiddenToUsageTerm(term, hidden) {
   if (term.type === "exclusive")
     return {
       type: "exclusive",
-      terms: term.terms.map((u) => applyHiddenToUsage(u, hidden))
+      terms: term.terms.map((u) => applyHiddenToUsage(u, hidden)),
+      ...term.acceptsEmpty == null ? {} : { acceptsEmpty: term.acceptsEmpty }
     };
   if (term.type === "argument" || term.type === "option" || term.type === "command" || term.type === "passthrough")
-    return {
+    return copyCommandUsageId(term, {
       ...term,
       hidden: mergeHidden(term.hidden, hidden)
-    };
+    });
   return term;
 }
 function applyHiddenToUsage(usage, hidden) {
@@ -7635,6 +9441,15 @@ function applyHiddenToDocEntry(entry, hidden) {
   return {
     ...entry,
     term: mergedTerm
+  };
+}
+function sourceDocumentation(children, hidden) {
+  if (isDocHidden(hidden))
+    return {};
+  const environmentBindings = children.flatMap((docs) => docs.environmentBindings ?? []);
+  return {
+    ...environmentBindings.length > 0 && { environmentBindings },
+    ...children.length > 0 && children.every((docs) => docs.sourceOnly === true) && { sourceOnly: true }
   };
 }
 function applyHiddenToDocFragments(fragments, hidden) {
@@ -7672,8 +9487,8 @@ function isOptionRequiringValue(usage, token) {
         if (traverse(term.terms))
           return true;
       } else if (term.type === "exclusive") {
-        for (const exclusiveUsage of term.terms)
-          if (traverse(exclusiveUsage))
+        for (const exclusiveUsage$1 of term.terms)
+          if (traverse(exclusiveUsage$1))
             return true;
       }
     return false;
@@ -7835,6 +9650,15 @@ function generateNoMatchError(context) {
   else
     return message`No value provided.`;
 }
+function selectExclusiveChildren(parsers, state, activeFirst = false) {
+  const active = normalizeExclusiveState(state);
+  const children = parsers.map((parser, index) => ({
+    parser,
+    index,
+    state: getWrappedChildParseState(state, active?.[0] === index && active[1].success ? active[1].next.state : parser.initialState, parser)
+  }));
+  return activeFirst ? children.sort((a, b) => active?.[0] === a.index ? -1 : active?.[0] === b.index ? 1 : a.index - b.index) : children;
+}
 function normalizeExclusiveState(state) {
   if (!Array.isArray(state) || state.length !== 2 || typeof state[0] !== "number")
     return;
@@ -7865,7 +9689,8 @@ function isUnselectedBooleanOptionState(state) {
   return state != null && typeof state === "object" && "success" in state && state.success === true && "value" in state && state.value === false;
 }
 function preserveExclusiveStateAfterOptionsTerminator(context, result) {
-  const mergedExec = mergeChildExec(context.exec, result.next.exec);
+  const childExec = mergeChildExec(context.exec, result.next.exec);
+  const mergedExec = childExec == null ? childExec : mergeCommandDocPolicy(context.exec, context.exec, childExec);
   return {
     success: true,
     next: {
@@ -7881,6 +9706,20 @@ function preserveExclusiveStateAfterOptionsTerminator(context, result) {
     },
     consumed: result.consumed
   };
+}
+function getExclusiveBranches(parsers) {
+  return parsers.map((parser) => ({
+    facts: getEmptyInputFacts(parser),
+    matchesTokens: parser.leadingNames.size > 0 || parser.acceptingAnyToken
+  }));
+}
+function exclusiveUsage(parsers, facts, scopes) {
+  const acceptsEmpty = acceptsEmptyInput(facts);
+  return [{
+    type: "exclusive",
+    terms: parsers.map((p, index) => scopeCommandUsage(p.usage, scopes[index])),
+    ...acceptsEmpty == null ? {} : { acceptsEmpty }
+  }];
 }
 function createExclusiveComplete(parsers, options, noMatchContext, mode) {
   const syncParsers = parsers;
@@ -8159,28 +9998,51 @@ function or(...args) {
   const noMatchContext = analyzeNoMatchContext(parsers);
   const combinedMode = parsers.some((p) => p.mode === "async") ? "async" : "sync";
   const syncParsers = parsers;
-  const getInitialError = (context) => ({
-    consumed: 0,
-    error: context.buffer.length < 1 ? getNoMatchError(options, noMatchContext) : (() => {
-      const token = context.buffer[0];
-      const defaultMsg = message`Unexpected option or subcommand: ${optionName(token)}.`;
-      if (options?.errors?.unexpectedInput != null)
-        return typeof options.errors.unexpectedInput === "function" ? options.errors.unexpectedInput(token) : options.errors.unexpectedInput;
-      return createUnexpectedInputErrorWithScopedSuggestions(defaultMsg, token, parsers, options?.errors?.suggestions);
-    })()
-  });
+  const getInitialError = (context) => {
+    const empty = context.buffer.length < 1;
+    const token = context.buffer[0];
+    const errors = options?.errors;
+    const noMatch = errors?.noMatch;
+    const unexpectedInput = errors?.unexpectedInput;
+    const suggestions = errors?.suggestions;
+    if (empty) {
+      if (noMatch != null && typeof noMatch !== "function")
+        return {
+          success: false,
+          consumed: 0,
+          error: noMatch
+        };
+      return createDeferredFailure(0, () => noMatch != null ? noMatch(noMatchContext) : generateNoMatchError(noMatchContext));
+    }
+    if (unexpectedInput != null && typeof unexpectedInput !== "function")
+      return {
+        success: false,
+        consumed: 0,
+        error: unexpectedInput
+      };
+    return createDeferredFailure(0, () => {
+      if (unexpectedInput != null)
+        return unexpectedInput.call(errors, token);
+      return createUnexpectedInputErrorWithScopedSuggestions(message`Unexpected option or subcommand: ${optionName(token)}.`, token, parsers, suggestions);
+    });
+  };
   const parseSync = (context) => {
     let error = getInitialError(context);
     const activeState = normalizeExclusiveState(context.state);
-    const orderedParsers = syncParsers.map((p, i) => [p, i]);
-    orderedParsers.sort(([_, a], [__, b]) => activeState?.[0] === a ? -1 : activeState?.[0] === b ? 1 : a - b);
+    const orderedParsers = selectExclusiveChildren(syncParsers, context.state, true);
     let zeroConsumedBranch = null;
     let zeroConsumedCount = 0;
     let provisionalConsuming = null;
     let optionsTerminatorResult = null;
     let provisionalAmbiguous = false;
-    for (const [parser, i] of orderedParsers) {
-      const result = parser.parse(withChildContext$1(context, i, activeState == null || activeState[0] !== i || !activeState[1].success ? parser.initialState : activeState[1].next.state, parser));
+    for (const { parser, index: i, state: childState } of orderedParsers) {
+      const childContext = withChildContext$1(forkOptionScope(commandDocBranchContext(context, activeState?.[0], i)), i, childState, parser);
+      const result = parser.parse(childContext);
+      if (result.success && result.consumed.length === 0) {
+        const own = retainConsumingFailureHint(undefined, childContext, result.next);
+        if (own != null && error.consumed < own.failure.consumed)
+          error = own.failure;
+      }
       if (isOptionsTerminatorOnlyResult(context, result)) {
         if (activeState?.[0] === i && activeState[1].success && activeState[1].consumed.length > 0 && result.next.buffer.length < 1)
           return preserveExclusiveStateAfterOptionsTerminator(context, result);
@@ -8218,7 +10080,7 @@ function or(...args) {
             return {
               success: true,
               next: {
-                ...context,
+                ...adoptOptionScope(context, result.next),
                 ...getPassThroughFailureHint(result.next),
                 buffer: result.next.buffer,
                 optionsTerminated: result.next.optionsTerminated,
@@ -8233,7 +10095,7 @@ function or(...args) {
           }
           const previouslyConsumed = activeState[1].consumed;
           const checkResult = parser.parse({
-            ...withChildContext$1(context, i, parser.initialState, parser),
+            ...withChildContext$1(commandDocBranchContext(context, activeState?.[0], i), i, parser.initialState, parser),
             buffer: previouslyConsumed
           });
           const canConsumeShared = checkResult.success && checkResult.consumed.length === previouslyConsumed.length && checkResult.consumed.every((c, idx) => c === previouslyConsumed[idx]);
@@ -8257,7 +10119,7 @@ function or(...args) {
           return {
             success: true,
             next: {
-              ...context,
+              ...adoptOptionScope(context, replayedResult.next),
               ...getPassThroughFailureHint(replayedResult.next),
               buffer: replayedResult.next.buffer,
               optionsTerminated: replayedResult.next.optionsTerminated,
@@ -8277,7 +10139,7 @@ function or(...args) {
         return {
           success: true,
           next: {
-            ...context,
+            ...adoptOptionScope(context, result.next),
             ...getPassThroughFailureHint(result.next),
             buffer: result.next.buffer,
             optionsTerminated: result.next.optionsTerminated,
@@ -8306,7 +10168,7 @@ function or(...args) {
         success: true,
         ...zeroConsumedBranch.result.provisional ? { provisional: true } : {},
         next: {
-          ...context,
+          ...adoptOptionScope(context, zeroConsumedBranch.result.next),
           state: createExclusiveState(context.state, zeroConsumedBranch.index, zeroConsumedBranch.parser, zeroConsumedBranch.result),
           ...mergedExec != null ? {
             exec: mergedExec,
@@ -8324,7 +10186,7 @@ function or(...args) {
           success: true,
           provisional: true,
           next: {
-            ...context,
+            ...adoptOptionScope(context, provisionalConsuming.result.next),
             ...getPassThroughFailureHint(provisionalConsuming.result.next),
             buffer: provisionalConsuming.result.next.buffer,
             optionsTerminated: provisionalConsuming.result.next.optionsTerminated,
@@ -8340,7 +10202,7 @@ function or(...args) {
       if (activeState != null && activeState[1].success) {
         const previouslyConsumed = activeState[1].consumed;
         const checkResult = provisionalConsuming.parser.parse({
-          ...withChildContext$1(context, provisionalConsuming.index, provisionalConsuming.parser.initialState, provisionalConsuming.parser),
+          ...withChildContext$1(forkOptionScope(commandDocBranchContext(context, activeState?.[0], provisionalConsuming.index)), provisionalConsuming.index, provisionalConsuming.parser.initialState, provisionalConsuming.parser),
           buffer: previouslyConsumed
         });
         const canConsumeShared = checkResult.success && checkResult.consumed.length === previouslyConsumed.length && checkResult.consumed.every((c, idx) => c === previouslyConsumed[idx]);
@@ -8360,7 +10222,7 @@ function or(...args) {
             success: true,
             provisional: true,
             next: {
-              ...context,
+              ...adoptOptionScope(context, replayedResult.next),
               ...getPassThroughFailureHint(replayedResult.next),
               buffer: replayedResult.next.buffer,
               optionsTerminated: replayedResult.next.optionsTerminated,
@@ -8381,24 +10243,26 @@ function or(...args) {
     }
     if (optionsTerminatorResult != null)
       return preserveExclusiveStateAfterOptionsTerminator(context, optionsTerminatorResult);
-    return {
-      ...error,
-      success: false
-    };
+    return error;
   };
   const parseAsync = async (context) => {
     let error = getInitialError(context);
     const activeState = normalizeExclusiveState(context.state);
-    const orderedParsers = parsers.map((p, i) => [p, i]);
-    orderedParsers.sort(([_, a], [__, b]) => activeState?.[0] === a ? -1 : activeState?.[0] === b ? 1 : a - b);
+    const orderedParsers = selectExclusiveChildren(parsers, context.state, true);
     let zeroConsumedBranch = null;
     let zeroConsumedCount = 0;
     let provisionalConsuming = null;
     let optionsTerminatorResult = null;
     let provisionalAmbiguous = false;
-    for (const [parser, i] of orderedParsers) {
-      const resultOrPromise = parser.parse(withChildContext$1(context, i, activeState == null || activeState[0] !== i || !activeState[1].success ? parser.initialState : activeState[1].next.state, parser));
+    for (const { parser, index: i, state: childState } of orderedParsers) {
+      const childContext = withChildContext$1(forkOptionScope(commandDocBranchContext(context, activeState?.[0], i)), i, childState, parser);
+      const resultOrPromise = parser.parse(childContext);
       const result = await resultOrPromise;
+      if (result.success && result.consumed.length === 0) {
+        const own = retainConsumingFailureHint(undefined, childContext, result.next);
+        if (own != null && error.consumed < own.failure.consumed)
+          error = own.failure;
+      }
       if (isOptionsTerminatorOnlyResult(context, result)) {
         if (activeState?.[0] === i && activeState[1].success && activeState[1].consumed.length > 0 && result.next.buffer.length < 1)
           return preserveExclusiveStateAfterOptionsTerminator(context, result);
@@ -8436,7 +10300,7 @@ function or(...args) {
             return {
               success: true,
               next: {
-                ...context,
+                ...adoptOptionScope(context, result.next),
                 ...getPassThroughFailureHint(result.next),
                 buffer: result.next.buffer,
                 optionsTerminated: result.next.optionsTerminated,
@@ -8451,7 +10315,7 @@ function or(...args) {
           }
           const previouslyConsumed = activeState[1].consumed;
           const checkResultOrPromise = parser.parse({
-            ...withChildContext$1(context, i, parser.initialState, parser),
+            ...withChildContext$1(commandDocBranchContext(context, activeState?.[0], i), i, parser.initialState, parser),
             buffer: previouslyConsumed
           });
           const checkResult = await checkResultOrPromise;
@@ -8477,7 +10341,7 @@ function or(...args) {
           return {
             success: true,
             next: {
-              ...context,
+              ...adoptOptionScope(context, replayedResult.next),
               ...getPassThroughFailureHint(replayedResult.next),
               buffer: replayedResult.next.buffer,
               optionsTerminated: replayedResult.next.optionsTerminated,
@@ -8497,7 +10361,7 @@ function or(...args) {
         return {
           success: true,
           next: {
-            ...context,
+            ...adoptOptionScope(context, result.next),
             ...getPassThroughFailureHint(result.next),
             buffer: result.next.buffer,
             optionsTerminated: result.next.optionsTerminated,
@@ -8526,7 +10390,7 @@ function or(...args) {
         success: true,
         ...zeroConsumedBranch.result.provisional ? { provisional: true } : {},
         next: {
-          ...context,
+          ...adoptOptionScope(context, zeroConsumedBranch.result.next),
           state: createExclusiveState(context.state, zeroConsumedBranch.index, zeroConsumedBranch.parser, zeroConsumedBranch.result),
           ...mergedExec != null ? {
             exec: mergedExec,
@@ -8544,7 +10408,7 @@ function or(...args) {
           success: true,
           provisional: true,
           next: {
-            ...context,
+            ...adoptOptionScope(context, provisionalConsuming.result.next),
             ...getPassThroughFailureHint(provisionalConsuming.result.next),
             buffer: provisionalConsuming.result.next.buffer,
             optionsTerminated: provisionalConsuming.result.next.optionsTerminated,
@@ -8560,7 +10424,7 @@ function or(...args) {
       if (activeState != null && activeState[1].success) {
         const previouslyConsumed = activeState[1].consumed;
         const checkResult = await provisionalConsuming.parser.parse({
-          ...withChildContext$1(context, provisionalConsuming.index, provisionalConsuming.parser.initialState, provisionalConsuming.parser),
+          ...withChildContext$1(forkOptionScope(commandDocBranchContext(context, activeState?.[0], provisionalConsuming.index)), provisionalConsuming.index, provisionalConsuming.parser.initialState, provisionalConsuming.parser),
           buffer: previouslyConsumed
         });
         const canConsumeShared = checkResult.success && checkResult.consumed.length === previouslyConsumed.length && checkResult.consumed.every((c, idx) => c === previouslyConsumed[idx]);
@@ -8580,7 +10444,7 @@ function or(...args) {
             success: true,
             provisional: true,
             next: {
-              ...context,
+              ...adoptOptionScope(context, replayedResult.next),
               ...getPassThroughFailureHint(replayedResult.next),
               buffer: replayedResult.next.buffer,
               optionsTerminated: replayedResult.next.optionsTerminated,
@@ -8601,20 +10465,16 @@ function or(...args) {
     }
     if (optionsTerminatorResult != null)
       return preserveExclusiveStateAfterOptionsTerminator(context, optionsTerminatorResult);
-    return {
-      ...error,
-      success: false
-    };
+    return error;
   };
+  const emptyInputFacts = orFacts(getExclusiveBranches(parsers));
+  const commandUsageScopes = parsers.map(() => /* @__PURE__ */ new WeakMap);
   const singleResult = {
     mode: combinedMode,
     $valueType: [],
     $stateType: [],
     priority: Math.max(...parsers.map((p) => p.priority)),
-    usage: [{
-      type: "exclusive",
-      terms: parsers.map((p) => p.usage)
-    }],
+    usage: exclusiveUsage(parsers, emptyInputFacts, commandUsageScopes),
     leadingNames: unionLeadingNames(parsers),
     acceptingAnyToken: parsers.some((p) => p.acceptingAnyToken),
     initialState: undefined,
@@ -8639,13 +10499,18 @@ function or(...args) {
     },
     suggest: createExclusiveSuggest(parsers, combinedMode),
     getDocFragments(state, _defaultValue) {
+      const children = [];
+      const collect = (docs) => {
+        children.push(docs);
+        return docs.fragments;
+      };
       let commandMetadata;
       let brief;
       let description;
       let footer;
       let fragments;
       if (state.kind === "unavailable" || state.state == null)
-        fragments = parsers.flatMap((p) => p.getDocFragments({ kind: "unavailable" }, undefined).fragments);
+        fragments = parsers.flatMap((p) => collect(p.getDocFragments({ kind: "unavailable" }, undefined)));
       else {
         const [index, parserResult] = state.state;
         const innerState = parserResult.success ? {
@@ -8653,15 +10518,16 @@ function or(...args) {
           state: parserResult.next.state
         } : { kind: "unavailable" };
         const docFragments = parsers[index].getDocFragments(innerState, undefined);
-        commandMetadata = getCommandDocMetadata(docFragments);
+        commandMetadata = scopeCommandDocMetadata(getCommandDocMetadata(docFragments), commandUsageScopes[index]);
         brief = docFragments.brief;
         description = docFragments.description;
         footer = docFragments.footer;
-        fragments = docFragments.fragments;
+        fragments = collect(docFragments);
       }
       if (state.kind === "unavailable" || state.state == null)
         fragments = deduplicateDocFragments(fragments);
       return withCommandDocMetadata({
+        ...sourceDocumentation(children),
         brief,
         description,
         footer,
@@ -8674,15 +10540,11 @@ function or(...args) {
     singleResult.dependencyMetadata = singleDependencyMetadata;
   defineExclusiveSchedulingNodes(singleResult, parsers);
   defineInheritedAnnotationParser(singleResult);
-  defineOptionMatch(singleResult, (state, token) => combineOptionMatches(parsers.map((parser, index) => {
-    const active = normalizeExclusiveState(state);
-    return getOptionMatch(parser, active?.[0] === index && active[1].success ? active[1].next.state : parser.initialState, token);
-  })));
-  definePassThroughPriority(singleResult, parsers, (state, token) => {
-    const active = normalizeExclusiveState(state);
-    return combinePassThroughPriorities(parsers.map((parser, index) => getPassThroughPriority(parser, active?.[0] === index && active[1].success ? active[1].next.state : parser.initialState, token)));
+  defineReachableChildren(singleResult, parsers, (state) => selectExclusiveChildren(parsers, state, true));
+  return captureDocParser(fluent(withEmptyInputFacts(scopeParser(singleResult, combinedOptionScope(parsers, parsers.map((_, index) => index))), emptyInputFacts)), {
+    kind: "or",
+    children: parsers
   });
-  return fluent(singleResult);
 }
 function longestMatch(...args) {
   return createLongestMatch(...args);
@@ -8706,16 +10568,34 @@ function createLongestMatch(...args) {
   const noMatchContext = analyzeNoMatchContext(parsers);
   const combinedMode = parsers.some((p) => p.mode === "async") ? "async" : "sync";
   const syncParsers = parsers;
-  const getInitialError = (context) => ({
-    consumed: 0,
-    error: context.buffer.length < 1 ? getNoMatchError(options, noMatchContext) : (() => {
-      const token = context.buffer[0];
-      const defaultMsg = message`Unexpected option or subcommand: ${optionName(token)}.`;
-      if (options?.errors?.unexpectedInput != null)
-        return typeof options.errors.unexpectedInput === "function" ? options.errors.unexpectedInput(token) : options.errors.unexpectedInput;
-      return createUnexpectedInputErrorWithScopedSuggestions(defaultMsg, token, parsers, options?.errors?.suggestions);
-    })()
-  });
+  const getInitialError = (context) => {
+    const empty = context.buffer.length < 1;
+    const token = context.buffer[0];
+    const errors = options?.errors;
+    const noMatch = errors?.noMatch;
+    const unexpectedInput = errors?.unexpectedInput;
+    const suggestions = errors?.suggestions;
+    if (empty) {
+      if (noMatch != null && typeof noMatch !== "function")
+        return {
+          success: false,
+          consumed: 0,
+          error: noMatch
+        };
+      return createDeferredFailure(0, () => noMatch != null ? noMatch(noMatchContext) : generateNoMatchError(noMatchContext));
+    }
+    if (unexpectedInput != null && typeof unexpectedInput !== "function")
+      return {
+        success: false,
+        consumed: 0,
+        error: unexpectedInput
+      };
+    return createDeferredFailure(0, () => {
+      if (unexpectedInput != null)
+        return unexpectedInput.call(errors, token);
+      return createUnexpectedInputErrorWithScopedSuggestions(message`Unexpected option or subcommand: ${optionName(token)}.`, token, parsers, suggestions);
+    });
+  };
   const commitLongestMatch = (context, match, optionsTerminatorResult, consumingFailure) => {
     const selectedResult = optionsTerminatorResult == null ? match.result : {
       ...match.result,
@@ -8727,13 +10607,13 @@ function createLongestMatch(...args) {
       },
       consumed: [...optionsTerminatorResult.consumed, ...match.result.consumed]
     };
-    const next = selectedResult.consumed.length === 0 ? withPassThroughFailure(selectedResult.next, consumingFailure) : selectedResult.next;
+    const next = selectedResult.consumed.length === 0 ? withReturnedConsumingFailure(selectedResult.next, consumingFailure) : selectedResult.next;
     const parser = parsers[match.index];
     const mergedExec = mergeChildExec(context.exec, next.exec);
     return {
       success: true,
       next: {
-        ...context,
+        ...adoptOptionScope(context, next),
         ...getPassThroughFailureHint(next),
         buffer: next.buffer,
         optionsTerminated: next.optionsTerminated,
@@ -8778,10 +10658,8 @@ function createLongestMatch(...args) {
     const optionsTerminatorMatches = [];
     let error = getInitialError(context);
     let consumingFailure;
-    const activeState = normalizeExclusiveState(context.state);
-    for (let i = 0;i < syncParsers.length; i++) {
-      const parser = syncParsers[i];
-      const childContext = withChildContext$1(context, i, activeState == null || activeState[0] !== i || !activeState[1].success ? parser.initialState : activeState[1].next.state, parser);
+    for (const { parser, index: i, state: childState } of selectExclusiveChildren(syncParsers, context.state)) {
+      const childContext = withChildContext$1(forkOptionScope(commandDocBranchContext(context, normalizeExclusiveState(context.state)?.[0], i)), i, childState, parser);
       const result = parser.parse(childContext);
       if (isOptionsTerminatorOnlyResult(context, result)) {
         optionsTerminatorMatches.push({
@@ -8794,6 +10672,8 @@ function createLongestMatch(...args) {
       }
       if (result.success) {
         consumingFailure = retainConsumingFailureHint(consumingFailure, context, result.next);
+        if (consumingFailure != null && error.consumed < consumingFailure.failure.consumed)
+          error = consumingFailure.failure;
         const consumed = context.buffer.length - result.next.buffer.length;
         const bestIsProvisional = bestMatch != null && bestMatch.result.success && !!bestMatch.result.provisional;
         if (bestMatch === null || consumed > bestMatch.consumed || consumed === bestMatch.consumed && bestIsProvisional && !result.provisional)
@@ -8815,20 +10695,15 @@ function createLongestMatch(...args) {
       return optionsTerminatorResolution;
     if (bestMatch != null)
       return commitLongestMatch(context, bestMatch, undefined, consumingFailure);
-    return {
-      ...error,
-      success: false
-    };
+    return error;
   };
   const parseAsyncBranches = async (context) => {
     let bestMatch = null;
     const optionsTerminatorMatches = [];
     let error = getInitialError(context);
     let consumingFailure;
-    const activeState = normalizeExclusiveState(context.state);
-    for (let i = 0;i < parsers.length; i++) {
-      const parser = parsers[i];
-      const childContext = withChildContext$1(context, i, activeState == null || activeState[0] !== i || !activeState[1].success ? parser.initialState : activeState[1].next.state, parser);
+    for (const { parser, index: i, state: childState } of selectExclusiveChildren(parsers, context.state)) {
+      const childContext = withChildContext$1(forkOptionScope(commandDocBranchContext(context, normalizeExclusiveState(context.state)?.[0], i)), i, childState, parser);
       const resultOrPromise = parser.parse(childContext);
       const result = await resultOrPromise;
       if (isOptionsTerminatorOnlyResult(context, result)) {
@@ -8842,6 +10717,8 @@ function createLongestMatch(...args) {
       }
       if (result.success) {
         consumingFailure = retainConsumingFailureHint(consumingFailure, context, result.next);
+        if (consumingFailure != null && error.consumed < consumingFailure.failure.consumed)
+          error = consumingFailure.failure;
         const consumed = context.buffer.length - result.next.buffer.length;
         const bestIsProvisional = bestMatch != null && bestMatch.result.success && !!bestMatch.result.provisional;
         if (bestMatch === null || consumed > bestMatch.consumed || consumed === bestMatch.consumed && bestIsProvisional && !result.provisional)
@@ -8863,20 +10740,16 @@ function createLongestMatch(...args) {
       return optionsTerminatorResolution;
     if (bestMatch != null)
       return commitLongestMatch(context, bestMatch, undefined, consumingFailure);
-    return {
-      ...error,
-      success: false
-    };
+    return error;
   };
+  const emptyInputFacts = longestMatchFacts(getExclusiveBranches(parsers));
+  const commandUsageScopes = parsers.map(() => /* @__PURE__ */ new WeakMap);
   const multiResult = {
     mode: combinedMode,
     $valueType: [],
     $stateType: [],
     priority: Math.max(...parsers.map((p) => p.priority)),
-    usage: [{
-      type: "exclusive",
-      terms: parsers.map((p) => p.usage)
-    }],
+    usage: exclusiveUsage(parsers, emptyInputFacts, commandUsageScopes),
     leadingNames: unionLeadingNames(parsers),
     acceptingAnyToken: parsers.some((p) => p.acceptingAnyToken),
     initialState: undefined,
@@ -8892,6 +10765,11 @@ function createLongestMatch(...args) {
     },
     suggest: createExclusiveSuggest(parsers, combinedMode),
     getDocFragments(state, _defaultValue) {
+      const children = [];
+      const collect = (docs) => {
+        children.push(docs);
+        return docs.fragments;
+      };
       let commandMetadata;
       let brief;
       let description;
@@ -8899,7 +10777,7 @@ function createLongestMatch(...args) {
       let fragments;
       let shouldDeduplicate;
       if (state.kind === "unavailable" || state.state == null) {
-        fragments = parsers.flatMap((p) => p.getDocFragments({ kind: "unavailable" }).fragments);
+        fragments = parsers.flatMap((p) => collect(p.getDocFragments({ kind: "unavailable" })));
         shouldDeduplicate = true;
       } else {
         const [i, result] = state.state;
@@ -8908,18 +10786,19 @@ function createLongestMatch(...args) {
             kind: "available",
             state: result.next.state
           });
-          commandMetadata = getCommandDocMetadata(docResult);
+          commandMetadata = scopeCommandDocMetadata(getCommandDocMetadata(docResult), commandUsageScopes[i]);
           brief = docResult.brief;
           description = docResult.description;
           footer = docResult.footer;
-          fragments = docResult.fragments;
+          fragments = collect(docResult);
           shouldDeduplicate = false;
         } else {
-          fragments = parsers.flatMap((p) => p.getDocFragments({ kind: "unavailable" }).fragments);
+          fragments = parsers.flatMap((p) => collect(p.getDocFragments({ kind: "unavailable" })));
           shouldDeduplicate = true;
         }
       }
       return withCommandDocMetadata({
+        ...sourceDocumentation(children),
         brief,
         description,
         fragments: shouldDeduplicate ? deduplicateDocFragments(fragments) : fragments,
@@ -8932,36 +10811,36 @@ function createLongestMatch(...args) {
     multiResult.dependencyMetadata = multiDependencyMetadata;
   defineExclusiveSchedulingNodes(multiResult, parsers);
   defineInheritedAnnotationParser(multiResult);
-  defineOptionMatch(multiResult, (state, token) => combineOptionMatches(parsers.map((parser, index) => {
-    const active = normalizeExclusiveState(state);
-    return getOptionMatch(parser, active?.[0] === index && active[1].success ? active[1].next.state : parser.initialState, token);
-  })));
-  definePassThroughPriority(multiResult, parsers, (state, token) => {
-    const active = normalizeExclusiveState(state);
-    return combinePassThroughPriorities(parsers.map((parser, index) => getPassThroughPriority(parser, active?.[0] === index && active[1].success ? active[1].next.state : parser.initialState, token)));
-  });
-  return fluent(multiResult);
+  defineReachableChildren(multiResult, parsers, (state) => selectExclusiveChildren(parsers, state, false));
+  return fluent(withEmptyInputFacts(scopeParser(multiResult, combinedOptionScope(parsers, parsers.map((_, index) => index))), emptyInputFacts));
 }
 function createObjectLikeInitialError(context, noMatchContext, errors) {
-  if (context.buffer.length < 1) {
-    const customEndOfInput = errors?.endOfInput;
-    return {
-      consumed: 0,
-      error: customEndOfInput ? typeof customEndOfInput === "function" ? customEndOfInput(noMatchContext) : customEndOfInput : generateNoMatchError(noMatchContext)
-    };
-  }
+  const empty = context.buffer.length < 1;
   const token = context.buffer[0];
-  const customMessage = errors?.unexpectedInput;
-  if (customMessage)
+  const usage = context.usage;
+  const endOfInput = errors?.endOfInput;
+  const unexpectedInput = errors?.unexpectedInput;
+  const suggestions = errors?.suggestions;
+  if (empty) {
+    if (endOfInput != null && typeof endOfInput !== "function")
+      return {
+        success: false,
+        consumed: 0,
+        error: endOfInput
+      };
+    return createDeferredFailure(0, () => endOfInput != null ? endOfInput(noMatchContext) : generateNoMatchError(noMatchContext));
+  }
+  if (unexpectedInput != null && typeof unexpectedInput !== "function")
     return {
+      success: false,
       consumed: 0,
-      error: typeof customMessage === "function" ? customMessage(token) : customMessage
+      error: unexpectedInput
     };
-  const baseError = message`Unexpected option or argument: ${token}.`;
-  return {
-    consumed: 0,
-    error: createErrorWithSuggestions(baseError, token, context.usage, "both", errors?.suggestions)
-  };
+  return createDeferredFailure(0, () => {
+    if (unexpectedInput != null)
+      return unexpectedInput(token);
+    return createErrorWithSuggestions(message`Unexpected option or argument: ${token}.`, token, usage, "both", suggestions);
+  });
 }
 function* suggestObjectSync(context, prefix, parserPairs) {
   const runtime = createDependencyRuntimeContext(context.dependencyRegistry?.clone());
@@ -9308,9 +11187,13 @@ function object(labelOrParsers, maybeParsersOrOptions, maybeOptions) {
     if (result.consumed.length === 0 && result.next.state === fieldState)
       return {
         success: true,
-        next: context,
+        next: {
+          ...context,
+          ...getPassThroughFailureHint(result.next)
+        },
         consumed: []
       };
+    adoptOptionScope(context, result.next);
     const mergedExec = mergeChildExec(context.exec, result.next.exec);
     const nextState = result.next.state === fieldState ? context.state : {
       ...context.state,
@@ -9343,10 +11226,10 @@ function object(labelOrParsers, maybeParsersOrOptions, maybeOptions) {
     parse(context) {
       const fieldState = createFieldStateGetter(context.state, getObjectParseChildState)(field, parser);
       return dispatchByMode(combinedMode, () => {
-        const result = parser.parse(withChildContext$1(context, field, fieldState, parser));
+        const result = parser.parse(withChildContext$1(forkOptionScope(context), field, fieldState, parser));
         return adaptFieldLaneResult(context, field, parser, fieldState, result);
       }, async () => {
-        const result = await parser.parse(withChildContext$1(context, field, fieldState, parser));
+        const result = await parser.parse(withChildContext$1(forkOptionScope(context), field, fieldState, parser));
         return adaptFieldLaneResult(context, field, parser, fieldState, result);
       });
     }
@@ -9364,8 +11247,9 @@ function object(labelOrParsers, maybeParsersOrOptions, maybeOptions) {
       consumingFailure = undefined;
       const getFieldState = createFieldStateGetter(currentContext.state, getObjectParseChildState);
       for (const [field, parser] of orderBeforePassThrough(parserPairs, currentContext, ([, parser$1]) => parser$1, ([field$1, parser$1]) => getFieldState(field$1, parser$1), passThroughParsers)) {
-        const result = parser.parse(withPassThroughFailure(withChildContext$1(currentContext, field, getFieldState(field, parser), parser), consumingFailure, getPassThroughPriority(parser, getFieldState(field, parser), currentContext.buffer[0])));
+        const result = parser.parse(withPassThroughFailure(withChildContext$1(forkOptionScope(currentContext), field, getFieldState(field, parser), parser), consumingFailure, getPassThroughPriority(parser, getFieldState(field, parser), currentContext.buffer[0])));
         if (result.success && result.consumed.length > 0) {
+          adoptOptionScope(currentContext, result.next);
           const mergedExec = mergeChildExec(currentContext.exec, result.next.exec);
           currentContext = {
             ...currentContext,
@@ -9387,9 +11271,11 @@ function object(labelOrParsers, maybeParsersOrOptions, maybeOptions) {
           madeProgress = true;
           consumedFields.add(field);
           break;
-        } else if (result.success)
+        } else if (result.success) {
           consumingFailure = retainConsumingFailureHint(consumingFailure, currentContext, result.next);
-        else {
+          if (consumingFailure != null && error.consumed < consumingFailure.failure.consumed)
+            error = consumingFailure.failure;
+        } else {
           const match = getOptionMatch(parser, getFieldState(field, parser), currentContext.buffer[0]);
           if (result.consumed > 0 && match != null)
             consumingFailure = retainConsumingFailure(consumingFailure, result, match.priority);
@@ -9407,8 +11293,9 @@ function object(labelOrParsers, maybeParsersOrOptions, maybeOptions) {
         if (parser.leadingNames.size > 0 || typedParser.acceptingAnyToken)
           continue;
         const fieldState = getFieldState(field, parser);
-        const result = typedParser.parse(withPassThroughFailure(withChildContext$1(currentContext, field, fieldState, parser), consumingFailure, getPassThroughPriority(parser, getFieldState(field, parser), currentContext.buffer[0])));
+        const result = typedParser.parse(withPassThroughFailure(withChildContext$1(forkOptionScope(currentContext), field, fieldState, parser), consumingFailure, getPassThroughPriority(parser, getFieldState(field, parser), currentContext.buffer[0])));
         if (result.success && result.consumed.length === 0 && result.next.state !== fieldState) {
+          adoptOptionScope(currentContext, result.next);
           const mergedExec = mergeChildExec(currentContext.exec, result.next.exec);
           currentContext = {
             ...currentContext,
@@ -9428,7 +11315,7 @@ function object(labelOrParsers, maybeParsersOrOptions, maybeOptions) {
     if (anySuccess)
       return {
         success: true,
-        next: withPassThroughFailure(currentContext, consumingFailure),
+        next: withReturnedConsumingFailure(currentContext, consumingFailure),
         consumed: allConsumed
       };
     if (currentContext.buffer.length === 0) {
@@ -9468,10 +11355,7 @@ function object(labelOrParsers, maybeParsersOrOptions, maybeOptions) {
           success: false
         };
     }
-    return {
-      ...error,
-      success: false
-    };
+    return error;
   };
   const parseAsync = async (context) => {
     let error = getInitialError(context);
@@ -9486,9 +11370,10 @@ function object(labelOrParsers, maybeParsersOrOptions, maybeOptions) {
       consumingFailure = undefined;
       const getFieldState = createFieldStateGetter(currentContext.state, getObjectParseChildState);
       for (const [field, parser] of orderBeforePassThrough(parserPairs, currentContext, ([, parser$1]) => parser$1, ([field$1, parser$1]) => getFieldState(field$1, parser$1), passThroughParsers)) {
-        const resultOrPromise = parser.parse(withPassThroughFailure(withChildContext$1(currentContext, field, getFieldState(field, parser), parser), consumingFailure, getPassThroughPriority(parser, getFieldState(field, parser), currentContext.buffer[0])));
+        const resultOrPromise = parser.parse(withPassThroughFailure(withChildContext$1(forkOptionScope(currentContext), field, getFieldState(field, parser), parser), consumingFailure, getPassThroughPriority(parser, getFieldState(field, parser), currentContext.buffer[0])));
         const result = await resultOrPromise;
         if (result.success && result.consumed.length > 0) {
+          adoptOptionScope(currentContext, result.next);
           const mergedExec = mergeChildExec(currentContext.exec, result.next.exec);
           currentContext = {
             ...currentContext,
@@ -9510,9 +11395,11 @@ function object(labelOrParsers, maybeParsersOrOptions, maybeOptions) {
           madeProgress = true;
           consumedFields.add(field);
           break;
-        } else if (result.success)
+        } else if (result.success) {
           consumingFailure = retainConsumingFailureHint(consumingFailure, currentContext, result.next);
-        else {
+          if (consumingFailure != null && error.consumed < consumingFailure.failure.consumed)
+            error = consumingFailure.failure;
+        } else {
           const match = getOptionMatch(parser, getFieldState(field, parser), currentContext.buffer[0]);
           if (result.consumed > 0 && match != null)
             consumingFailure = retainConsumingFailure(consumingFailure, result, match.priority);
@@ -9529,9 +11416,10 @@ function object(labelOrParsers, maybeParsersOrOptions, maybeOptions) {
         if (parser.leadingNames.size > 0 || parser.acceptingAnyToken)
           continue;
         const fieldState = getFieldState(field, parser);
-        const resultOrPromise = parser.parse(withPassThroughFailure(withChildContext$1(currentContext, field, fieldState, parser), consumingFailure, getPassThroughPriority(parser, getFieldState(field, parser), currentContext.buffer[0])));
+        const resultOrPromise = parser.parse(withPassThroughFailure(withChildContext$1(forkOptionScope(currentContext), field, fieldState, parser), consumingFailure, getPassThroughPriority(parser, getFieldState(field, parser), currentContext.buffer[0])));
         const result = await resultOrPromise;
         if (result.success && result.consumed.length === 0 && result.next.state !== fieldState) {
+          adoptOptionScope(currentContext, result.next);
           const mergedExec = mergeChildExec(currentContext.exec, result.next.exec);
           currentContext = {
             ...currentContext,
@@ -9551,7 +11439,7 @@ function object(labelOrParsers, maybeParsersOrOptions, maybeOptions) {
     if (anySuccess)
       return {
         success: true,
-        next: withPassThroughFailure(currentContext, consumingFailure),
+        next: withReturnedConsumingFailure(currentContext, consumingFailure),
         consumed: allConsumed
       };
     if (currentContext.buffer.length === 0) {
@@ -9591,18 +11479,16 @@ function object(labelOrParsers, maybeParsersOrOptions, maybeOptions) {
           success: false
         };
     }
-    return {
-      ...error,
-      success: false
-    };
+    return error;
   };
+  const commandUsageScopes = new Map(parserPairs.map(([field]) => [field, /* @__PURE__ */ new WeakMap]));
   const objectParser = {
     mode: combinedMode,
     $valueType: [],
     $stateType: [],
     [fieldParsersKey]: parserPairs,
     priority: Math.max(...parserKeys.map((k) => parsers[k].priority)),
-    usage: applyHiddenToUsage(parserPairs.flatMap(([_, p]) => p.usage), options.hidden),
+    usage: applyHiddenToUsage(parserPairs.flatMap(([field, p]) => scopeCommandUsage(p.usage, commandUsageScopes.get(field))), options.hidden),
     leadingNames: sharedBufferLeadingNames(parserPairs.map(([_, p]) => p)),
     acceptingAnyToken: parserPairs.some(([_, p]) => p.acceptingAnyToken),
     canSkip(state, exec) {
@@ -9897,6 +11783,11 @@ function object(labelOrParsers, maybeParsersOrOptions, maybeOptions) {
       }, () => suggestObjectAsync(context, prefix, parserPairs));
     },
     getDocFragments(state, defaultValue) {
+      const children = [];
+      const collect = (docs) => {
+        children.push(docs);
+        return docs.fragments;
+      };
       let commandMetadata;
       const fragments = parserPairs.flatMap(([field, p]) => {
         const fieldState = state.kind === "unavailable" ? { kind: "unavailable" } : {
@@ -9904,8 +11795,8 @@ function object(labelOrParsers, maybeParsersOrOptions, maybeOptions) {
           state: state.state[field]
         };
         const docs = p.getDocFragments(fieldState, defaultValue?.[field]);
-        commandMetadata = collectCommandDocMetadata(commandMetadata, docs);
-        return docs.fragments;
+        commandMetadata = collectCommandDocMetadata(commandMetadata, docs, false, commandUsageScopes.get(field));
+        return collect(docs);
       });
       const hiddenAwareFragments = applyHiddenToDocFragments(fragments, options.hidden);
       const entries = hiddenAwareFragments.filter((d) => d.type === "entry");
@@ -9924,6 +11815,7 @@ function object(labelOrParsers, maybeParsersOrOptions, maybeOptions) {
       };
       sections.push(section);
       return withCommandDocMetadata({
+        ...sourceDocumentation(children, options.hidden),
         ...commandMetadata,
         fragments: sections.map((s) => ({
           ...s,
@@ -9962,9 +11854,22 @@ function object(labelOrParsers, maybeParsersOrOptions, maybeOptions) {
     });
   defineParseLanes(objectParser, objectParseLanes);
   defineInheritedAnnotationParser(objectParser);
-  defineOptionMatch(objectParser, (state, token) => combineOptionMatches(parserPairs.map(([field, parser]) => getOptionMatch(parser, getAnnotatedFieldState(state, typeof field === "number" ? String(field) : field, parser), token))));
-  definePassThroughPriority(objectParser, parserPairs.map(([, parser]) => parser), (state, token) => combinePassThroughPriorities(parserPairs.map(([field, parser]) => getPassThroughPriority(parser, getAnnotatedFieldState(state, typeof field === "number" ? String(field) : field, parser), token))));
-  return fluent(objectParser);
+  defineReachableChildren(objectParser, parserPairs.map(([, parser]) => parser), (state) => {
+    const getFieldState = createFieldStateGetter(state, getObjectParseChildState);
+    return parserPairs.map(([field, parser]) => ({
+      parser,
+      state: getWrappedChildParseState(state, getFieldState(field, parser), parser)
+    }));
+  });
+  return captureDocParser(fluent(withEmptyInputFacts(scopeParser(objectParser, combinedOptionScope(parserPairs.map(([, p]) => p), parserPairs.map(([field]) => field)), undefined, true), combinedMode === "sync" ? objectFacts(parserPairs.map(([, p]) => ({
+    facts: getEmptyInputFacts(p),
+    matchesTokens: p.leadingNames.size > 0 || p.acceptingAnyToken
+  })), parserPairs.map(([field]) => field)) : {})), {
+    kind: "object",
+    children: parserPairs.map((pair) => pair[1]),
+    label,
+    hidden: options.hidden
+  });
 }
 function group(label, parser, options = {}) {
   validateLabel(label);
@@ -9998,8 +11903,14 @@ function group(label, parser, options = {}) {
       return parser.suggest(context, prefix);
     },
     getDocFragments: (state, defaultValue) => {
+      const children = [];
+      const collect = (docs$1) => {
+        children.push(docs$1);
+        return docs$1.fragments;
+      };
       const docs = parser.getDocFragments(state, defaultValue);
-      const { brief, description, footer, fragments } = docs;
+      const { brief, description, footer } = docs;
+      const fragments = collect(docs);
       const hiddenAwareFragments = applyHiddenToDocFragments(fragments, options.hidden);
       const allEntries = [];
       const titledSections = [];
@@ -10032,6 +11943,7 @@ function group(label, parser, options = {}) {
         entries: allEntries
       } : { entries: allEntries };
       return withCommandDocMetadata({
+        ...sourceDocumentation(children, options.hidden),
         brief,
         description,
         footer,
@@ -10091,9 +12003,20 @@ function group(label, parser, options = {}) {
       enumerable: false
     });
   delegateKnownCompletion(groupParser, parser);
-  defineOptionMatch(groupParser, (state, token) => getOptionMatch(parser, state, token));
-  definePassThroughPriority(groupParser, [parser], (state, token) => getPassThroughPriority(parser, state, token));
-  return fluent(groupParser);
+  defineReachableChildren(groupParser, [parser], (state) => [{
+    parser,
+    state
+  }]);
+  return fluent(withEmptyInputFacts(scopeParser(groupParser, combinedOptionScope([parser])), getEmptyInputFacts(parser)));
+}
+function commandDocBranchContext(context, activeIndex, nextIndex) {
+  if (activeIndex == null || activeIndex === nextIndex)
+    return context;
+  const exec = withoutCommandDocPolicySubtree(context.exec, [...context.exec?.path ?? [], activeIndex]);
+  return exec === context.exec ? context : {
+    ...context,
+    exec
+  };
 }
 // node_modules/@optique/core/dist/nonempty.js
 function ensureNonEmptyString(value) {
@@ -10156,7 +12079,7 @@ function choice(choices, options = {}) {
     const numberInvalidChoice = options.errors?.invalidChoice;
     const numberStrings = numberChoices.map((v) => Object.is(v, -0) ? "-0" : String(v));
     const frozenNumberChoices = Object.freeze(numberChoices);
-    return {
+    return captureDocValue({
       mode: "sync",
       metavar: metavar$1,
       placeholder: choices[0],
@@ -10224,21 +12147,38 @@ function choice(choices, options = {}) {
           text: valueStr
         }));
       }
-    };
+    }, {
+      kind: "number",
+      choices: numberChoices,
+      preserveNegativeZero: true,
+      canFormatDefault: true
+    });
   }
   const stringChoices = Object.freeze([...new Set(choices)]);
   const stringOptions = options;
   checkBooleanOption(stringOptions, "caseInsensitive");
+  const customKey = stringOptions.key;
+  if (customKey !== undefined && typeof customKey !== "function")
+    throw new TypeError("Expected key to be a function.");
+  if (customKey !== undefined && stringOptions.caseInsensitive !== undefined)
+    throw new TypeError("Cannot use key with caseInsensitive.");
   const caseInsensitive = stringOptions.caseInsensitive ?? false;
-  const normalizedValues = caseInsensitive ? stringChoices.map((v) => v.toLowerCase()) : stringChoices;
-  if (caseInsensitive) {
+  const matchingKey = customKey ?? (caseInsensitive ? (text$1) => text$1.toLowerCase() : (text$1) => text$1);
+  function getMatchingKey(text$1) {
+    const result = matchingKey(text$1);
+    if (typeof result !== "string")
+      throw new TypeError("Expected key to return a string.");
+    return result;
+  }
+  const matchingKeys = stringChoices.map(getMatchingKey);
+  if (caseInsensitive || customKey !== undefined) {
     const seen = /* @__PURE__ */ new Map;
     for (let i = 0;i < stringChoices.length; i++) {
-      const nv = normalizedValues[i];
+      const nv = matchingKeys[i];
       const original = stringChoices[i];
       const prev = seen.get(nv);
       if (prev !== undefined && prev !== original)
-        throw new TypeError(`Ambiguous choices for case-insensitive matching: ${JSON.stringify(prev)} and ${JSON.stringify(original)} both normalize to ${JSON.stringify(nv)}.`);
+        throw new TypeError(`Ambiguous choices for ${caseInsensitive ? "case-insensitive" : "custom key"} matching: ${JSON.stringify(prev)} and ${JSON.stringify(original)} both normalize to ${JSON.stringify(nv)}.`);
       seen.set(nv, original);
     }
   }
@@ -10265,14 +12205,19 @@ function choice(choices, options = {}) {
     maxDistance: stringSuggest.maxDistance,
     maxSuggestions: stringSuggest.maxSuggestions
   } : stringSuggest;
-  return {
+  return captureDocValue({
     mode: "sync",
     metavar: metavar$1,
     placeholder: choices[0],
     choices: stringChoices,
     parse(input) {
-      const normalizedInput = caseInsensitive ? input.toLowerCase() : input;
-      const index = normalizedValues.indexOf(normalizedInput);
+      let inputKey;
+      try {
+        inputKey = getMatchingKey(input);
+      } catch {
+        inputKey = undefined;
+      }
+      const index = inputKey === undefined ? -1 : matchingKeys.indexOf(inputKey);
       if (index < 0)
         return {
           success: false,
@@ -10287,17 +12232,28 @@ function choice(choices, options = {}) {
       return String(value);
     },
     suggest(prefix) {
-      const normalizedPrefix = caseInsensitive ? prefix.toLowerCase() : prefix;
-      return stringChoices.filter((value) => {
-        const normalizedValue = caseInsensitive ? value.toLowerCase() : value;
-        return normalizedValue.startsWith(normalizedPrefix);
-      }).map((value) => ({
+      let matchingPrefix;
+      try {
+        matchingPrefix = getMatchingKey(prefix);
+      } catch {
+        return [];
+      }
+      return stringChoices.filter((_value, index) => matchingKeys[index].startsWith(matchingPrefix)).map((value) => ({
         kind: "literal",
         text: value
       }));
     }
-  };
+  }, {
+    kind: "string",
+    choices: stringChoices,
+    canFormatDefault: customKey === undefined && !caseInsensitive
+  });
 }
+var fileSuggestionTypes = new Set([
+  "file",
+  "directory",
+  "any"
+]);
 function checkBooleanOption(options, key) {
   const value = options?.[key];
   if (value !== undefined && typeof value !== "boolean")
@@ -10381,7 +12337,7 @@ function string(options = {}) {
   const patternSource = options.pattern?.source ?? null;
   const patternFlags = options.pattern?.flags ?? null;
   const patternMismatch = options.errors?.patternMismatch;
-  return {
+  return captureDocValue({
     mode: "sync",
     metavar: metavar$1,
     placeholder: options.placeholder ?? "",
@@ -10406,7 +12362,7 @@ function string(options = {}) {
     format(value) {
       return value;
     }
-  };
+  }, { kind: "string" });
 }
 var IEC_MULTIPLIERS = {
   b: 1,
@@ -11537,6 +13493,22 @@ async function resolveDerivedCompletionAsync(derivedMetadata, state, exec) {
   }, traceEntry.rawInput, exec.dependencyRuntime);
   return replayed ?? traceEntry.preliminaryResult ?? state;
 }
+function unmatchedOptionFailure(invalidOption, usage, errors) {
+  const noMatch = errors?.noMatch;
+  if (noMatch != null && typeof noMatch !== "function")
+    return {
+      success: false,
+      consumed: 0,
+      error: noMatch
+    };
+  return createDeferredFailure(0, () => {
+    if (noMatch != null) {
+      const candidates = new Set(extractOptionNames(usage));
+      return noMatch.call(errors, invalidOption, findSimilar(invalidOption, candidates, DEFAULT_FIND_SIMILAR_OPTIONS));
+    }
+    return createErrorWithSuggestions(message`No matched option for ${optionName(invalidOption)}.`, invalidOption, usage, "option");
+  });
+}
 function constant(value) {
   const result = {
     $valueType: [],
@@ -11567,10 +13539,19 @@ function constant(value) {
       return [];
     },
     getDocFragments(_state, _defaultValue) {
-      return { fragments: [] };
+      return {
+        fragments: [],
+        sourceOnly: true
+      };
     }
   };
   defineKnownCompletion(result, (state) => normalizeInjectedAnnotationState(state));
+  defineEmptyInputFacts(result, {
+    step: "success",
+    next: UNCHANGED,
+    afterStep: true,
+    fromInitial: true
+  });
   Object.defineProperty(result, "placeholder", {
     value,
     configurable: true,
@@ -11619,14 +13600,31 @@ function joinedOptionPrefix(names, input) {
   return names.filter((name) => name.startsWith("--") || name.startsWith("/") || name.startsWith("-") && name.length > 2).map((name) => name + (name.startsWith("/") ? ":" : "=")).find((prefix) => input.startsWith(prefix));
 }
 function* suggestOptionSync(optionNames$1, valueParser, hidden, description, context, prefix) {
-  if (hidden || context.optionsTerminated)
+  if (hidden)
     return;
-  const expectingValue = context.buffer.length > 0 && optionNames$1.includes(context.buffer[context.buffer.length - 1]);
+  if (context.optionsTerminated)
+    return;
+  const waitingForValue = context.buffer.length > 0 && optionNames$1.includes(context.buffer[context.buffer.length - 1]);
+  if (valueParser != null && !waitingForValue && !isTerminalValueState(context.state)) {
+    const attached = attachedValuePrefix(context, prefix, optionNames$1);
+    if (attached != null) {
+      if (attached.value.length === 0 && optionNames$1.includes(prefix))
+        yield {
+          kind: "literal",
+          text: prefix,
+          ...description != null ? { description } : {}
+        };
+      if (valueParser.suggest != null)
+        for (const suggestion of getSuggestionsWithDependency(valueParser, attached.value, context.dependencyRegistry, context.exec))
+          yield prefixSuggestion(attached.head, suggestion);
+      return;
+    }
+  }
   const joinedPrefix = joinedOptionPrefix(optionNames$1, prefix);
-  if (joinedPrefix !== undefined && !expectingValue) {
+  if (joinedPrefix !== undefined && !waitingForValue) {
     const optionPart = joinedPrefix.slice(0, -1);
     const valuePart = prefix.slice(joinedPrefix.length);
-    if (optionNames$1.includes(optionPart)) {
+    if (optionNames$1.includes(optionPart) && !/^-[^-]$/u.test(optionPart)) {
       if (valueParser && valueParser.suggest) {
         const valueSuggestions = getSuggestionsWithDependency(valueParser, valuePart, context.dependencyRegistry, context.exec);
         for (const suggestion of valueSuggestions)
@@ -11641,10 +13639,10 @@ function* suggestOptionSync(optionNames$1, valueParser, hidden, description, con
       }
     }
   } else {
-    if (!expectingValue && (prefix.startsWith("--") || prefix.startsWith("-") || prefix.startsWith("/") || prefix.startsWith("+"))) {
+    if (!waitingForValue && (prefix.startsWith("--") || prefix.startsWith("-") || prefix.startsWith("/") || prefix.startsWith("+"))) {
       for (const optionName$1 of optionNames$1)
         if (optionName$1.startsWith(prefix)) {
-          if (prefix === "-" && optionName$1.length !== 2)
+          if (prefix === "-" && !/^-[^-]$/u.test(optionName$1))
             continue;
           yield {
             kind: "literal",
@@ -11706,14 +13704,31 @@ async function* getSuggestionsWithDependencyAsync(valueParser, prefix, dependenc
     yield suggestion;
 }
 async function* suggestOptionAsync(optionNames$1, valueParser, hidden, description, context, prefix) {
-  if (hidden || context.optionsTerminated)
+  if (hidden)
     return;
-  const expectingValue = context.buffer.length > 0 && optionNames$1.includes(context.buffer[context.buffer.length - 1]);
+  if (context.optionsTerminated)
+    return;
+  const waitingForValue = context.buffer.length > 0 && optionNames$1.includes(context.buffer[context.buffer.length - 1]);
+  if (valueParser != null && !waitingForValue && !isTerminalValueState(context.state)) {
+    const attached = attachedValuePrefix(context, prefix, optionNames$1);
+    if (attached != null) {
+      if (attached.value.length === 0 && optionNames$1.includes(prefix))
+        yield {
+          kind: "literal",
+          text: prefix,
+          ...description != null ? { description } : {}
+        };
+      if (valueParser.suggest != null)
+        for await (const suggestion of getSuggestionsWithDependencyAsync(valueParser, attached.value, context.dependencyRegistry, context.exec))
+          yield prefixSuggestion(attached.head, suggestion);
+      return;
+    }
+  }
   const joinedPrefix = joinedOptionPrefix(optionNames$1, prefix);
-  if (joinedPrefix !== undefined && !expectingValue) {
+  if (joinedPrefix !== undefined && !waitingForValue) {
     const optionPart = joinedPrefix.slice(0, -1);
     const valuePart = prefix.slice(joinedPrefix.length);
-    if (optionNames$1.includes(optionPart)) {
+    if (optionNames$1.includes(optionPart) && !/^-[^-]$/u.test(optionPart)) {
       if (valueParser && valueParser.suggest) {
         const valueSuggestions = getSuggestionsWithDependencyAsync(valueParser, valuePart, context.dependencyRegistry, context.exec);
         for await (const suggestion of valueSuggestions)
@@ -11728,10 +13743,10 @@ async function* suggestOptionAsync(optionNames$1, valueParser, hidden, descripti
       }
     }
   } else {
-    if (!expectingValue && (prefix.startsWith("--") || prefix.startsWith("-") || prefix.startsWith("/") || prefix.startsWith("+"))) {
+    if (!waitingForValue && (prefix.startsWith("--") || prefix.startsWith("-") || prefix.startsWith("/") || prefix.startsWith("+"))) {
       for (const optionName$1 of optionNames$1)
         if (optionName$1.startsWith(prefix)) {
-          if (prefix === "-" && optionName$1.length !== 2)
+          if (prefix === "-" && !/^-[^-]$/u.test(optionName$1))
             continue;
           yield {
             kind: "literal",
@@ -11898,11 +13913,21 @@ function option(...args) {
           };
         });
       }
-      const prefixes = optionNames$1.filter((name) => name.startsWith("--") || name.startsWith("/") || name.startsWith("-") && name.length > 2).map((name) => name.startsWith("/") ? `${name}:` : `${name}=`);
-      for (const prefix of prefixes) {
+      const prefixes = optionNames$1.filter((name) => name.startsWith("--") || name.startsWith("/") || name.startsWith("-") && name.length > 2 && !/^-[^-]$/u.test(name)).map((name) => ({
+        optionName: name,
+        prefix: name.startsWith("/") ? `${name}:` : `${name}=`
+      }));
+      if (valueParser != null && optionNames$1.some((name) => /^-[^-]$/u.test(name) && context.buffer[0].startsWith(name)) && !fullNameOwnsToken(context, context.buffer[0])) {
+        for (const name of optionNames$1)
+          if (/^-[^-]$/u.test(name))
+            prefixes.push({
+              optionName: name,
+              prefix: name
+            });
+      }
+      for (const { prefix, optionName: optionName$1 } of prefixes) {
         if (!context.buffer[0].startsWith(prefix))
           continue;
-        const optionName$1 = prefix.slice(0, -1);
         if (hasParsedOptionValue(context.state, valueParser))
           return {
             success: false,
@@ -11943,9 +13968,9 @@ function option(...args) {
         });
       }
       if (valueParser == null) {
-        const shortOptions = optionNames$1.filter((name) => name.match(/^-[^-]$/));
+        const shortOptions = optionNames$1.filter((name) => name.match(/^-[^-]$/u));
         for (const shortOption of shortOptions) {
-          if (!context.buffer[0].startsWith(shortOption))
+          if (!context.buffer[0].startsWith(shortOption) || fullNameOwnsToken(context, context.buffer[0]))
             continue;
           if (hasParsedOptionValue(context.state, valueParser))
             return {
@@ -11961,37 +13986,14 @@ function option(...args) {
                 success: true,
                 value: true
               },
-              buffer: [`-${context.buffer[0].slice(2)}`, ...context.buffer.slice(1)]
+              buffer: [`-${context.buffer[0].slice(shortOption.length)}`, ...context.buffer.slice(1)]
             },
-            consumed: [context.buffer[0].slice(0, 2)]
+            consumed: [context.buffer[0].slice(0, shortOption.length)]
           };
         }
       }
       const invalidOption = context.buffer[0];
-      if (options.errors?.noMatch) {
-        if (typeof options.errors.noMatch !== "function")
-          return {
-            success: false,
-            consumed: 0,
-            error: options.errors.noMatch
-          };
-        const candidates = /* @__PURE__ */ new Set;
-        for (const name of extractOptionNames(context.usage))
-          candidates.add(name);
-        const suggestions = findSimilar(invalidOption, candidates, DEFAULT_FIND_SIMILAR_OPTIONS);
-        const errorMessage = options.errors.noMatch(invalidOption, suggestions);
-        return {
-          success: false,
-          consumed: 0,
-          error: errorMessage
-        };
-      }
-      const baseError = message`No matched option for ${optionName(invalidOption)}.`;
-      return {
-        success: false,
-        consumed: 0,
-        error: createErrorWithSuggestions(baseError, invalidOption, context.usage, "option")
-      };
+      return unmatchedOptionFailure(invalidOption, context.usage, options.errors);
     },
     complete(state, exec) {
       const missing = valueParser == null ? {
@@ -12145,7 +14147,15 @@ function option(...args) {
       configurable: true,
       enumerable: false
     });
-  return fluent(result);
+  else
+    defineEmptyInputFacts(result, failingStepFacts(valueParser == null));
+  return captureDocParser(fluent(result), {
+    kind: "leaf",
+    description: options.description,
+    valueParser,
+    choicesRequested: valueParser != null,
+    boolean: valueParser == null
+  });
 }
 function flag(...args) {
   const lastArg = args.at(-1);
@@ -12217,19 +14227,20 @@ function flag(...args) {
           consumed: context.buffer.slice(0, 1)
         };
       }
-      const prefixes = optionNames$1.filter((name) => name.startsWith("--") || name.startsWith("/") || name.startsWith("-") && name.length > 2).map((name) => name.startsWith("/") ? `${name}:` : `${name}=`);
+      const prefixes = optionNames$1.filter((name) => name.startsWith("--") || name.startsWith("/") || name.startsWith("-") && name.length > 2 && !/^-[^-]$/u.test(name)).map((name) => name.startsWith("/") ? `${name}:` : `${name}=`);
       for (const prefix of prefixes)
         if (context.buffer[0].startsWith(prefix)) {
+          const optionName$1 = prefix.slice(0, -1);
           const value = context.buffer[0].slice(prefix.length);
           return {
             success: false,
             consumed: 1,
-            error: message`Flag ${optionName(prefix.slice(0, -1))} does not accept a value, but got: ${value}.`
+            error: options.errors?.unexpectedValue ? typeof options.errors.unexpectedValue === "function" ? options.errors.unexpectedValue(optionName$1, value) : options.errors.unexpectedValue : message`Flag ${optionName(optionName$1)} does not accept a value, but got: ${value}.`
           };
         }
-      const shortOptions = optionNames$1.filter((name) => name.match(/^-[^-]$/));
+      const shortOptions = optionNames$1.filter((name) => name.match(/^-[^-]$/u));
       for (const shortOption of shortOptions) {
-        if (!context.buffer[0].startsWith(shortOption))
+        if (!context.buffer[0].startsWith(shortOption) || fullNameOwnsToken(context, context.buffer[0]))
           continue;
         if (context.state?.success)
           return {
@@ -12245,36 +14256,13 @@ function flag(...args) {
               success: true,
               value: true
             },
-            buffer: [`-${context.buffer[0].slice(2)}`, ...context.buffer.slice(1)]
+            buffer: [`-${context.buffer[0].slice(shortOption.length)}`, ...context.buffer.slice(1)]
           },
-          consumed: [context.buffer[0].slice(0, 2)]
+          consumed: [context.buffer[0].slice(0, shortOption.length)]
         };
       }
       const invalidOption = context.buffer[0];
-      if (options.errors?.noMatch) {
-        if (typeof options.errors.noMatch !== "function")
-          return {
-            success: false,
-            consumed: 0,
-            error: options.errors.noMatch
-          };
-        const candidates = /* @__PURE__ */ new Set;
-        for (const name of extractOptionNames(context.usage))
-          candidates.add(name);
-        const suggestions = findSimilar(invalidOption, candidates, DEFAULT_FIND_SIMILAR_OPTIONS);
-        const errorMessage = options.errors.noMatch(invalidOption, suggestions);
-        return {
-          success: false,
-          consumed: 0,
-          error: errorMessage
-        };
-      }
-      const baseError = message`No matched option for ${optionName(invalidOption)}.`;
-      return {
-        success: false,
-        consumed: 0,
-        error: createErrorWithSuggestions(baseError, invalidOption, context.usage, "option")
-      };
+      return unmatchedOptionFailure(invalidOption, context.usage, options.errors);
     },
     complete(state, _exec) {
       if (state == null)
@@ -12299,7 +14287,7 @@ function flag(...args) {
       if (prefix.startsWith("--") || prefix.startsWith("-") || prefix.startsWith("/") || prefix.startsWith("+")) {
         for (const optionName$1 of optionNames$1)
           if (optionName$1.startsWith(prefix)) {
-            if (prefix === "-" && optionName$1.length !== 2)
+            if (prefix === "-" && !/^-[^-]$/u.test(optionName$1))
               continue;
             suggestions.push({
               kind: "literal",
@@ -12339,7 +14327,12 @@ function flag(...args) {
     enumerable: false,
     writable: false
   });
-  return fluent(result);
+  defineEmptyInputFacts(result, failingStepFacts(false));
+  return captureDocParser(fluent(result), {
+    kind: "leaf",
+    description: options.description,
+    boolean: true
+  });
 }
 function argument(valueParser, options = {}) {
   const isAsync = valueParser.mode === "async";
@@ -12550,7 +14543,14 @@ function argument(valueParser, options = {}) {
       configurable: true,
       enumerable: false
     });
-  return fluent(result);
+  else
+    defineEmptyInputFacts(result, failingStepFacts(false));
+  return captureDocParser(fluent(result), {
+    kind: "leaf",
+    description: options.description,
+    valueParser,
+    choicesRequested: true
+  });
 }
 function normalizeCommandState(state) {
   return normalizeInjectedAnnotationState(state);
@@ -12586,6 +14586,22 @@ function getVisibleCommandAliases(options) {
   if (!isNonEmptyStringArray(aliases))
     throw new TypeError("Command aliases must be a non-empty array of strings.");
   return aliases;
+}
+function getShowCommandAliases(options) {
+  const showAliases = options.showAliases;
+  if (showAliases == null)
+    return;
+  if (typeof showAliases !== "boolean")
+    throw new TypeError("Command showAliases must be a boolean.");
+  return showAliases;
+}
+function getShowCommandUsage(options) {
+  const showUsage = options.showUsage;
+  if (showUsage == null)
+    return;
+  if (typeof showUsage !== "boolean")
+    throw new TypeError("Command showUsage must be a boolean.");
+  return showUsage;
 }
 function getHiddenCommandAliases(options) {
   const hiddenAliases = options[hiddenCommandAliasesKey];
@@ -12655,26 +14671,42 @@ async function* suggestCommandAsync(context, prefix, name, aliases, parser, opti
 function command(name, parser, options = {}) {
   const commandNames = getCommandNames(name, options);
   const aliases = getVisibleCommandAliases(options);
+  const showAliases = getShowCommandAliases(options);
+  const showUsage = getShowCommandUsage(options);
+  const commandId = Symbol("commandDocScope");
   const hiddenAliases = getHiddenCommandAliases(options);
   validateCommandNames(commandNames, "Command");
   validateUniqueCommandNames(commandNames);
   const isAsync = parser.mode === "async";
   const syncInnerParser = parser;
   const asyncInnerParser = parser;
+  const getChildState = (state, active) => getCommandParseChildState(state, active[0] === "matched" ? parser.initialState : active[1], parser);
+  const selectChild = (state) => {
+    const active = normalizeCommandState(state);
+    return active == null ? undefined : {
+      parser,
+      state: getChildState(state, active),
+      continuesCommand: true
+    };
+  };
+  const commandScope = selectableOptionScope(() => /* @__PURE__ */ new Set);
+  const enteredScope = combinedOptionScope([parser], [name]);
+  const commandUsageId = {};
+  const childUsageScope = /* @__PURE__ */ new WeakMap;
   const result = {
     [Symbol.for("@optique/core/commandParser")]: true,
     mode: parser.mode,
     $valueType: [],
     $stateType: [],
     priority: 15,
-    usage: [{
+    usage: [identifyCommandUsage({
       type: "command",
       name,
       ...aliases.length > 0 && { aliases },
       ...hiddenAliases.length > 0 && { hiddenAliases },
       ...options.usageLine != null && { usageLine: options.usageLine },
       ...options.hidden != null && { hidden: options.hidden }
-    }, ...parser.usage],
+    }, commandUsageId), ...scopeCommandUsage(parser.usage, childUsageScope)],
     leadingNames: new Set(commandNames),
     acceptingAnyToken: false,
     initialState: undefined,
@@ -12703,49 +14735,46 @@ function command(name, parser, options = {}) {
       if (state === undefined) {
         if (context.buffer.length < 1 || !commandNames.includes(context.buffer[0])) {
           const actual = context.buffer.length > 0 ? context.buffer[0] : null;
-          const leadingCmds = extractLeadingCommandNames(context.usage);
-          const rawSuggestions = actual ? findSimilar(actual, leadingCmds, DEFAULT_FIND_SIMILAR_OPTIONS) : [];
-          const suggestions = expandCommandAliasSuggestions(context.usage, rawSuggestions);
-          if (options.errors?.notMatched) {
-            const errorMessage = options.errors.notMatched;
+          const notMatched = options.errors?.notMatched;
+          if (notMatched != null && typeof notMatched !== "function")
             return {
               success: false,
               consumed: 0,
-              error: typeof errorMessage === "function" ? errorMessage(name, actual, suggestions) : errorMessage
+              error: notMatched
             };
-          }
-          if (actual == null)
-            return {
-              success: false,
-              consumed: 0,
-              error: message`Expected command ${optionName(name)}, but got end of input.`
-            };
-          const baseError = message`Expected command ${optionName(name)}, but got ${actual}.`;
-          const suggestionMsg = createSuggestionMessage(suggestions);
-          return {
-            success: false,
-            consumed: 0,
-            error: suggestionMsg.length > 0 ? [
+          const usage = context.usage;
+          return createDeferredFailure(0, () => {
+            const leadingCmds = extractLeadingCommandNames(usage);
+            const rawSuggestions = actual ? findSimilar(actual, leadingCmds, DEFAULT_FIND_SIMILAR_OPTIONS) : [];
+            const suggestions = expandCommandAliasSuggestions(usage, rawSuggestions);
+            if (notMatched != null)
+              return notMatched(name, actual, suggestions);
+            if (actual == null)
+              return message`Expected command ${optionName(name)}, but got end of input.`;
+            const baseError = message`Expected command ${optionName(name)}, but got ${actual}.`;
+            const suggestionMsg = createSuggestionMessage(suggestions);
+            return suggestionMsg.length > 0 ? [
               ...baseError,
               text(`
 
 `),
               ...suggestionMsg
-            ] : baseError
-          };
+            ] : baseError;
+          });
         }
+        commandScope.select(context, enteredScope);
         return {
           success: true,
           next: {
             ...context,
             buffer: context.buffer.slice(1),
             state: createCommandState(context.state, ["matched", name]),
-            ...context.exec != null ? { exec: appendCommandPath(context.exec, name) } : {}
+            ...context.exec != null ? { exec: matchCommandDocPolicy(appendCommandPath(context.exec, name), commandId, showUsage) } : {}
           },
           consumed: context.buffer.slice(0, 1)
         };
       } else if (state[0] === "matched" || state[0] === "parsing") {
-        const innerState = state[0] === "matched" ? getCommandParseChildState(context.state, parser.initialState, parser) : getCommandParseChildState(context.state, state[1], parser);
+        const innerState = getChildState(context.state, state);
         const wrapState = (parseResult) => {
           if (parseResult.success) {
             const mergedExec = mergeChildExec(context.exec, parseResult.next.exec);
@@ -12764,7 +14793,13 @@ function command(name, parser, options = {}) {
           }
           return parseResult;
         };
-        return dispatchByMode(parser.mode, () => wrapState(syncInnerParser.parse(withChildContext(context, name, innerState, parser.usage))), async () => wrapState(await parser.parse(withChildContext(context, name, innerState, parser.usage))));
+        return dispatchByMode(parser.mode, () => wrapState(syncInnerParser.parse(withChildContext({
+          ...context,
+          exec: enterCommandDocPolicy(context.exec, commandId)
+        }, name, innerState, parser.usage))), async () => wrapState(await parser.parse(withChildContext({
+          ...context,
+          exec: enterCommandDocPolicy(context.exec, commandId)
+        }, name, innerState, parser.usage))));
       }
       return {
         success: false,
@@ -12860,9 +14895,11 @@ function command(name, parser, options = {}) {
             type: "entry",
             term: {
               type: "command",
-              name
+              name,
+              ...aliases.length > 0 && { aliases }
             },
-            description: options.brief ?? options.description
+            description: options.brief ?? options.description,
+            ...showAliases != null && { showAliases }
           }]
         }, {});
       }
@@ -12880,17 +14917,18 @@ function command(name, parser, options = {}) {
         brief: innerFragments.brief ?? options.brief,
         description: innerFragments.description ?? options.description,
         footer: innerFragments.footer ?? options.footer
-      }, {
+      }, withSelectedCommandUsage({
         origin: "command",
         brief: innerMetadata?.brief ?? options.brief,
         description: innerMetadata?.description ?? options.description,
         footer: innerMetadata?.footer ?? options.footer
-      });
+      }, [commandUsageId, ...getSelectedCommandUsage(scopeCommandDocMetadata(getCommandDocMetadata(innerFragments), childUsageScope))]));
     },
     [Symbol.for("Deno.customInspect")]() {
       return `command(${JSON.stringify(name)})`;
     }
   };
+  defineBareCommandDocPolicy(result, showUsage);
   if (typeof parser.normalizeValue === "function")
     Object.defineProperty(result, "normalizeValue", {
       value: parser.normalizeValue.bind(parser),
@@ -12928,25 +14966,29 @@ function command(name, parser, options = {}) {
     configurable: true,
     enumerable: false
   });
-  definePassThroughPriority(result, [parser], (state, token) => {
-    const active = normalizeCommandState(state);
-    if (active == null)
-      return;
-    const childState = active[0] === "matched" ? parser.initialState : active[1];
-    return getPassThroughPriority(parser, getCommandParseChildState(state, childState, parser), token);
+  defineReachableChildren(result, [parser], (state) => {
+    const child = selectChild(state);
+    return child == null ? [] : [child];
   });
-  defineOptionMatch(result, (state, token) => {
-    const active = normalizeCommandState(state);
-    if (active == null)
-      return;
-    const childState = active[0] === "matched" ? parser.initialState : active[1];
-    const match = getOptionMatch(parser, getCommandParseChildState(state, childState, parser), token);
-    return match == null ? undefined : {
-      ...match,
-      continuesCommand: true
-    };
+  const scoped = scopeParser(result, commandScope.source, (context) => {
+    if (normalizeCommandState(context.state) != null)
+      commandScope.select(context, enteredScope);
   });
-  return fluent(result);
+  defineEmptyInputFacts(scoped, failingStepFacts(false));
+  return captureDocParser(fluent(scoped), {
+    kind: "command",
+    name,
+    aliases,
+    hiddenAliases,
+    showAliases,
+    showUsage,
+    hidden: options.hidden,
+    brief: options.brief,
+    description: options.description,
+    footer: options.footer,
+    usageLine: options.usageLine,
+    children: [parser]
+  });
 }
 
 // node_modules/@optique/core/dist/completion.js
@@ -14402,7 +16444,7 @@ var fish = {
   name: "fish",
   generateScript(programName, args = []) {
     validateProgramName2(programName);
-    const escapedArgs = args.map((arg) => `'${arg.replace(/'/g, "\\'")}'`).join(" ");
+    const escapedArgs = args.map((arg) => `'${arg.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`).join(" ");
     const functionName = `__${programName}_complete`;
     return `
 function ${functionName}
@@ -15665,6 +17707,17 @@ ${escapedArgs ? `    $completionArgs += @(${escapedArgs})
   }
 };
 
+// node_modules/@optique/core/dist/internal/help-request.js
+var helpRequestKey = Symbol.for("@optique/core/internal/help-request");
+var defaultDispatchKey = Symbol.for("@optique/core/internal/default-dispatch");
+function getDefaultDispatch(parser) {
+  return Reflect.get(parser, defaultDispatchKey);
+}
+function getHelpRequest(options) {
+  const value = Reflect.get(options, helpRequestKey);
+  return Array.isArray(value) && value.every((part) => typeof part === "string") ? value : undefined;
+}
+
 // node_modules/@optique/core/dist/facade.js
 function longestMatchForMetaCommands(...parsers) {
   const options = { [allowDuplicateLeadingCommandNamesKey]: true };
@@ -15766,7 +17819,10 @@ function createCompletionParser(programName, availableShells, commandConfig, opt
         hidden: optionConfig.hidden
       }));
     const completionOptionParser = completionOptions.length === 1 ? completionOptions[0] : longestMatch(...completionOptions);
-    const argsParser = withDefault(multiple(argument(string({ metavar: "ARG" }), { description: message`Command line arguments for completion suggestions (used by shell integration; you usually don't need to provide this).` })), []);
+    const argsParser = withDefault(multiple(argument(string({ metavar: "ARG" }), {
+      description: message`Command line arguments for completion suggestions (used by shell integration; you usually don't need to provide this).`,
+      hidden: optionConfig.hidden
+    })), []);
     completionOption = object({
       shell: completionOptionParser,
       args: argsParser
@@ -15776,6 +17832,103 @@ function createCompletionParser(programName, availableShells, commandConfig, opt
     completionCommand,
     completionOption
   };
+}
+function getFirstMetaEntries(options) {
+  return [
+    [
+      "help",
+      "command",
+      options.help?.command,
+      "help"
+    ],
+    [
+      "version",
+      "command",
+      options.version?.command,
+      "version"
+    ],
+    [
+      "completion",
+      "command",
+      options.completion?.command,
+      "completion"
+    ],
+    [
+      "help",
+      "option",
+      options.help?.option,
+      "--help"
+    ],
+    [
+      "version",
+      "option",
+      options.version?.option,
+      "--version"
+    ],
+    [
+      "completion",
+      "option",
+      options.completion?.option,
+      "--completion"
+    ]
+  ];
+}
+function matchFirstMeta(parser, options, args) {
+  const first = args[0];
+  const dispatch = getDefaultDispatch(parser);
+  if (dispatch == null || first == null || first === "--" || dispatch.isNamed(first))
+    return;
+  for (const [feature, form, config, fallback] of getFirstMetaEntries(options)) {
+    if (!config)
+      continue;
+    for (const name of (config === true ? undefined : config.names) ?? [fallback]) {
+      if (first === name)
+        return {
+          feature,
+          form,
+          name,
+          attached: undefined
+        };
+      if (feature === "completion" && form === "option" && first.startsWith(`${name}=`))
+        return {
+          feature,
+          form,
+          name,
+          attached: first.slice(name.length + 1)
+        };
+    }
+  }
+  return;
+}
+function classifyFirstMeta(entry, args, helpOptionNames) {
+  const next = args[1];
+  if (entry.form === "command" && helpOptionNames.includes(next))
+    return {
+      type: "help",
+      commands: [entry.name]
+    };
+  switch (entry.feature) {
+    case "help":
+      return {
+        type: "help",
+        commands: entry.form === "command" ? args.slice(1) : []
+      };
+    case "version":
+      return entry.form === "option" || next == null ? { type: "version" } : {
+        type: "error",
+        error: message`Unexpected option or argument: ${next}.`,
+        commandPath: [],
+        rootDocs: true
+      };
+    case "completion":
+      return {
+        type: "completion",
+        source: entry.form,
+        scriptArgs: args.slice(0, entry.attached == null ? 2 : 1),
+        shell: entry.attached ?? next ?? "",
+        args: args.slice(entry.attached == null ? 2 : 1)
+      };
+  }
 }
 function createMetaOptionDocParser(source) {
   return {
@@ -15921,7 +18074,7 @@ function getHelpCommandContext(commandPath, args, helpIndex) {
   }
   return commands;
 }
-function classifyParseFailure(failure, helpOptionNames, helpCommandNames, versionOptionNames, versionCommandNames, completionOptionNames, completionCommandNames) {
+function classifyParseFailure(failure, helpOptionNames, helpCommandNames, versionOptionNames, versionCommandNames, completionOptionNames, completionCommandNames, implicitDefault = false, args = []) {
   if (failure.remainingArgs.length < 1)
     return {
       type: "error",
@@ -15980,8 +18133,9 @@ function classifyParseFailure(failure, helpOptionNames, helpCommandNames, versio
       };
     return {
       type: "help",
-      commands: getHelpCommandContext(failure.commandPath, failure.remainingArgs, winner.index),
-      preferUserCommandDocs: failure.commandPath.length > 0
+      commands: implicitDefault ? failure.commandPath : getHelpCommandContext(failure.commandPath, failure.remainingArgs, winner.index),
+      preferUserCommandDocs: failure.commandPath.length > 0,
+      ...implicitDefault && failure.commandPath.length > 0 ? { parsedDefaultPrefix: args.slice(0, failure.consumedCount) } : {}
     };
   }
   if (winner?.kind === "version")
@@ -16000,7 +18154,7 @@ function classifyParseFailure(failure, helpOptionNames, helpCommandNames, versio
     commandPath: failure.commandPath
   };
 }
-function handleCompletion(completionArgs, programName, parser, completionParser, stdout, stderr, onCompletion, onError, availableShells, colors, maxWidth, termWidth, completionCommandDisplayName, completionOptionDisplayName, isOptionMode, sectionOrder, showUsage, rootOptionSuggestions = [], messageFormatter, theme, automaticWidth = false) {
+function handleCompletion(completionArgs, programName, parser, completionParser, stdout, stderr, onCompletion, onError, availableShells, colors, maxWidth, termWidth, completionCommandDisplayName, completionOptionDisplayName, isOptionMode, sectionOrder, showUsage, rootOptionSuggestions = [], messageFormatter, theme, automaticWidth = false, errors, includeCommandSuggestions = false, scriptArgs) {
   const errorOptions = (format) => automaticWidth ? withAutomaticWidth(format, (width) => {
     maxWidth = width;
   }) : format;
@@ -16009,7 +18163,7 @@ function handleCompletion(completionArgs, programName, parser, completionParser,
   const callOnError = (code, error) => onError(code, error);
   const callOnCompletion = (code) => onCompletion(code);
   if (!shellName) {
-    const error = message`Missing shell name for completion.`;
+    const error = errors?.missingShell ?? message`Missing shell name for completion.`;
     const writeError = () => stderr(renderErrorMessage(error, errorOptions({
       messageFormatter,
       theme,
@@ -16030,14 +18184,13 @@ function handleCompletion(completionArgs, programName, parser, completionParser,
       const displayName = isOptionMode ? completionOptionDisplayName ?? "--completion" : completionCommandDisplayName ?? "completion";
       const doc = getDocPage(completionParser, [displayName]);
       if (doc)
-        stderr(formatDocPage(programName, doc, completionDocOptions({
+        stderr(formatDocPage(programName, withDocShowUsage(doc, showUsage), completionDocOptions({
           messageFormatter,
           theme,
           colors,
           maxWidth,
           termWidth,
-          sectionOrder,
-          showUsage
+          sectionOrder
         })));
     }
     if (!wroteError)
@@ -16049,7 +18202,7 @@ function handleCompletion(completionArgs, programName, parser, completionParser,
       return result;
     }, async () => callOnError(1, error));
   }
-  const shell = availableShells[shellName];
+  const shell = Object.hasOwn(availableShells, shellName) ? availableShells[shellName] : undefined;
   if (!shell) {
     const available = [];
     for (const name in availableShells) {
@@ -16057,7 +18210,8 @@ function handleCompletion(completionArgs, programName, parser, completionParser,
         available.push(text(", "));
       available.push(value(name));
     }
-    const error = message`Unsupported shell ${shellName}. Available shells: ${available}.`;
+    const unsupportedShell = errors?.unsupportedShell;
+    const error = typeof unsupportedShell === "function" ? unsupportedShell(shellName, Object.keys(availableShells)) : unsupportedShell ?? message`Unsupported shell ${shellName}. Available shells: ${available}.`;
     stderr(renderErrorMessage(error, errorOptions({
       messageFormatter,
       theme,
@@ -16074,7 +18228,7 @@ function handleCompletion(completionArgs, programName, parser, completionParser,
   }
   if (args.length === 0) {
     const completionArg = isOptionMode ? completionOptionDisplayName ?? "--completion" : completionCommandDisplayName ?? "completion";
-    const script = shell.generateScript(programName, [completionArg, shellName]);
+    const script = shell.generateScript(programName, scriptArgs ?? [completionArg, shellName]);
     stdout(script);
     return dispatchByMode(parser.mode, () => {
       const result = callOnCompletion(0);
@@ -16086,7 +18240,7 @@ function handleCompletion(completionArgs, programName, parser, completionParser,
   return dispatchByMode(parser.mode, () => {
     const syncParser = parser;
     const completionSuggestions = getSyncCompletionSuggestions(syncParser, args, rootOptionSuggestions);
-    const suggestions = withRootOptionSuggestions(completionSuggestions.suggestions, args, rootOptionSuggestions, completionSuggestions.argumentContext);
+    const suggestions = withRootOptionSuggestions(completionSuggestions.suggestions, args, rootOptionSuggestions, completionSuggestions.argumentContext, includeCommandSuggestions);
     for (const chunk of shell.encodeSuggestions(suggestions))
       stdout(chunk);
     const result = callOnCompletion(0);
@@ -16096,12 +18250,12 @@ function handleCompletion(completionArgs, programName, parser, completionParser,
   }, async () => {
     const asyncParser = parser;
     const completionSuggestions = await getAsyncCompletionSuggestions(asyncParser, args, rootOptionSuggestions);
-    for (const chunk of shell.encodeSuggestions(withRootOptionSuggestions(completionSuggestions.suggestions, args, rootOptionSuggestions, completionSuggestions.argumentContext)))
+    for (const chunk of shell.encodeSuggestions(withRootOptionSuggestions(completionSuggestions.suggestions, args, rootOptionSuggestions, completionSuggestions.argumentContext, includeCommandSuggestions)))
       stdout(chunk);
     return callOnCompletion(0);
   });
 }
-function withRootOptionSuggestions(suggestions, args, extraSuggestions, argumentContext) {
+function withRootOptionSuggestions(suggestions, args, extraSuggestions, argumentContext, includeCommandSuggestions = false) {
   if (extraSuggestions.length === 0)
     return suggestions;
   const prefix = args.at(-1) ?? "";
@@ -16111,7 +18265,7 @@ function withRootOptionSuggestions(suggestions, args, extraSuggestions, argument
     return suggestions;
   if (argumentContext.completedRootOption)
     return suggestions;
-  if (!(prefix === "" || prefix.startsWith("--") || prefix.startsWith("-") || prefix.startsWith("/") || prefix.startsWith("+")))
+  if (!includeCommandSuggestions && !(prefix === "" || prefix.startsWith("--") || prefix.startsWith("-") || prefix.startsWith("/") || prefix.startsWith("+")))
     return suggestions;
   const seen = new Set(suggestions.flatMap((suggestion) => suggestion.kind === "literal" ? [suggestion.text] : []));
   const combined = [...suggestions];
@@ -16269,95 +18423,8 @@ function collectActiveValueOptionNames(usage, commandPath, includeDirectAfterCom
     names.delete(name);
   return names;
 }
-function collectRootOptionNames(usage, names, rootLeadingNames) {
-  for (const term of usage)
-    collectRootOptionNamesFromTerm(term, names, rootLeadingNames);
-}
-function collectRootOptionNamesFromTerm(term, names, rootLeadingNames) {
-  switch (term.type) {
-    case "option":
-      for (const name of term.names) {
-        if (!rootLeadingNames.has(name))
-          continue;
-        if (term.metavar != null)
-          names.value.add(name);
-        else
-          names.flag.add(name);
-      }
-      return;
-    case "optional":
-    case "multiple":
-    case "sequence":
-      collectRootOptionNames(term.terms, names, rootLeadingNames);
-      return;
-    case "exclusive":
-      for (const branch of term.terms)
-        collectRootOptionNames(branch, names, rootLeadingNames);
-      return;
-    case "argument":
-    case "command":
-    case "literal":
-    case "passthrough":
-    case "ellipsis":
-      return;
-  }
-}
-function collectActiveOptionNames(usage, commandPath, names, fromExclusive, includeDirectAfterCommandOptions) {
-  if (commandPath.length === 0) {
-    collectOptionNamesAtCurrentCommandDepth(usage, names, false);
-    return;
-  }
-  const [commandName, ...rest] = commandPath;
-  for (let i = 0;i < usage.length; i++) {
-    const term = usage[i];
-    if (term.type === "command" && term.name === commandName) {
-      const remainingUsage = usage.slice(i + 1);
-      if (rest.length === 0)
-        collectOptionNamesAtCurrentCommandDepth(remainingUsage, names, !fromExclusive && includeDirectAfterCommandOptions);
-      else
-        collectActiveOptionNames(remainingUsage, rest, names, fromExclusive, includeDirectAfterCommandOptions);
-    } else if (term.type === "exclusive")
-      for (const branch of term.terms)
-        collectActiveOptionNames(branch, commandPath, names, true, includeDirectAfterCommandOptions);
-    else if (term.type === "optional" || term.type === "multiple" || term.type === "sequence")
-      collectActiveOptionNames(term.terms, commandPath, names, fromExclusive, includeDirectAfterCommandOptions);
-  }
-}
 function isRootOptionToken(token, rootOptionSuggestions) {
   return token != null && rootOptionSuggestions.some((suggestion) => token === suggestion.text || token.startsWith(`${suggestion.text}=`));
-}
-function collectOptionNamesAtCurrentCommandDepth(usage, names, afterMatchedCommand) {
-  for (const term of usage)
-    if (collectOptionNamesAtCurrentCommandDepthFromTerm(term, names, afterMatchedCommand))
-      return;
-}
-function collectOptionNamesAtCurrentCommandDepthFromTerm(term, names, afterMatchedCommand) {
-  switch (term.type) {
-    case "command":
-      return !afterMatchedCommand;
-    case "option":
-      if (term.metavar != null)
-        for (const name of term.names)
-          names.value.add(name);
-      else
-        for (const name of term.names)
-          names.flag.add(name);
-      return false;
-    case "optional":
-    case "multiple":
-    case "sequence":
-      collectOptionNamesAtCurrentCommandDepth(term.terms, names, afterMatchedCommand);
-      return false;
-    case "exclusive":
-      for (const branch of term.terms)
-        collectOptionNamesAtCurrentCommandDepth(branch, names, false);
-      return false;
-    case "argument":
-    case "literal":
-    case "passthrough":
-    case "ellipsis":
-      return false;
-  }
 }
 function getRootMetaOptionSuggestions(helpOptionConfig, helpOptionNames, versionOptionConfig, versionOptionNames) {
   const suggestions = [];
@@ -16412,7 +18479,7 @@ function runParser(parserOrProgram, programNameOrArgs, argsOrOptions, optionsPar
     options = optionsParam ?? {};
   }
   validateProgramName(programName);
-  const { colors, messageFormatter, theme: requestedTheme, maxWidth: requestedMaxWidth, termWidth, showDefault, showChoices, sectionOrder, showUsage, usageLine, commandList = "recursive", aboveError = "usage", onError = () => {
+  const { colors, messageFormatter, theme: requestedTheme, maxWidth: requestedMaxWidth, termWidth, showDefault, showChoices, showAliases, showEnvironment, sectionOrder, helpSections, showUsage, usageLine, commandList = "recursive", aboveError = "usage", errorUsage = "root", onError = () => {
     throw new RunParserError("Failed to parse command line arguments.");
   }, stderr = console.error, stdout = console.log, brief, description, examples, author, bugs, footer } = options;
   let maxWidth = requestedMaxWidth;
@@ -16445,6 +18512,9 @@ function runParser(parserOrProgram, programNameOrArgs, argsOrOptions, optionsPar
   const onCompletion = options.completion?.onShow ?? (() => ({}));
   const onCompletionResult = (code) => onCompletion(code);
   const onErrorResult = (code, error) => onError(code, error);
+  for (const label of [helpSections?.commands, helpSections?.options])
+    if (label !== undefined)
+      validateLabel(label);
   if (helpOptionConfig?.names)
     validateOptionNames(helpOptionConfig.names, "Help option");
   if (helpCommandConfig?.names)
@@ -16464,6 +18534,9 @@ function runParser(parserOrProgram, programNameOrArgs, argsOrOptions, optionsPar
   const completionCommandNames = completionCommandConfig?.names ?? ["completion"];
   const completionOptionNames = completionOptionConfig?.names ?? ["--completion"];
   const rootOptionSuggestions = getRootMetaOptionSuggestions(helpOptionConfig, helpOptionNames, versionOptionConfig, versionOptionNames);
+  const defaultDispatch = getDefaultDispatch(parser);
+  const firstMeta = matchFirstMeta(parser, options, args);
+  const implicitDefault = defaultDispatch != null && (args[0] == null || !defaultDispatch.isNamed(args[0]));
   const activeMetaEntries = [];
   if (options.help && helpOptionConfig)
     activeMetaEntries.push([
@@ -16589,23 +18662,31 @@ function runParser(parserOrProgram, programNameOrArgs, argsOrOptions, optionsPar
       case "version":
         stdout(versionValue);
         return onVersion(0);
-      case "completion":
-        return handleCompletion([
-          classified.shell,
-          ...classified.commandPath ?? [],
-          ...classified.args
-        ], programName, parser, classified.source === "command" ? completionParsers.completionCommand : completionParsers.completionOption, stdout, stderr, onCompletionResult, onErrorResult, availableShells, colors, maxWidth, termWidth, completionCommandNames[0], completionOptionNames[0], classified.source === "option", sectionOrder, showUsage, rootOptionSuggestions, messageFormatter, theme, automaticWidth);
+      case "completion": {
+        const completionInput = [...classified.commandPath ?? [], ...classified.args];
+        const completed = completionInput.slice(0, -1);
+        const meta = matchFirstMeta(parser, options, completed);
+        const completionView = meta?.feature === "help" ? meta.form === "command" ? helpParsers.helpCommand : helpParsers.helpOption : meta?.feature === "version" ? meta.form === "command" ? versionParsers.versionCommand : versionParsers.versionOption : meta?.feature === "completion" ? meta.form === "command" ? completionParsers.completionCommand : completionParsers.completionOption : null;
+        const entryPointSuggestions = defaultDispatch != null && meta?.feature === "help" && meta.form === "command" ? defaultDispatch.helpNames(completed.slice(1)).map((text$1) => ({
+          kind: "literal",
+          text: text$1
+        })) : defaultDispatch == null || completed.length !== 0 ? [] : getFirstMetaEntries(options).flatMap(([, form, config, name]) => config && (config === true || !isSuggestionHidden(config.hidden)) ? (config === true ? [name] : config.names ?? [name]).slice(0, form === "command" ? 1 : undefined).filter((text$1) => !defaultDispatch.isNamed(text$1)).map((text$1) => ({
+          kind: "literal",
+          text: text$1
+        })) : []);
+        return handleCompletion([classified.shell, ...completionInput], programName, completionView ?? parser, classified.source === "command" ? completionParsers.completionCommand : completionParsers.completionOption, stdout, stderr, onCompletionResult, onErrorResult, availableShells, colors, maxWidth, termWidth, completionCommandNames[0], completionOptionNames[0], classified.source === "option", sectionOrder, showUsage, defaultDispatch == null || completed.length > 0 && meta == null ? rootOptionSuggestions : entryPointSuggestions, messageFormatter, theme, automaticWidth, options.completion?.errors, defaultDispatch != null, classified.scriptArgs);
+      }
       case "help": {
         let helpGeneratorParser;
         let docGeneratorParser;
         const requestedCommand = classified.commands[0];
-        if (requestedCommand != null && !classified.preferUserCommandDocs && completionCommandNames.includes(requestedCommand) && completionAsCommand && completionParsers.completionCommand) {
+        if (requestedCommand != null && !classified.preferUserCommandDocs && !defaultDispatch?.isNamed(requestedCommand) && completionCommandNames.includes(requestedCommand) && completionAsCommand && completionParsers.completionCommand) {
           helpGeneratorParser = completionParsers.completionCommand;
           docGeneratorParser = helpGeneratorParser;
-        } else if (requestedCommand != null && !classified.preferUserCommandDocs && helpCommandNames.includes(requestedCommand) && helpAsCommand && helpParsers.helpCommand) {
+        } else if (requestedCommand != null && !classified.preferUserCommandDocs && !defaultDispatch?.isNamed(requestedCommand) && helpCommandNames.includes(requestedCommand) && helpAsCommand && helpParsers.helpCommand) {
           helpGeneratorParser = helpParsers.helpCommand;
           docGeneratorParser = helpGeneratorParser;
-        } else if (requestedCommand != null && !classified.preferUserCommandDocs && versionCommandNames.includes(requestedCommand) && versionAsCommand && versionParsers.versionCommand) {
+        } else if (requestedCommand != null && !classified.preferUserCommandDocs && !defaultDispatch?.isNamed(requestedCommand) && versionCommandNames.includes(requestedCommand) && versionAsCommand && versionParsers.versionCommand) {
           helpGeneratorParser = versionParsers.versionCommand;
           docGeneratorParser = helpGeneratorParser;
         } else {
@@ -16644,7 +18725,8 @@ function runParser(parserOrProgram, programNameOrArgs, argsOrOptions, optionsPar
               bugs: isTopLevel && !isMetaCommandHelp ? bugs ?? doc.bugs : undefined,
               footer: shouldOverride ? footer ?? doc.footer : doc.footer ?? footer
             }, commandList, isTopLevel);
-            const renderedDoc = isTopLevel && usageLine != null ? applyUsageLine(augmentedDoc, usageLine) : augmentedDoc;
+            const groupedDoc = applyHelpSections(augmentedDoc, helpSections);
+            const renderedDoc = withDocShowUsage(isTopLevel && usageLine != null ? applyUsageLine(groupedDoc, usageLine) : groupedDoc, showUsage);
             stdout(formatDocPage(programName, renderedDoc, formatOptions({
               messageFormatter,
               theme,
@@ -16653,19 +18735,22 @@ function runParser(parserOrProgram, programNameOrArgs, argsOrOptions, optionsPar
               termWidth,
               showDefault,
               showChoices,
-              sectionOrder,
-              showUsage
+              showAliases,
+              showEnvironment,
+              sectionOrder
             })));
             return onHelp(0, renderedDoc);
           }
           throw new RunParserError("Failed to generate help page.");
         };
-        if (classified.commands.length > 0) {
+        if (classified.commands.length > 0 && classified.parsedDefaultPrefix == null) {
+          const validateNamed = defaultDispatch != null && docGeneratorParser === parser;
+          const validationParser = validateNamed ? parser : helpGeneratorParser;
           let validationContext = {
             buffer: [...classified.commands],
             optionsTerminated: false,
-            state: helpGeneratorParser.initialState,
-            usage: helpGeneratorParser.usage
+            state: validationParser.initialState,
+            usage: validationParser.usage
           };
           const processStep = (stepResult) => {
             if (!stepResult.success)
@@ -16681,14 +18766,16 @@ function runParser(parserOrProgram, programNameOrArgs, argsOrOptions, optionsPar
             };
             return validationContext.buffer.length > 0 ? "continue" : null;
           };
+          if (validateNamed && !defaultDispatch.isNamed(classified.commands[0]))
+            return reportInvalidHelpCommand(message`Unknown command: ${classified.commands.join(" ")}.`);
           let validationResult = "continue";
           while (validationResult === "continue") {
-            const stepResult = helpGeneratorParser.parse(validationContext);
+            const stepResult = validationParser.parse(validationContext);
             if (stepResult instanceof Promise) {
               const asyncValidate = async (result) => {
                 let res = processStep(result);
                 while (res === "continue") {
-                  const next = helpGeneratorParser.parse(validationContext);
+                  const next = validationParser.parse(validationContext);
                   const resolved = next instanceof Promise ? await next : next;
                   res = processStep(resolved);
                 }
@@ -16704,7 +18791,7 @@ function runParser(parserOrProgram, programNameOrArgs, argsOrOptions, optionsPar
           if (validationResult != null)
             return reportInvalidHelpCommand(validationResult);
         }
-        const docOrPromise = getDocPage(docGeneratorParser, classified.commands);
+        const docOrPromise = classified.parsedDefaultPrefix == null ? getDocPage(docGeneratorParser, classified.commands) : getDocPageForConsumedPrefix(docGeneratorParser, classified.parsedDefaultPrefix);
         if (docOrPromise instanceof Promise)
           return docOrPromise.then(displayHelp);
         return displayHelp(docOrPromise);
@@ -16727,7 +18814,8 @@ function runParser(parserOrProgram, programNameOrArgs, argsOrOptions, optionsPar
                 footer: footer ?? doc.footer
               }, commandList, isTopLevel);
               const defaultRootUsage = typeof usageLine === "function" && (options.help || options.version || options.completion) ? normalizeUsage(getRootHelpGeneratorParser().usage) : augmentedDoc.usage ?? [];
-              const renderedDoc = isTopLevel && usageLine != null ? applyUsageLine(augmentedDoc, usageLine, defaultRootUsage) : augmentedDoc;
+              const groupedDoc = applyHelpSections(augmentedDoc, helpSections);
+              const renderedDoc = withDocShowUsage(isTopLevel && usageLine != null ? applyUsageLine(groupedDoc, usageLine, defaultRootUsage) : groupedDoc, showUsage);
               stderr(formatDocPage(programName, renderedDoc, formatOptions({
                 messageFormatter,
                 theme,
@@ -16736,13 +18824,21 @@ function runParser(parserOrProgram, programNameOrArgs, argsOrOptions, optionsPar
                 termWidth,
                 showDefault,
                 showChoices,
-                sectionOrder,
-                showUsage
+                showAliases,
+                showEnvironment,
+                sectionOrder
               })));
             }
           if (effectiveAboveError === "usage") {
-            resolveUsageWidth(augmentedParser.usage);
-            stderr(`${usageLabel()}${indentLines2(formatUsage(programName, augmentedParser.usage, {
+            const rootUsage = augmentedParser.usage;
+            const optionCount = Number(helpParsers.helpOption != null) + Number(versionParsers.versionOption != null);
+            const alternativeCount = optionCount + Number(helpParsers.helpCommand != null) + Number(versionParsers.versionCommand != null) + Number(completionParsers.completionCommand != null);
+            const errorUsageTerms = aboveError === "usage" && errorUsage === "command" ? projectCommandUsage(rootUsage, classified.commandPath, alternativeCount === 0 ? undefined : {
+              optionCount,
+              alternativeCount
+            }) ?? rootUsage : rootUsage;
+            resolveUsageWidth(errorUsageTerms);
+            stderr(`${usageLabel()}${indentLines2(formatUsage(programName, errorUsageTerms, {
               theme,
               colors,
               maxWidth: maxWidth == null ? undefined : maxWidth - usageLabelWidth(),
@@ -16759,8 +18855,8 @@ function runParser(parserOrProgram, programNameOrArgs, argsOrOptions, optionsPar
           return onError(1, classified.error);
         };
         if (aboveError === "help") {
-          const parserForDoc = args.length < 1 ? augmentedParser : parser;
-          const docOrPromise = getDocPage(parserForDoc, args);
+          const parserForDoc = classified.rootDocs ? getRootHelpGeneratorParser() : args.length < 1 ? augmentedParser : parser;
+          const docOrPromise = getDocPage(parserForDoc, classified.rootDocs ? [] : args);
           if (docOrPromise instanceof Promise)
             return docOrPromise.then((doc) => displayError(doc, aboveError));
           return displayError(docOrPromise, aboveError);
@@ -16772,6 +18868,31 @@ function runParser(parserOrProgram, programNameOrArgs, argsOrOptions, optionsPar
     }
   };
   const parserMode = parser.mode;
+  const helpRequest = getHelpRequest(options);
+  if (helpRequest != null)
+    return dispatchByMode(parserMode, () => {
+      const handled = handleResult({
+        type: "help",
+        commands: helpRequest,
+        preferUserCommandDocs: true
+      });
+      if (handled instanceof Promise)
+        throw new RunParserError("Synchronous parser returned async result.");
+      return handled;
+    }, async () => await handleResult({
+      type: "help",
+      commands: helpRequest,
+      preferUserCommandDocs: true
+    }));
+  if (firstMeta != null) {
+    const classified = classifyFirstMeta(firstMeta, args, helpAsOption ? helpOptionNames : []);
+    return dispatchByMode(parserMode, () => {
+      const handled = handleResult(classified);
+      if (handled instanceof Promise)
+        throw new RunParserError("Synchronous parser returned async result.");
+      return handled;
+    }, async () => await handleResult(classified));
+  }
   return dispatchByMode(parserMode, () => {
     const attempted = attemptParseSync(parser, args, {
       mode: "complete",
@@ -16780,7 +18901,7 @@ function runParser(parserOrProgram, programNameOrArgs, argsOrOptions, optionsPar
     const classified = attempted.kind === "success" ? {
       type: "success",
       value: attempted.result.value
-    } : classifyParseFailure(attempted, helpOptionConfig ? [...helpOptionNames] : [], helpCommandConfig ? [...helpCommandNames] : [], versionOptionConfig ? [...versionOptionNames] : [], versionCommandConfig ? [...versionCommandNames] : [], completionOptionConfig ? [...completionOptionNames] : [], completionCommandConfig ? [...completionCommandNames] : []);
+    } : classifyParseFailure(attempted, helpOptionConfig ? [...helpOptionNames] : [], helpCommandConfig ? [...helpCommandNames] : [], versionOptionConfig ? [...versionOptionNames] : [], versionCommandConfig ? [...versionCommandNames] : [], completionOptionConfig ? [...completionOptionNames] : [], completionCommandConfig ? [...completionCommandNames] : [], implicitDefault, args);
     const handled = handleResult(classified);
     if (handled instanceof Promise)
       throw new RunParserError("Synchronous parser returned async result.");
@@ -16793,16 +18914,96 @@ function runParser(parserOrProgram, programNameOrArgs, argsOrOptions, optionsPar
     const classified = attempted.kind === "success" ? {
       type: "success",
       value: attempted.result.value
-    } : classifyParseFailure(attempted, helpOptionConfig ? [...helpOptionNames] : [], helpCommandConfig ? [...helpCommandNames] : [], versionOptionConfig ? [...versionOptionNames] : [], versionCommandConfig ? [...versionCommandNames] : [], completionOptionConfig ? [...completionOptionNames] : [], completionCommandConfig ? [...completionCommandNames] : []);
+    } : classifyParseFailure(attempted, helpOptionConfig ? [...helpOptionNames] : [], helpCommandConfig ? [...helpCommandNames] : [], versionOptionConfig ? [...versionOptionNames] : [], versionCommandConfig ? [...versionCommandNames] : [], completionOptionConfig ? [...completionOptionNames] : [], completionCommandConfig ? [...completionCommandNames] : [], implicitDefault, args);
     const handled = handleResult(classified);
     return handled instanceof Promise ? await handled : handled;
   });
+}
+function withDocShowUsage(page, fallback) {
+  const showUsage = page.showUsage ?? fallback;
+  return showUsage == null ? page : {
+    ...page,
+    showUsage
+  };
 }
 function applyUsageLine(doc, usageLine, defaultUsageLine = doc.usage ?? []) {
   const customUsageLine = typeof usageLine === "function" ? usageLine(cloneUsage(defaultUsageLine)) : usageLine;
   return {
     ...doc,
     usage: normalizeUsage(customUsageLine)
+  };
+}
+function applyHelpSections(doc, labels) {
+  if (labels == null || labels.commands == null && labels.options == null)
+    return doc;
+  const visible = (entry) => !isDocEntryHidden(entry) && formatUsageTerm(entry.term, { context: "doc" }).trim() !== "";
+  if (!doc.sections.some((section) => section.entries.some((entry) => entry.term.type === "command" && visible(entry))))
+    return doc;
+  const existingTitles = new Set(doc.sections.flatMap((section) => section.title == null ? [] : [section.title]));
+  const additions = /* @__PURE__ */ new Map;
+  const residuals = /* @__PURE__ */ new Map;
+  const newSections = /* @__PURE__ */ new Map;
+  for (const section of doc.sections) {
+    if (section.title != null)
+      continue;
+    const commands = [];
+    const options = [];
+    const remaining = [];
+    for (const entry of section.entries)
+      if (entry.term.type === "command" && labels.commands != null && visible(entry))
+        commands.push(entry);
+      else if (entry.term.type === "option" && labels.options != null && visible(entry))
+        options.push(entry);
+      else
+        remaining.push(entry);
+    if (commands.length === 0 && options.length === 0)
+      continue;
+    residuals.set(section, remaining);
+    for (const [label, entries] of [[labels.commands, commands], [labels.options, options]]) {
+      if (label == null || entries.length === 0)
+        continue;
+      const previous = additions.get(label);
+      if (previous != null)
+        previous.push(...entries);
+      else {
+        additions.set(label, entries);
+        if (!existingTitles.has(label)) {
+          const titles = newSections.get(section) ?? [];
+          titles.push(label);
+          newSections.set(section, titles);
+        }
+      }
+    }
+  }
+  if (additions.size === 0)
+    return doc;
+  const sections = [];
+  for (const section of doc.sections) {
+    if (section.title != null) {
+      const entries$1 = additions.get(section.title);
+      sections.push(entries$1 == null ? section : {
+        ...section,
+        entries: [...section.entries, ...entries$1]
+      });
+      continue;
+    }
+    for (const title of newSections.get(section) ?? [])
+      sections.push({
+        title,
+        entries: additions.get(title) ?? []
+      });
+    const entries = residuals.get(section);
+    if (entries == null)
+      sections.push(section);
+    else if (entries.length > 0)
+      sections.push({
+        ...section,
+        entries
+      });
+  }
+  return {
+    ...doc,
+    sections
   };
 }
 function maybeCollapseCommandList(doc, commandList, isTopLevel) {
@@ -16829,16 +19030,20 @@ function collapseTopLevelCommandEntries(entries) {
     const isTopLevel = entry.term.name === topLevelName;
     if (existingIndex == null) {
       commandIndexes.set(topLevelName, collapsed.length);
-      collapsed.push(isTopLevel ? entry : { term: {
+      collapsed.push(isTopLevel ? entry : { term: omitCommandAliases({
         ...entry.term,
         name: topLevelName
-      } });
+      }) });
       continue;
     }
     if (isTopLevel)
       collapsed[existingIndex] = entry;
   }
   return collapsed;
+}
+function omitCommandAliases(term) {
+  const { aliases: _aliases, ...rest } = term;
+  return rest;
 }
 function getTopLevelCommandName(name) {
   return name.split(" ", 1)[0] ?? name;

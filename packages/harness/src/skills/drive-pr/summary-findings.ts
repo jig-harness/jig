@@ -873,8 +873,7 @@ async function stickySummaryReport(
 
 /** The summary report a read produced, or why it produced none. */
 export type SummaryReportRead =
-  | { report: SummaryReport; failure: null }
-  | { report: null; failure: string };
+  { report: SummaryReport; failure: null } | { report: null; failure: string };
 
 /**
  * Read the normal summary-only finding report in this process, keeping the

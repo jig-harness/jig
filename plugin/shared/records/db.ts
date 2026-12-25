@@ -137,10 +137,7 @@ export interface DatabaseSpec {
 
 /** Why a database could not be opened. */
 export type OpenCode =
-  | "newer-schema"
-  | "unopenable"
-  | "migration-history"
-  | "source-state";
+  "newer-schema" | "unopenable" | "migration-history" | "source-state";
 
 /** The meta row: the instance id, and the version and minimum reader it was written for. */
 const META = `

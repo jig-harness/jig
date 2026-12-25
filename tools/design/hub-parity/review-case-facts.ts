@@ -121,11 +121,7 @@ const equal = (a: readonly string[], b: readonly string[]) =>
   JSON.stringify(a) === JSON.stringify(b);
 
 export type Deviation =
-  | "reordered"
-  | "revision"
-  | "missing"
-  | "extra"
-  | "swapped";
+  "reordered" | "revision" | "missing" | "extra" | "swapped";
 
 const DEVIATIONS: [Deviation, (got: string[], want: string[]) => boolean][] = [
   [

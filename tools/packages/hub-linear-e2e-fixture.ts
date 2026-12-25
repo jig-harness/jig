@@ -136,10 +136,7 @@ export function personEdit(
 }
 
 export type LinearMutationKind =
-  | "claim-state"
-  | "claim-assign"
-  | "settle-comment"
-  | "settle-state";
+  "claim-state" | "claim-assign" | "settle-comment" | "settle-state";
 
 export const DEFAULT_STATES: readonly StandInLinearState[] = [
   { id: "st-todo", name: "Todo", type: "unstarted" },

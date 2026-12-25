@@ -160,8 +160,7 @@ export function farReset(
 
 /** An answer's body, read up to `LONGEST_BODY` bytes, or why it was not. */
 type Body =
-  | { ok: true; text: string }
-  | { ok: false; failure: OutboundFailure };
+  { ok: true; text: string } | { ok: false; failure: OutboundFailure };
 
 /** The class of a body whose reading failed: the deadline or the caller's stop ended it, or the connection broke; either way no answer arrived whole. */
 function cutOff(error: unknown): OutboundFailure {

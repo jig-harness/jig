@@ -2,7 +2,7 @@
 // handlers behind its real signed listener, told what to do over IPC.
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
 
-const entry = "./hub/main.js";
+const entry = new URL("hub/main.js", import.meta.url).href;
 const {
   createSourceIntakeHandlers,
   HUB_SCHEMA_VERSION,

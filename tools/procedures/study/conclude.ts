@@ -32,12 +32,7 @@ import { readStudy } from "./study-file.ts";
 import type { SanitizePolicy } from "../sanitize.ts";
 
 type GradeCode =
-  | GradesCode
-  | StoreCode
-  | "no-packet"
-  | "unrecorded"
-  | "running"
-  | "damaged";
+  GradesCode | StoreCode | "no-packet" | "unrecorded" | "running" | "damaged";
 
 /** Whether `key` is about every complete pair of the study, and no other. */
 function isCurrent(

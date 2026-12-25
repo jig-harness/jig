@@ -2,7 +2,7 @@
 // test signs and sends each request, as a deployment's own transport would.
 import type { ForgeObservation } from "../../packages/protocol/src/contract/entry.ts";
 
-const entry = "./integration/main.js";
+const entry = new URL("integration/main.js", import.meta.url).href;
 const { poll }: typeof import("../../packages/integration/src/main.ts") =
   await import(entry);
 

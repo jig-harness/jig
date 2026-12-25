@@ -10,12 +10,7 @@ import { lostCause } from "./ready.ts";
 import { launchMs, type TimedRow } from "./rows.ts";
 
 export type PreservedKind =
-  | "drive"
-  | "conflict repair"
-  | "follow-up"
-  | "steward"
-  | "relaunch"
-  | "merge";
+  "drive" | "conflict repair" | "follow-up" | "steward" | "relaunch" | "merge";
 
 export const PRESERVED_KINDS: readonly PreservedKind[] = [
   "drive",

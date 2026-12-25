@@ -5,9 +5,7 @@
  */
 
 export type CorpusRole =
-  | "drive-status-header"
-  | "skill-md-table"
-  | "pipe-table-exit-first";
+  "drive-status-header" | "skill-md-table" | "pipe-table-exit-first";
 
 export interface CorpusFile {
   readonly path: string;

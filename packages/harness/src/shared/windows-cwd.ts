@@ -454,8 +454,7 @@ export interface WindowsCwdEntry {
 
 /** The Windows listing read: the processes with a directory and the first reason one may be missed, or why it is no answer. */
 export type WindowsCwdListing =
-  | { entries: WindowsCwdEntry[]; blocked: string | null }
-  | { unknown: string };
+  { entries: WindowsCwdEntry[]; blocked: string | null } | { unknown: string };
 
 /** At most this many characters of a failed helper's diagnostic go into a reason. */
 const DIAGNOSTIC_CHARS = 300;

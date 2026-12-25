@@ -934,10 +934,7 @@ export async function settleOnBreaker(
 }
 
 type SchedulerFailureCode =
-  | "key-unregistered"
-  | "cancelled"
-  | "deadline-passed"
-  | "store-unavailable";
+  "key-unregistered" | "cancelled" | "deadline-passed" | "store-unavailable";
 
 type KeyDependencies = Omit<GovernedDependencies, "budget" | "trust">;
 

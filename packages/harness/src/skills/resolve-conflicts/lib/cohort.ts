@@ -160,8 +160,7 @@ export type CohortCode = "unreadable" | "cut";
 export type CohortFailure = Failure<CohortCode> & { cache?: CohortCache };
 
 export type CohortRead =
-  | { ok: true; value: Cohort }
-  | { ok: false; failure: CohortFailure };
+  { ok: true; value: Cohort } | { ok: false; failure: CohortFailure };
 
 /** One page of the listing, `size` pull requests after the cursor `after`. */
 export type AskCohortPage = (

@@ -115,7 +115,9 @@ def checkFence (expected actual : Nat) : FenceOutcome :=
 def isStale (expiresAtMs : Option Nat) (nowMs : Nat) (verdict : Option LivenessVerdict) : Bool :=
   match verdict with
   | some .dead => true
-  | _ =>
+  -- Each verdict is named: a catch-all overlaps the case above, and the
+  -- matcher Lean builds for that depends on `Classical.choice`.
+  | none | some .alive | some .foreign | some .unreadable | some .unverifiable =>
     match expiresAtMs with
     | none => false
     | some exp => decide (nowMs ≥ exp)

@@ -78,8 +78,7 @@ export interface Wire extends Endpoint {
 
 export type Written = { readonly ok: true; readonly wire: Wire } | Refusal;
 export type Read<T = unknown> =
-  | { readonly ok: true; readonly name: string; readonly message: T }
-  | Refusal;
+  { readonly ok: true; readonly name: string; readonly message: T } | Refusal;
 
 const refuse = (code: RefusalCode, reason: string): Refusal => ({
   ok: false,

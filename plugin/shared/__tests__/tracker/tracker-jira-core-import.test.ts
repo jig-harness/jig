@@ -10,6 +10,14 @@ const coreEntry = `${coreDir}/index.ts`;
 /** The modules the pure core may never import or reach. */
 const FORBIDDEN_MODULE = /^(?:node:)?(?:fs|os|child_process|process)$/;
 
+/** Functions the entry exports; the type check holds each name to it. */
+const CORE_FUNCTIONS = [
+  "markdownToAdf",
+  "jiraModel",
+  "jiraClient",
+  "jiraQuotaWindow",
+] as const satisfies readonly (keyof typeof import("../../../../packages/harness/src/shared/tracker/jira/core/index.ts"))[];
+
 const stripComments = (text: string): string =>
   text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 
@@ -67,13 +75,8 @@ describe("the pure Jira core", () => {
         },
       });
       const core = await import(${JSON.stringify(join(root, coreEntry))});
-      console.log(JSON.stringify({
-        loaded: true,
-        markdownToAdf: typeof core.markdownToAdf,
-        jiraModel: typeof core.jiraModel,
-        jiraClient: typeof core.jiraClient,
-        jiraQuotaWindow: typeof core.jiraQuotaWindow,
-      }));
+      const names = ${JSON.stringify(CORE_FUNCTIONS)};
+      console.log(JSON.stringify(names.map((name) => typeof core[name])));
     `;
     const run = Bun.spawnSync([process.execPath, "-e", script], {
       cwd: root,
@@ -83,12 +86,8 @@ describe("the pure Jira core", () => {
       killSignal: "SIGKILL",
     });
     expectSpawnExit(run, 0, "the Jira core loaded with node:fs forbidden");
-    expect(JSON.parse(run.stdout.toString().trim())).toEqual({
-      loaded: true,
-      markdownToAdf: "function",
-      jiraModel: "function",
-      jiraClient: "function",
-      jiraQuotaWindow: "function",
-    });
+    expect(JSON.parse(run.stdout.toString().trim())).toEqual(
+      CORE_FUNCTIONS.map(() => "function"),
+    );
   });
 });

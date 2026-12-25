@@ -619,10 +619,7 @@ export function ledgerRenewal(
 
 /** How an initial running-ledger publication ended. */
 export type StartupPublication =
-  | "no-ledger"
-  | "landed"
-  | "refused"
-  | "unwritten";
+  "no-ledger" | "landed" | "refused" | "unwritten";
 
 /**
  * Publish before a long first status probe, so an operator can stop this

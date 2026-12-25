@@ -45,8 +45,7 @@ export interface RegistryApiOptions extends HttpOptions {
 }
 
 type Bounds =
-  | Parameters<GitHubApi["rest"]>[0]
-  | Parameters<GitHubApi["graphql"]>[0];
+  Parameters<GitHubApi["rest"]>[0] | Parameters<GitHubApi["graphql"]>[0];
 type Called<Value> =
   | { readonly ok: true; readonly value: Value }
   | { readonly ok: false; readonly failure: CallFailure };

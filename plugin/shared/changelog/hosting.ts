@@ -51,8 +51,7 @@ export interface ReleaseRun {
 
 /** An answer the service gave, or why it gave none. */
 export type Answer<T> =
-  | { known: true; value: T }
-  | { known: false; detail: string };
+  { known: true; value: T } | { known: false; detail: string };
 
 /** A check a branch's rules require: its name, and the apps it must come from (none: any). */
 export interface RequiredCheck {

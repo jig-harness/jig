@@ -90,12 +90,7 @@ export interface CaseKey {
 export type Arm = "check" | "judge";
 
 export type AttemptState =
-  | "prepared"
-  | "reserved"
-  | "sending"
-  | "settled"
-  | "unknown"
-  | "released";
+  "prepared" | "reserved" | "sending" | "settled" | "unknown" | "released";
 
 /** Why an attempt was not admitted. */
 export type BeginCode =

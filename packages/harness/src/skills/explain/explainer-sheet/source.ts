@@ -197,8 +197,7 @@ const wellFormed = () => /\{step:([A-Za-z0-9]{1,8})\}/g;
 const tokenLike = () => /\{\s*step\s*:[^}]*\}?/gi;
 
 export type TextPart =
-  | { kind: "text"; text: string }
-  | { kind: "step"; step: string };
+  { kind: "text"; text: string } | { kind: "step"; step: string };
 
 /** Split text into literal runs and step tokens. */
 export function splitSteps(text: string): TextPart[] {

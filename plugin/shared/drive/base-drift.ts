@@ -197,8 +197,7 @@ export type GitRunner = (
 }>;
 
 export type DriftProbe =
-  | { ok: true; drift: BaseDrift }
-  | { ok: false; why: string };
+  { ok: true; drift: BaseDrift } | { ok: false; why: string };
 
 function lines(s: string): string[] {
   return s.split("\n").filter((l) => l !== "");

@@ -11,12 +11,7 @@ import type { CommittedView } from "./viewer-state.ts";
 
 type Authority = ViewerHelloReply["payload"];
 export type Phase =
-  | "connecting"
-  | "catching-up"
-  | "live"
-  | "busy"
-  | "offline"
-  | "unavailable";
+  "connecting" | "catching-up" | "live" | "busy" | "offline" | "unavailable";
 export interface LiveState {
   readonly authority: Authority | undefined;
   readonly view: CommittedView | undefined;

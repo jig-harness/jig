@@ -341,5 +341,4 @@ export const DRIVE_HELD_ELSEWHERE_EXIT = outOfBandExitCode(
  * own per-PR lease held by a live identified session and defers to it.
  */
 export type LeaseAdmission =
-  | { lease: Lease; treeLease: TreeLease }
-  | { lease: null; treeLease: null };
+  { lease: Lease; treeLease: TreeLease } | { lease: null; treeLease: null };

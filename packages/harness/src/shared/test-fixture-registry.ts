@@ -788,8 +788,7 @@ function linkedParents(
   return true;
 }
 type ParsedEntry =
-  | { kind: "skip" }
-  | { kind: "node"; id: string; node: NodeRecord };
+  { kind: "skip" } | { kind: "node"; id: string; node: NodeRecord };
 function validClaim(registry: string, entry: Dirent): boolean {
   const id = entry.name.slice(0, -6);
   if (!UUID.test(id) || !entry.isFile()) return false;

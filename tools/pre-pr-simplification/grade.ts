@@ -162,11 +162,7 @@ function emptyTally(): ArmSimplificationTally {
 }
 
 type EffectiveFindingClass =
-  | "valid"
-  | "lost-guarantee"
-  | "false-alarm"
-  | "incomplete"
-  | "unknown";
+  "valid" | "lost-guarantee" | "false-alarm" | "incomplete" | "unknown";
 
 const FALSE_ALARM_VERDICTS = new Set<SimplificationVerdictValue>([
   "style-only",

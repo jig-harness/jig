@@ -24,12 +24,7 @@ export function advisoryKey(head: string, names: readonly string[]): string {
 }
 
 export type AdvisoryAction =
-  | "ordinary"
-  | "fix"
-  | "waive"
-  | "manual"
-  | "parked"
-  | "failed";
+  "ordinary" | "fix" | "waive" | "manual" | "parked" | "failed";
 
 /** A person's consumed structured choice is the only authority to waive or repair this finding. */
 export async function advisoryAction(

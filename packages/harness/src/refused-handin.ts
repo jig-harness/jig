@@ -46,8 +46,7 @@ const KEPT_HANDINS = 20;
 type StructuredKind = keyof typeof workerFileSchemas;
 const REASON = "reason.txt";
 type Decision =
-  | { kind: StructuredKind; value: unknown }
-  | { kind: "patch"; digest: string };
+  { kind: StructuredKind; value: unknown } | { kind: "patch"; digest: string };
 
 export interface RefusedHandIn {
   readonly envelope: Readonly<Record<string, unknown>>;

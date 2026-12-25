@@ -43,8 +43,7 @@ import { type DriveState, withProgress } from "./schema.ts";
 import type { StateStore } from "./store.ts";
 
 type CiProof =
-  | { ok: true }
-  | { ok: false; reason: string; cutShort?: ListingCutShort };
+  { ok: true } | { ok: false; reason: string; cutShort?: ListingCutShort };
 
 /** What the proofs below measure a head against. */
 interface VerifyContext {

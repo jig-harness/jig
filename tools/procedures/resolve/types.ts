@@ -98,8 +98,7 @@ export interface ResolveFailure extends Failure<ResolveCode> {
 }
 
 export type ResolveOutcome<T> =
-  | { ok: true; value: T }
-  | { ok: false; failure: ResolveFailure };
+  { ok: true; value: T } | { ok: false; failure: ResolveFailure };
 
 export function resolveFailed(
   code: ResolveCode,

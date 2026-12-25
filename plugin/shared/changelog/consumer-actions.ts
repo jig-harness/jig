@@ -58,9 +58,7 @@ export interface Action {
 
 /** What an entry's `**Consumer action:**` declares. */
 export type Declaration =
-  | Action
-  | { kind: "none" }
-  | { kind: "retracts"; id: string };
+  Action | { kind: "none" } | { kind: "retracts"; id: string };
 
 /** An entry that carries a declaration. */
 export interface Declared {

@@ -37,8 +37,7 @@ export interface TokenSession extends ViewerProof {
 
 /** A person's own session, or the server's administrator for that viewer. */
 export type TokenIssuer =
-  | { session: TokenSession }
-  | { administratorFor: string };
+  { session: TokenSession } | { administratorFor: string };
 
 export type TokenActor = TokenIssuer | { bearer: BearerViewerAccess };
 

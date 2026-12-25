@@ -76,8 +76,7 @@ export type Placement = "ready" | "needs-you" | "coming" | "stay";
 
 /** What a card waits on: something already under way, or a person's act. */
 export type WaitsOn =
-  | { kind: "waiting"; for: string }
-  | { kind: "person"; act: Act };
+  { kind: "waiting"; for: string } | { kind: "person"; act: Act };
 
 /** One check context on the head, as the forge reports it. */
 export interface HeadCheck {

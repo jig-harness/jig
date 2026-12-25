@@ -46,10 +46,7 @@ const backlogEntries = [
  * fingerprint.
  */
 export type StickyBacklog =
-  | boolean
-  | "winddown-only"
-  | "blocking-only"
-  | "held-not-blocking";
+  boolean | "winddown-only" | "blocking-only" | "held-not-blocking";
 
 /** An exact backlog payload for a probe that needs entry-level evidence. */
 export interface StickyBacklogEntry {

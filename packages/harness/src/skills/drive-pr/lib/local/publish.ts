@@ -116,8 +116,7 @@ function repliesOf(raw: string): ReviewReplyContent["replies"] | null {
 
 type Reply = ReviewReplyContent["replies"][number];
 type ThreadRead =
-  | { ok: true; thread: ReviewThread }
-  | { ok: false; reason: string };
+  { ok: true; thread: ReviewThread } | { ok: false; reason: string };
 
 async function readThread(
   forge: Forge,

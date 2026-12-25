@@ -59,10 +59,7 @@ export type Grades = Infer<typeof gradesShape>;
 export type Verdict = ItemGrade["verdict"];
 
 export type GradesCode =
-  | "invalid-grades"
-  | "other-packet"
-  | "other-grader"
-  | "incomplete-grades";
+  "invalid-grades" | "other-packet" | "other-grader" | "incomplete-grades";
 
 const MINUTE_MS = 60_000;
 

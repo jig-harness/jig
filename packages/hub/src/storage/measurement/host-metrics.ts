@@ -150,10 +150,7 @@ function slotUse(
 }
 
 type TokenCount =
-  | "inputTokens"
-  | "outputTokens"
-  | "cacheReadTokens"
-  | "cacheWriteTokens";
+  "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens";
 
 /** One sum, or none as soon as one line leaves the count out. */
 function tokenSum<Name extends TokenCount>(

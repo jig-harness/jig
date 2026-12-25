@@ -84,9 +84,7 @@ export type RepairReadWait = "evidence" | "checks" | "reviewer";
 
 /** The waits that only a change from outside ends. */
 export type StandingWait =
-  | "base-red"
-  | "unrelated-check"
-  | "comparison-refused";
+  "base-red" | "unrelated-check" | "comparison-refused";
 
 /** The run of a check that a pull request waits for. */
 export type StandingCheck = Pick<

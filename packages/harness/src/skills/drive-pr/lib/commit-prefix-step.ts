@@ -35,8 +35,7 @@ const commitPrefixScript = driveScript("commit-prefix");
 const PUSHED_WITHOUT_PREFIX_EXIT = 4;
 
 export type PrefixStep =
-  | { ok: true; head: string; reworded: boolean }
-  | { ok: false; reason: string };
+  { ok: true; head: string; reworded: boolean } | { ok: false; reason: string };
 
 /** Whether the repository sets a commit prefix; an unreadable policy counts as set, so the check reports it. */
 function prefixConfigured(): boolean {

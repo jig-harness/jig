@@ -14,8 +14,7 @@ type Filter = Required<WorkListFilter>;
 /** The value of each sort term, in the terms' order. */
 export type SortKey = readonly (number | string | null)[];
 export type WorkOrderTerm =
-  | WorkListSortSpec
-  | { field: "pickupPosition"; direction: "asc" };
+  WorkListSortSpec | { field: "pickupPosition"; direction: "asc" };
 
 const DRIVE_STATES: Readonly<Record<NonNullable<Row["driveState"]>, number>> = {
   driving: 0,

@@ -158,7 +158,7 @@ test("cold cache fetches over an approved redirect, prunes retired dirs, verifie
   const quintHome = tempDir("jig-quint-cold-");
   mkdirSync(join(quintHome, "rust-evaluator-v0.7.0"), { recursive: true });
   mkdirSync(join(quintHome, "apalache-dist-0.61.0"), { recursive: true });
-  mkdirSync(join(quintHome, "apalache-dist-0.62.4"), { recursive: true });
+  mkdirSync(join(quintHome, "apalache-dist-0.63.0"), { recursive: true });
   const summary = join(tempDir("jig-quint-summary-"), "summary.md");
   const seen: string[] = [];
   const cdnUrl =
@@ -174,7 +174,7 @@ test("cold cache fetches over an approved redirect, prunes retired dirs, verifie
 
   const first = await ensureQuintEvaluator({
     spec: SPEC,
-    apalacheVersion: "0.62.4",
+    apalacheVersion: "0.63.0",
     env: {
       QUINT_HOME: quintHome,
       QUINT_CACHE_HIT: "false",
@@ -195,13 +195,13 @@ test("cold cache fetches over an approved redirect, prunes retired dirs, verifie
   expect(seen).toEqual([evaluatorArchiveUrl(SPEC), cdnUrl]);
   expect(existsSync(join(quintHome, "rust-evaluator-v0.7.0"))).toBe(false);
   expect(existsSync(join(quintHome, "apalache-dist-0.61.0"))).toBe(false);
-  expect(existsSync(join(quintHome, "apalache-dist-0.62.4"))).toBe(true);
+  expect(existsSync(join(quintHome, "apalache-dist-0.63.0"))).toBe(true);
   expect(readFileSync(summary, "utf8")).toContain("fetches: 1");
 
   seen.length = 0;
   const second = await ensureQuintEvaluator({
     spec: SPEC,
-    apalacheVersion: "0.62.4",
+    apalacheVersion: "0.63.0",
     env: { QUINT_HOME: quintHome, QUINT_CACHE_HIT: "true" },
     transport,
   });
@@ -337,7 +337,7 @@ test("loadEvaluatorPin validates SemVer pins and --github-outputs emits workflow
   expect(livePin.ok).toBe(true);
   if (livePin.ok) {
     expect(livePin.value.quint).toBe("0.35.0");
-    expect(livePin.value.apalache).toBe("0.62.4");
+    expect(livePin.value.apalache).toBe("0.63.0");
     expect(livePin.value.evaluator).toBe("v0.8.0");
   }
 
@@ -351,7 +351,7 @@ test("loadEvaluatorPin validates SemVer pins and --github-outputs emits workflow
   // Valid SemVer pre-release with hyphens is accepted.
   const rcIndex = {
     ...baseIndex,
-    tools: { ...baseIndex.tools, quint: "1.2.3-rc-1", apalache: "0.62.4-rc-1" },
+    tools: { ...baseIndex.tools, quint: "1.2.3-rc-1", apalache: "0.63.0-rc-1" },
   };
   writeFileSync(
     join(fixture, "formal/hub/index.json"),
@@ -389,7 +389,7 @@ test("loadEvaluatorPin validates SemVer pins and --github-outputs emits workflow
   expectSpawnExit(run, 0, "--github-outputs CLI");
   const outText = readFileSync(outFile, "utf8");
   expect(outText).toContain("quint=0.35.0\n");
-  expect(outText).toContain("apalache=0.62.4\n");
+  expect(outText).toContain("apalache=0.63.0\n");
   expect(outText).toContain("evaluator=v0.8.0\n");
 
   const emptyRoot = tempDir("jig-quint-empty-root-");

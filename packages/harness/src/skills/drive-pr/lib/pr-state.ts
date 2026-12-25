@@ -28,8 +28,7 @@ import { ghCall } from "../../../../../../plugin/shared/drive/proc.ts";
 export type PrState = "OPEN" | "CLOSED" | "MERGED";
 
 export type PrStateRead =
-  | { ok: true; state: PrState }
-  | Extract<PrLiveness, { ok: false }>;
+  { ok: true; state: PrState } | Extract<PrLiveness, { ok: false }>;
 
 function isPrState(s: string): s is PrState {
   return s === "OPEN" || s === "CLOSED" || s === "MERGED";

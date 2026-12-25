@@ -14,8 +14,7 @@ import { workflowRunsBehind } from "./status/workflow-runs.ts";
 
 /** A proof read that held, or that did not and says whether its listing was cut short. */
 export type ProofRead =
-  | { ok: true }
-  | { ok: false; cutShort?: ListingCutShort; pending?: boolean };
+  { ok: true } | { ok: false; cutShort?: ListingCutShort; pending?: boolean };
 
 export const BASE_MERGE_CI_PENDING = "base-merge-ci-pending";
 

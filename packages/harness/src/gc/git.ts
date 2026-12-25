@@ -84,10 +84,7 @@ export async function refStore(path: string): Promise<GitOutcome<string>> {
 
 /** Why the base branch's declaration cannot be read for a machine entry. */
 export type BaseDeclarationCode =
-  | "git-failed"
-  | "remote-changed"
-  | "remote-redirected"
-  | ConfigurationCode;
+  "git-failed" | "remote-changed" | "remote-redirected" | ConfigurationCode;
 /**
  * The declaration the entry's base branch holds, read from a private ref the
  * fetch writes and deleted afterwards. When that deletion fails, its failure

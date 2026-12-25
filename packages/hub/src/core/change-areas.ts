@@ -23,9 +23,7 @@ export interface AreaLines {
 
 /** Why the areas of one comparison are not known. Never zero areas. */
 export type ChangeAreaGap =
-  | "no-declaration"
-  | "invalid-declaration"
-  | "declaration-unread";
+  "no-declaration" | "invalid-declaration" | "declaration-unread";
 
 export type ChangeAreaFacts =
   | {

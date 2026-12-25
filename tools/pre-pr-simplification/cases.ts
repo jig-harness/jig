@@ -290,8 +290,7 @@ function parseSimplifiedArtifact(
 }
 
 type ValidationResult<T> =
-  | { ok: true; value: T }
-  | { ok: false; missing: MissingEvidence };
+  { ok: true; value: T } | { ok: false; missing: MissingEvidence };
 
 function missingOf(
   id: string,

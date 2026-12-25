@@ -584,10 +584,7 @@ function wholeEnv(raw: string | undefined, fallback: number): number {
  * `SKILL.md` § "Repair rounds" is the pass-side half of this contract.
  */
 export type RepairTask =
-  | "ci-repair"
-  | "ci-diagnose"
-  | "conflict-resolve"
-  | "backlog-verify";
+  "ci-repair" | "ci-diagnose" | "conflict-resolve" | "backlog-verify";
 
 /**
  * The round budget: `--max-rounds` when given, else the repository's

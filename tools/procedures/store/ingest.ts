@@ -283,9 +283,7 @@ function studyOf(db: Database, id: string): StudyRecord | null {
 }
 
 type AttemptRecord =
-  | ReservationRecord
-  | SettlementRecord
-  | ReconciliationRecord;
+  ReservationRecord | SettlementRecord | ReconciliationRecord;
 
 /** The manifest input ids of the attempt's case, or the refusal. */
 function caseInputs(

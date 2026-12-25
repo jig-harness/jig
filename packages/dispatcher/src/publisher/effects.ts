@@ -105,8 +105,7 @@ export type TrackerTarget = {
 );
 
 export type HandedOver =
-  | { readonly applied: AppliedProof }
-  | { readonly refused: RefusalProof };
+  { readonly applied: AppliedProof } | { readonly refused: RefusalProof };
 
 export type EffectOutcome =
   | {

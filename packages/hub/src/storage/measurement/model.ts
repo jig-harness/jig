@@ -40,9 +40,7 @@ export type EvidenceKind =
 /** The kinds that have totals. A confirmed charge counts twice, on the day it
  * was made and on the day its work merged, and each has totals of its own. */
 export type MeasuredKind =
-  | Exclude<EvidenceKind, "report">
-  | "charge"
-  | "merged";
+  Exclude<EvidenceKind, "report"> | "charge" | "merged";
 
 /** Every measure, with the kind of evidence it counts. */
 export const MEASURES = {

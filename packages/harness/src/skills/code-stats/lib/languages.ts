@@ -13,14 +13,7 @@
  * `html`, or `none`.
  */
 export type CommentStyle =
-  | "c"
-  | "js"
-  | "nested"
-  | "hash"
-  | "python"
-  | "sql"
-  | "html"
-  | "none";
+  "c" | "js" | "nested" | "hash" | "python" | "sql" | "html" | "none";
 
 /** Hand-written source in a programming, markup or style language. */
 export const CODE_EXTENSIONS = new Set([

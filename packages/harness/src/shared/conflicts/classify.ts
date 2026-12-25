@@ -49,11 +49,7 @@ import {
 } from "./staged-config.ts";
 
 export type PathClass =
-  | "lockfile"
-  | "generated"
-  | "migration"
-  | "binary"
-  | "text";
+  "lockfile" | "generated" | "migration" | "binary" | "text";
 
 export interface Regenerate {
   command: string;

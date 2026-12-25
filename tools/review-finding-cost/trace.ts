@@ -25,11 +25,7 @@ import {
 import type { Severity } from "./protocol.ts";
 
 export type IndependentStatus =
-  | "confirmed"
-  | "refuted"
-  | "disputed"
-  | "unknown"
-  | "ungraded";
+  "confirmed" | "refuted" | "disputed" | "unknown" | "ungraded";
 
 export interface TracedFinding {
   key: string;

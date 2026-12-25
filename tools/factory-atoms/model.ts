@@ -28,12 +28,7 @@ export type BoardColumn =
   | "ready-to-merge"
   | "merged";
 export type ThreadOutcome =
-  | "open"
-  | "accepted"
-  | "rejected"
-  | "wont-fix"
-  | "deferred"
-  | "moot";
+  "open" | "accepted" | "rejected" | "wont-fix" | "deferred" | "moot";
 export type CiStatus = "queued" | "fail" | "fixing" | "pass";
 export type PrStage =
   | "draft"

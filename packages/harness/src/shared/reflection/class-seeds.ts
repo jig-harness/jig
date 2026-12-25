@@ -25,8 +25,7 @@ export interface SeededClass {
 }
 
 export type ClassSeedSource =
-  | { kind: "file"; path: string }
-  | { kind: "inline"; classes: SeededClass[] };
+  { kind: "file"; path: string } | { kind: "inline"; classes: SeededClass[] };
 
 const LINE_BREAK = /[\r\n\u2028\u2029]/;
 const URL = /^\s*[A-Za-z][A-Za-z0-9+.-]*:\/\//;

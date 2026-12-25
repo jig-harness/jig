@@ -74,10 +74,7 @@ export interface StoredCredential {
 }
 
 export type RevocationReason =
-  | "operator-leave"
-  | "decommission"
-  | "key-rotation-cleanup"
-  | "administrator";
+  "operator-leave" | "decommission" | "key-rotation-cleanup" | "administrator";
 
 export interface StoredRevocation {
   readonly version: 1;

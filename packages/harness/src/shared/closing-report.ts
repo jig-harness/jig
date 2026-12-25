@@ -65,8 +65,7 @@ export type NextStepOwner = (typeof NEXT_OWNERS)[number];
 const DELEGATION_MODES = ["delegated", "in-session"] as const;
 
 export type PickupDelegation =
-  | { mode: "delegated"; role: string }
-  | { mode: "in-session" };
+  { mode: "delegated"; role: string } | { mode: "in-session" };
 
 export const CONCLUDED_MAX = 600;
 const QUESTION_MAX = 1000;

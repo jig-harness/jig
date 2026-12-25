@@ -54,8 +54,7 @@ export interface ProbeRun {
 }
 
 export type ProbeResult =
-  | { name: string; runs: ProbeRun[] }
-  | { name: string; problem: string };
+  { name: string; runs: ProbeRun[] } | { name: string; problem: string };
 
 export interface ProbeAnswer {
   version: 1;

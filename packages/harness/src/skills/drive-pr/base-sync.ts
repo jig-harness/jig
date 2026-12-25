@@ -196,8 +196,7 @@ export type GhRunner = (
 ) => Promise<{ code: number; stdout: string }>;
 
 export type StillCurrentResult =
-  | { ok: true }
-  | { ok: false; code: number; why: string };
+  { ok: true } | { ok: false; code: number; why: string };
 
 /**
  * Re-verify liveness and checkout identity immediately before the one
@@ -281,8 +280,7 @@ export async function verifyStillCurrent(
 
 /** `ok: false` means the question could not be answered at all — see below. */
 export type PushingProbe =
-  | { ok: true; pushing: boolean }
-  | { ok: false; why: string };
+  { ok: true; pushing: boolean } | { ok: false; why: string };
 
 /**
  * Is this round going to push regardless? Either is enough, independently:
