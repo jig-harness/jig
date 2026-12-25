@@ -54,11 +54,11 @@ above the chosen limit from growing, including in test files.
     base's own configuration cannot be measured for a counter the base's
     wiring already had, that is itself a loosening, since this check cannot
     run; for a counter new in this change it is skipped. The base is counted
-    once, for both, when three things hold: it already has the head's
-    configuration and support files (the same entries, permissions and bytes,
-    ignored files included, and no links), every counter succeeded, and the
-    commands left the base's checkout as they found it. A command that keeps
-    state outside the checkout must therefore count the same on each run;
+    once, for both, when the wiring calls every command `repeatable`, the base
+    already has the head's configuration and support files (the same entries,
+    permissions and bytes, ignored files included, and no links), and every
+    counter succeeded. It is still counted twice when a command left the
+    base's checkout changed, whatever its wiring says;
   - *declared*: a rule, plugin, preset or compiler flag that a configuration
     file sets less strictly than the base did, and a rule named only to switch
     it off. This covers rules that have no findings to measure. An override
@@ -135,7 +135,7 @@ The configuration file (JSON, comments allowed) wires the commands:
 
 | Key | Meaning |
 |-----|---------|
-| `counters[]` | `{ name, format, command }` for `biome-json` (Biome's `--reporter=json`; every warning counts, plugin findings by the `<scope>/<name>:` prefix of their message) or `tsc` (`--pretty false` output, counted per error code); or `{ name, format: "grep", patterns, files? }` to count regular-expression matches in the repository's files. or `{ name, format: "file-lines", limit, files, exclude? }` to count excess physical lines in tracked and untracked source files. `limit` is a positive integer; `files` and `exclude` are regular expressions. Or `{ name, format: "json", command, per? }` for any counting command that prints `{"counts": {"<rule>": {"<file>": n}}}` and exits 0; other output, or another exit code, stops the gate. Measuring the merge base, the command runs with `RATCHET_HISTORICAL=1`, so it can measure inputs the base predates as no findings. `per: "file"` compares each file's count rather than the total; dropping it is a loosening. A json counter keeps its counts with no promotion to suggest, and its measured-loosening check compares rules by the names the command prints, per file when `per: "file"` is set, with a trailer naming the counter. Names are unique |
+| `counters[]` | `{ name, format, command }` for `biome-json` (Biome's `--reporter=json`; every warning counts, plugin findings by the `<scope>/<name>:` prefix of their message) or `tsc` (`--pretty false` output, counted per error code); or `{ name, format: "grep", patterns, files? }` to count regular-expression matches in the repository's files. or `{ name, format: "file-lines", limit, files, exclude? }` to count excess physical lines in tracked and untracked source files. `limit` is a positive integer; `files` and `exclude` are regular expressions. Or `{ name, format: "json", command, per? }` for any counting command that prints `{"counts": {"<rule>": {"<file>": n}}}` and exits 0; other output, or another exit code, stops the gate. Measuring the merge base, the command runs with `RATCHET_HISTORICAL=1`, so it can measure inputs the base predates as no findings. `per: "file"` compares each file's count rather than the total; dropping it is a loosening. `repeatable: true` on a command states that it counts the same on every run over the same files: it reads only their names, permissions and contents, never their times, and keeps nothing from one run to the next, so no cache and no server. The gate cannot check that from outside; without it, the merge base is counted twice. A json counter keeps its counts with no promotion to suggest, and its measured-loosening check compares rules by the names the command prints, per file when `per: "file"` is set, with a trailer naming the counter. Names are unique |
 | `configs[]` | `{ path, kind }` with `kind` `biome`, `tsconfig` or `fallow`: the files compared for loosening |
 | `support[]` | Further paths the head's configuration needs in the base tree (plugin directories, extended configs). Each is copied over the base, so the findings inside it are not compared. Paths in `configs[]` and `support[]` are relative, with forward slashes and no `.` or `..` segment; any other form is refused |
 

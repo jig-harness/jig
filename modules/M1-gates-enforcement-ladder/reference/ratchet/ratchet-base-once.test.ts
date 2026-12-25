@@ -26,11 +26,14 @@ const word = readFileSync("rules/word.txt", "utf8").trim();
 const n = readFileSync("a.md", "utf8").split(word).length - 1;
 console.log(JSON.stringify({ counts: { word: { "a.md": n } } }));
 `;
+const words = {
+  name: "words",
+  format: "json",
+  command: [process.execPath, "count.ts"],
+};
 const wiring = {
   ...defaultWiring,
-  counters: [
-    { name: "words", format: "json", command: [process.execPath, "count.ts"] },
-  ],
+  counters: [{ ...words, repeatable: true }],
   support: ["count.ts", "rules"],
 };
 const base = (at?: string) => ({
@@ -41,9 +44,13 @@ const base = (at?: string) => ({
 });
 
 /** The gate's output, its exit code checked, and the trees it counted in turn. */
-function gate(r: ReturnType<typeof repo>, exit: number) {
+function gate(
+  r: ReturnType<typeof repo>,
+  exit: number,
+  env: Record<string, string> = {},
+) {
   const runs = join(scratch("ratchet-runs-"), "runs");
-  const result = r.ratchet({ RUNS: runs });
+  const result = r.ratchet({ RUNS: runs, ...env });
   expectSpawnExit(
     { exitCode: result.code, stdout: result.out, stderr: "" },
     exit,
@@ -66,6 +73,36 @@ describe("the merge base", () => {
     const grown = gate(r, 1);
     expect(grown).toMatchObject({ head: 1, base: 1 });
     expect(grown.out).toContain("words word: 2 → 3");
+  });
+
+  test.each([
+    ["does not say that it is repeatable", undefined],
+    ["is said not to be repeatable", false],
+  ])("is counted again when one command %s", (_, repeatable) => {
+    const counters = [
+      ...wiring.counters,
+      { ...words, name: "other", repeatable },
+    ];
+    const r = repo(base(), { ...wiring, counters });
+    expect(gate(r, 0)).toMatchObject({ head: 2, base: 4 });
+  });
+
+  test("is not counted when a counter's repeatable is no boolean", () => {
+    const counters = [{ ...words, repeatable: "yes" }];
+    const r = repo(base(), { ...wiring, counters });
+    const { code, out } = r.ratchet({});
+    expectSpawnExit({ exitCode: code, stdout: out, stderr: "" }, 2);
+    expect(out).toContain("a counter or config entry is malformed");
+  });
+
+  test("is counted again when the head's rules changed while it was counted", () => {
+    // The base's first run changes the head's rules, as a command that
+    // refreshes them in the head could at the same moment.
+    const at = `if (base && runs === 1) writeFileSync(process.env.HEAD_RULES, "dog\\n");`;
+    const r = repo(base(at), wiring);
+    const late = gate(r, 1, { HEAD_RULES: join(r.dir, "rules/word.txt") });
+    expect(late).toMatchObject({ head: 1, base: 2 });
+    expect(late.out).toContain("words word: 2 → 1 in the base");
   });
 
   test("is counted again under a support file that changed, and the second count is compared", () => {
@@ -155,6 +192,16 @@ describe("whether the base holds the head's configuration", () => {
   test("is yes when every entry is the same", () => {
     expect(trees().same()).toBe(true);
   });
+
+  // A name this long is an error to read, for every user.
+  test.skipIf(process.platform === "win32")(
+    "is no when a path cannot be read",
+    () => {
+      const { head, base: baseTree } = trees();
+      const config = { counters: [], configs: [], support: ["x".repeat(300)] };
+      expect(holdsHeadConfiguration(head, baseTree, config)).toBe(false);
+    },
+  );
 
   const deep = (tree: string) => join(tree, "rules", "deep", "one.sh");
   const changes: [string, (t: ReturnType<typeof trees>) => void][] = [

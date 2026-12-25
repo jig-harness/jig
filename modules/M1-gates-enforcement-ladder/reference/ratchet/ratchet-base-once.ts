@@ -2,11 +2,12 @@
 //
 // The base is counted under its own configuration and under the head's. The
 // second count repeats the first when the base already holds the head's
-// configuration, and the first count left the base as it found it. Both are
-// established here from the files themselves; anything else, and any doubt,
-// has the base counted twice.
+// configuration, which is read from the files here, and when each command
+// counts the same on every run, which only its wiring can state
+// (`repeatable`). Anything else, and any doubt, has the base counted twice.
 import { lstatSync, readdirSync, readFileSync, type Stats } from "node:fs";
 import { join } from "node:path";
+import { swallow } from "../../../../plugin/shared/errors.ts";
 import type { GitQueryFn } from "./ratchet-fast.ts";
 import type { Measured, RatchetConfig } from "./ratchet-types.ts";
 
@@ -61,17 +62,28 @@ function samePath(a: string, b: string, path: string): boolean {
 /**
  * Whether `tree` holds the head's configuration and support files already:
  * the paths `copyHeadConfiguration` would copy, files git ignores included.
+ * Files that cannot be read are not known to be the same.
  */
 export function holdsHeadConfiguration(
   root: string,
   tree: string,
   config: RatchetConfig,
 ): boolean {
-  return [
+  const paths = [
     ...config.configs.map((c) => c.path),
     ...(config.support ?? []),
-  ].every((path) => samePath(root, tree, path));
+  ];
+  try {
+    return paths.every((path) => samePath(root, tree, path));
+  } catch (error) {
+    swallow(error, "the base is counted twice, and the copy reports the fault");
+    return false;
+  }
 }
+
+/** Whether every command's wiring states that it counts the same on each run. */
+const allRepeatable = (config: RatchetConfig): boolean =>
+  config.counters.every((c) => !("command" in c) || c.repeatable === true);
 
 /** Everything in `tree` that is not as its commit has it. */
 const strayFiles = (tree: string, git: GitQueryFn): string | undefined =>
@@ -92,8 +104,9 @@ function allMeasured(
  * Call this before the base at `tree` is counted under its own configuration,
  * and the answer with those counts. It returns them when a count under the
  * head's configuration would repeat them, else undefined: also when a counter
- * failed, so that its second run reports the failure, and when a command
- * changed the tree, since its second run could then answer differently.
+ * failed, so that its second run reports the failure, when a command changed
+ * the tree in spite of its wiring, and when the head's configuration changed
+ * while the base was counted.
  */
 export function countedOnce(
   root: string,
@@ -101,11 +114,14 @@ export function countedOnce(
   config: RatchetConfig,
   git: GitQueryFn,
 ): (own: Map<string, Measured | Error>) => Map<string, Measured> | undefined {
-  const before = holdsHeadConfiguration(root, tree, config)
-    ? strayFiles(tree, git)
-    : undefined;
+  const before =
+    allRepeatable(config) && holdsHeadConfiguration(root, tree, config)
+      ? strayFiles(tree, git)
+      : undefined;
   return (own) =>
-    before !== undefined && strayFiles(tree, git) === before
+    before !== undefined &&
+    strayFiles(tree, git) === before &&
+    holdsHeadConfiguration(root, tree, config)
       ? allMeasured(own)
       : undefined;
 }

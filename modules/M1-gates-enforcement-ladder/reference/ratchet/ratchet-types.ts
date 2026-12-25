@@ -11,15 +11,27 @@ export interface FileLinesCounter {
   per?: "file";
 }
 
+/** A counter that runs a command. */
+interface CommandCounter {
+  name: string;
+  command: string[];
+  /**
+   * The command counts the same on every run over the same files: it reads
+   * only their names, permissions and contents, never their times, and keeps
+   * nothing from one run to the next. The gate cannot see this from outside,
+   * so whoever wires the command states it. Without it the merge base is
+   * always counted twice.
+   */
+  repeatable?: boolean;
+}
+
 /**
  * A command printing `{"counts": {"<rule>": {"<file>": n}}}`. With
  * `per: "file"` each file's count is its own ceiling, so moving findings
  * from one file to another fails too.
  */
-export interface JsonCounter {
-  name: string;
+export interface JsonCounter extends CommandCounter {
   format: "json";
-  command: string[];
   per?: "file";
 }
 
@@ -27,7 +39,7 @@ export interface JsonCounter {
 export type Counter =
   | FileLinesCounter
   | JsonCounter
-  | { name: string; format: "biome-json" | "tsc"; command: string[] }
+  | (CommandCounter & { format: "biome-json" | "tsc" })
   | {
       name: string;
       format: "grep";

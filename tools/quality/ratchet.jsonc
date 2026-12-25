@@ -31,6 +31,11 @@
 // grew is listed with the new sentences quoted. Its script is a support path,
 // and so is the imported linter it delegates its rules to, so the base is
 // measured with the head's rules.
+// "repeatable" on a command states that it counts the same on every run over
+// the same files, so the merge base need not be counted twice. It holds here:
+// Biome runs without its server, the type check without --incremental, and the
+// two scripts read only what the files contain. Leave it off a command that
+// caches or reads file times.
 {
   "counters": [
     {
@@ -50,6 +55,7 @@
     {
       "name": "biome",
       "format": "biome-json",
+      "repeatable": true,
       "command": [
         "biome",
         "lint",
@@ -61,11 +67,13 @@
     {
       "name": "types",
       "format": "tsc",
+      "repeatable": true,
       "command": ["bun", "check", "--no-pretty", "--all", "-p", "tsconfig.ratchet.json"]
     },
     {
       "name": "skill-authoring",
       "format": "json",
+      "repeatable": true,
       "per": "file",
       "command": [
         "bun",
@@ -77,6 +85,7 @@
     {
       "name": "voice",
       "format": "json",
+      "repeatable": true,
       "command": ["bun", "scripts/check-voice.ts", "--json"]
     },
     {

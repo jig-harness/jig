@@ -262,7 +262,9 @@ const strings = (v: unknown): v is string[] =>
 
 const optionalString = (v: unknown) => v === undefined || typeof v === "string";
 const hasCommand = (c: Record<string, unknown>) =>
-  strings(c.command) && c.command.length > 0;
+  strings(c.command) &&
+  c.command.length > 0 &&
+  (c.repeatable === undefined || typeof c.repeatable === "boolean");
 
 /** Each format's own fields, checked once its name is known. */
 const COUNTER_SHAPES: Record<string, (c: Record<string, unknown>) => boolean> =
