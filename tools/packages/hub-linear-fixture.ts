@@ -528,9 +528,9 @@ export async function openLinearHub(
     },
   });
   const secrets = readSourceSecrets(parsed);
-  // The Hub flushes each commit to disk: about three for each listed issue,
-  // which on a CI disk is most of these tests' time. Nothing here loses power,
-  // so its files are kept in memory where the machine has it.
+  // The Hub flushes each commit to disk, about three for each listed issue.
+  // Nothing here loses power, so its files are kept in memory where the
+  // machine has it, and a slow disk does not slow these tests.
   const scratch = enrollmentScratch({ parent: memoryScratchRoot() });
   const hub = await openHub(scratch, INSTANCE, {
     repositories: served,

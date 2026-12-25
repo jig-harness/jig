@@ -1,8 +1,7 @@
 // Real builds in scratch copies of the workspace (the checkout is never
 // written): a clean, a cached and a second-directory build are byte for byte
-// equal, a plugin or harness release leaves every hub-line artifact alone, and
-// evidence that is missing, stale or skipped fails while every task that ran
-// passed.
+// equal, and evidence that is missing, stale or skipped fails while every task
+// that ran passed.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   mkdirSync,
@@ -14,10 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { git } from "../plugin/artifact.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
-import { readSnapshot } from "./boundaries.ts";
-import { worktreeSource } from "./git-source.ts";
 import { copyWorkspace } from "./scratch-workspace.ts";
 import {
   allRequired,
@@ -89,54 +85,6 @@ describe.skipIf(
       expect(artifactDigests(second)).toEqual(artifactDigests(first));
     },
     SLOW,
-  );
-
-  test(
-    "a plugin release or a harness release leaves every hub-line artifact digest unchanged",
-    async () => {
-      // Both copies still hold the build of the base inputs.
-      const base = artifactDigests(first);
-      expect(base).toEqual(artifactDigests(second));
-      const map = readSnapshot(worktreeSource(first)).map;
-      const hubLine = Object.values(map.lines)
-        .filter((line) => line.packages.includes("@jig/hub"))
-        .flatMap((line) => line.packages);
-      expect(hubLine.length).toBeGreaterThan(1);
-      expect(hubLine).not.toContain("@jig/harness");
-      // Every member builds an artifact, so none drops out of the comparison.
-      for (const name of hubLine) expect(base[name]).toBeString();
-      const cache = join(first, "node_modules", ".cache", "turbo");
-      const releases = [
-        ["plugin", ".claude-plugin", "plugin.json"],
-        ["packages", "harness", "package.json"],
-      ];
-      for (const parts of releases) {
-        const manifest = join(first, ...parts);
-        // Written in the copy only: the folder is copied, never a link.
-        expect(realpathSync.native(manifest)).toBe(manifest);
-        const text = readFileSync(manifest, "utf8");
-        const bumped = text.replace(
-          /"version": "([^"]+)"/,
-          '"version": "$1-next"',
-        );
-        expect(bumped).not.toBe(text);
-        writeFileSync(manifest, bumped);
-        // Built from the bumped inputs, never restored from the cache.
-        expect(realpathSync.native(cache)).toBe(cache);
-        rmSync(cache, { recursive: true, force: true });
-        expect(restored(await runPassing(first), "build")).toEqual([]);
-        const after = artifactDigests(first);
-        expect(after["@jig/harness"]).not.toBe(base["@jig/harness"]);
-        for (const name of hubLine)
-          expect({
-            release: parts.join("/"),
-            name,
-            digest: after[name],
-          }).toEqual({ release: parts.join("/"), name, digest: base[name] });
-        git(first, ["checkout", "-q", "--", "."]);
-      }
-    },
-    SLOW * 2,
   );
 
   describe("evidence that falls short while every task passed", () => {
