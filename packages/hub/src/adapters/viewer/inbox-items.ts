@@ -206,7 +206,8 @@ function publicationEntry(
 }
 
 function questionEntry(work: WorkItem, repoId: string): RankedItem | undefined {
-  const item = work.open ? questionItem(work, repoId) : undefined;
+  const item =
+    work.open || isFollowup(work) ? questionItem(work, repoId) : undefined;
   return (
     item && {
       rank: 1,

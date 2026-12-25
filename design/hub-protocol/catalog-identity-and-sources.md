@@ -761,7 +761,8 @@ and disables the corresponding action. Never infer permission from a field.
   A question that an agent asked through the Hub carries `answerTo: "hub"`
   and is answered with `OP-VIEW-22`. Clients request these items with
   `X-Jig-Hub-Questions: 1`; others get nothing of them, because an older
-  dashboard would send the answer to the forge.
+  dashboard would send the answer to the forge. Its `destination` is the
+  issue, or the merged pull request when a follow-up asks.
 
 For `OP-VIEW-14`, resolve identities against the configured provider, never
 against a supplied URL or command. Recheck the live target including both
@@ -1114,9 +1115,9 @@ contains no host ID.
 - **Disposition / Scope:** `new` · `cutover`
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
-- **Hub instance / Subject:** Listener-bound `instanceId` · one question that an agent asked about one issue
-- **Permission:** A human dashboard principal with scoped `work.operate` and `work.read` covering the issue's repository. A bearer credential cannot answer.
-- **Preconditions:** Exact `Origin` and `X-Jig-Csrf`. The named occurrence is the question that waits and has the named digest. The option is one of its options. The issue is as it was asked about, apart from its state, assignee, labels and priority. The host that asked passes the isolation check of `OP-VIEW-19`.
+- **Hub instance / Subject:** Listener-bound `instanceId` · one question that an agent asked about one issue, or about one merge that it follows up on
+- **Permission:** A human dashboard principal with scoped `work.operate` and `work.read` covering the repository of that work. A bearer credential cannot answer.
+- **Preconditions:** Exact `Origin` and `X-Jig-Csrf`. The named occurrence is the question that waits and has the named digest. The option is one of its options. The issue is as it was asked about, apart from its state, assignee, labels and priority. For a follow-up, the merge is the one it asked about. The host that asked passes the isolation check of `OP-VIEW-19`.
 - **State transition / Durable decision point:** Records the option, the note, the actor and the time with the attempt that asked, lifts that question's own hold and stores a keyed receipt, all in the work partition. A hold or stop that a person placed stays. An option whose `next` is `hold` or `person` leaves the work held in the name of the person who chose it, until a person releases it. The next offer of the work carries the answer.
 - **Allowed effects:** None on the forge or the tracker. The option is data for the next agent and widens nothing that its attempt may do.
 - **Transport / Route & Proof:** `POST /feed/work/answer` (`feed`/`auth`).

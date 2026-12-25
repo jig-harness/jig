@@ -106,7 +106,8 @@ export function makeRepo(
   };
 }
 
-function makeHarness(dir: string, requestRefresh = false) {
+/** `asks` is the question that the agent of a follow-up ends with. */
+function makeHarness(dir: string, requestRefresh = false, asks?: object) {
   const impl = join(dir, "fake-harness.ts");
   const script = join(dir, "fake-harness");
   const answersFile = join(dir, "harness-answers.log");
@@ -125,7 +126,19 @@ if (process.argv[2] === "verify") process.exit(0);
 const rl = createInterface({ input: process.stdin });
 let order;
 let refreshed = false;
+const question = ${JSON.stringify(asks ?? null)};
 const finish = (frame) => {
+  const { workId, attempt } = frame.payload;
+  if (question && frame.kind === "followup.execute") {
+    process.stdout.write(JSON.stringify({
+      kind: "followup.asked",
+      v: 1,
+      id: "f".repeat(32),
+      replyTo: frame.id,
+      payload: { workId, attempt, question },
+    }) + "\\n");
+    process.exit(0);
+  }
   process.stdout.write(JSON.stringify({
     kind: "worker.refused",
     v: 1,
@@ -299,6 +312,7 @@ export async function openPullWorld(
   options: {
     jigYaml?: string;
     requestRefresh?: boolean;
+    asks?: object;
     runners?: readonly Runner[];
     prFiles?: Readonly<Record<string, string>>;
     baseOnlyFiles?: Readonly<Record<string, string>>;
@@ -313,7 +327,11 @@ export async function openPullWorld(
     options.baseOnlyFiles?.[".config/jig.yaml"] ?? options.jigYaml ?? JIG_YAML;
   const workDir = mkdtempSync(join(tmpdir(), "jig-hold-rounds-host-"));
   const gh = makeGh(workDir);
-  const harness = makeHarness(workDir, options.requestRefresh ?? false);
+  const harness = makeHarness(
+    workDir,
+    options.requestRefresh ?? false,
+    options.asks,
+  );
   const on = await pullOnHub(ISSUE);
   const { hub, scratch, enrollment } = on;
   const store = hub.hub;
@@ -408,6 +426,7 @@ export async function openPullWorld(
   const events: { event: string; details?: object }[] = [];
   const launchTargets: Parameters<LaunchLedger["perform"]>[1]["target"][] = [];
   let finished = 0;
+  const asked: object[] = [];
   const config = makeHostConfig(
     workDir,
     repo.clone,
@@ -461,6 +480,9 @@ export async function openPullWorld(
       finish: async () => {
         finished += 1;
       },
+      asked: (_held, { question }) => {
+        asked.push(question);
+      },
       clock,
       log: (event, details) =>
         events.push(details ? { event, details } : { event }),
@@ -504,6 +526,7 @@ export async function openPullWorld(
     launches: () => launchTargets.length,
     launchTargets,
     finished: () => finished,
+    asked,
     async [Symbol.asyncDispose]() {
       shutdown.abort();
       await on[Symbol.asyncDispose]();

@@ -28,6 +28,7 @@ import {
   storedSettlementBody,
 } from "./pull-settlement.ts";
 import { TAKEOVER_FAMILY as TAKEOVER, takeoverOf } from "./pull-takeover.ts";
+import { ASKED } from "./question-record.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import {
   pullRepositoryId,
@@ -121,8 +122,9 @@ export function followupOfAttempt(
   return found ? (parseStoredJson(found) as Followup) : undefined;
 }
 
-/** Whether this pull's work is still running or already finished, and how
- * many follow-up tries counted. */
+/** Whether this pull's work is still running or already finished, how many
+ * follow-up tries counted, and whether the newest asked a person: that gave
+ * its try back, also one that a person had granted. */
 function attemptsOn(tx: Queries, workId: string) {
   const rows = tx.all<{
     terminal: string | null;
@@ -150,9 +152,10 @@ function attemptsOn(tx: Queries, workId: string) {
     ({ terminal, launched, waited }) =>
       waited !== 1n &&
       terminal !== THROTTLED &&
+      terminal !== ASKED &&
       !(launched !== 1n && (terminal === INELIGIBLE || terminal === UNFUNDED)),
   ).length;
-  return { prior, tries };
+  return { prior, tries, asked: rows.at(-1)?.terminal === ASKED };
 }
 
 /** Whether the earlier line took the follow-up of a pull request that was handed
@@ -194,7 +197,7 @@ export function followupState(
   const ref = workId.startsWith("pull:") ? sourceItemOf(workId) : undefined;
   const settled = ref && settlementOf(tx, ref);
   if (settled?.outcome !== "merged" || !ref) return undefined;
-  const { prior, tries } = attemptsOn(tx, workId);
+  const { prior, tries, asked } = attemptsOn(tx, workId);
   if (options?.dueOnly && prior) return undefined;
   const [opened] = managedPulls(tx, ref, options?.openings());
   if (!opened) return undefined;
@@ -212,7 +215,7 @@ export function followupState(
   );
   if (unsettled) return { kind: "unsettled" };
   if (followupHeld(tx, workId, ref, followup, nowMs)) return { kind: "held" };
-  if (tries >= FOLLOWUP_TRIES && !hasRetrySlot(tx, workId))
+  if (tries >= FOLLOWUP_TRIES && !asked && !hasRetrySlot(tx, workId))
     return { kind: "person" };
   const untilMs = followupWaitUntil(tx, workId, nowMs);
   if (untilMs !== undefined) return { kind: "waiting", untilMs };

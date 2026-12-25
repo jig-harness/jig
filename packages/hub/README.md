@@ -1870,14 +1870,17 @@ sources of one kind refuses to start while it is off.
 Set `"agentQuestions": true` in the Hub configuration and restart it to let
 agents on verified hosts ask a person. A question already waiting can still
 be answered with the switch off while the isolation proof holds. An agent that
-works on an issue can then end its attempt with a question. The Hub gives the try back,
-holds the issue and takes the answer from a person who may operate work in that
+works on an issue, or follows up on a merge, can then end its attempt with a
+question. The Hub gives the try back, holds the work and takes the answer from a person who may operate work in that
 repository; the next attempt gets the answer as data. After two questions in a
 row, or when the issue closes or its title or blockers change, no answer is
 awaited. An edited description leaves the question open. While any active
 dispatcher is missing from the list, no host is told that its agents may ask,
 and a question that arrives anyway counts as a failed attempt with its words
-kept. The list does not expire: remove a dispatcher whose isolation you no
+kept. A follow-up asks twice at most in all, and what happens to its issue
+does not end its question. After an answer that waits or leaves the next step to
+a person, no follow-up starts until someone releases the hold, and Work says
+why. The list does not expire: remove a dispatcher whose isolation you no
 longer trust. A dispatcher and a dashboard of an earlier release neither send
 nor show questions.
 
@@ -1889,7 +1892,7 @@ active dispatcher to the list and restart the Hub. The same entry allows
 **Publish** from Relay, so there is no list for questions alone. To stop
 questions, take the list out and restart the Hub: agents are no longer told that
 they may ask, and a question that waits cannot be answered until the list is
-back. **Release** in Work frees such an issue without an answer.
+back. **Release** in Work frees such work without an answer.
 
 You can publish a result that changes protected paths from Work on a phone or
 computer. The paths appear above **Publish result that changes protected

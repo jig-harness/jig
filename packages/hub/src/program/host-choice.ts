@@ -166,7 +166,7 @@ export function hostChoice(storage: Storage, nowMs: number) {
     const ready = connected.filter(
       ({ hostId, grantRevision }) =>
         (!takenOver || storage.takesOverPulls(hostId, grantRevision)) &&
-        (!answers || storage.carriesQuestions(hostId)),
+        (!answers || storage.carriesQuestions(hostId, workId)),
     );
     if (!ready.length) return { why: "hosts-outdated" };
     const capability = capableHosts(

@@ -3,7 +3,7 @@
 // shown as it came, so an older or newer Hub is still readable.
 import type { ViewerInboxItem } from "@jig/protocol/contract";
 import { words } from "./dom.ts";
-import { asksHub, issueOf } from "./hub-question.ts";
+import { asksHub, workOf } from "./hub-question.ts";
 
 /** Each kind of item, told apart by its category, its ID and its summary. */
 type Kind =
@@ -219,9 +219,10 @@ export function labelOf(item: ViewerInboxItem): string {
  * number of its work. */
 export function refOf(item: ViewerInboxItem): string | undefined {
   if (item.category !== "needs-decision") return parts(item.summary)?.ref;
-  // The Hub names a question after its attempt; a person knows the issue.
+  // The Hub names a question after its attempt; a person knows the issue
+  // or the pull request.
   return item.decision && asksHub(item)
-    ? issueOf(item.decision)
+    ? workOf(item.decision)
     : item.decision?.key;
 }
 
