@@ -196,12 +196,13 @@ function frameReader(output: NodeJS.ReadableStream) {
 }
 
 let draining: Promise<void> | undefined;
-/** Settles when this process can write its standard error again. All programs
- * wait for the same one. */
+/** Settles when this process can write its standard error again, or when that
+ * broke: no program waits for a reader that is gone. All wait for the same. */
 function errorsDrained(): Promise<void> {
-  draining ??= once(process.stderr, "drain").then(() => {
+  const settle = () => {
     draining = undefined;
-  });
+  };
+  draining ??= once(process.stderr, "drain").then(settle, settle);
   return draining;
 }
 

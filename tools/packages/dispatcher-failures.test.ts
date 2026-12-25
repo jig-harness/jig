@@ -248,6 +248,21 @@ test("a long output keeps whole lines of its end, also past a slow journal", asy
   expect(passedOn).toBe(said.length);
 });
 
+test("a standard error that breaks while it is full stops no agent", async () => {
+  await using world = await openPullWorld();
+  using _errors = spyOn(process.stderr, "write").mockImplementation((() => {
+    setTimeout(() => {
+      if (process.stderr.listenerCount("error") > 0)
+        process.stderr.emit("error", new Error("write EPIPE"));
+    }, 5);
+    return false;
+  }) as typeof process.stderr.write);
+  planHarness(world, `${"a whole line\n".repeat(30_000)}the end\n`, refusal);
+  const [failure] = await repairRedCheck(world, "failed test");
+  expect(failure?.cause.code).toBe("proposal-mismatch");
+  expect(failure?.input?.agentOutput?.text).toEndWith("the end\n");
+});
+
 test("an output that cannot be cleaned is dropped with a note, and the cause stays", async () => {
   await using world = await openPullWorld();
   const hidden = Buffer.from(GIVEN).toString("base64");
