@@ -2468,9 +2468,10 @@ stopped the work releases it.
 Two cases reach nobody yet:
 
 - An issue that a person dispatched and that has no pickup label goes on by
-  itself only after `released:host-shutdown`. Where the first column says that
-  another ending goes on or gets more tries, such an issue stays in Work until
-  a person dispatches it again.
+  itself after `released:host-shutdown` only. After every other ending for which
+  the first column says "goes on" or "N tries", it gets no other try: it stays
+  in Work until a person dispatches it again. Where the column says "a person",
+  the Inbox tells one.
 - An attempt that handed in its result keeps its work until its machine
   publishes the result. When that machine stays away, Work says that the lease
   ended. Nothing else happens until a person stops the work.

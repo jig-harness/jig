@@ -12,10 +12,16 @@ import {
 import { createInboxItems } from "../../packages/hub/src/adapters/viewer/inbox-items.ts";
 import type { WaitReason } from "../../packages/hub/src/core/eligibility/index.ts";
 import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
-import type { RoundDecision } from "../../packages/hub/src/drives/round.ts";
+import {
+  REPAIR_READ_BOUND_MS,
+  type RoundDecision,
+} from "../../packages/hub/src/drives/round.ts";
 import { reofferDispatches } from "../../packages/hub/src/program/dispatch.ts";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
-import { LAPSED } from "../../packages/hub/src/storage/lapse.ts";
+import {
+  LAPSE_GRACE_MS,
+  LAPSED,
+} from "../../packages/hub/src/storage/lapse.ts";
 import { hostPart2 } from "../../packages/protocol/src/contract/definitions/host-2.ts";
 import type { Scratch, TestHub } from "./hub-enrollment-fixture.ts";
 import { REPO_ID } from "./hub-intake-fixture.ts";
@@ -46,15 +52,19 @@ function rowsAfter(lead: string): ReadonlyMap<string, readonly string[]> {
     `not once in the README: ${lead}`,
   );
   const [table = ""] = after.trimStart().split("\n\n");
-  const rows = table
-    .split("\n")
-    .slice(2)
-    .map((line) =>
-      line
-        .split("|")
-        .slice(1, -1)
-        .map((cell) => cell.trim()),
-    );
+  const [heads = [], rule = [], ...rows] = table.split("\n").map((line) =>
+    line
+      .split("|")
+      .slice(1, -1)
+      .map((cell) => cell.trim()),
+  );
+  assert(
+    rows.length > 0 &&
+      heads.length > 1 &&
+      rule.every((cell) => /^-+$/.test(cell)) &&
+      [rule, ...rows].every((cells) => cells.length === heads.length),
+    `no whole table in the README: ${lead}`,
+  );
   const byCode = new Map(
     rows.map(([code = "", ...cells]) => [code.replaceAll("`", ""), cells]),
   );
@@ -67,16 +77,16 @@ const after = rowsAfter("These came after its launch was recorded:");
 const roundWaits = rowsAfter("### What a repair round can wait for");
 const pickupWaits = rowsAfter("### What a marked issue can wait for");
 
-/** The values of the first enumeration `name` in a part of the contract. */
-function valuesOf(schema: unknown, name: string): readonly string[] {
-  const found: string[] = [];
-  JSON.stringify(schema, (key, value) => {
-    if (key === name && !found.length && Array.isArray(value?.enum))
-      found.push(...value.enum);
-    return value;
-  });
-  assert(found.length > 1, `no values of ${name}`);
-  return found;
+/** The reasons with which a host gives back a lease on work. The other form of
+ * the request gives back the ownership of a repository. */
+function releaseReasons(): readonly string[] {
+  const { payload } = hostPart2.leaseReleaseRequest.properties;
+  const { oneOf } = payload as unknown as {
+    oneOf: { properties: Record<string, { enum?: string[] }> }[];
+  };
+  const [ofWork, ...more] = oneOf.filter(({ properties }) => properties.workId);
+  assert(ofWork?.properties.reason?.enum && !more.length);
+  return ofWork.properties.reason.enum;
 }
 
 /** What a host reports or gives as its reason once the work is finished. */
@@ -84,10 +94,8 @@ const FINISHED = ["completed", "released:completed"];
 
 test("every ending that a host can report and the Hub can record is listed", () => {
   const endings = [
-    ...valuesOf(hostPart2.leaseReleaseRequest, "reason").map(
-      (reason) => `released:${reason}`,
-    ),
-    ...valuesOf(hostPart2.workResultTerminalPayload, "outcome"),
+    ...releaseReasons().map((reason) => `released:${reason}`),
+    ...hostPart2.workResultTerminalPayload.properties.outcome.enum,
     hostPart2.workResultQuestionPayload.properties.outcome.const,
     LAPSED,
   ].filter((ending) => !FINISHED.includes(ending));
@@ -182,6 +190,9 @@ const hostIdOf = ({ hub }: World) => {
   return host.hostId;
 };
 
+const attemptOf = ({ hub }: World, workId: string) =>
+  hub.hub.workItem(workId, [String(REPO_ID)])?.attempt;
+
 /** Whether the Inbox of a person who sees everything names the work. */
 const isTold = ({ hub, scratch }: World, workId: string) =>
   createInboxItems({
@@ -223,13 +234,16 @@ const recordLaunch = (
 
 type Result = Parameters<RecoveredHubStorage["recordWorkResult"]>[0];
 
+let results = 0;
+
 async function report(on: World, lease: Lease, result: object) {
+  results += 1;
+  const id = `result-${results}`;
   const nowMs = on.scratch.clock.now();
   const { workId, attempt, leaseId, evidenceRevision } = lease;
-  const { length } = JSON.stringify(result);
   expect(
     await on.hub.hub.recordWorkResult({
-      id: `result-${leaseId}-${length}`,
+      id,
       hostId: hostIdOf(on),
       authorityGeneration: 1,
       nowMs,
@@ -239,7 +253,7 @@ async function report(on: World, lease: Lease, result: object) {
         attempt,
         leaseId,
         evidenceRevision,
-        idempotencyKey: `result-${leaseId}-${length}`,
+        idempotencyKey: id,
         resultKind: "terminal",
         completedAtMs: nowMs,
         ...result,
@@ -252,7 +266,11 @@ const PROPOSED = { resultKind: "proposal", outcome: "proposed" };
 
 async function end(on: World, lease: Lease, ending: string) {
   if (ending === LAPSED) {
-    on.scratch.advance(20 * MINUTE);
+    const attempt = attemptOf(on, lease.workId);
+    assert(attempt);
+    on.scratch.advance(
+      attempt.leaseExpiresAtMs + LAPSE_GRACE_MS - on.scratch.clock.now(),
+    );
     expect(await on.hub.hub.lapseAttempts()).toMatchObject({
       value: [{ workId: lease.workId }],
     });
@@ -341,6 +359,12 @@ async function recoveryOf(on: Line, ending: string, isLaunched: boolean) {
     expect(isTold(on, on.workId)).toBe(false);
     if (isLaunched) recordLaunch(on, lease, on.workflow);
     await end(on, lease, ending);
+    // Only an issue's agent can ask. Any other question is a failure.
+    const isRefused = ending === "asked" && on.workflow !== "pickup";
+    expect(attemptOf(on, on.workId)).toMatchObject({
+      number: lease.attempt,
+      terminal: isRefused ? "failed" : ending,
+    });
     // Longer than a refused item is left alone, and than a request limit
     // without a time.
     on.scratch.advance(6 * MINUTE);
@@ -400,8 +424,7 @@ test(
       assert(lease);
       recordLaunch(on, lease, on.workflow);
       await report(on, lease, PROPOSED);
-      const terminal = () =>
-        on.hub.hub.workItem(workId, [String(REPO_ID)])?.attempt?.terminal;
+      const terminal = () => attemptOf(on, workId)?.terminal;
       for (let days = 0; days < 3; days += 1) {
         on.scratch.advance(DAY);
         expect(await on.hub.hub.lapseAttempts()).toMatchObject({ value: [] });
@@ -507,16 +530,18 @@ test(
   async () => {
     await using on = await openTakeover();
     await on.takeOver();
-    const start = on.scratch.clock.now();
     await on.read({ check: null });
-    while (on.scratch.clock.now() < start + 58 * MINUTE) {
+    const deadline = on.scratch.clock.now() + REPAIR_READ_BOUND_MS;
+    while (on.scratch.clock.now() < deadline - 5 * MINUTE) {
       on.scratch.advance(4 * MINUTE);
       await on.read({ check: null });
-      if (on.scratch.clock.now() < start + 58 * MINUTE)
-        expect(isTold(on, PULL_WORK)).toBe(false);
+      expect(isTold(on, PULL_WORK)).toBe(false);
     }
-    on.scratch.advance(4 * MINUTE);
-    await on.read({ check: null });
+    on.scratch.advance(deadline - 1 - on.scratch.clock.now());
+    expect(isTold(on, PULL_WORK)).toBe(false);
+    on.scratch.advance(1);
+    expect(isTold(on, PULL_WORK)).toBe(true);
+    on.scratch.advance(1);
     expect(isTold(on, PULL_WORK)).toBe(true);
   },
   SLOW,
