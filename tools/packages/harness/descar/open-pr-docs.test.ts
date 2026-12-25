@@ -20,6 +20,8 @@ function runner(opts: {
   api?: RunResult;
   /** What the pull request says after its pages were read. */
   now?: RunResult;
+  /** The base branch's commit, one answer a read. */
+  tips?: RunResult[];
 }): Runner & { calls: string[]; timeouts: (number | undefined)[] } {
   const calls: string[] = [];
   const timeouts: (number | undefined)[] = [];
@@ -28,8 +30,9 @@ function runner(opts: {
     calls.push(`${command} ${args.slice(0, 2).join(" ")}`);
     if (args[0] === "api") {
       calls.push(args.join(" "));
-      if (!args.includes("--paginate"))
-        return opts.now ?? unchanged(opts.list);
+      if (args.join(" ").includes("/git/ref/heads/"))
+        return opts.tips?.shift() ?? ok("base-1\n");
+      if (!args.includes("--paginate")) return opts.now ?? unchanged(opts.list);
       return opts.api ?? err("unexpected gh api call");
     }
     if (command === "git" && args[0] === "rev-parse")
@@ -165,6 +168,19 @@ describe("open-pr-docs", () => {
     const api = pages([...source, "src/last.ts"]);
     const r = runner({ list: cut(101), api, now });
     expect(() => openPrDocs("docs", r)).toThrow(/#3.*incomplete census/);
+  });
+
+  it.each([
+    ["moves", [ok("base-1\n"), ok("base-2\n")]],
+    ["cannot be read first", [err("HTTP 502"), ok("base-1\n")]],
+    ["cannot be read again", [ok("base-1\n"), err("HTTP 502")]],
+  ])("aborts when the base branch %s while the list is read", (_, tips) => {
+    const api = pages([...source, "src/last.ts"]);
+    const r = runner({ list: cut(101), api, tips });
+    expect(() => openPrDocs("docs", r)).toThrow(/#3.*incomplete census/);
+    expect(r.calls).toContain(
+      "api --hostname github.com repos/octo/repo/git/ref/heads/main --jq .object.sha",
+    );
   });
 
   it("aborts when a large pull request carries no usable address", () => {

@@ -32,9 +32,9 @@
  *   the repository the pull request's own address names. GitHub lists at most
  *   3,000 files there: a list that stays shorter than the file count aborts
  *   the census rather than scoping against it. So does a pull request whose
- *   head, base branch or file count differs once its pages are read: a file
- *   can move between pages unseen. The current pull request is removed
- *   first, so its size never matters.
+ *   head, base branch, base commit or file count differs once its pages are
+ *   read: a file can move between pages unseen. The current pull request is
+ *   removed first, so its size never matters.
  * - `gh pr list` returns at most `--limit` pull requests. A list that reaches
  *   the limit may have left some out, so it aborts the census instead of
  *   reporting documents as safe that an omitted pull request changes.
@@ -175,6 +175,28 @@ function jsonPath(line: string, number: number): string {
   );
 }
 
+/** The commit the base branch is at, or null when it cannot be read. */
+function baseTip(
+  pr: OpenPr,
+  runner: Runner,
+  host: string,
+  repository: string,
+): string | null {
+  const branch = String(pr.baseRefName)
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/");
+  const result = runner("gh", [
+    "api",
+    "--hostname",
+    host,
+    `repos/${repository}/git/ref/heads/${branch}`,
+    "--jq",
+    ".object.sha",
+  ]);
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+
 /** The paths of a pull request `gh pr list` cut short, or a CensusError. */
 function allFiles(pr: OpenPr, runner: Runner): string[] {
   const address =
@@ -186,6 +208,7 @@ function allFiles(pr: OpenPr, runner: Runner): string[] {
       `pull request #${pr.number} carries no usable address to read its full file list from; aborting rather than scoping against an incomplete census`,
     );
   const [, host = "", repository = ""] = address;
+  const tip = baseTip(pr, runner, host, repository);
   const result = runner(
     "gh",
     [
@@ -227,7 +250,12 @@ function allFiles(pr: OpenPr, runner: Runner): string[] {
     pr.baseRefName,
     pr.changedFiles,
   ]);
-  if (now.status !== 0 || now.stdout.trim() !== listed)
+  if (
+    now.status !== 0 ||
+    now.stdout.trim() !== listed ||
+    tip === null ||
+    baseTip(pr, runner, host, repository) !== tip
+  )
     throw new CensusError(
       `pull request #${pr.number} changed while its file list was read, or could not be read again; aborting rather than scoping against an incomplete census: run again`,
     );
