@@ -277,6 +277,9 @@ export function startStandInJira(options: { pageSize?: number } = {}) {
     fetch(raw) {
       try {
         const url = new URL(raw.url);
+        // Only the site's own address leads here. A client that another test
+        // left behind can still ask at this port, and is not the Hub.
+        if (!url.pathname.startsWith(`${BASE}/`)) return refusal(404);
         if (raw.method !== "GET")
           throw new HubFixtureError(`the Hub only reads Jira: ${raw.method}`);
         const { name, reply, item } = described(url);
