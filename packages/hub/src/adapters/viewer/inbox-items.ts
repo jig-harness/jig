@@ -27,6 +27,7 @@ import {
   awaitsApproval,
   isFollowup,
   isPublished,
+  isSettled,
   ROUND_WAIT_EXPIRED,
   time,
 } from "./attempt-facts.ts";
@@ -582,7 +583,7 @@ function exhaustedEntry(
     work.controls.length === 0 &&
     attempt !== undefined &&
     attempt.terminal !== null &&
-    work.settled === undefined &&
+    !isSettled(work) &&
     work.order?.remaining === 0 &&
     !(hostVisible && isPublished(work));
   if (!eligible) return undefined;

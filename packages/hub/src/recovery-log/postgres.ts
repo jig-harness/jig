@@ -520,6 +520,8 @@ export function openPostgresRecoveryLog(
           : refusal(digest);
       });
     },
+    // The server itself checks the retained payloads, with their entries.
+    checkPayloads: async () => undefined,
     async readTail(input) {
       const request = { ...input, localHead: { ...input.localHead } };
       if (!validTail(request)) return failure("invalid-input");

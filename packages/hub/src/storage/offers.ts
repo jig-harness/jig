@@ -43,13 +43,10 @@ import {
   offeredSources,
   sourceIds,
 } from "./source-bindings.ts";
-import {
-  hasRetrySlot,
-  retryPublicationObstacle,
-  retrySlotObstacle,
-} from "./retry.ts";
+import { hasRetrySlot } from "./retry-slot.ts";
+import { retryPublicationObstacle, retrySlotObstacle } from "./retry.ts";
 import { settlementOf } from "./pull-settlement.ts";
-import { coveredByTakeover } from "./pull-takeover.ts";
+import { takeoverInTheWay } from "./merged-rest.ts";
 import { closedSinceDispatch } from "./source.ts";
 import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
 import { targetHeld, targetKey } from "./exclusive-target.ts";
@@ -195,7 +192,7 @@ function standingOf(
   offer: PendingOffer,
   nowMs: number,
 ): "ready" | "passed" | "waits" {
-  const publication = retrySlotObstacle(tx, offer.work_id);
+  const publication = retrySlotObstacle(tx, offer.work_id, nowMs);
   if (publication?.merged) return "passed";
   if (!publication && claimable(tx, offer, nowMs)) return "ready";
   const { followup } = decodeOffer(offer.payload);
@@ -211,7 +208,8 @@ function obstacle(
     workId,
     target,
     targets,
-  }: Pick<OfferTerms, "workId" | "target" | "targets">,
+    evaluated,
+  }: Pick<OfferTerms, "workId" | "target" | "targets" | "evaluated">,
   nowMs: number,
   keys = targets.map(targetKey),
 ): Decision {
@@ -223,9 +221,10 @@ function obstacle(
   );
   const held = keys.some((key) => targetHeld(tx, key));
   if (open || held) return refuse("already-claimed");
-  if (coveredByTakeover(tx, workId)) return refuse("already-published");
+  if (takeoverInTheWay(tx, workId, nowMs, evaluated !== undefined))
+    return refuse("already-published");
   if (hasRetrySlot(tx, workId)) {
-    const publication = retryPublicationObstacle(tx, workId);
+    const publication = retryPublicationObstacle(tx, workId, nowMs);
     if (publication) return refuse(publication.code);
   } else {
     if (
