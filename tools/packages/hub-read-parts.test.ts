@@ -1,0 +1,438 @@
+// Scope: a pull request too large for one read. Each page takes the source a
+// while, so a read ends in between, and the next one goes on from there.
+import { describe, expect, test } from "bun:test";
+import {
+  createHarness,
+  TRACKER,
+  uniqueRequestId,
+} from "../../packages/hub/src/core/__tests__/harness.ts";
+import { createGithubReader } from "../../packages/hub/src/intake/index.ts";
+import { FORGE, HEAD } from "./hub-intake-fixture.ts";
+import {
+  deliver,
+  list,
+  openReads,
+  PULL,
+  pullAnswer,
+  pullData,
+  pullRow,
+  REFRESHED,
+  refused,
+  REPOSITORY,
+  success,
+} from "./hub-read-fixture.ts";
+
+const PER_PAGE = 2;
+const BATCH = { ...PULL, target: '["pull",8]' };
+
+/** A stand-in for GitHub whose pull has `pages` pages of review threads, and
+ * `checkPages` of checks. A page takes `pageMs`. */
+function forge({ pages = 5, checkPages = 1, pageMs = 4_000 } = {}) {
+  const harness = createHarness({ capacity: 1_000 });
+  const asked: string[] = [];
+  const resolved = new Set<number>();
+  const state = {
+    pageMs,
+    updatedAt: "2026-12-16T10:00:00Z",
+    title: "Add a sample",
+    conclusion: "SUCCESS",
+    isDraft: false,
+    generation: 1,
+    failing: undefined as ReturnType<typeof refused> | undefined,
+  };
+  const part = <T>(
+    cursor: unknown,
+    count: number,
+    size: number,
+    node: (index: number) => T,
+  ) => {
+    const page = Number(cursor ?? 0);
+    return list(
+      Array.from({ length: size }, (_, index) => node(page * size + index)),
+      page + 1 < count ? String(page + 1) : undefined,
+    );
+  };
+  const threads = (cursor: unknown) => ({
+    totalCount: pages * PER_PAGE,
+    ...part(cursor, pages, PER_PAGE, (index) => ({
+      id: `thread-${index}`,
+      isResolved: resolved.has(index),
+      comments: { totalCount: 1, nodes: [] },
+    })),
+  });
+  const checks = (cursor: unknown) => ({
+    target: {
+      oid: HEAD,
+      statusCheckRollup: {
+        contexts: part(cursor, checkPages, 1, (index) => ({
+          __typename: "CheckRun",
+          databaseId: index + 1,
+          name: `gate-${index}`,
+          isRequired: true,
+          status: "COMPLETED",
+          conclusion: state.conclusion,
+          checkSuite: { app: { slug: "sample" } },
+        })),
+      },
+    },
+  });
+  const pull = (variables: Readonly<Record<string, unknown>>, number = 7) =>
+    pullData({
+      number,
+      title: state.title,
+      isDraft: state.isDraft,
+      updatedAt: state.updatedAt,
+      mergeable: "MERGEABLE",
+      headRef: checks(variables.checks),
+      baseRef: { target: { oid: pullData().baseRefOid, file: null } },
+      reviewThreads: threads(variables.threads),
+    });
+  const enclosing = (fields: object) =>
+    success({
+      repository: {
+        databaseId: Number(REPOSITORY.repositoryId),
+        nameWithOwner: "Example-Owner/Sample",
+        owner: { databaseId: Number(REPOSITORY.ownerId) },
+        ...fields,
+      },
+    });
+  const reader = createGithubReader({
+    forgeId: FORGE,
+    repositories: [REPOSITORY],
+    scope: {
+      check: async () => ({
+        kind: "served",
+        authorityGeneration: state.generation,
+      }),
+    },
+    governed: harness,
+    key: TRACKER,
+    requestId: () => uniqueRequestId("parts"),
+    tracksReadiness: () => true,
+    async transport({ operation, query, variables }) {
+      const names = Object.keys(variables).filter((name) =>
+        /^(threads|check)/.test(name),
+      );
+      const cursors = names
+        .toSorted()
+        .map((name) => variables[name] ?? "first")
+        .join(" ");
+      asked.push(`${operation.replace("JigPull", "")} ${cursors}`.trim());
+      await harness.clock.advance(state.pageMs);
+      if (state.failing) return state.failing;
+      if (operation === "JigPullThreadReplay")
+        return enclosing({
+          pullRequest: {
+            ...pull({}),
+            ...Object.fromEntries(
+              names.map((name) => [
+                name.replace("threads", "threadPage"),
+                threads(variables[name]),
+              ]),
+            ),
+          },
+        });
+      if (operation === "JigPullCheckReplay")
+        return enclosing({
+          pullRequest: {
+            ...pull({}),
+            ...Object.fromEntries(
+              names.map((name) => [
+                name.replace("check", "checkPage"),
+                checks(variables[name]),
+              ]),
+            ),
+          },
+        });
+      const aliases = [
+        ...query.matchAll(/(pull\d+): pullRequest\(number: (\d+)\)/g),
+      ];
+      return enclosing(
+        aliases.length > 0
+          ? Object.fromEntries(
+              aliases.map(([, alias, number]) => [
+                String(alias),
+                pull({}, Number(number)),
+              ]),
+            )
+          : { pullRequest: pull(variables, Number(variables.number)) },
+      );
+    },
+  });
+  return {
+    state,
+    asked,
+    resolved,
+    reader,
+    clock: harness.clock,
+    /** Read the pull once, and say how it ended. */
+    async read() {
+      const before = asked.length;
+      const answer = await reader.read(PULL);
+      const facts =
+        answer.ok && answer.value.kind === "found" ? answer.value : undefined;
+      const read = facts?.reads[0];
+      return {
+        end: answer.ok ? "found" : answer.failure.code,
+        asked: asked.slice(before),
+        open:
+          read?.kind === "forge"
+            ? read.observation.unresolvedThreadCount
+            : undefined,
+        checks: facts?.pullReadiness?.checks?.length,
+        failed: facts?.pullReadiness?.checks?.some(
+          ({ status }) => status === "failed",
+        ),
+        title: read?.kind === "forge" ? read.observation.title : undefined,
+        isDraft: read?.kind === "forge" ? read.observation.isDraft : undefined,
+        observedAtMs: read?.observation.observedAtMs,
+      };
+    },
+  };
+}
+
+describe("a pull too large for one read is read in parts", () => {
+  test("when a read runs out of time, and each part goes on from the last", async () => {
+    const on = forge();
+    expect(await on.read()).toMatchObject({
+      end: "deadline-passed",
+      asked: ["first", "1", "2"].map((page) => `Readiness first ${page}`),
+    });
+    on.state.pageMs = 2_000;
+    const beganAtMs = on.clock.wallMs();
+    const second = await on.read();
+    expect(second).toMatchObject({
+      end: "found",
+      open: 5 * PER_PAGE,
+      // What it says is as fresh as this read, which asked again.
+      observedAtMs: beganAtMs,
+    });
+    expect(second.asked).toEqual([
+      ...["2", "3", "4"].map((page) => `Readiness first ${page}`),
+      "ThreadReplay first 1",
+    ]);
+  });
+
+  test("after a page that the source refused for now", async () => {
+    const on = forge({ pageMs: 3_000 });
+    expect((await on.read()).end).toBe("deadline-passed");
+    on.state.failing = refused("quota-wait");
+    expect((await on.read()).end).toBe("quota-wait");
+    on.state.failing = undefined;
+    const last = await on.read();
+    expect(last).toMatchObject({ end: "found", open: 5 * PER_PAGE });
+    expect(last.asked).toHaveLength(3);
+  });
+
+  test("but not after an answer that is wrong", async () => {
+    const on = forge({ pageMs: 3_000 });
+    await on.read();
+    on.state.failing = refused("invalid-reply");
+    expect((await on.read()).end).toBe("invalid-reply");
+    on.state.failing = undefined;
+    on.state.pageMs = 1;
+    expect((await on.read()).asked).toHaveLength(5);
+  });
+
+  test("however little each part gets", async () => {
+    const on = forge({ pages: 4, pageMs: 6_000 });
+    for (const page of ["first", "1", "2", "3"]) {
+      const { end, asked } = await on.read();
+      expect(end).toBe("deadline-passed");
+      expect(asked[0]).toBe(`Readiness first ${page}`);
+    }
+    // Every page is there, and still each must hold in the read that ends it.
+    on.state.pageMs = 4_500;
+    expect(await on.read()).toMatchObject({
+      end: "found",
+      open: 4 * PER_PAGE,
+      asked: ["Readiness first first", "ThreadReplay first 1 2 3"],
+    });
+  });
+
+  test("and a list of checks as well", async () => {
+    const on = forge({ pages: 1, checkPages: 5 });
+    expect((await on.read()).end).toBe("deadline-passed");
+    on.state.pageMs = 1_000;
+    const second = await on.read();
+    expect(second).toMatchObject({ end: "found", checks: 5 });
+    expect(second.asked.slice(-2)).toEqual([
+      expect.stringMatching(/^CheckReplay/),
+      "ThreadReplay first",
+    ]);
+  });
+});
+
+describe("what an earlier part got does not stand for what is there now", () => {
+  test("when a thread was resolved unseen", async () => {
+    const on = forge();
+    await on.read();
+    on.state.pageMs = 1;
+    on.resolved.add(0);
+    expect((await on.read()).end).toBe("source-moved");
+    expect(await on.read()).toMatchObject({
+      end: "found",
+      open: 5 * PER_PAGE - 1,
+    });
+  });
+
+  test("when the pull changed", async () => {
+    const on = forge();
+    await on.read();
+    on.state.pageMs = 1;
+    on.state.updatedAt = "2026-12-16T11:00:00Z";
+    on.state.title = "Another title";
+    on.resolved.add(0);
+    const second = await on.read();
+    expect(second).toMatchObject({
+      end: "found",
+      title: "Another title",
+      open: 5 * PER_PAGE - 1,
+    });
+    expect(second.asked.filter((ask) => ask.includes("Replay"))).toEqual([]);
+  });
+
+  test("when it changed after its last page was read", async () => {
+    const on = forge({ pages: 2 });
+    on.state.pageMs = 6_000;
+    await on.read();
+    await on.read();
+    on.state.pageMs = 1;
+    on.state.updatedAt = "2026-12-16T11:00:00Z";
+    on.resolved.add(0);
+    expect(await on.read()).toMatchObject({
+      end: "found",
+      open: 2 * PER_PAGE - 1,
+      asked: ["Readiness first first", "Readiness first 1"],
+    });
+  });
+
+  test("when it became a draft and its time of change stayed", async () => {
+    const on = forge({ pages: 2, pageMs: 6_000 });
+    await on.read();
+    await on.read();
+    on.state.pageMs = 1;
+    on.state.isDraft = true;
+    expect(await on.read()).toMatchObject({
+      end: "found",
+      isDraft: true,
+      open: 2 * PER_PAGE,
+      asked: ["Readiness first first", "ThreadReplay first 1"],
+    });
+  });
+
+  test("when a check ended: the checks are read again, the threads are not", async () => {
+    const on = forge();
+    await on.read();
+    on.state.pageMs = 1;
+    on.state.conclusion = "FAILURE";
+    const second = await on.read();
+    expect(second).toMatchObject({
+      end: "found",
+      failed: true,
+      open: 5 * PER_PAGE,
+    });
+    // The page that did not fit comes first.
+    expect(second.asked).toEqual([
+      ...["2", "first", "2", "3", "4"].map((page) => `Readiness first ${page}`),
+      "ThreadReplay first 1",
+    ]);
+  });
+
+  test("when the repository came back under another authority", async () => {
+    const on = forge();
+    await on.read();
+    on.state.pageMs = 1;
+    on.state.generation = 2;
+    const second = await on.read();
+    expect(second).toMatchObject({ end: "found", open: 5 * PER_PAGE });
+    expect(second.asked.filter((ask) => ask.includes("Replay"))).toEqual([]);
+  });
+
+  test("when an hour went by", async () => {
+    const on = forge();
+    await on.read();
+    on.state.pageMs = 1;
+    await on.clock.advance(3_600_000);
+    const second = await on.read();
+    expect(second.end).toBe("found");
+    expect(second.asked).toHaveLength(5);
+  });
+});
+
+test("only the last twenty reads that were cut off are kept", async () => {
+  const on = forge({ pages: 2, pageMs: 6_000 });
+  for (let number = 1; number <= 21; number += 1)
+    await on.reader.read({ ...PULL, target: `["pull",${number}]` });
+  on.state.pageMs = 1;
+  const goesOnWith = async (number: number) => {
+    const before = on.asked.length;
+    await on.reader.read({ ...PULL, target: `["pull",${number}]` });
+    return on.asked[before];
+  };
+  expect(await goesOnWith(1)).toBe("Readiness first first");
+  expect(await goesOnWith(2)).toBe("Readiness first 1");
+});
+
+test("a shared read of several pulls goes on with a kept part too", async () => {
+  const on = forge();
+  await on.read();
+  on.state.pageMs = 1;
+  const before = on.asked.length;
+  const [first, other] = await on.reader.readPulls(REPOSITORY.repositoryId, [
+    PULL,
+    BATCH,
+  ]);
+  expect([first?.ok, other?.ok]).toEqual([true, true]);
+  const asked = on.asked.slice(before);
+  // One shared page, the three pages that the first pull lacked and the check
+  // of its kept ones, and the four further pages of the other pull.
+  expect(asked.filter((ask) => ask.startsWith("Batch"))).toHaveLength(1);
+  expect(asked.filter((ask) => ask.startsWith("ThreadReplay"))).toHaveLength(1);
+  expect(asked).toHaveLength(9);
+});
+
+test("the Hub keeps the facts of a pull that it read in parts", async () => {
+  using reads = await openReads();
+  let pageMs = 6_000;
+  let reviewDecision = "REVIEW_REQUIRED";
+  const threads = (cursor: unknown) =>
+    cursor === null
+      ? list([{ id: "one", isResolved: false }], "2")
+      : list([{ id: "two", isResolved: false }]);
+  reads.answer("JigPull", async ({ variables }) => {
+    await reads.clock.advance(pageMs);
+    return pullAnswer({
+      reviewThreads: threads(variables.threads),
+      reviewDecision,
+    });
+  });
+  reads.answer("JigPullThreadReplay", () =>
+    pullAnswer({ threadPage0: threads(null) }),
+  );
+  deliver(reads.storage);
+  const pass = { limit: 10 };
+  const passes = async () =>
+    (await reads.refresher.refreshPending(PULL.partition, pass)).map(
+      ({ result }) => result,
+    );
+  expect(await passes()).toMatchObject([
+    { kind: "unread", reason: "deadline-passed" },
+  ]);
+  expect(pullRow(reads)).toBeUndefined();
+  pageMs = 4_000;
+  // This can change while the pull's own time of change stays.
+  reviewDecision = "CHANGES_REQUESTED";
+  // The gap that the first part left does not refuse the second one.
+  expect(await passes()).toEqual([REFRESHED]);
+  expect(pullRow(reads)).toMatchObject({
+    unresolvedThreadCount: 2,
+    approval: { decision: "changes-requested" },
+  });
+  expect(reads.requests.map(({ operation }) => operation)).toEqual([
+    "JigPull",
+    "JigPull",
+    "JigPull",
+    "JigPullThreadReplay",
+  ]);
+});
