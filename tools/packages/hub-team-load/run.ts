@@ -51,6 +51,11 @@ export interface LoadOptions {
   /** How long the first host waits before its first renewal, as on a slow
    * machine. */
   readonly holdFirstRenewalMs?: number;
+  /** Faults that a test loads into the Hub process of the present phase. */
+  readonly hub?: {
+    readonly preloads?: readonly string[];
+    readonly env?: Readonly<Record<string, string>>;
+  };
 }
 
 /** The figures that a run records and holds to no limit. */
@@ -64,6 +69,8 @@ export interface Costs {
   /** The rows that the program logged, one JSON line for each. */
   readonly logBytes: number;
   readonly trimmedReports: number;
+  /** Renewals answered `deadline-passed`, told apart from refused leases. */
+  readonly lateRenewals: number;
 }
 
 export interface Measured {
@@ -314,6 +321,21 @@ interface Ends {
   readonly over: AbortSignal;
 }
 
+/** How a lease renewal answer bears on the lease. `late` says only that the
+ * Hub answered after its own deadline, not that the lease was refused. */
+export type RenewalOutcome = "renewed" | "late" | "ignored" | "refused";
+
+export function renewalOf(
+  answer: string,
+  leaseId: string,
+  reported: ReadonlySet<string>,
+): RenewalOutcome {
+  if (answer === "renewed") return "renewed";
+  if (answer === "deadline-passed") return "late";
+  if (answer === "attempt-closed" && reported.has(leaseId)) return "ignored";
+  return "refused";
+}
+
 /** Each host keeps its feed open from where the last answer left it, and reads
  * and renews all it holds in between. `reported` has the leases whose work was
  * reported as over, which the Hub may then close. */
@@ -337,6 +359,7 @@ async function work(
   const times: number[] = [];
   const renewed = new Set<string>();
   const refusals: string[] = [];
+  let late = 0;
   await Promise.all(
     hosts.map(async (host, at) => {
       const leases = claims.flatMap(({ holder }) =>
@@ -352,10 +375,10 @@ async function work(
         for (const lease of leases) {
           const answer = await timed(() => host.renew(hostUrl, lease));
           answered(lease.leaseId);
-          if (answer === "renewed") renewed.add(lease.leaseId);
-          else if (answer === "attempt-closed" && reported.has(lease.leaseId))
-            continue;
-          else refusals.push(answer);
+          const outcome = renewalOf(answer, lease.leaseId, reported);
+          if (outcome === "renewed") renewed.add(lease.leaseId);
+          else if (outcome === "late") late += 1;
+          else if (outcome === "refused") refusals.push(answer);
         }
         const left = everyMs - (performance.now() - began);
         ({ cursor } = await host.feed(
@@ -368,7 +391,7 @@ async function work(
       }
     }),
   );
-  return { times, renewed, refusals };
+  return { times, renewed, refusals, late };
 }
 
 /** Take one repository from a person. Returns when that was done. */
@@ -416,7 +439,10 @@ async function present(
   const before = reportsIn(program).length;
   const storedBefore = bytesOf(program);
   let measured: Omit<Measured, "costs"> | undefined;
-  let costs: Omit<Costs, "logBytes" | "trimmedReports"> | undefined;
+  let costs:
+    | Omit<Costs, "logBytes" | "trimmedReports" | "lateRenewals">
+    | undefined;
+  let lateRenewals = 0;
   let fresh: Set<string> | undefined;
 
   async function walk({ feed, host, webhooks }: Listeners) {
@@ -503,7 +529,8 @@ async function present(
     }
     const { played, final, left } = followed;
     const [{ changes, answers }, usage, narrowedAt] = played;
-    const [logs, { times: hostReads, renewed, refusals }] = await running;
+    const [logs, { times: hostReads, renewed, refusals, late }] = await running;
+    lateRenewals = late;
 
     fresh = new Set(
       claims.flatMap(({ holder }) =>
@@ -609,7 +636,11 @@ async function present(
     };
   }
 
-  const rows = await program.serve(walk, sources.start);
+  const rows = await program.serve(walk, {
+    ...sources.start,
+    preload: [sources.start.preload, ...(options.hub?.preloads ?? [])],
+    env: { ...sources.start.env, ...options.hub?.env },
+  });
   if (!measured || !costs)
     throw new HubFixtureError("the run measured nothing");
   const left = reportsIn(program).filter(({ run }) => !fresh?.has(run)).length;
@@ -630,6 +661,7 @@ async function present(
         0,
       ),
       trimmedReports: before - left,
+      lateRenewals,
     },
   };
 }

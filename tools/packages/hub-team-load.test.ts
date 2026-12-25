@@ -2,7 +2,11 @@
 // installed Hub counts everything once. The times come from the whole profile
 // (tools/packages/hub-team-load.ts), which a shared runner cannot vouch for.
 import { expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createLanes, laneFor } from "../../packages/hub/src/server/lanes.ts";
+import { retryReset } from "./hub-team-load/fleet.ts";
 import {
   countProblems,
   percentile,
@@ -12,7 +16,7 @@ import {
   timeProblems,
 } from "./hub-team-load/profile.ts";
 import { reportOf } from "./hub-team-load.ts";
-import { firstRenewals, runLoad } from "./hub-team-load/run.ts";
+import { firstRenewals, renewalOf, runLoad } from "./hub-team-load/run.ts";
 
 const even = (count: number, ms: number) =>
   Array.from({ length: count }, () => ms);
@@ -75,6 +79,7 @@ test("a Team run answers for its times, and a small one for its counts alone", (
       storageBytes: 0,
       logBytes: 0,
       trimmedReports: 0,
+      lateRenewals: 0,
     },
   };
   expect(reportOf(TEAM, measured, {})).toMatchObject({
@@ -142,6 +147,110 @@ test("the end of the run releases the wait at once, also before it began", async
   expect(await settled(waiting)).toBe(true);
   expect(await settled(renewals.awaited(over.signal))).toBe(true);
 });
+
+const FAULT_PRELOAD = join(
+  import.meta.dirname,
+  "hub-team-load/hub-faults-preload.ts",
+);
+
+function faultDir() {
+  const path = mkdtempSync(join(tmpdir(), "jig-team-load-fault-"));
+  return {
+    path,
+    [Symbol.dispose]: () => rmSync(path, { recursive: true, force: true }),
+  };
+}
+
+async function stoppedPid(file: string, withinMs: number) {
+  const end = performance.now() + withinMs;
+  while (performance.now() < end) {
+    if (existsSync(file)) {
+      const pid = Number(readFileSync(file, "utf8"));
+      if (Number.isInteger(pid) && pid > 0) return pid;
+    }
+    await Bun.sleep(10);
+  }
+  throw new Error(`the Hub did not stall: no pid in ${file}`);
+}
+
+/** Resume the Hub process once it has been stopped for longer than its 2 s
+ * renewal deadline. */
+async function resumeAfterStall(pidFile: string) {
+  const pid = await stoppedPid(pidFile, 30_000);
+  await Bun.sleep(3_000);
+  try {
+    process.kill(pid, "SIGCONT");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+  }
+}
+
+test("only a late renewal is told apart from a refused lease", () => {
+  const reported = new Set(["reported"]);
+  expect(renewalOf("renewed", "lease", new Set())).toBe("renewed");
+  expect(renewalOf("deadline-passed", "lease", new Set())).toBe("late");
+  expect(renewalOf("lease-lost", "lease", new Set())).toBe("refused");
+  expect(renewalOf("lease-expired", "lease", new Set())).toBe("refused");
+  expect(renewalOf("attempt-closed", "lease", new Set())).toBe("refused");
+  expect(renewalOf("attempt-closed", "reported", reported)).toBe("ignored");
+});
+
+test("a reset request is tried once more on a new connection", async () => {
+  const attempts: boolean[] = [];
+  await expect(
+    retryReset(async (newConnection) => {
+      attempts.push(newConnection);
+      if (attempts.length === 1)
+        throw Object.assign(new Error("connection reset"), {
+          code: "ECONNRESET",
+        });
+      return "answered";
+    }),
+  ).resolves.toBe("answered");
+  expect(attempts).toEqual([false, true]);
+  await expect(
+    retryReset(async () => {
+      throw Object.assign(new Error("bad request"), { code: "EINVAL" });
+    }),
+  ).rejects.toThrow("bad request");
+});
+
+test("a stalled Hub's late renewal does not fail the small run", async () => {
+  using dir = faultDir();
+  const pidFile = join(dir.path, "pid");
+  const [measured] = await Promise.all([
+    runLoad(SMALL, {
+      hub: {
+        preloads: [FAULT_PRELOAD],
+        env: {
+          JIG_TEST_HUB_FAULT: "stall",
+          JIG_TEST_HUB_PID: pidFile,
+        },
+      },
+    }),
+    resumeAfterStall(pidFile),
+  ]);
+  expect(countProblems(measured.counts)).toEqual([]);
+  expect(measured.costs.lateRenewals).toBeGreaterThan(0);
+}, 90_000);
+
+test("a reset host connection is tried again before the run ends", async () => {
+  using dir = faultDir();
+  const pidFile = join(dir.path, "pid");
+  const [measured] = await Promise.all([
+    runLoad(SMALL, {
+      hub: {
+        preloads: [FAULT_PRELOAD],
+        env: {
+          JIG_TEST_HUB_FAULT: "reset",
+          JIG_TEST_HUB_PID: pidFile,
+        },
+      },
+    }),
+    resumeAfterStall(pidFile),
+  ]);
+  expect(countProblems(measured.counts)).toEqual([]);
+}, 90_000);
 
 test("a small load records every delivery, claim and usage report once", async () => {
   // The first host renews only after the usage reports would have gone, as on
