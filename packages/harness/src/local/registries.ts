@@ -51,7 +51,8 @@ const unverified = (problem: string): Refusal =>
 /**
  * Why the operator's statement leaves open where the registry of the owner of
  * `repository` is, or nothing when it names one, or says there is none and
- * none was `found`.
+ * none was `found`. What to write comes first, because a refusal's reason is
+ * cut at a fixed length.
  */
 export function silenceProblem(
   { file, registries, ownersWithoutRegistry }: OperatorStatement,
@@ -68,13 +69,13 @@ export function silenceProblem(
     const entry = JSON.stringify({ forgeId: GITHUB, owner, ownerId });
     return saysNone
       ? undefined
-      : `${file} does not say whether ${owner} has a registry, and a hub may keep one under another name or on another branch, which is not searched for; ask whoever runs a hub for ${owner}, then name that registry under "registries", or, only when there is none, add ${entry} to "${NONE_KEY}"`;
+      : `${file} does not say whether ${owner} has a registry; only when there is none, add ${entry} to "${NONE_KEY}", else name it under "registries"; a hub may keep one under another name or on another branch, which is not searched for; ask whoever runs a hub for ${owner}`;
   }
   const { repository, branch } = found.location;
   const shown = `${owner}/${repository} (repositoryId ${found.repositoryId}) on ${branch}`;
   return saysNone
     ? `${file} says that ${owner} has no registry, but there is one at ${shown}; take ${owner} out of "${NONE_KEY}" and name its registry under "registries"`
-    : `${file} does not name the registry of ${owner}, and a hub may keep it elsewhere than ${shown}, under another name or on another branch, which is not searched for; ask whoever runs a hub for ${owner}, then name the right one under "registries"`;
+    : `${file} does not name the registry of ${owner} (ownerId ${ownerId}); name it under "registries": ${shown}, unless a hub keeps it elsewhere, under another name or on another branch, which is not searched for; ask whoever runs a hub for ${owner}`;
 }
 
 /** What the operator says of the registries; a file that is missing or not readable as such a statement refuses. */

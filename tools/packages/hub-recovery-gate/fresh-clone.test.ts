@@ -349,7 +349,8 @@ describe.skipIf(
 
     // The hub takes both places from its operator, and nothing but the
     // person's own file tells the harness of them. While that file names the
-    // registry the work is refused for what the registry says. A file that
+    // registry the work is refused: for what the registry says, or because the
+    // conventional place on the default branch is another one. A file that
     // names none is not believed: the harness searches for no other registry,
     // and refuses until the file says of this owner where the registry is.
     describe.each<[string, Kept, string]>([

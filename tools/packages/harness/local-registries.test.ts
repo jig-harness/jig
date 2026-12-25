@@ -65,8 +65,11 @@ describe.skipIf(
     ],
     [
       "an owner without an ID",
-      { registries: [], ownersWithoutRegistry: [{ owner: "acme" }] },
-      "ownersWithoutRegistry[0]",
+      {
+        registries: [],
+        ownersWithoutRegistry: [{ forgeId: "github.com", owner: "acme" }],
+      },
+      "ownersWithoutRegistry[0].ownerId is not valid",
     ],
     [
       "an owner as a pattern",

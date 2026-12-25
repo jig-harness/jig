@@ -330,6 +330,41 @@ describe("an operator who does not say where the owner's registry is", () => {
     },
   );
 
+  test("reads the whole step also for the longest names GitHub allows", async () => {
+    const owner = { login: "o".repeat(39), id: 4_000_000_001 };
+    const name = "r".repeat(100);
+    estate = new Estate({ ownerType: "User" });
+    estate.repository(name, 1003, owner);
+    estate.account = { ...owner };
+    const file = `/${"d".repeat(99)}`;
+    const ownerId = String(owner.id);
+    const ask = async (stated: OperatorStatement) => {
+      const refused = await unmanagedProblem(
+        [{ host: "github.com", owner: owner.login, name }],
+        () => ({ ok: true, value: { github: estate.github(), stated } }),
+      );
+      return refused?.reason;
+    };
+    const entry = { forgeId: "github.com" as const, owner: owner.login };
+    expect(await ask({ ...said({}), file })).toContain(
+      `add ${JSON.stringify({ ...entry, ownerId })} to "ownersWithoutRegistry"`,
+    );
+    const stated = said({ ownersWithoutRegistry: [{ ...entry, ownerId }] });
+    expect(await ask({ ...stated, file })).toBeUndefined();
+  });
+
+  test("counts an entry by the owner's ID, which a rename does not change, and not by the name", async () => {
+    estate = new Estate({ ownerType: "User" });
+    const none = (change: Partial<typeof NO_REGISTRY>) =>
+      said({ ownersWithoutRegistry: [{ ...NO_REGISTRY, ...change }] });
+    expect(await problem({ stated: none({ ownerId: "7" }) })).toContain(
+      ELSEWHERE,
+    );
+    expect(
+      await problem({ stated: none({ owner: "former" }) }),
+    ).toBeUndefined();
+  });
+
   test.each(SILENT)(
     "and says %s refuses an unmanaged record",
     async (_, stated) => {
