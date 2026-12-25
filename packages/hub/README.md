@@ -884,10 +884,20 @@ start, so a host can still hand in what it finished while the Hub was away.
 The Hub gives an issue one retry across lease lapses and clean host shutdowns.
 A host that releases its lease on shutdown returns the try immediately if the
 attempt has no proposal and no unsettled write. Once the issue has used this
-retry, a later lapse or shutdown waits for `jig hub work retry`. If a
-`dispatch` started the attempt, the returned try is offered again by itself,
-even while an unallocated hold applies. A returned Linear issue has to be
-unassigned and in the queue or backlog before the Hub offers it again.
+retry, a later lapse or shutdown waits for `jig hub work retry`.
+
+An issue that a `dispatch` started needs no pickup label for the tries that
+come back. The Hub offers it again by itself after a lapse, a host shutdown, a
+request limit of its tracker, an end as `source-ineligible`, or a runner that
+had no budget or missed a tool, each within the limits that an issue with the
+label has. When the agent of such a later try asks a question, the issue goes on
+once a person has answered it. An unallocated hold does not stop it, but every
+other hold, a stop and an open pull request for the issue do. Closing the issue
+ends the dispatch, also when somebody reopens the issue later. A returned Linear
+issue has to be unassigned and in the queue or backlog before the Hub
+offers it again, unless it still shows what the claim of that dispatch wrote, as
+after a host went away.
+
 After an explicit release, an unsettled launch still holds its targets until
 the host settles it.
 After a lapse, the agent launch stays for its host to settle when it returns, and
@@ -2067,8 +2077,9 @@ one of the labels and at least that priority. The Hub reads no issue types, so
 it refuses `types`. `hold_bug_other: true` does the same for bugs outside every
 objective that are not urgent nor an assigned High bug. A held issue waits with
 `unallocated-held` or `lane-paused`, which says so. A `dispatch` of the issue
-still starts it. The returned try of a dispatched attempt that a host stop ended
-also starts past `unallocated-held`, while `lane-paused` still holds it. The
+still starts it. A try of a dispatched issue that
+[came back](#several-hosts) also starts past `unallocated-held`, while
+`lane-paused` still holds it. The
 answer lists under `unused` what the Hub has no use for, such as `accounts`.
 
 ## Take over a pull request
@@ -2546,18 +2557,13 @@ or the close.
 While a person's stop is in force, nothing starts and nobody is told, until a
 person releases the stop.
 
+The column "An issue" also holds for an issue that a person dispatched and that
+has no pickup label.
+
 An attempt that handed in its result has not ended: it keeps its work until its
 machine publishes the result. When that machine stays away, the Inbox tells a
 person an hour after the lease ended. Nothing else starts until a person stops
 the work and releases the stop.
-
-One case reaches nobody yet:
-
-- An issue that a person dispatched and that has no pickup label goes on by
-  itself after `released:host-shutdown` only. After every other ending for which
-  the column "An issue" says "goes on" or "N tries", it gets no other try: it
-  stays in Work until a person dispatches it again. Where that column says
-  "a person", the Inbox tells one.
 
 ### What a repair round can wait for
 

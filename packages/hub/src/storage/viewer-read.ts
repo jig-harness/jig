@@ -10,11 +10,13 @@ import type { RecoveryMutation } from "./recovered.ts";
 import type { RecoveryStore, StoreReader } from "./recovery-store.ts";
 import { KEPT_CHANGES, keptChangeTimes } from "./source-change.ts";
 import type { MeasurementReader } from "./measurement/boundary.ts";
+import { readDeliveredUsage } from "./measurement/delivered.ts";
 import { readRowRounds, type RowRounds } from "./measurement/row-rounds.ts";
 import {
   type EndedOutcome,
   readEndedWork,
 } from "./measurement/host-metrics.ts";
+import { prepareFrom } from "./prepare-items.ts";
 import { workItemOperations, type WorkItems } from "./work-items.ts";
 import { sliceWorkRead, type WorkReadRows } from "./work-read-rows.ts";
 
@@ -33,6 +35,11 @@ type ReadStorage = ReturnType<typeof workItemOperations> &
       hostId: string,
       outcome: EndedOutcome,
     ) => ReturnType<typeof readEndedWork>;
+    /** What the merges of the last days used, one merge after another. */
+    readonly deliveredUsage: (
+      reader: MeasurementReader,
+      days: 7 | 14,
+    ) => ReturnType<typeof readDeliveredUsage>;
   };
 
 /** Leave time for listeners between groups of synchronous SQLite operations. */
@@ -145,6 +152,8 @@ export function viewerRead(
         hostId: string,
         outcome: EndedOutcome,
       ) => readQuery(() => readEndedWork(db, reader, hostId, outcome, nowMs));
+      const deliveredUsage = (reader: MeasurementReader, days: 7 | 14) =>
+        readDeliveredUsage(db, reader, days, nowMs);
       const { keepSnapshot: _keep, ...feed } = feedOperations(
         db,
         keep,
@@ -164,6 +173,7 @@ export function viewerRead(
           ...operator,
           rowRounds,
           endedWork,
+          deliveredUsage,
         },
         turn,
       );
@@ -178,13 +188,14 @@ export function viewerRead(
 }
 
 export async function scanWork(
-  storage: Pick<ReadStorage, "prepareWorkItems">,
+  storage: Pick<ReadStorage, "prepareWorkItems" | "prepareItems">,
   turn: ReadTurn,
   args: Parameters<ReadStorage["prepareWorkItems"]>,
   visit: (items: WorkItems["items"], links: WorkItems["links"]) => void,
 ) {
   const found = await sliceWorkRead(storage.prepareWorkItems(...args), turn);
-  if (!found.count) return found.fields;
+  const { workIds } = found;
+  if (!workIds.length) return found.fields;
   await turn(true);
   const records = found.records();
   await turn(true);
@@ -193,7 +204,8 @@ export async function scanWork(
   await turn(true);
   const linked = found.links(managed);
   const links = linked && (await sliceWorkRead(linked, turn));
-  for (let start = 0; start < found.count; start += 4) {
+  for (let start = 0; start < workIds.length; start += 4) {
+    await sliceWorkRead(prepareFrom(storage, workIds, start), turn);
     await turn();
     measureLoopWork(() =>
       visit(found.items(start, start + 4, managed, records), links),
