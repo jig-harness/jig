@@ -99,11 +99,13 @@ const quick: Record<
   },
 };
 type Quick = keyof typeof quick;
-/** One quick button, and the hold or the attempt it is about. */
+/** One quick button, and the hold, the attempt or the round it is about. */
 interface Choice {
   readonly verb: Quick;
   readonly hold?: NamedHold;
   readonly attempt?: number;
+  /** What a request for one more round names: the commit shown then. */
+  readonly oneMore?: string;
 }
 
 const releasesOf = ({ holds = [] }: ViewerRowUpdate): readonly Choice[] =>
@@ -183,7 +185,10 @@ const settling = (
 ): readonly Choice[] => {
   if (verb === "retry") return [{ verb }];
   if (verb === "round")
-    return [...(oneMore ? [{ verb: "retry" } as const] : []), { verb: "stop" }];
+    return [
+      ...(oneMore ? [{ verb: "retry", oneMore } as const] : []),
+      { verb: "stop" },
+    ];
   return row
     ? releasesOf(row).filter(({ hold }) => hold?.holdId === holdId)
     : [];
@@ -192,7 +197,8 @@ const settling = (
 const same = (a: Choice | undefined, b: Choice | undefined): boolean =>
   a?.verb === b?.verb &&
   a?.hold?.holdId === b?.hold?.holdId &&
-  a?.attempt === b?.attempt;
+  a?.attempt === b?.attempt &&
+  a?.oneMore === b?.oneMore;
 
 const blocked = ({ blockerKinds = [] }: ViewerRowUpdate): boolean =>
   blockerKinds.includes("stopped") || blockerKinds.includes("hold");
@@ -507,7 +513,7 @@ export class HubActions {
   }
 
   #ask(
-    { verb, hold, attempt }: Choice,
+    { verb, hold, attempt, oneMore }: Choice,
     reason: string,
     scope: StopScope,
   ): void {
@@ -524,8 +530,7 @@ export class HubActions {
     const named = hold ? { holdId: hold.holdId } : {};
     const onNamedAttempt = attempt === undefined ? {} : { attempt };
     const settles = this.#settles;
-    const expectedInboxId =
-      settles?.verb === "round" ? settles.oneMore : settles?.inboxId;
+    const expectedInboxId = oneMore ?? settles?.inboxId;
     const viewer = this.#viewer;
     const send: Intent["send"] = {
       retry: (signal: AbortSignal) =>
@@ -681,6 +686,15 @@ export class HubActions {
     return row && isSpent(row) ? RETRY_PRESS : undefined;
   }
 
+  /** The open question, while one of `choices` is still what it is about: one
+   * about a hold or a commit that is gone is not asked about another. */
+  #stillAsked(choices: readonly Choice[]): Choice | undefined {
+    const asking = choices.find((one) => same(one, this.#asking));
+    if (this.#asking?.oneMore && !asking) this.#quickReason.value = "";
+    this.#asking = asking;
+    return asking;
+  }
+
   /** The buttons, or the question one of them asks before it sends. */
   #paintQuick(ready: boolean, early = false): void {
     const settles = this.#settles;
@@ -691,9 +705,7 @@ export class HubActions {
       this.#roundPress(verb) ?? (verb === "retry" ? retry : undefined);
     const question = (choice: Choice): string =>
       press(choice.verb)?.ask ?? (row ? askText(choice, row) : "");
-    // A question about a hold that is gone is not asked about another.
-    this.#asking = choices.find((one) => same(one, this.#asking));
-    const asking = this.#asking;
+    const asking = this.#stillAsked(choices);
     const elsewhere = settles && choices.length === 0;
     const unnamed = this.#namesNoHold;
     const exact = !!settles || early;
