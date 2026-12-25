@@ -7,10 +7,13 @@ import { first, type Queries, readHead } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { repoHoldLabels } from "./repo-hold-labels.ts";
 import {
-  addedLabelTakenOff,
+  appliedSource,
   editedEvidenceMatches,
+  observed,
   type SourcePosition,
+  trackerFacts,
 } from "./source.ts";
+import { holds } from "./source-facts.ts";
 import { latestGap } from "./source-reads.ts";
 import { appliedClaimFields, decodeOffer } from "./work.ts";
 
@@ -61,6 +64,31 @@ export function editedIssueAdmits(
       editedEvidenceMatches(tx, position, { claimed, pickupLabels, holdLabels })
     );
   });
+}
+
+/** Whether a later read showed `label`, which a dispatch from the dashboard put
+ * on the issue, and the latest one no longer does: somebody took it off. The
+ * facts can then be those of the admission again. */
+function addedLabelTakenOff(
+  tx: Queries,
+  { partition, target, watermark }: SourcePosition,
+  label: string,
+): boolean {
+  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
+  const admitted = trackerFacts(tx, partition, target, watermark);
+  const latest = trackerFacts(tx, partition, target, current);
+  if (!admitted || !latest) return false;
+  const labels = observed(latest.facts)?.issueLabels;
+  if (Array.isArray(labels) && holds(labels, label)) return false;
+  return tx
+    .all<{ name: string }>(
+      sql`SELECT DISTINCT label.value AS name FROM observation AS o,
+      json_each(o.details,'$.observation.issueLabels') AS label
+    WHERE o.p=${partition} AND o.source='tracker' AND o.binding=${target}
+      AND o.revision>${admitted.revision} AND o.revision<${latest.revision}
+      AND substr(o.event_id,1,10)<>'connector:'`,
+    )
+    .some(({ name }) => holds([name], label));
 }
 
 /** Whether a person took off the pickup label that the dispatch from the

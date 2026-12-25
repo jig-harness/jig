@@ -5,7 +5,7 @@ import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
 import { HubActions } from "./hub-actions.ts";
 import { kindOf } from "./inbox-words.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
-import { MergeActions } from "./merge-actions.ts";
+import { MergeActions, type Withheld } from "./merge-actions.ts";
 import { PublicationReview } from "./publication-review.ts";
 import { relayHref } from "./routes.ts";
 import { UnknownWrite } from "./unknown-write.ts";
@@ -72,10 +72,12 @@ export class InboxSettlement {
   readonly #write: UnknownWrite;
   #rowRead: RowRead | undefined;
 
-  /** `recorded` hears of each press the Hub has recorded. */
+  /** `recorded` hears of each press the Hub has recorded, `answered` of each
+   * change of what the Hub says about merging. */
   constructor(
     viewer: LiveViewer,
     recorded: (workId: string, press: Press, said?: string) => void,
+    answered: () => void,
   ) {
     this.#viewer = viewer;
     this.#publication = new PublicationReview(viewer, (workId) =>
@@ -84,8 +86,10 @@ export class InboxSettlement {
     this.#actions = new HubActions(viewer, (workId, verb) =>
       recorded(workId, verb === "release" ? "Release" : "Retry"),
     );
-    this.#merge = new MergeActions(viewer, (workId) =>
-      recorded(workId, "Merge"),
+    this.#merge = new MergeActions(
+      viewer,
+      (workId) => recorded(workId, "Merge"),
+      answered,
     );
     this.#write = new UnknownWrite(viewer, (workId, said) =>
       recorded(workId, "Answer", said),
@@ -104,6 +108,11 @@ export class InboxSettlement {
       case "Answer":
         return [this.#write.root];
     }
+  }
+
+  /** Why no control comes for `press`, once the Hub has answered. */
+  withheld(press: Press | undefined): Withheld | undefined {
+    return press === "Merge" ? this.#merge.withheld : undefined;
   }
 
   /** A press on the open card waits for the Hub's reply. */

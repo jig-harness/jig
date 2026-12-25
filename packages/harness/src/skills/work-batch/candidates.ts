@@ -226,7 +226,7 @@ function score(
   total += sizeScore;
   reasons.push(`${size} (+${sizeScore})`);
 
-  if (issue.labels.includes(policy.followupLabel)) {
+  if (lower(issue.labels).includes(policy.followupLabel.toLowerCase())) {
     total += policy.ranking.provenance;
     reasons.push(`review follow-up (+${policy.ranking.provenance})`);
   }
@@ -779,12 +779,12 @@ const REVALIDATION_FIELDS: ReadonlyArray<{
   {
     key: "type",
     render: (c, p) =>
-      `type: ${listed(p.typeFacet ? (c.type === null ? [] : [c.type]) : c.labels.filter((l) => p.typeLabels?.includes(l)))}`,
+      `type: ${listed(p.typeFacet ? (c.type === null ? [] : [c.type]) : c.labels.filter((l) => p.typeLabels !== null && lower(p.typeLabels).includes(l.toLowerCase())))}`,
   },
   {
     key: "repo",
     render: (c, p) =>
-      `repo: ${listed(c.labels.filter((l) => p.repoLabels.includes(l)))}`,
+      `repo: ${listed(c.labels.filter((l) => lower(p.repoLabels).includes(l.toLowerCase())))}`,
   },
   {
     key: "context",
