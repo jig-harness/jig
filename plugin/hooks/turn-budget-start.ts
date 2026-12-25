@@ -31,14 +31,14 @@ function refuse(error: unknown): void {
   if (refused) return;
   refused = true;
   process.exitCode = 2;
-  const message = error instanceof Error ? error.message : String(error);
-  const cause = message.replace(/[\s\p{Cc}]+/gu, " ");
   try {
+    const message = String(error instanceof Error ? error.message : error);
+    const cause = message.replace(/[\s\p{Cc}]+/gu, " ");
     console.error(
       `drive pass guard: refusing this tool call, because the guard could not check it (${cause})`,
     );
   } catch {
-    // Standard error cannot be written; the status alone refuses the call.
+    // The reason cannot be written; the status alone refuses the call.
   }
 }
 

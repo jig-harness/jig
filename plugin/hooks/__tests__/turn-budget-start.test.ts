@@ -5,7 +5,7 @@
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
-  cpSync,
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -40,15 +40,31 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-/** A copy of the plugin's hooks and the shared modules they load. */
+/** What the hook loads in these cases; an import missing here fails them. */
+const FILES = [
+  "hooks/hooks.json",
+  "hooks/turn-budget-guard.ts",
+  "hooks/turn-budget-start.ts",
+  "shared/agent-harness/port.ts",
+  "shared/drive-pass-graphql.ts",
+  "shared/drive-pass-guard.ts",
+  "shared/drive-pass-quoting.ts",
+  "shared/drive-pass-shell.ts",
+  "shared/dropped.ts",
+  "shared/errors.ts",
+  "shared/guards.ts",
+  "shared/log.ts",
+  "shared/outcome.ts",
+  "shared/rename-with-retry.ts",
+  "shared/time.ts",
+];
+
+/** A copy of the hook and the shared modules it loads. */
 function pluginCopy(): string {
   const root = mkdtempSync(join(scratch, "plugin-"));
-  mkdirSync(join(root, "shared"));
-  for (const folder of ["hooks", "shared"])
-    cpSync(join(source, folder), join(root, folder), {
-      recursive: true,
-      filter: (path) => !path.includes("__tests__"),
-    });
+  mkdirSync(join(root, "hooks"));
+  mkdirSync(join(root, "shared", "agent-harness"), { recursive: true });
+  for (const file of FILES) copyFileSync(join(source, file), join(root, file));
   return root;
 }
 
@@ -108,7 +124,14 @@ test.each<[string, (root: string) => void]>([
     "the guard leaves a rejection nobody handles",
     write(
       GUARD,
-      'export async function runGuard() { void Promise.reject(new Error("x")); await Bun.sleep(1_000); return 0; }',
+      'export async function runGuard() { void Promise.reject(new Error("x")); await Bun.sleep(100); return 0; }',
+    ),
+  ],
+  [
+    "the guard throws an error whose message is not text",
+    write(
+      GUARD,
+      'export async function runGuard() { throw Object.assign(new Error("x"), { message: 42 }); }',
     ),
   ],
 ])("inside a drive pass the call is refused when %s", (_label, damage) => {
