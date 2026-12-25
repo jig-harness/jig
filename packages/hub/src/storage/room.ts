@@ -28,7 +28,10 @@ export function requireRoomFor(path: string): void {
       left -= writeSync(file, block, 0, Math.min(left, MIB));
     fsyncSync(file);
   } finally {
-    closeSync(file);
-    rmSync(filler, { force: true });
+    try {
+      closeSync(file);
+    } finally {
+      rmSync(filler, { force: true });
+    }
   }
 }

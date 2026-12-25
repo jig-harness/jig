@@ -147,7 +147,7 @@ test("a paused Hub is said to try again only while it does", async () => {
       details: { pausedSinceMs, pausedBy: "storage-error", pauseNeeds },
     }),
   });
-  const needs = [undefined, "nothing", "room", "restart"];
+  const needs = [undefined, "nothing", "room", "restart", "unheard-of"];
   let refusals = 0;
   const viewer = new LiveViewer(
     fixture((message, signal) => {

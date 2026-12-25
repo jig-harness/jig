@@ -11,6 +11,8 @@ import { FAILURE_CODES, failureFields } from "./failure-fields.ts";
 
 export interface PauseWatchOptions {
   readonly clock: HubClock;
+  /** The monotonic reading when this start began. */
+  readonly startedAtMs: number;
   readonly whenPaused: Promise<WriterPause>;
   /** Settles once a start is sure to go on from what the disks hold now. */
   readonly proveStart: () => Promise<void>;
@@ -49,6 +51,9 @@ const WAITS_MS = [1_000, 5_000, 15_000, 60_000, 300_000] as const;
  * never reached by runs of this length. */
 export const LEAST_RUN_MS = 20 * 60_000;
 
+/** Far longer than a start takes. A proof that hangs longer never ends. */
+export const LONGEST_PROOF_MS = 15 * 60_000;
+
 /** The pauses that a failed write or an answer that was lost explains. In any
  * other, two Hubs or a changed file are involved, and a person must look. */
 const SETTLES: ReadonlySet<string> = new Set(["storage-error", "unavailable"]);
@@ -73,17 +78,20 @@ const FULL: ReadonlySet<string> = new Set([
   "53100",
 ]);
 
+/** Nobody knows whether a failure that no check explains can pass, so a person
+ * must look at it. */
 function needsAfter(error: unknown): PauseReport["needs"] {
   const refused = primary(error);
-  if (!(refused instanceof Refusal)) return "nothing";
-  if (!PASSES.has(refused.code)) return "restart";
-  return FULL.has(refused.code) || FULL.has(problemOf(refused))
-    ? "room"
-    : "nothing";
+  const known = refused instanceof Refusal;
+  if (known && !PASSES.has(refused.code)) return "restart";
+  if ((known && FULL.has(refused.code)) || FULL.has(problemOf(refused)))
+    return "room";
+  return known ? "nothing" : "restart";
 }
 
 export function watchPause({
   clock,
+  startedAtMs,
   whenPaused,
   proveStart,
   onReport,
@@ -94,7 +102,6 @@ export function watchPause({
 } {
   const stopping = new AbortController();
   const { signal } = stopping;
-  const beganMs = clock.monotonicMs();
   let report: PauseReport | undefined;
   let met: string | undefined;
 
@@ -105,17 +112,33 @@ export function watchPause({
     if (!known) onReport(next, problem);
   }
 
+  /** Try once. A stop does not wait for it, and neither does the pause for one
+   * that hangs. */
+  async function tryStart() {
+    const over = new AbortController();
+    try {
+      return await Promise.race([
+        proveStart().then(() => "proven" as const),
+        clock.sleep(LONGEST_PROOF_MS, AbortSignal.any([signal, over.signal])),
+      ]);
+    } finally {
+      over.abort();
+    }
+  }
+
   async function settle({ sinceMs, reason }: WriterPause) {
     const cause = failureFields(reason).code;
     const settles = SETTLES.has(cause);
     tell({ sinceMs, cause, needs: settles ? "nothing" : "restart" });
-    const runMs = clock.monotonicMs() - beganMs;
+    const runMs = clock.monotonicMs() - startedAtMs;
     let waitMs: number = Math.max(WAITS_MS[0], LEAST_RUN_MS - runMs);
     for (let tried = 1; settles && !signal.aborted; tried += 1) {
       if ((await clock.sleep(waitMs, signal)) === "aborted") return;
       try {
-        await proveStart();
-        if (!signal.aborted) end(Refusal.pauseOver());
+        const outcome = await tryStart();
+        if (signal.aborted) return;
+        if (outcome === "proven") end(Refusal.pauseOver());
+        else tell({ sinceMs, cause, needs: "restart" }, "proof-timeout");
         return;
       } catch (error) {
         const needs = needsAfter(error);

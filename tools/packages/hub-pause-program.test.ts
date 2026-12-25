@@ -3,7 +3,7 @@
 // is sure to go on, and that start settles the open decision once.
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { LEAST_RUN_MS } from "../../packages/hub/src/program/pause-watch.ts";
 import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
@@ -232,46 +232,60 @@ test.each([
   90_000,
 );
 
-test("a Hub whose database no longer fits its log stays paused, and says so", async () => {
-  await withProgram(async (program) => {
-    const { cwd, config, run, serve, enrollment, clock } = program;
-    const overrides = logAt(join(cwd, "recovery-log.sqlite"));
-    const full = join(cwd, "full");
-    writeFileSync(join(cwd, "full.js"), FULL_DISK);
-    run("provision", overrides);
-    clock.set(-360_000);
-    clock.movesTimers();
-    const lines = await serve(
-      async ({ host, feed }) => {
-        clock.set(0);
-        const dispatcher = enrollment(host);
-        await dispatcher.join();
-        writeFileSync(full, "decision: flush hub.sqlite-wal");
-        await dispatcher.host("restart", [], 1);
-        rmSync(full);
-        {
-          using db = new Database(config.databasePath);
-          db.run(
-            "UPDATE partition_head SET entry_digest=? WHERE applied_seq>0",
-            ["b".repeat(64)],
-          );
-        }
-        clock.set(LEAST_RUN_MS);
-        await Bun.sleep(1_500);
-        clock.set(3 * LEAST_RUN_MS);
-        await Bun.sleep(1_500);
-        expect(await readiness(feed)).toBe(503);
-      },
-      { overrides, preload: join(cwd, "full.js"), env: { FULL_FILE: full } },
-    );
-    expect(
-      lines
-        .filter(({ event }) => event === "hub.recovery-pause")
-        .map(({ fields }) => fields.needs),
-    ).toEqual(["nothing", "restart"]);
-    run("start", overrides, "recovery-unsafe");
-  });
-}, 90_000);
+test.each([
+  [
+    "database no longer fits its log",
+    "recovery-unsafe",
+    ({ config }: Program) => {
+      using db = new Database(config.databasePath);
+      db.run("UPDATE partition_head SET entry_digest=? WHERE applied_seq>0", [
+        "b".repeat(64),
+      ]);
+    },
+  ],
+  [
+    "dashboard was changed on the disk",
+    "relay-incompatible",
+    ({ cwd }: Program) => appendFileSync(join(cwd, "relay/styles.css"), " "),
+  ],
+] as const)(
+  "a Hub whose %s stays paused, and says so",
+  async (_what, code, change) => {
+    await withProgram(async (program) => {
+      const { cwd, run, serve, enrollment, clock } = program;
+      const overrides = logAt(join(cwd, "recovery-log.sqlite"));
+      const full = join(cwd, "full");
+      writeFileSync(join(cwd, "full.js"), FULL_DISK);
+      run("provision", overrides);
+      clock.set(-360_000);
+      clock.movesTimers();
+      const lines = await serve(
+        async ({ host, feed }) => {
+          clock.set(0);
+          const dispatcher = enrollment(host);
+          await dispatcher.join();
+          writeFileSync(full, "decision: flush hub.sqlite-wal");
+          await dispatcher.host("restart", [], 1);
+          rmSync(full);
+          change(program);
+          clock.set(LEAST_RUN_MS);
+          await Bun.sleep(1_500);
+          clock.set(3 * LEAST_RUN_MS);
+          await Bun.sleep(1_500);
+          expect(await readiness(feed)).toBe(503);
+        },
+        { overrides, preload: join(cwd, "full.js"), env: { FULL_FILE: full } },
+      );
+      expect(
+        lines
+          .filter(({ event }) => event === "hub.recovery-pause")
+          .map(({ fields }) => fields.needs),
+      ).toEqual(["nothing", "restart"]);
+      run("start", overrides, code);
+    });
+  },
+  90_000,
+);
 
 const LOST = "a commit whose answer is lost";
 

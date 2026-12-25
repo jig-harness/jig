@@ -215,16 +215,23 @@ export async function recoverAuthority(
 /** Ends a start that was only tried. */
 class Proven extends Error {}
 
-/** Prove, for a Hub that paused under `fence`, that its next start would
- * succeed: room for its first writes, and the same checks in the same order, up
- * to where a start would first change something. Another start that moved the
+/** What a start gives its recovery to check and record. */
+export type RecoveryChecks = Pick<
+  RecoveryPorts,
+  "hubDigest" | "pushTransitionKeys"
+>;
+
+/** Prove, for a Hub that paused under `fence`, that the recovery of its next
+ * start would succeed: room for its first writes, and the same checks in the
+ * same order, up to where it would first change something. Another start that moved the
  * fence meanwhile is refused, because ours would take the Hub away from it. */
-export async function proveStart(
+export async function proveRecovery(
   source: RecoverySource,
   storage: ListenerStorageConfig,
   clock: HubClock,
   logger: Logger,
   fence: RecoveryFence,
+  checks: RecoveryChecks,
 ): Promise<void> {
   await using connection = connect(source, logger);
   const { log, logPath } = connection;
@@ -255,6 +262,7 @@ export async function proveStart(
           coordinator,
           onFailure: failures(logger),
           ...(logPath === undefined ? {} : { logPath }),
+          ...checks,
           beforeFence: () => Promise.reject(new Proven()),
         },
         storage,

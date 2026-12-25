@@ -77,7 +77,7 @@ type Pressed = {
 const pauseCard = (pause: HubPause): HTMLElement =>
   h(
     "section",
-    "hub-pause",
+    "jig-pause",
     h("h2", "eyebrow inbox-group", icon("warning", 15), "Jig is paused"),
     notice(pauseText(pause)),
   );

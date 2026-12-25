@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import type { HubClock } from "../../core/clock.ts";
 import type { PauseReport } from "../../server/types.ts";
-import type { WriterPause } from "../../storage/recovered.ts";
+import type { WriterPause } from "../../storage/writer-pause.ts";
 import { Refusal } from "../failure.ts";
-import { LEAST_RUN_MS, watchPause } from "../pause-watch.ts";
+import { LEAST_RUN_MS, LONGEST_PROOF_MS, watchPause } from "../pause-watch.ts";
 
 const full = Object.assign(new Error("write"), { code: "ENOSPC" });
 const laterRoom = new Refusal("storage-unavailable", full);
@@ -13,7 +13,7 @@ const later = new Refusal("recovery-unavailable");
  * another as `proofs` says. Time passes only in its waits. */
 async function paused(
   reason: unknown,
-  proofs: readonly (Error | undefined)[],
+  proofs: readonly (Error | "hangs" | undefined)[],
   ranMs = LEAST_RUN_MS,
 ) {
   let now = 0;
@@ -26,8 +26,10 @@ async function paused(
     monotonicMs: () => now,
     sample: () => 0,
     async sleep(ms, signal) {
-      if (tried === proofs.length) {
-        idle.resolve();
+      const isBound = ms === LONGEST_PROOF_MS;
+      if (isBound && proofs[tried - 1] === "hangs") return "elapsed";
+      if (isBound || tried === proofs.length) {
+        if (!isBound) idle.resolve();
         await new Promise((done) => signal?.addEventListener("abort", done));
         return "aborted";
       }
@@ -40,10 +42,12 @@ async function paused(
   const pause = Promise.withResolvers<WriterPause>();
   const watch = watchPause({
     clock,
+    startedAtMs: 0,
     whenPaused: pause.promise,
     async proveStart() {
       const outcome = proofs[tried];
       tried += 1;
+      if (outcome === "hangs") await new Promise(() => undefined);
       if (outcome) throw outcome;
     },
     onReport: ({ needs }) => {
@@ -118,6 +122,15 @@ test.each(["recovery-unsafe", "restore-required", "log-replaced"] as const)(
   },
 );
 
+test.each(["hangs", new TypeError("a defect")] as const)(
+  "a proof that ends in no known way (%s) asks for a person",
+  async (outcome) => {
+    const { tried, ends, report } = await paused(full, [outcome, undefined]);
+    expect({ tried, ends }).toEqual({ tried: 1, ends: [] });
+    expect(report?.needs).toBe("restart");
+  },
+);
+
 test("a Hub that never paused stops at once, and one that stops never ends itself", async () => {
   const proof = Promise.withResolvers<void>();
   const asked = Promise.withResolvers<void>();
@@ -127,9 +140,18 @@ test("a Hub that never paused stops at once, and one that stops never ends itsel
     wallMs: () => 0,
     monotonicMs: () => 0,
     sample: () => 0,
-    sleep: async (_ms, signal) => (signal?.aborted ? "aborted" : "elapsed"),
+    sleep: async (ms, signal) => {
+      if (ms === LONGEST_PROOF_MS)
+        await new Promise((done) => signal?.addEventListener("abort", done));
+      return signal?.aborted ? "aborted" : "elapsed";
+    },
   };
-  const options = { clock, onReport: () => undefined, end: () => ends.push(1) };
+  const options = {
+    clock,
+    startedAtMs: 0,
+    onReport: () => undefined,
+    end: () => ends.push(1),
+  };
   await watchPause({
     ...options,
     whenPaused: new Promise(() => undefined),
@@ -145,8 +167,9 @@ test("a Hub that never paused stops at once, and one that stops never ends itsel
   });
   pause.resolve({ sinceMs: 1, reason: full });
   await asked.promise;
-  const stopped = watch[Symbol.asyncDispose]();
+  // The proof still runs, and a stop does not wait for it.
+  await watch[Symbol.asyncDispose]();
   proof.resolve();
-  await stopped;
+  await Bun.sleep(1);
   expect(ends).toEqual([]);
 });

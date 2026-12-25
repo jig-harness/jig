@@ -10,9 +10,13 @@ import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { hostFeed } from "../offers/feed.ts";
 import { LOG_FAULT_CODES } from "../recovery-log/sqlite.ts";
 import { startHub } from "../server.ts";
-import { databaseOf } from "../storage/database.ts";
 import { openAdministration } from "./administration-channel.ts";
-import { loadRelay, measurePackage } from "./artifacts.ts";
+import {
+  proveStart,
+  requirePackage,
+  requireProvisioned,
+  requireRelay,
+} from "./installed.ts";
 import { readConfig, type Config } from "./config.ts";
 import { connectConnectors } from "./connectors.ts";
 import {
@@ -20,13 +24,7 @@ import {
   viewerRepositories,
 } from "./connectors-config.ts";
 import { createDispatch } from "./dispatch.ts";
-import {
-  atStep,
-  checked,
-  checkedAsync,
-  diagnostic,
-  Refusal,
-} from "./failure.ts";
+import { atStep, checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
 import { PAUSE_EVENT, reportPause, watchPause } from "./pause-watch.ts";
 import {
@@ -61,7 +59,7 @@ import {
 } from "./startup-log.ts";
 import { reserveListeners } from "./ports.ts";
 import { provisionHub } from "./provision.ts";
-import { connectRecovery, proveStart } from "./recovery.ts";
+import { connectRecovery } from "./recovery.ts";
 import {
   armShutdownDeadline,
   listenerDrainMs,
@@ -126,18 +124,6 @@ function viewerPickupLabels(source: IssueSource | undefined): string[] {
  * A lock that stays ends the start at the first wait. No signal handler is
  * installed before the listeners, so a stop ends a start that waits at once. */
 const START_WAIT_MS = 10_000;
-
-// Starting never creates a database, and it never adopts one that provisioning
-// did not finish: the operator provisions again, which completes it.
-async function requireProvisioned(storage: Config["storage"]) {
-  const database = checked("storage-unavailable", () => databaseOf(storage));
-  if (await checkedAsync("storage-unavailable", database.isCopy))
-    throw Refusal.restore();
-  if (!(await checkedAsync("storage-unavailable", database.isProvisioned)))
-    throw new Refusal("unprovisioned-database");
-  // Refuse a foreign or damaged database before the anchor's fence moves.
-  await checkedAsync("storage-unavailable", database.verify);
-}
 
 // One deadline over the whole stop (listeners, storage, and logger flush),
 // cancelled once the flush completes so late socket teardown cannot trigger it.
@@ -237,18 +223,12 @@ async function serve(
   );
   const packageDigest = await startup.step("startup.package", () =>
     observeLoopPass("startup.package", () =>
-      checked("package-incompatible", measurePackage),
+      // Refuse a wrong package before the anchor's fence moves for this start.
+      requirePackage(expectedPackageDigest),
     ),
   );
-  // Refuse a wrong package before the anchor's fence moves for this start.
-  if (packageDigest !== expectedPackageDigest)
-    throw new Refusal("package-incompatible");
   const hubDigest = `sha256:${packageDigest}`;
-  const relay = await startup.step("startup.relay", () =>
-    checked("relay-incompatible", () =>
-      loadRelay(config.relayPath, config.expectedRelayDigest),
-    ),
-  );
+  const relay = await startup.step("startup.relay", () => requireRelay(config));
   // Refuse before the anchor's fence moves, which would stop a running hub.
   const reserved = await startup.step("startup.listeners", () =>
     reserveListeners(server.listeners),
@@ -275,15 +255,20 @@ async function serve(
       };
     },
   );
+  const checks = {
+    hubDigest,
+    pushTransitionKeys: recoveryPushTransitions(pushConfig, nativeRepositories),
+  };
   const anchor = await startup.step("startup.recovery", () =>
     observeLoopPass("startup.recovery", () =>
-      connectRecovery(config.recovery, storage, clock, logger, "reconcile", {
-        hubDigest,
-        pushTransitionKeys: recoveryPushTransitions(
-          pushConfig,
-          nativeRepositories,
-        ),
-      }),
+      connectRecovery(
+        config.recovery,
+        storage,
+        clock,
+        logger,
+        "reconcile",
+        checks,
+      ),
     ),
   );
   await using _anchor = stopStep(track, "shutdown.close-recovery", anchor);
@@ -521,9 +506,10 @@ async function serve(
   using stop = termination(config.shutdownMs, clock, shutdown.arm);
   await using pause = watchPause({
     clock,
+    startedAtMs: startup.sinceMs,
     whenPaused: authority.whenPaused,
     proveStart: () =>
-      proveStart(config.recovery, storage, clock, logger, authority.fence),
+      proveStart(config, storage, clock, logger, authority.fence, checks),
     onReport: reportPause(logger),
     end: stop.end,
   });

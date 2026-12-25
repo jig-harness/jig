@@ -58,6 +58,8 @@ export const STARTUP_LOG_EVENTS = {
 export interface StartupLog {
   /** Record the time a step took since it started at `startedAtMs`. */
   record(name: StartupStep, startedAtMs: number): void;
+  /** The monotonic reading when the process began this start. */
+  readonly sinceMs: number;
   /** Run one step and record its name and duration, whether it succeeds or fails. */
   step<T>(name: StartupStep, work: () => T | Promise<T>): Promise<T>;
   /** Record the whole start, from `sinceMs` to now. */
@@ -89,6 +91,7 @@ export function createStartupLog({
     });
   return {
     record,
+    sinceMs,
     async step(name, work) {
       const startedAtMs = clock.monotonicMs();
       try {

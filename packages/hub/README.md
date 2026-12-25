@@ -231,11 +231,13 @@ whether both have the decision. It then pauses: it decides and signs nothing,
 | --- | --- |
 | `nothing` | The Hub itself. It has not looked yet, or it could not read or write the log or the database and looks again. `problem` says what it met. |
 | `room` | You free space on the disk of the database, the recovery log or its copy. The Hub then goes on by itself. |
-| `restart` | A person. Another start took over, the database and the log do not fit, or a file was changed. Read the log, then start the Hub again: a start that cannot go on says why. |
+| `restart` | A person. Another start took over, the database and the log do not fit, a file or the installed package was changed, or the look itself failed or took longer than 15 minutes. Read the log, then start the Hub again: a start that cannot go on says why. |
 
-The Hub never goes on in the same process. It makes every check of a start,
-tries on a copy the decisions that the database misses, and proves that each
-disk takes the first writes of a start. For that it writes a file that ends in
+The Hub never goes on in the same process. It checks what a start checks before
+it changes anything, with the configuration it runs with: the installed package,
+the dashboard's files, the database and the log. It tries on a copy the
+decisions that the database misses, and proves that each disk takes the first
+writes of a start. For that it writes a file that ends in
 `-room` beside the database and the log and deletes it again. Only when all of
 this succeeds does it end, with exit code 1 and the line `pause-over`. The
 start after it settles the open decision once. So **run the Hub under a service
