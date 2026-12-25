@@ -32,6 +32,7 @@ import type { SourceEventFamily, StoredEvent } from "./source-events.ts";
 import { type FacetedRow, sourceItemFields } from "./source-items.ts";
 import type { AssertedEdge } from "./source-links.ts";
 import type { SourceItemRef } from "./source-model.ts";
+import { STANDING_WAIT } from "./standing-waits.ts";
 import { isOpen } from "./work-groups.ts";
 import { sourceItemOf } from "./work-id.ts";
 
@@ -41,6 +42,7 @@ const FAMILIES: readonly SourceEventFamily[] = [
   "readiness-attempt",
   "coverage-gap",
   SETTLEMENT_FAMILY,
+  STANDING_WAIT,
   TAKEOVER_FAMILY,
 ];
 

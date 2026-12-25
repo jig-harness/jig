@@ -162,6 +162,11 @@ test.skipIf(isSkipped).each(["host link", "Hub restart"] as const)(
         await world.dispatch(issue);
         await agentEvent(suite, "staying");
         world.holdExitReport();
+        // A person rewrites the description while the agent works.
+        forge.tracker = async (_request, path) =>
+          path === `/issues/${issue}`
+            ? Response.json({ number: issue, state: "open", body: "Say less." })
+            : undefined;
       };
       const finishOffline = async () => {
         signalIsolatedAgent(suite);
@@ -185,7 +190,13 @@ test.skipIf(isSkipped).each(["host link", "Hub restart"] as const)(
         expect(world.attempts(issue)).toEqual(["completed"]);
         expect(forge.pushes).toBe(1);
         expect(forge.pulls).toMatchObject([
-          { draft: true, head: "jig/issue-12-1" },
+          {
+            draft: true,
+            head: "jig/issue-12-1",
+            body: expect.stringContaining(
+              "The issue's description changed after this attempt claimed it.",
+            ),
+          },
         ]);
         expect(world.unpublished()).toEqual([]);
         expect(

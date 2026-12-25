@@ -219,10 +219,15 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly pausedLane?: boolean;
   readonly followupWrites?: boolean;
   readonly roundReads?: boolean;
+  /** Asks for the median cycle time beside Health's daily totals. */
+  readonly cycleMedian?: boolean;
   readonly reviewOpenComments?: boolean;
   readonly partialHostMetrics?: boolean;
   readonly workRounds?: boolean;
   readonly workChangeAreas?: boolean;
+  /** Asks whether a pull request was opened outside the Hub, and since when it
+   * is ready to merge. */
+  readonly pullStanding?: boolean;
   readonly workIdentity?: boolean;
   readonly workParentRef?: boolean;
   readonly workOutside?: boolean;
@@ -240,6 +245,8 @@ export interface HubRequest extends HubRateLimitRequest {
   /** Asks for the refused webhooks of the last hour in Health. */
   readonly webhookRefusals?: boolean;
   readonly reviewerHealth?: boolean;
+  /** Asks for how the reads of each source are in Health. */
+  readonly sourceReads?: boolean;
   readonly mergeWaitReason?: boolean;
   /** Asks for the failed checks and unread facts a merge control names. */
   readonly mergeBlockers?: boolean;

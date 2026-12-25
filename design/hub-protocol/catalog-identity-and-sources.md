@@ -743,6 +743,16 @@ and disables the corresponding action. Never infer permission from a field.
   another head), carries no counts, and is never zero areas or zero
   high-risk lines. Clients
   request the field with `X-Jig-Work-Change-Areas: 1`.
+- **Outside work and ready wait.** `openedOutside: true` says that an open
+  pull row was neither opened by an attempt of the Hub nor handed over to it.
+  Only `true` is sent: a row without it makes no claim, for example while the
+  outcome of an opening on that branch is still unknown. `readySinceMs` is sent
+  with `mergeReadiness: ready` alone. It is the time of the first read of the
+  uninterrupted run of reads that found this head ready. A new head, a
+  blocker, a hold, a stop or a running attempt starts the run again; a read
+  that could not see every fact does not. The Hub keeps it in the record of
+  each read, so a wait begins at the first read by a Hub that records it.
+  Clients request both fields with `X-Jig-Pull-Standing: 1`.
 - **Inbox.** For an actionable `needs-decision` card, project `decision`
   with matching `occurrenceId` and `questionDigest`, the station address
   (`receiver`), decision `key`, typed `destination` (pull in the card's

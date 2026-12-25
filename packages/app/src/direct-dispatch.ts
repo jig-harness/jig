@@ -16,6 +16,7 @@ import {
 } from "@jig/protocol/source-kind";
 import type { Account } from "./credential-vault.ts";
 import {
+  carriedLabel,
   GitHubError,
   gitHubReason,
   type GitHubTarget,
@@ -178,7 +179,7 @@ function dispatchPlace(
   if (number === undefined) return undefined;
   // An issue can carry the label before the Hub acted on it. Then only the
   // Hub's part is left, and nothing is written on GitHub.
-  const missing = label && !row.issueLabels?.includes(label);
+  const missing = label && carriedLabel(row.issueLabels, label) === undefined;
   return {
     repo: row.repoId,
     number,
@@ -255,7 +256,7 @@ function hostedDispatchFault(
   if (state.view?.health.quarantineActive)
     return "Jig is recovering and not starting new work yet. Try again in a few minutes.";
   if (!row.issueLabels) return "Issue labels are unknown.";
-  if (row.issueLabels.includes("jig:hold"))
+  if (carriedLabel(row.issueLabels, "jig:hold") !== undefined)
     return "This issue has the jig:hold label. Remove it in the tracker, then choose Dispatch.";
   return undefined;
 }
@@ -534,7 +535,7 @@ async function runPickupLabel(
   try {
     await verifyActor(account);
     const live = await verifyTarget(account);
-    if (!live.labels?.includes(place.pickup.label)) {
+    if (carriedLabel(live.labels, place.pickup.label) === undefined) {
       await door.markForPickup(
         place.pickup.repositoryId,
         place.number,

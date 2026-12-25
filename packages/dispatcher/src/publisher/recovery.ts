@@ -34,6 +34,15 @@ function matchesPush(
   );
 }
 
+/** Keep what the agent of a repair round or a follow-up left. */
+export function keepResult(
+  { round, followup }: PublicationClaim,
+  publication: Publication,
+  result: KeptResult,
+) {
+  if (round || followup) publication.keep(result);
+}
+
 /** The result of a repair round or a follow-up whose agent had ended. The Hub
  * may not have it yet, and each of its writes may be done or not: the effect
  * ledger and the forge say which. */

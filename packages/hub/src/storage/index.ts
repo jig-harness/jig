@@ -13,6 +13,7 @@ import { inventoryOperations } from "./inventory.ts";
 import { outboundOperations } from "./outbound.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { sourceGapOperations } from "./source-gaps.ts";
+import { deliveryReceiptOperations } from "./delivery-receipts.ts";
 import { linearListingOperations } from "./linear-listing-progress.ts";
 import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
@@ -74,6 +75,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...sourceReadOperations(db, mutate),
     ...sourceItemOperations(db),
     ...sourceGapOperations(db),
+    ...deliveryReceiptOperations(db),
     ...sourceListingOperations(db),
     ...linearListingOperations(db, mutate),
     ...pullReadinessOperations(db),
@@ -174,6 +176,7 @@ export type {
   MeasurementReader,
 } from "./measurement/boundary.ts";
 export type { ConfirmedCharge } from "./measurement/charges.ts";
+export type { MedianValue } from "./measurement/cycle-times.ts";
 export type { MeasuredRow } from "./measurement/measured-row.ts";
 export type {
   EvidenceQuery,

@@ -4,6 +4,7 @@
 import {
   FOLLOWUP_WRITES_HEADER,
   PAUSED_LANE_HEADER,
+  PULL_STANDING_HEADER,
   WORK_PARENT_REF_HEADER,
 } from "@jig/protocol/contract";
 import {
@@ -80,16 +81,19 @@ const PASSED = [
   "x-jig-token-renewals",
   "x-jig-webhook-refusals",
   "x-jig-reviewer-health",
+  "x-jig-source-reads",
   "x-jig-merge-wait-reason",
   "x-jig-merge-blockers",
   "x-jig-merge-ask-again",
   "x-jig-shown-occurrence",
   "x-jig-round-reads",
+  "x-jig-cycle-median",
   "x-jig-relay-shell",
   "x-jig-work-attempt-contact",
   "x-jig-attempt-decline",
   FOLLOWUP_WRITES_HEADER,
   PAUSED_LANE_HEADER,
+  PULL_STANDING_HEADER,
   "x-jig-work-ran-on",
   "x-jig-work-change-areas",
   "x-jig-work-rounds",
