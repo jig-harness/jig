@@ -252,8 +252,11 @@ async function pullLine(kind: "offerRound" | "offerFollowup") {
 type Result = Parameters<RecoveredHubStorage["recordWorkResult"]>[0];
 type Line = Awaited<ReturnType<typeof issueLine | typeof pullLine>>;
 
-/** What a person sees of this work who may see none of its hosts. */
-const cardsOf = ({ hub, scratch, workId }: Line) =>
+/** What a person sees of this work who may see these of its hosts, or none. */
+const cardsOf = (
+  { hub, scratch, workId }: Line,
+  visibleHostIds: readonly string[] = [],
+) =>
   createInboxItems({
     storage: hub.hub,
     repositories: [{ repositoryId: String(REPO_ID), repoId: REPO }],
@@ -261,8 +264,8 @@ const cardsOf = ({ hub, scratch, workId }: Line) =>
     .items(
       {
         repositories: [REPO],
-        visibleHostIds: [],
-        fleetScope: "none",
+        visibleHostIds,
+        fleetScope: visibleHostIds.length ? "all" : "none",
       } as unknown as ViewerAccess,
       [String(REPO_ID)],
       scratch.clock.now(),
@@ -426,7 +429,7 @@ test("the Hub itself ends an attempt whose pull request is open, so it has no ca
   expect(await on.next()).toBeUndefined();
 });
 
-test("a write of unknown outcome beside an open pull request reaches a person", async () => {
+test("a write of unknown outcome beside an open pull request reaches a person who may see its machine", async () => {
   await using on = await issueLine();
   const { host } = await heldBy(on);
   storeWork(on.hub, (db) => {
@@ -446,18 +449,30 @@ test("a write of unknown outcome beside an open pull request reaches a person", 
     store("a1", "pr-open", "confirmed-applied", applied);
     store("a2", "comment", "possibly-sent", {});
   });
-  const card = stayAway(on);
+  const now = attemptOf(on);
+  assert(now);
+  const seen = () => cardsOf(on, [host.hostId]);
+  on.scratch.advance(
+    now.leaseExpiresAtMs + RESULT_AWAY_MS - 1 - on.scratch.clock.now(),
+  );
+  expect(seen()).toEqual([]);
+  on.scratch.advance(1);
+  const [card, ...more] = seen();
+  expect(more).toEqual([]);
+  assert(card);
   expect(card.summary).toStartWith(
     "Machine away with a write of unknown outcome: ",
   );
   expect(await on.hub.hub.lapseAttempts()).toMatchObject({ value: [] });
-  expect(cardsOf(on)).toEqual([card]);
+  expect(seen()).toEqual([card]);
+  // One who may not see the machine is not told of its write.
+  expect(cardsOf(on)).toEqual([]);
   // Closing the issue settles neither the write nor the attempt.
   await on.change(12, { state: "CLOSED" });
   expect(on.hub.hub.workItem(on.workId, [String(REPO_ID)])?.item.state).toBe(
     "closed",
   );
-  expect(cardsOf(on).map(({ inboxId }) => inboxId)).toEqual([card.inboxId]);
+  expect(seen().map(({ inboxId }) => inboxId)).toEqual([card.inboxId]);
 
   // Its host never returns, so the owner revokes it and decides the write.
   expect(
@@ -473,7 +488,7 @@ test("a write of unknown outcome beside an open pull request reaches a person", 
     value: [{ workId: on.workId }],
   });
   expect(attemptOf(on)?.terminal).toBe("published");
-  expect(cardsOf(on).map(({ inboxId }) => inboxId)).not.toContain(card.inboxId);
+  expect(seen().map(({ inboxId }) => inboxId)).not.toContain(card.inboxId);
 });
 
 test("an attempt without a result has no card, however late the Hub ends it", async () => {

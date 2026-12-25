@@ -388,12 +388,18 @@ function followupEntry(work: WorkItem, repoId: string): RankedItem | undefined {
 }
 
 /** What an open attempt still owes that only its host can say or do. One that
- * opened its pull request and owes nothing more is ended by the Hub. */
-function owedByHost(attempt: Attempt): string | undefined {
+ * opened its pull request and owes nothing more is ended by the Hub. Of an
+ * unknown write only a viewer is told who may see the host. */
+function owedByHost(
+  attempt: Attempt,
+  hostVisible: boolean,
+): string | undefined {
   const { terminal, publication, hasUnknownWrite } = attempt;
   if (terminal !== null || !publication) return undefined;
   if (publication.state !== "opened") return "an unpublished result";
-  return hasUnknownWrite ? "a write of unknown outcome" : undefined;
+  return hasUnknownWrite && hostVisible
+    ? "a write of unknown outcome"
+    : undefined;
 }
 
 /** Whether a person still has to decide about the work. A merged pull request
@@ -405,14 +411,16 @@ const isUndecided = ({ item, settled, controls, attempt }: WorkItem): boolean =>
 
 /** An unpublished result, or a write of unknown outcome beside an open pull
  * request, whose host stayed away. The Hub starts nothing in its place, so a
- * person waits for the host, stops the work or revokes the host. */
+ * person waits for the host, or stops the work of an unpublished result, or
+ * revokes the host of an unknown write. */
 function awayEntry(
   work: WorkItem,
   repoId: string,
+  hostVisible: boolean,
   nowMs: number,
 ): RankedItem | undefined {
   const { attempt } = work;
-  const owed = attempt && owedByHost(attempt);
+  const owed = attempt && owedByHost(attempt, hostVisible);
   if (
     !owed ||
     nowMs < attempt.leaseExpiresAtMs + RESULT_AWAY_MS ||
@@ -744,7 +752,7 @@ export function createInboxItems({
       // The card of a write with an unknown outcome comes first.
       escalatedWork.has(work.workId)
         ? undefined
-        : awayEntry(work, repoId, nowMs),
+        : awayEntry(work, repoId, hostVisible, nowMs),
       mergeReadyEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
       humanMergeBlockerEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
       exhaustedEntry(work, repoId, hostVisible),

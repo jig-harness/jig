@@ -921,12 +921,12 @@ If its machine goes away before it reports the end, the pull request gets no
 repair round until the Hub ends the attempt as `published`, an hour after its
 lease ended, and logs `hub.attempt-lapsed`. You need not stop the work. While
 another write of the attempt has an unknown outcome, it stays open, and after
-that hour one Inbox card says that its machine is away, also when the issue was
-closed meanwhile. Once the write itself waits for a person, its own card takes
-that place for viewers who may see it. If the machine never
-returns, revoke its host: the write then waits for
-[your decision](#decide-an-effect-that-nothing-settles), and once you decided it,
-the Hub ends the attempt. A machine that comes back later finds the
+that hour one Inbox card tells viewers who may see its machine that it is away,
+also when the issue was closed meanwhile. Once the write itself waits for a
+person, its own card takes that place for viewers who may see it. Stop does not
+settle the write. If the machine never returns, revoke its host: the write then
+waits for [your decision](#decide-an-effect-that-nothing-settles), and once you
+decided it, the Hub ends the attempt. A machine that comes back later finds the
 attempt closed: it can write nothing for it, and its late report changes nothing.
 
 Relay can approve results only while `dashboardApprovalHosts` names every
