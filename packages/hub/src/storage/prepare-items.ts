@@ -32,6 +32,7 @@ import type { SourceEventFamily, StoredEvent } from "./source-events.ts";
 import { type FacetedRow, sourceItemFields } from "./source-items.ts";
 import type { AssertedEdge } from "./source-links.ts";
 import type { SourceItemRef } from "./source-model.ts";
+import { STANDING_WAIT } from "./standing-waits.ts";
 import { isOpen } from "./work-groups.ts";
 import { sourceItemOf } from "./work-id.ts";
 
@@ -41,6 +42,7 @@ const FAMILIES: readonly SourceEventFamily[] = [
   "readiness-attempt",
   "coverage-gap",
   SETTLEMENT_FAMILY,
+  STANDING_WAIT,
   TAKEOVER_FAMILY,
 ];
 
@@ -160,7 +162,12 @@ function readWork(db: Queries, facts: ItemFacts, ids: readonly string[]) {
         ${has(sql`control_request WHERE p='work' AND target=k.value AND action='hold'
           AND actor='hub' AND request_id LIKE 'refused:%' AND disposition IS NULL`)} AS "refusalHold",
         ${has(sql`event_record WHERE p='work' AND family=${SOURCE_INELIGIBLE_FAMILY}
-          AND entity=k.value`)} AS ineligible
+          AND entity=k.value`)} AS ineligible,
+        ${has(sql`offer WHERE p='work' AND work_id=k.value AND status='pending'`)} AS "pendingOffer",
+        ${has(sql`event_record WHERE p='work' AND family='offer-decline' AND binding=k.value`)} AS decline,
+        ${has(sql`control_request WHERE p='work' AND target=k.value AND action='retry'
+          AND disposition IS NULL`)} AS retry,
+        ${has(sql`effect WHERE p='work' AND work_id=k.value AND effect_kind='forge.write'`)} AS "forgeWrite"
       FROM ${listed(asked)} AS k`,
   ))
     facts.work.set(

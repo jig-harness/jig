@@ -75,6 +75,9 @@ export async function keep(
     hold?: boolean;
     draft?: boolean;
     behind?: boolean;
+    title?: string;
+    closes?: readonly string[];
+    mergeState?: string;
     repository?: typeof WIDGETS;
     wire?: Parameters<typeof readReadiness>;
   } = {},
@@ -96,7 +99,10 @@ export async function keep(
     hold,
     draft,
     behind,
+    mergeState = behind ? "BEHIND" : "CLEAN",
     repository = WIDGETS,
+    title = "Add a widget",
+    closes = repository === WIDGETS ? [ISSUE] : [],
     wire,
   } = options;
   const readiness: PullReadinessFacts = {
@@ -135,7 +141,7 @@ export async function keep(
         ? null
         : [],
     mergeable: conflict ? "CONFLICTING" : "MERGEABLE",
-    mergeState: behind ? "BEHIND" : "CLEAN",
+    mergeState,
     threadsComplete: true,
     reviewedHead: true,
     ...(wire ? readReadiness(...wire) : {}),
@@ -146,11 +152,12 @@ export async function keep(
     at,
     { coverage: "complete", events: [] },
     {
-      closes: repository === WIDGETS ? [ISSUE] : [],
+      closes,
       repository,
       ...(coverage === undefined ? {} : { coverage }),
       readiness,
       facts: {
+        title,
         prNumber,
         state: closed ? "closed" : "open",
         headSha: head,

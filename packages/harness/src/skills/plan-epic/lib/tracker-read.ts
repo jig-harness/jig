@@ -47,7 +47,7 @@ export type PlanTracker = Pick<
   | "epicOutlines"
   | "relatedIssues"
   | "listRelations"
-  | "listComments"
+  | "issueComments"
   | "listLabels"
   | "openIssues"
   | "relate"

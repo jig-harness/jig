@@ -4,7 +4,7 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.21"
+version: "1.22"
 last_updated: 2026-12-24
 owner: maintainers
 decision_date: 2026-11-17
@@ -456,6 +456,26 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2026-12-24 · A Jira site may sign in with a 3LO app, and that is built first (v1.22)
+
+Widens the [entry of v1.19](#2026-12-23--a-jira-sites-service-account-carries-the-dispatchers-write-credential-v119).
+A Jira site's two credentials may come from
+[OAuth 2.0 (3LO) apps](../../GLOSSARY.md#3lo-app) of that site, consented to
+once by an account made for the hub, instead of from a service account. This
+way is built first; the service account stays as the second. Who holds what
+does not change: the hub holds the credential that reads, only the dispatcher
+holds the one that reads and writes, and the hub writes nothing on the
+tracker. With 3LO each credential is an app of its own, because Atlassian
+keeps one grant per app and account, so one app could not give the hub fewer
+rights than the dispatcher. Consent by somebody on the team stays ruled out:
+it would end when they leave, and their own assignments could not be told from
+the hub's.
+
+**Reverses if** Atlassian refuses an app per customer to a program that the
+customer runs itself
+([the open question](../../design/hub-jira.md#open-before-the-first-customer)).
+The service account is then the way in.
 
 ### 2026-12-24 · Company sign-in through OIDC comes first, on the private network (v1.21)
 

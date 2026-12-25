@@ -16,6 +16,9 @@ export interface ListenerStorageConfig {
    * its PostgreSQL database begin with. */
   readonly databasePath: string;
   readonly postgres?: { readonly url: string };
+  /** How long opening the SQLite file waits for another program's lock, or as
+   * long as every later statement. */
+  readonly openWaitMs?: number;
   readonly instance: {
     readonly instanceId: string;
     readonly generation: number;
@@ -36,6 +39,9 @@ export interface ListenerStorageConfig {
   /** The spend caps of metered accounts, by the account's public name. */
   readonly spendCaps?: SpendCaps;
 }
+
+/** How long a statement waits for another program's lock. */
+export const LOCK_WAIT_MS = 1_000;
 
 export type ClaimKeyConfig = Pick<
   ListenerStorageConfig,
@@ -461,7 +467,7 @@ export function verifyStored(config: ListenerStorageConfig) {
 /** Verify a database and read from it, without changing the file, its log or
  * a lock that its writer sees. A copy can be read without the log beside it. */
 export function readStored<T>(
-  { databasePath, instance }: ListenerStorageConfig,
+  { databasePath, instance, openWaitMs = LOCK_WAIT_MS }: ListenerStorageConfig,
   read: (db: Queries) => T,
   copy?: { readonly backup: boolean },
 ): T {
@@ -476,7 +482,7 @@ export function readStored<T>(
           safeIntegers: true,
         });
     const stored = sqlite;
-    if (!copy) stored.run("PRAGMA busy_timeout=1000");
+    if (!copy) stored.run(`PRAGMA busy_timeout=${openWaitMs}`);
     return stored
       .transaction(() => {
         verifyDatabase(
@@ -495,7 +501,7 @@ export function readStored<T>(
 }
 
 export function connect(config: ListenerStorageConfig) {
-  const { databasePath, instance } = config;
+  const { databasePath, instance, openWaitMs = LOCK_WAIT_MS } = config;
   identifier(instance.instanceId);
   identifier(instance.manifestDigest);
   safeInteger(instance.generation, "pinned generation", 1);
@@ -512,7 +518,7 @@ export function connect(config: ListenerStorageConfig) {
   }
   try {
     sqlite.exec(
-      "PRAGMA busy_timeout=1000; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL",
+      `PRAGMA busy_timeout=${openWaitMs}; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL`,
     );
     sqlite
       .transaction(() => {
@@ -536,6 +542,8 @@ export function connect(config: ListenerStorageConfig) {
         "invalid-database",
         "Hub SQLite connection settings did not take effect",
       );
+    // A Hub that serves stands still while it waits.
+    sqlite.run(`PRAGMA busy_timeout=${LOCK_WAIT_MS}`);
     return { sqlite, db: drizzle(sqlite) };
   } catch (error) {
     sqlite.close();

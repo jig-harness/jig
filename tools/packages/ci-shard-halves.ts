@@ -128,6 +128,7 @@ function splitBatch(
 // Unknown files start at 30 seconds.
 const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/first-run-owners.test.ts": 27,
+  "tools/packages/host-outage.test.ts": 150,
   "tools/packages/hub-program.test.ts": 32,
   "tools/packages/hub-sources-program.test.ts": 141,
   "tools/packages/hub-connector-program.test.ts": 27,

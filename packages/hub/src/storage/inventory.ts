@@ -25,13 +25,28 @@ import {
 import type { ConnectorRequest, ConnectorWriter } from "./connector-write.ts";
 import { readEnrollment } from "./enrollment-records.ts";
 import { keepRepository } from "./measurement/boundary.ts";
+import {
+  appendPage,
+  appendScan,
+  BOUNDARY_LIFETIME_MS,
+  checkScanStep,
+  checkScope,
+  invalid,
+  inventoryTarget,
+  keptCursor,
+  readScan,
+  receivedPages,
+  scanProgress,
+  storedPage,
+  type StoredPage,
+} from "./inventory-records.ts";
+import { dropUnfinished, inventoryRestOperations } from "./inventory-rest.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import {
   appendEvent,
   decidingRevision,
   decodeEvent,
   latestEvent,
-  type SourceEvent,
   type StoredEvent,
 } from "./source-events.ts";
 import { pageLimit } from "./source-items.ts";
@@ -63,8 +78,6 @@ import {
 } from "./source-row.ts";
 import { checkSourcePartition } from "./source.ts";
 
-/** A boundary lives 15 minutes from its issue. Nothing extends it. */
-const BOUNDARY_LIFETIME_MS = 15 * 60_000;
 const MAX_PAGE_IDS = 500;
 const MAX_SCAN_PAGES = 1_000;
 /** What one write changes of the rows a scan missed, in bytes of the recovery
@@ -73,131 +86,6 @@ const MAX_SCAN_PAGES = 1_000;
  * holds, so a row always fits by itself. */
 const SETTLED_ROWS = 200;
 const SETTLED_BYTES = 8 * 1024 * 1024;
-
-function invalid(reason: string): never {
-  throw new HubStorageError("invalid-input", reason);
-}
-
-/** A tracker partition holds issues and a repository partition holds pulls. */
-function checkScope(partition: string, scope: InventoryScope): InventoryScope {
-  if (scope.kind === "pulls") {
-    if (!partition.startsWith("repo:")) invalid("pulls belong to a repository");
-    return { kind: "pulls" };
-  }
-  if (!partition.startsWith("tracker:")) invalid("issues belong to a tracker");
-  return {
-    kind: "issues",
-    namespace: scope.namespace === null ? null : identifier(scope.namespace),
-  };
-}
-
-/** The target that stands for a whole scope: where the gap of a scan that
- * failed is kept until a scan of the scope completes. */
-export function inventoryTarget(scope: InventoryScope): string {
-  return canonicalJson([
-    "inventory",
-    ...(scope.kind === "pulls" ? ["pulls"] : ["issues", scope.namespace]),
-  ]);
-}
-
-function storedScope(value: unknown): InventoryScope {
-  if (typeof value === "object" && value !== null && "kind" in value) {
-    if (value.kind === "pulls") return { kind: "pulls" };
-    if (
-      value.kind === "issues" &&
-      "namespace" in value &&
-      (value.namespace === null || typeof value.namespace === "string")
-    )
-      return { kind: "issues", namespace: value.namespace };
-  }
-  throw new HubStorageError("invalid-database", "invalid stored scan scope");
-}
-
-/** Whose scan this is: a connector's host, or the Hub's own. */
-function storedIssuer(value: unknown): string | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === "string") return storedIdentifier(value);
-  throw new HubStorageError("invalid-database", "invalid stored scan issuer");
-}
-
-function storedSettling(value: unknown): InventorySettling | null {
-  if (value === null || value === undefined) return null;
-  if (value === "mark" || value === "remove") return value;
-  throw new HubStorageError("invalid-database", "invalid stored scan state");
-}
-
-interface StoredPage {
-  readonly pageSeq: number;
-  readonly totalPages: number | null;
-  readonly complete: boolean;
-  readonly presentIds: readonly string[];
-}
-
-function storedPage({ revision, body }: SourceEvent): StoredPage {
-  const { totalPages, complete, presentIds } = body;
-  if (
-    typeof complete !== "boolean" ||
-    !Array.isArray(presentIds) ||
-    !presentIds.every((id): id is string => typeof id === "string")
-  )
-    throw new HubStorageError("invalid-database", "invalid stored scan page");
-  return {
-    pageSeq: revision,
-    totalPages:
-      totalPages === null ? null : storedInteger(totalPages, "scan pages", 1),
-    complete,
-    presentIds,
-  };
-}
-
-/** How far the pages received take the enumeration. */
-function scanProgress(last: SourceEvent | undefined, completedAtMs: unknown) {
-  if (!last)
-    return {
-      pagesReceived: 0,
-      totalPages: null,
-      complete: false,
-      completedAtMs: null,
-    };
-  const { pageSeq, totalPages, complete } = storedPage(last);
-  return {
-    pagesReceived: pageSeq,
-    totalPages,
-    complete,
-    completedAtMs: complete
-      ? storedInteger(completedAtMs, "scan completion time")
-      : null,
-  };
-}
-
-function readScan(
-  db: Queries,
-  partition: string,
-  scanBoundaryId: string,
-): InventoryScan | undefined {
-  const event = latestEvent(db, partition, "inventory-scan", scanBoundaryId);
-  if (!event) return undefined;
-  const { body } = event;
-  return {
-    partition,
-    scope: storedScope(body.scope),
-    scanBoundaryId,
-    grantRevision: storedInteger(body.grantRevision, "scan grant", 1),
-    issuedTo: storedIssuer(body.issuedTo),
-    baselineEvidenceRevision: storedInteger(
-      body.baselineEvidenceRevision,
-      "scan baseline",
-      1,
-    ),
-    issuedAtMs: storedInteger(body.issuedAtMs, "scan issue time"),
-    expiresAtMs: storedInteger(body.expiresAtMs, "scan expiry"),
-    ...scanProgress(
-      latestEvent(db, partition, "inventory-page", scanBoundaryId),
-      body.completedAtMs,
-    ),
-    settling: storedSettling(body.settling),
-  };
-}
 
 /** The connector still holds the very grant its scan was issued under. */
 function issuerHolds(db: Queries, scan: InventoryScan, nowMs: number) {
@@ -370,6 +258,7 @@ function checkPage(input: Omit<InventoryPage, "nowMs">): StoredPage {
         : safeInteger(input.totalPages, "total pages", 1),
     complete,
     presentIds: ids,
+    next: keptCursor(input.next),
   };
 }
 
@@ -397,43 +286,6 @@ function receivedPage(
       AND family='inventory-page' AND entity=${scanBoundaryId} AND revision=${pageSeq}`,
   );
   return row && storedPage(decodeEvent(row));
-}
-
-function appendScan(
-  tx: Queries,
-  scan: Pick<
-    InventoryScan,
-    | "partition"
-    | "scope"
-    | "scanBoundaryId"
-    | "grantRevision"
-    | "issuedTo"
-    | "baselineEvidenceRevision"
-    | "issuedAtMs"
-    | "expiresAtMs"
-    | "completedAtMs"
-    | "settling"
-  >,
-  occurredAtMs: number,
-) {
-  const { partition, scanBoundaryId, ...boundary } = scan;
-  appendEvent(tx, {
-    partition,
-    family: "inventory-scan",
-    entity: scanBoundaryId,
-    binding: canonicalJson({ ...scan.scope }),
-    occurredAtMs,
-    body: {
-      scope: { ...boundary.scope },
-      grantRevision: boundary.grantRevision,
-      issuedTo: boundary.issuedTo,
-      baselineEvidenceRevision: boundary.baselineEvidenceRevision,
-      issuedAtMs: boundary.issuedAtMs,
-      expiresAtMs: boundary.expiresAtMs,
-      completedAtMs: boundary.completedAtMs,
-      settling: boundary.settling,
-    },
-  });
 }
 
 /** Whether this direct read settles that the item is gone. A later whole scan
@@ -517,21 +369,14 @@ function removeItem(
 
 /** The digest of every page in order, as a provider signs it: the digests of
  * the pages in their `sha256:` form, one after the other. */
-function pageChainDigest(
-  tx: Queries,
-  { partition, scanBoundaryId }: InventoryScan,
-): string {
+function pageChainDigest(tx: Queries, scan: InventoryScan): string {
+  const { scanBoundaryId } = scan;
   const encode = (text: string) => digestBytes(new TextEncoder().encode(text));
-  const pages = tx.all<StoredEvent>(
-    sql`SELECT revision,occurred_ms,body FROM event_record WHERE p=${partition}
-      AND family='inventory-page' AND entity=${scanBoundaryId} ORDER BY revision`,
-  );
   return encode(
-    pages
-      .map((row) => {
-        const { pageSeq, presentIds } = storedPage(decodeEvent(row));
-        return encode(canonicalJson({ scanBoundaryId, pageSeq, presentIds }));
-      })
+    receivedPages(tx, scan)
+      .map(({ pageSeq, presentIds }) =>
+        encode(canonicalJson({ scanBoundaryId, pageSeq, presentIds })),
+      )
       .join(""),
   );
 }
@@ -583,7 +428,10 @@ function issueScan(
     issuedAtMs: nowMs,
     expiresAtMs: nowMs + BOUNDARY_LIFETIME_MS,
   };
-  const started = { ...boundary, settling: null };
+  const rest = input.resumable
+    ? { step: "scope" as const, cursor: null, after: null }
+    : null;
+  const started = { ...boundary, settling: null, rest };
   appendScan(tx, { ...started, completedAtMs: null }, nowMs);
   return { ...started, ...scanProgress(undefined, null) };
 }
@@ -599,7 +447,7 @@ function receivePage(
   nowMs: number,
   snapshot?: ConnectorInventoryPage["snapshot"],
 ) {
-  const { partition, scanBoundaryId } = scan;
+  const { partition } = scan;
   const received = receivedPage(tx, scan, page.pageSeq);
   if (received) {
     // A page that names no total was kept with the one known by then.
@@ -610,18 +458,8 @@ function receivePage(
       : refuse("revision-conflict");
   }
   if (!followsScan(scan, page)) return refuse("stale-revision");
-  appendEvent(tx, {
-    partition,
-    family: "inventory-page",
-    entity: scanBoundaryId,
-    binding: canonicalJson({ ...scan.scope }),
-    occurredAtMs: nowMs,
-    body: {
-      totalPages: page.totalPages ?? scan.totalPages,
-      complete: page.complete,
-      presentIds: page.presentIds,
-    },
-  });
+  const totalPages = page.totalPages ?? scan.totalPages;
+  appendPage(tx, scan, { ...page, totalPages }, nowMs);
   if (page.complete) {
     if (snapshot) checkSnapshot(tx, scan, snapshot);
     const settling = snapshot ? "remove" : "mark";
@@ -650,6 +488,8 @@ export function inventoryOperations<Result>(
   mutate: Mutate<Result>,
 ) {
   return {
+    ...inventoryRestOperations(db, mutate),
+
     /** Issue a boundary. Repeating it returns the same one, never a later
      * expiry. Every row decided earlier is at or below its baseline. */
     startInventoryScan(input: InventoryScanStart): Result {
@@ -669,6 +509,8 @@ export function inventoryOperations<Result>(
             canonicalJson(prior.scope) === canonicalJson(scope)
             ? unchanged
             : refuse("revision-conflict");
+        const resumable = input.resumable === true;
+        if (resumable) dropUnfinished(tx, partition, scope, issuedAtMs);
         issueScan(tx, {
           partition,
           scope,
@@ -676,6 +518,7 @@ export function inventoryOperations<Result>(
           grantRevision,
           issuedTo: null,
           nowMs: issuedAtMs,
+          resumable,
         });
         return changed;
       });
@@ -712,9 +555,7 @@ export function inventoryOperations<Result>(
       readonly scanBoundaryId: string;
       readonly nowMs: number;
     }): Result {
-      const partition = checkSourcePartition(input.partition);
-      const scanBoundaryId = identifier(input.scanBoundaryId);
-      const nowMs = safeInteger(input.nowMs, "nowMs");
+      const { partition, scanBoundaryId, nowMs } = checkScanStep(input);
       return mutate(partition, [], (tx) => {
         const scan = readScan(tx, partition, scanBoundaryId);
         if (!scan) return refuse("not-found");

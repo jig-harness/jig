@@ -10,7 +10,7 @@ import {
   matchedHoldLabel,
 } from "@jig/protocol/hold-labels";
 import { sql } from "drizzle-orm/sql";
-import { first, type Queries } from "./connection.ts";
+import { first, type Queries, storedInteger } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { FOLLOWUP_WAIT, followupWaitUntil } from "./followup-waits.ts";
 import { holdsWork } from "./lapse.ts";
@@ -38,6 +38,8 @@ import {
 import { hasRetrySlot } from "./retry.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { eventBody } from "./source-events.ts";
+import { readsClosed } from "./source-facts.ts";
+import { observationEntity } from "./source.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 import type { WorkRepository } from "./work-repositories.ts";
@@ -52,6 +54,9 @@ const THROTTLED = "released:tracker-rate-limited";
 const INELIGIBLE = "released:source-ineligible";
 /** And when the agent's account had no budget left before the launch. */
 const UNFUNDED = "released:runner-budget-exhausted";
+/** How many such refusals in a row reach a person while the Hub's own reads show
+ * neither a hold nor a close. */
+const MAX_SOURCE_REFUSALS = 3;
 /** What a follow-up settles: a comment on the issue and its end, and an issue
  * for everything the change left for later. */
 export const FOLLOWUP_ARMS = ["tracker", "deferrals"] as const;
@@ -69,10 +74,10 @@ export type FollowupState =
   | { readonly kind: "due"; readonly followup: Followup; readonly repo: string }
   /** A request limit kept it from starting, and says until when. */
   | { readonly kind: "waiting"; readonly untilMs: number }
-  /** `person` says that the Hub tried often enough. */
-  | {
-      readonly kind: "working" | "unsettled" | "held" | "person" | "done";
-    };
+  /** The Hub tried often enough. `refused` says that machines keep finding the
+   * issue held or closed, which the Hub's own reads do not show. */
+  | { readonly kind: "person"; readonly refused?: true }
+  | { readonly kind: "working" | "unsettled" | "held" | "done" };
 
 const isHeldAtSource = (
   tx: Queries,
@@ -129,8 +134,9 @@ function attemptsOn(tx: Queries, workId: string) {
     isFollowup: bigint;
     launched: bigint;
     waited: bigint;
+    granted_ms: bigint;
   }>(
-    sql`SELECT a.terminal,json_extract(o.payload,'$.followup') IS NOT NULL AS isFollowup,
+    sql`SELECT a.terminal,a.granted_ms,json_extract(o.payload,'$.followup') IS NOT NULL AS isFollowup,
       EXISTS (SELECT 1 FROM effect AS e WHERE e.p=a.p AND e.work_id=a.work_id
         AND e.attempt_no=a.attempt_no AND e.effect_kind='launch') AS launched,
       EXISTS (SELECT 1 FROM event_record AS v WHERE v.p='work' AND v.family=${FOLLOWUP_WAIT}
@@ -152,7 +158,60 @@ function attemptsOn(tx: Queries, workId: string) {
       terminal !== THROTTLED &&
       !(launched !== 1n && (terminal === INELIGIBLE || terminal === UNFUNDED)),
   ).length;
-  return { prior, tries };
+  const refusedAtMs = ends
+    .slice(ends.findLastIndex(({ launched }) => launched === 1n) + 1)
+    .filter(({ terminal }) => terminal === INELIGIBLE)
+    .at(-MAX_SOURCE_REFUSALS)?.granted_ms;
+  return {
+    prior,
+    tries,
+    /** When the first of the latest refusals at the source was tried, once
+     * there are enough of them. */
+    refusedSinceMs:
+      refusedAtMs === undefined
+        ? undefined
+        : storedInteger(refusedAtMs, "attempt.granted_ms"),
+  };
+}
+
+/** Whether a read of the Hub after `sinceMs` showed the issue held by a label,
+ * or showed it closed when it was open before. A merge closes most issues, so
+ * one that was closed all along explains no refusal. */
+function issueSeenStoppedSince(
+  tx: Queries,
+  { issue }: Followup,
+  sinceMs: number,
+  holdLabels: RepoHoldLabels,
+): boolean {
+  const ref = sourceItemOf(issue);
+  if (!ref) return false;
+  const reads = sql`FROM observation WHERE p=${ref.partition} AND source='tracker'
+    AND event_id=${observationEntity("trusted", ref.item)}`;
+  const closed = readsClosed(sql`details`);
+  const since = tx.all<{ closed: bigint; labels: string | null }>(
+    sql`SELECT DISTINCT CASE WHEN ${closed} THEN 1 ELSE 0 END AS closed,
+      json_extract(details,'$.observation.issueLabels') AS labels
+      ${reads} AND observed_ms>${sinceMs}`,
+  );
+  const before = first<{ closed: bigint }>(
+    tx,
+    sql`SELECT CASE WHEN ${closed} THEN 1 ELSE 0 END AS closed
+      ${reads} AND observed_ms<=${sinceMs} ORDER BY revision DESC LIMIT 1`,
+  );
+  const isHeld = ({ labels }: { labels: string | null }) => {
+    const names = labels === null ? [] : parseStoredJson(labels);
+    return (
+      Array.isArray(names) &&
+      holdLabels !== null &&
+      matchedHoldLabel(names.map(String), holdLabels) !== undefined
+    );
+  };
+  const wasOpen = [...(before ? [before] : []), ...since].some(
+    (read) => read.closed === 0n,
+  );
+  return (
+    since.some(isHeld) || (wasOpen && since.some((read) => read.closed === 1n))
+  );
 }
 
 /** Whether the earlier line took the follow-up of a pull request that was handed
@@ -179,6 +238,25 @@ function earlierFollowup(
   return followupUnproven && "person";
 }
 
+/** Whether the Hub hands the follow-up to a person: after enough tries, or
+ * after enough refusals that its own reads do not explain. */
+function followupHandover(
+  tx: Queries,
+  workId: string,
+  followup: Followup,
+  { tries, refusedSinceMs }: ReturnType<typeof attemptsOn>,
+): Extract<FollowupState, { kind: "person" }> | undefined {
+  const isSpent = tries >= FOLLOWUP_TRIES;
+  if (!isSpent && refusedSinceMs === undefined) return undefined;
+  if (hasRetrySlot(tx, workId)) return undefined;
+  if (isSpent) return { kind: "person" };
+  const holdLabels = repoHoldLabels(tx, pullRepositoryId(workId));
+  return refusedSinceMs === undefined ||
+    issueSeenStoppedSince(tx, followup, refusedSinceMs, holdLabels)
+    ? undefined
+    : { kind: "person", refused: true };
+}
+
 /** Where the follow-up of a pull request stands. Undefined until a read found
  * it merged, and for one that the Hub does not look after. The offer sweep
  * needs only due work and can share its read of opening effects. */
@@ -194,7 +272,8 @@ export function followupState(
   const ref = workId.startsWith("pull:") ? sourceItemOf(workId) : undefined;
   const settled = ref && settlementOf(tx, ref);
   if (settled?.outcome !== "merged" || !ref) return undefined;
-  const { prior, tries } = attemptsOn(tx, workId);
+  const attempts = attemptsOn(tx, workId);
+  const { prior } = attempts;
   if (options?.dueOnly && prior) return undefined;
   const [opened] = managedPulls(tx, ref, options?.openings());
   if (!opened) return undefined;
@@ -212,8 +291,8 @@ export function followupState(
   );
   if (unsettled) return { kind: "unsettled" };
   if (followupHeld(tx, workId, ref, followup, nowMs)) return { kind: "held" };
-  if (tries >= FOLLOWUP_TRIES && !hasRetrySlot(tx, workId))
-    return { kind: "person" };
+  const handover = followupHandover(tx, workId, followup, attempts);
+  if (handover) return handover;
   const untilMs = followupWaitUntil(tx, workId, nowMs);
   if (untilMs !== undefined) return { kind: "waiting", untilMs };
   return { kind: "due", followup, repo: opened.repoId.toLowerCase() };
@@ -226,8 +305,27 @@ interface MergeProof extends SourceItemRef {
   readonly taken: bigint;
 }
 
-/** The managed pulls of every listed repository in one statement. Finding the
- * openings reads every effect, so it is done once for all of them. */
+/** Matches a merged pull request whose follow-up is over: one of its attempts
+ * was a follow-up and completed, and none is open. `followupState` says "done"
+ * for each of these. Nearly every pull request of a hub's history is one, so
+ * the statement that finds the managed pulls leaves them out. One that no
+ * proven opening effect leads to, such as one that was handed over, stays in. */
+const followedUp = sql`(typeof(i.number)='text'
+  AND json_extract(i.settlement,'$.version')=1
+  AND EXISTS (SELECT 1 FROM effect AS e CROSS JOIN attempt AS a
+      ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
+    WHERE e.rowid=i.opener AND json_extract(e.target_body,'$.repo')<>'')
+  AND NOT EXISTS (SELECT 1 FROM attempt AS a
+    WHERE a.p='work' AND a.work_id=i.work_id AND a.terminal IS NULL)
+  AND EXISTS (SELECT 1 FROM attempt AS a
+      CROSS JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
+      CROSS JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
+    WHERE a.p='work' AND a.work_id=i.work_id
+      AND a.terminal='completed' AND json_extract(o.payload,'$.followup') IS NOT NULL))`;
+
+/** The managed pulls of every listed repository in one statement, without those
+ * whose follow-up is over. Finding the openings reads every effect, so it is
+ * done once for all of them. */
 export function managedProofs(
   tx: Queries,
   repositoryIds: readonly WorkRepository[],
@@ -249,23 +347,30 @@ export function managedProofs(
   return tx.all<MergeProof>(sql`
     WITH scopes AS MATERIALIZED (${scopes}),
     managed AS MATERIALIZED (
-      SELECT p,forge,repo,number FROM (${openingsIn(sql`SELECT * FROM scopes`)})
-      UNION
-      SELECT s.p,s.forge,s.repo,CAST(json_extract(t.entity,'$[1]') AS TEXT)
-        FROM scopes AS s CROSS JOIN event_record AS t ON t.p=s.p AND t.family=${TAKEOVER}
+      SELECT p,forge,repo,number,MAX(opener) AS opener FROM (
+        SELECT p,forge,repo,number,effect AS opener FROM (${openingsIn(sql`SELECT * FROM scopes`)})
+        UNION ALL
+        SELECT s.p,s.forge,s.repo,CAST(json_extract(t.entity,'$[1]') AS TEXT),NULL
+          FROM scopes AS s CROSS JOIN event_record AS t ON t.p=s.p AND t.family=${TAKEOVER}
+      ) GROUP BY p,forge,repo,number
+    ),
+    found AS MATERIALIZED (
+      SELECT m.*,i.item,i.pr_number,i.source_state,
+        'pull:' || m.forge || ':' || m.repo || ':' || i.pr_number AS work_id,
+        ${storedSettlementBody} AS settlement
+      FROM managed AS m
+      CROSS JOIN source_item AS i ON i.p=m.p AND i.repo=m.repo
+        AND i.pr_number=CAST(m.number AS INTEGER)
+        AND CAST(i.pr_number AS TEXT)=CAST(m.number AS TEXT)
     )
-    SELECT i.p AS partition,i.item,${storedSettlementBody} AS settlement,
-      ${storedReadinessBody} AS readiness,
+    SELECT i.p AS partition,i.item,i.settlement,${storedReadinessBody} AS readiness,
       CAST(i.pr_number AS TEXT) IN (SELECT CAST(json_extract(entity,'$[1]') AS TEXT)
-        FROM event_record WHERE p=m.p AND family=${TAKEOVER}) AS taken,
-      EXISTS (SELECT 1 FROM attempt a WHERE a.p='work'
-        AND a.work_id='pull:' || m.forge || ':' || m.repo || ':' || i.pr_number) AS attempted
-    FROM managed AS m
-    CROSS JOIN source_item AS i ON i.p=m.p AND i.repo=m.repo
-      AND i.pr_number=CAST(m.number AS INTEGER)
-      AND CAST(i.pr_number AS TEXT)=CAST(m.number AS TEXT)
-    WHERE i.source_state IS NOT 'closed' OR json_extract(${storedSettlementBody},'$.outcome')='merged'
-    ORDER BY m.p,m.forge,m.repo,m.number
+        FROM event_record WHERE p=i.p AND family=${TAKEOVER}) AS taken,
+      EXISTS (SELECT 1 FROM attempt a WHERE a.p='work' AND a.work_id=i.work_id) AS attempted
+    FROM found AS i
+    WHERE CASE WHEN json_extract(i.settlement,'$.outcome')='merged'
+      THEN NOT ${followedUp} ELSE i.source_state IS NOT 'closed' END
+    ORDER BY i.p,i.forge,i.repo,i.number
   `);
 }
 

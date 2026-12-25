@@ -13,11 +13,19 @@ import {
   readHead,
 } from "../../packages/hub/src/storage/connection.ts";
 import { directoryOperations } from "../../packages/hub/src/storage/directory.ts";
+import { inventoryOperations } from "../../packages/hub/src/storage/inventory.ts";
 import { readEndedWork } from "../../packages/hub/src/storage/measurement/host-metrics.ts";
 import {
   openPostgresStorage,
   provisionPostgres,
 } from "../../packages/hub/src/storage/postgres/connection.ts";
+import {
+  askedOneMoreRoundAt,
+  askedRoundDeadlinesAfter,
+  endStoppedRounds,
+  oneMoreRoundId,
+} from "../../packages/hub/src/storage/one-more-round.ts";
+import { pullReadinessOperations } from "../../packages/hub/src/storage/pull-readiness.ts";
 import { newestAttempt } from "../../packages/hub/src/storage/work-attempt.ts";
 import { migratePostgresHub } from "../../packages/hub/src/storage/postgres/schema.ts";
 import { awaitCount } from "../../packages/hub/src/storage/postgres/standstill.ts";
@@ -589,6 +597,152 @@ test.skipIf(!address)(
   60_000,
 );
 
+test.skipIf(!address)(
+  "PostgreSQL finds the pull requests that wait for a first full read as SQLite does",
+  async () => {
+    using f = fixture();
+    const { sqlite } = connect(f.config);
+    using _closed = { [Symbol.dispose]: () => sqlite.close() };
+    await using store = await postgres();
+    using pg = await openPostgresStorage(store.config);
+    const p = 'repo:["github.com","1"]';
+    const pull = (number: number) => `["pull",${number}]`;
+    const read = (mutate: typeof pg.mutate, db: Queries) => {
+      mutate("work", [], (tx) => {
+        tx.run(
+          sql`INSERT INTO partition_head VALUES (${p},'repo',0,NULL,NULL)`,
+        );
+        for (const [number, state] of [
+          [1, "open"],
+          [2, "open"],
+          [3, "open"],
+          [4, "closed"],
+        ] as const)
+          tx.run(sql`INSERT INTO source_item(p,item,source_kind,source_state,repo,pr_number,family_revision,evidence_rev,presence,author)
+            VALUES (${p},${pull(number)},'pull',${state},'1',${number},'{}',1,'{}','robot')`);
+        // The Hub opened 9 itself and has no row of it. 2 was tried and
+        // read in part, 3 was read in full before a read in part.
+        order(tx, "opening");
+        tx.run(sql`INSERT INTO attempt(p,work_id,attempt_no,host_id,boot,generation,lease_id,expires_ms,granted_ms)
+          VALUES ('work','opening',1,'runner','boot',1,'lease',1,1)`);
+        tx.run(sql`INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
+          VALUES ('work','r','opening',1,${"a".repeat(32)},'forge.write','{"action":"pr-open","repo":"A/b"}','d',1,
+            'confirmed-applied','{"appliedProof":{"forgeRecordId":"9"}}',500)`);
+        const lacking = '{"verdict":{"reasons":["evidence","draft"]}}';
+        for (const [revision, family, number, atMs, body] of [
+          [1, "readiness-attempt", 2, 300, "{}"],
+          [2, "readiness-attempt", 2, 400, "{}"],
+          [3, "pull-readiness", 3, 200, '{"verdict":{"reasons":["draft"]}}'],
+          [4, "pull-readiness", 3, 250, lacking],
+          [5, "pull-readiness", 2, 450, lacking],
+        ] as const)
+          tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+            VALUES (${p},${family},${pull(number)},${revision},${pull(number)},${atMs},${body})`);
+        // Every delivery to 2 was read. One to 9 was not.
+        for (const [number, watermark, delta] of [
+          [2, 1, "{}"],
+          [2, 2, '{"trust":"trusted"}'],
+          [2, 3, '{"kind":"mergeability"}'],
+          [9, 1, "{}"],
+          [9, 2, '{"kind":"mergeability"}'],
+        ] as const) {
+          tx.run(sql`INSERT INTO source_fence(p,target,latest) VALUES (${p},${pull(number)},${watermark})
+            ON CONFLICT(p,target) DO UPDATE SET latest=excluded.latest`);
+          tx.run(
+            sql`INSERT INTO invalidation(p,target,watermark,delta) VALUES (${p},${pull(number)},${watermark},${delta})`,
+          );
+        }
+        return accepted;
+      });
+      return pullReadinessOperations(db)
+        .firstPullReads(p, "a/b", 1_000, ["robot"])
+        .map(({ target, sinceMs, delivered }) => [target, sinceMs, delivered])
+        .sort();
+    };
+    const lite = drizzle(sqlite);
+    const want = read(gatedWriter(lite), lite);
+    expect(want).toEqual([
+      [pull(1), 1_000, false],
+      [pull(2), 300, false],
+      [pull(9), 500, true],
+    ]);
+    expect(read(pg.mutate, pg.db)).toEqual(want);
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "PostgreSQL goes on with an interrupted inventory scan as SQLite does",
+  async () => {
+    using f = fixture();
+    const { sqlite } = connect(f.config);
+    using _closed = { [Symbol.dispose]: () => sqlite.close() };
+    await using store = await postgres();
+    using pg = await openPostgresStorage(store.config);
+    const partition = 'repo:["github.com","1"]';
+    const scope = { kind: "pulls" } as const;
+    const goOn = (mutate: typeof pg.mutate, db: Queries) => {
+      mutate("work", [], (tx) => {
+        tx.run(
+          sql`INSERT INTO partition_head VALUES (${partition},'repo',0,NULL,NULL)`,
+        );
+        return accepted;
+      });
+      const scans = inventoryOperations(db, mutate);
+      const start = { partition, scope, grantRevision: 1, nowMs: 1_000 };
+      const told: unknown[] = [];
+      const look = () =>
+        told.push(scans.unfinishedInventoryScan(partition, scope, 2_000));
+      const scan = { partition, scanBoundaryId: "first", nowMs: 1_500 };
+      told.push(
+        scans.startInventoryScan({ ...start, scanBoundaryId: "repair" }),
+        scans.startInventoryScan({ ...start, ...scan, resumable: true }),
+      );
+      look();
+      const page = { grantRevision: 1, pageSeq: 1, presentIds: ["7"] };
+      told.push(
+        scans.recordInventoryPage({
+          ...scan,
+          ...page,
+          complete: false,
+          next: 'cursor "2"',
+        }),
+      );
+      look();
+      told.push(
+        scans.renewInventoryScan({ ...scan, renewedBoundaryId: "second" }),
+      );
+      look();
+      const second = { ...scan, scanBoundaryId: "second" };
+      const rest = { step: "open", cursor: "open-2", after: "7" } as const;
+      told.push(scans.recordInventoryRest({ ...second, rest }));
+      look();
+      told.push(
+        scans.recordInventoryRest({ ...second, rest: null, done: true }),
+      );
+      look();
+      return told;
+    };
+    const lite = drizzle(sqlite);
+    const want = goOn(gatedWriter(lite), lite);
+    expect(want).toMatchObject([
+      accepted,
+      accepted,
+      { scan: { scanBoundaryId: "first" }, next: null },
+      accepted,
+      { scan: { scanBoundaryId: "first" }, next: 'cursor "2"' },
+      accepted,
+      { scan: { scanBoundaryId: "second", pagesReceived: 1 } },
+      accepted,
+      { rest: { step: "open", cursor: "open-2", after: "7" } },
+      accepted,
+      undefined,
+    ]);
+    expect(goOn(pg.mutate, pg.db)).toEqual(want);
+  },
+  60_000,
+);
+
 /** The rows that a machine's day is read from, as SQLite holds them. */
 const DAY_ROWS = {
   access_revision: "1",
@@ -659,6 +813,95 @@ test.skipIf(!address)(
         );
         expect(day(pg.db), `${outcome} ${repositories.length}`).toEqual(want);
       }
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "PostgreSQL reads a request for one more round as SQLite does",
+  async () => {
+    const ref = { partition: "repo:github.com:1001", item: "pull:7" };
+    const work = "pull:github.com:1001:7";
+    const head = "a".repeat(40);
+    const round = oneMoreRoundId(work, head, 5);
+    const askedAtMs = 1_800_000_000_000;
+    const HOUR = 3_600_000;
+    const control = (
+      tx: Queries,
+      id: string,
+      action: string,
+      target: string,
+      body: object,
+    ) =>
+      tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments,disposition)
+        VALUES ('work',${id},${target},${action},'person',1,${JSON.stringify(body)},NULL)`);
+    /** A read of the pull request, from which the schema keeps its heads. */
+    const change = (tx: Queries, atMs: number, seen: string, state = "open") =>
+      tx.run(sql`INSERT INTO observation(p,source,event_id,revision,binding,observed_ms,coverage,details)
+        VALUES (${ref.partition},'forge',${`read-${atMs}`},${atMs},${ref.item},${atMs},'complete',
+          ${JSON.stringify({ trust: "trusted", observation: { headSha: seen, state } })})`);
+    const asked = (tx: Queries) =>
+      askedOneMoreRoundAt(tx, ref, work, head, round, askedAtMs + HOUR);
+    /** Every step of a request's life, as this engine reads it. */
+    const life = (tx: Queries) => {
+      const target = JSON.stringify([ref.partition, ref.item]);
+      tx.run(sql`INSERT INTO work_order (p,work_id,target,evidence_rev,evaluation,remaining,eligibility)
+        VALUES ('work',${work},${target},1,1,1,'{}')`);
+      tx.run(
+        sql`INSERT INTO partition_head VALUES (${ref.partition},'repo',0,NULL,NULL)`,
+      );
+      change(tx, askedAtMs - 2, "b".repeat(40));
+      change(tx, askedAtMs - 1, head);
+      const seen: unknown[] = [asked(tx)];
+      for (const [id, named, atMs] of [
+        ["r1", round, askedAtMs],
+        ["r2", "retry:other", askedAtMs + 1],
+      ] as const)
+        control(tx, id, "retry", work, {
+          args: { expectedInboxId: named },
+          attempt: 5,
+          recordedAtMs: atMs,
+        });
+      seen.push(
+        asked(tx),
+        tx.all(askedRoundDeadlinesAfter(askedAtMs, HOUR)),
+        tx.all(askedRoundDeadlinesAfter(askedAtMs + HOUR, HOUR)),
+      );
+      for (const [atMs, shown, state] of [
+        [askedAtMs, "c".repeat(40), "open"],
+        [askedAtMs + 1, head, "closed"],
+      ] as const) {
+        change(tx, atMs, shown, state);
+        seen.push(asked(tx));
+        tx.run(sql`DELETE FROM observation WHERE observed_ms>=${askedAtMs}`);
+      }
+      endStoppedRounds(tx);
+      seen.push(asked(tx));
+      control(tx, "r3", "stop", target, {});
+      endStoppedRounds(tx);
+      seen.push(asked(tx));
+      return seen;
+    };
+    using f = fixture();
+    const { sqlite } = connect(f.config);
+    const lite = drizzle(sqlite);
+    const want = life(lite);
+    sqlite.close();
+    expect(want).toEqual([
+      undefined,
+      askedAtMs,
+      [expect.objectContaining({ partition: ref.partition, item: ref.item })],
+      [],
+      undefined,
+      undefined,
+      askedAtMs,
+      undefined,
+    ]);
+    await using store = await postgres();
+    using pg = await openPostgresStorage(store.config);
+    pg.db.run(sql`BEGIN`);
+    expect(life(pg.db)).toEqual(want);
+    pg.db.run(sql`ROLLBACK`);
   },
   60_000,
 );

@@ -4,6 +4,7 @@
 import type { ViewerInboxItem } from "@jig/protocol/contract";
 import { words } from "./dom.ts";
 import { asksHub, issueOf } from "./hub-question.ts";
+import { isUnread, roundNext, roundsStopped } from "./round-card.ts";
 
 /** Each kind of item, told apart by its category, its ID and its summary. */
 type Kind =
@@ -20,6 +21,7 @@ type Kind =
   | "round"
   | "followup"
   | "followup-manual"
+  | "away"
   | "exhausted";
 
 const reviewKind = (summary: string): Kind =>
@@ -28,6 +30,12 @@ const reviewKind = (summary: string): Kind =>
     : summary.startsWith("Approval needed")
       ? "approval"
       : "merge-decision";
+
+const HANDED_OFF = ["refused", "round", "away", "followup-manual"] as const;
+
+const handedOffKind = (inboxId: string): Kind =>
+  HANDED_OFF.find((kind) => inboxId.startsWith(`${kind}:`)) ??
+  (inboxId.startsWith("followup") ? "followup" : "exhausted");
 
 export function kindOf({ category, inboxId, summary }: ViewerInboxItem): Kind {
   switch (category) {
@@ -45,10 +53,7 @@ export function kindOf({ category, inboxId, summary }: ViewerInboxItem): Kind {
     case "merge-ready":
       return "merge-ready";
     case "budget-exhausted":
-      if (inboxId.startsWith("refused:")) return "refused";
-      if (inboxId.startsWith("round:")) return "round";
-      if (inboxId.startsWith("followup-manual:")) return "followup-manual";
-      return inboxId.startsWith("followup") ? "followup" : "exhausted";
+      return handedOffKind(inboxId);
   }
 }
 
@@ -64,7 +69,12 @@ interface Words {
 const lowerFirst = (text: string) =>
   `${text.slice(0, 1).toLowerCase()}${text.slice(1)}`;
 
-const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
+const texts: Readonly<
+  Record<Exclude<Kind, "question" | "round">, Words> & {
+    /** Its other words depend on the item: round-card.ts. */
+    round: Pick<Words, "label" | "ask">;
+  }
+> = {
   "unknown-merge": {
     label: "Unknown merge",
     ask: (name) => `Did ${name} merge?`,
@@ -127,8 +137,12 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
   round: {
     label: "Repair handed off",
     ask: (name) => `Take over ${name}?`,
-    why: "Automatic repair rounds stopped for this pull request.",
-    next: "Open it in Work to inspect the latest rounds and take over.",
+  },
+  away: {
+    label: "Machine away",
+    ask: (name) => `Wait for the machine that holds ${name}?`,
+    why: "This machine finished work that it has not published, and its lease on the work ended over an hour ago. Only that machine holds the result, so Jig starts nothing in its place.",
+    next: "Bring the machine back. If this item stays, the result can only be given up: open the work, choose Stop under More requests, and release the stop once Work shows that the attempt ended. Jig can then try again while attempts remain.",
   },
   "followup-manual": {
     label: "Follow-up handed off",
@@ -200,6 +214,8 @@ export function titleOf(item: ViewerInboxItem): string {
   if (kind === "question")
     return item.decision?.framing.call.question ?? item.summary;
   const read = parts(item.summary);
+  if (read && isUnread(item))
+    return `Read ${read.title ? `“${read.title}”` : read.ref} again?`;
   return read
     ? texts[kind].ask(read.title ? `“${read.title}”` : read.ref, read.lead)
     : item.summary;
@@ -209,6 +225,7 @@ const LABEL_MAX = 60;
 
 export function labelOf(item: ViewerInboxItem): string {
   const kind = kindOf(item);
+  if (kind === "round" && isUnread(item)) return "Not fully read from GitHub";
   if (kind !== "question") return texts[kind].label;
   const label = words(item.decision?.framing.class ?? "Decision");
   // An agent may name the kind of its question as it likes.
@@ -227,6 +244,7 @@ export function refOf(item: ViewerInboxItem): string | undefined {
 
 export function whyOf(item: ViewerInboxItem): string | undefined {
   const kind = kindOf(item);
+  if (kind === "round") return roundsStopped(item);
   return kind === "question"
     ? item.decision?.framing.call.why
     : texts[kind].why;
@@ -236,6 +254,7 @@ export function whyOf(item: ViewerInboxItem): string | undefined {
 export function nextOf(item: ViewerInboxItem): string {
   const kind = kindOf(item);
   if (kind === "question") return "Open the source to settle this one.";
+  if (kind === "round") return roundNext(item);
   // Only an issue's own result opens a pull request.
   return kind === "publication" && item.workId.startsWith("pull:")
     ? ROUND_NEXT

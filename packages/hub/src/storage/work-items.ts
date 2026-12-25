@@ -1,6 +1,7 @@
 // Scope: source items as work: each with its order, newest attempt, live offer
 // and the holds and stops in force. A read names the repositories it may see
 // first; an item outside them is found no more than one that does not exist.
+import { pickupPositions, runningWork } from "./work-places.ts";
 import { itemFacts, sourceKey, lacks } from "./item-facts.ts";
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import { sql } from "drizzle-orm/sql";
@@ -9,6 +10,7 @@ import {
   type WeightedLane,
 } from "../core/eligibility/index.ts";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
+import { type AskedRetryView, askedRetryField } from "./asked-retries.ts";
 import { type SkippedRunner, hostWord } from "./host.ts";
 import { type RoundView, roundView } from "./drive-rounds.ts";
 import type { RepairServing } from "./host-load.ts";
@@ -72,12 +74,16 @@ import {
   within,
   workRepositoryContains,
 } from "./work-repositories.ts";
-import { publicationFields, type SettledPull } from "./work-publication.ts";
+import {
+  publicationFields,
+  type PullState,
+  type SettledPull,
+} from "./work-publication.ts";
 
 export type { WorkAttempt } from "./work-attempt.ts";
 export type { SettledPull } from "./work-publication.ts";
 
-export interface WorkItem {
+export interface WorkItem extends PullState {
   readonly workId: string;
   readonly item: SourceItemView;
   /** Open at its source, or with an open attempt. */
@@ -98,6 +104,8 @@ export interface WorkItem {
     readonly nextDueAtMs?: number;
   };
   readonly attempt?: WorkAttempt;
+  /** A retry that a person asked for and no attempt has used yet. */
+  readonly askedRetry?: AskedRetryView;
   /** When the offer that a host may still claim ends. */
   readonly offeredUntilMs?: number;
   readonly lastDecline?: DeclineReason;
@@ -108,7 +116,6 @@ export interface WorkItem {
     /** Why none of its runners takes the work. */
     readonly unplaced?: string;
   };
-  readonly baseChanged?: true;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   /** Only for an open pull request whose last read failed. */
   readonly failedRead?: FailedRead;
@@ -127,18 +134,11 @@ export interface WorkItem {
   readonly holdLabel?: string;
   /** True when the repository's `.config/jig.yaml` hold policy was observed invalid. */
   readonly holdPolicyInvalid?: true;
-  readonly autoMergeUntilMs?: number;
   /** The newest pull request that an attempt opened, once it has ended: this
    * item itself, or the one this issue led to. */
   readonly settled?: SettledPull;
   /** Only for a pull request that the Hub's own work opened. */
   readonly repair?: RoundView;
-  /** Started repair rounds, measured only for a pull request opened here, and
-   * the repositories that the hosts named. */
-  readonly repairRounds?: {
-    readonly count: number;
-    readonly repoIds: readonly string[];
-  };
 }
 
 /** A link of an item, to a peer the read may see. */
@@ -184,6 +184,8 @@ export interface WorkCandidate {
   readonly priority: number | null;
   readonly prNumber: number | null;
   readonly closedAtMs: number | null;
+  /** Its place in the queue, when the read asks for it. */
+  readonly pickupPosition?: number | null;
 }
 
 interface WorkListRead {
@@ -191,6 +193,7 @@ interface WorkListRead {
   readonly rejectOverflow?: boolean;
   readonly groups?: WorkGroupSelection;
   readonly updatedTimes?: boolean;
+  readonly pickupPositions?: boolean;
   /** A query restricted to terminal workflow states cannot match source-open rows. */
   readonly endedOnly?: boolean;
   /** Read only these items, open or closed, by their keys. */
@@ -271,7 +274,7 @@ export function workItemOperations(
   const { sourceItem } = sourceItemOperations(db);
 
   function openOffer(workId: string, nowMs: number) {
-    if (lacks(db, workId, "offer")) return undefined;
+    if (lacks(db, workId, "pendingOffer")) return undefined;
     const row = first<{ expires_ms: bigint; host_id: string }>(
       db,
       sql`SELECT expires_ms,host_id FROM offer WHERE p='work' AND work_id=${workId}
@@ -557,10 +560,18 @@ export function workItemOperations(
         published,
         managed,
         sharedOpenings,
+        judgment,
       ),
       ...(repair ? { repair } : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
+      ...askedRetryField(
+        db,
+        workId,
+        sourceOpen,
+        ordered?.order.remaining,
+        newest?.attempt,
+      ),
       ...(has("offered") || ordered
         ? placement(workId, nowMs, ordered !== undefined, running)
         : {}),
@@ -708,10 +719,11 @@ export function workItemOperations(
   function selection(
     matching: readonly Candidate[],
     select: NonNullable<WorkListRead["select"]>,
-    updatedTimes: boolean | undefined,
+    options: WorkListRead,
   ) {
     const nowMs = now();
-    const grants = updatedTimes
+    const positions = options.pickupPositions ? pickupPositions(db) : undefined;
+    const grants = options.updatedTimes
       ? latestGrantTimes(
           db,
           matching.map(({ workId }) => workId),
@@ -728,6 +740,9 @@ export function workItemOperations(
     const { page, remaining } = select(
       matching.map((candidate, index) => ({
         ...candidate,
+        ...(positions
+          ? { pickupPosition: positions.get(candidate.workId) ?? null }
+          : {}),
         updatedAtMs: grants
           ? Math.max(
               candidate.sourceChangedMs,
@@ -771,12 +786,12 @@ export function workItemOperations(
     const overflow = options?.rejectOverflow && matching.length > limit;
     const selected =
       options?.select && !overflow
-        ? selection(matching, options.select, options.updatedTimes)
+        ? selection(matching, options.select, options)
         : undefined;
     const shown = overflow ? [] : (selected?.items ?? matching.slice(0, limit));
     const workIds = shown.map(({ workId }) => workId);
     return {
-      count: shown.length,
+      workIds,
       fields: {
         total: matching.length,
         revision,
@@ -849,6 +864,8 @@ export function workItemOperations(
         scope,
       );
     },
+    /** The work IDs with an open attempt, for a reader to keep its own of. */
+    runningWork: () => readQuery(() => runningWork(db, now())),
     /** One item as work, while it belongs to one of these repositories. */
     workItem(
       workId: string,
@@ -896,7 +913,7 @@ export function workItemOperations(
         return {
           ...found.fields,
           ...(links ? { links } : {}),
-          items: found.items(0, found.count, managed, found.records()),
+          items: found.items(0, found.workIds.length, managed, found.records()),
         };
       });
     },

@@ -1,13 +1,20 @@
-import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
+import {
+  DEFAULT_HOLD_LABELS,
+  matchedHoldLabel,
+} from "@jig/protocol/hold-labels";
 import { sql } from "drizzle-orm/sql";
+import { REPAIR_READ_BOUND_MS } from "../drives/round.ts";
 import { followupWaitDeadlinesAfter } from "./followup-waits.ts";
+import { askedRoundDeadlinesAfter } from "./one-more-round.ts";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { controlInForce } from "./controls-in-force.ts";
+import { resultAwayDeadlinesAfter } from "./lapse.ts";
 import { waitingDispatch } from "./offers.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { managedPullRoster } from "./followup.ts";
 import { readinessDeadlinesAfter } from "./readiness-attempt.ts";
 import { repairWaitDeadlinesAfter } from "./round-waits.ts";
+import { standingWaitDeadlinesAfter } from "./standing-waits.ts";
 import { parseStoredJson } from "./records.ts";
 import {
   repoHoldLabels,
@@ -86,6 +93,28 @@ function sourceRef(target: string): SourceItemRef | undefined {
     : undefined;
 }
 
+/** Every label name that the sources of these repositories carry. Each step
+ * seeks the next name in the index, so the items themselves are not read. */
+function labelNames(db: Queries, repositoryIds: readonly string[]) {
+  return db
+    .all<{ name: string }>(sql`
+    WITH RECURSIVE names(p,facet,name) AS (
+      SELECT h.p,h.facet,(SELECT min(f.value_text) FROM item_facet AS f
+        WHERE f.p=h.p AND f.facet=h.facet)
+      FROM (
+        SELECT p,'issue-label' AS facet FROM partition_head
+          WHERE p>='tracker:' AND p<'tracker;'
+        UNION ALL SELECT p,'pull-label' FROM partition_head
+          WHERE p>='repo:' AND p<'repo;' AND json_extract(substr(p,6),'$[1]')
+            IN (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))
+      ) AS h
+      UNION ALL SELECT n.p,n.facet,(SELECT min(f.value_text) FROM item_facet AS f
+        WHERE f.p=n.p AND f.facet=n.facet AND f.value_text>n.name)
+      FROM names AS n WHERE n.name IS NOT NULL
+    ) SELECT DISTINCT name FROM names WHERE name IS NOT NULL`)
+    .map(({ name }) => name);
+}
+
 function labelSubjects(db: Queries, repositoryIds: readonly WorkRepository[]) {
   const uniqueIds = [
     ...new Set(
@@ -94,8 +123,14 @@ function labelSubjects(db: Queries, repositoryIds: readonly WorkRepository[]) {
       ),
     ),
   ];
+  // Labels compare without case. SQLite's lower() folds ASCII letters only, so
+  // the spellings in use are matched here and the query looks them up exactly.
+  const names = labelNames(db, uniqueIds);
   const byRepo = JSON.stringify(
-    uniqueIds.map((id) => [id, repoHoldLabels(db, id) ?? DEFAULT_HOLD_LABELS]),
+    uniqueIds.map((id) => {
+      const holds = repoHoldLabels(db, id) ?? DEFAULT_HOLD_LABELS;
+      return [id, names.filter((name) => matchedHoldLabel([name], holds))];
+    }),
   );
   return db.all<SourceItemRef>(sql`
     SELECT i.p AS partition,i.item FROM json_each(${byRepo}) AS r
@@ -143,6 +178,7 @@ export function dashboardDeadline(db: Queries, nowMs: number): number {
     sql`
     SELECT min(at) AS at FROM (
       SELECT min(expires_ms) AS at FROM attempt WHERE p='work' AND terminal IS NULL AND expires_ms>${nowMs}
+      UNION ALL SELECT min(at) FROM (${resultAwayDeadlinesAfter(nowMs)})
       UNION ALL SELECT min(expires_ms) FROM effect WHERE p='work' AND status='reserved' AND expires_ms>${nowMs}
       UNION ALL SELECT min(expires_ms) FROM offer WHERE p='work' AND status='pending' AND expires_ms>${nowMs}
       UNION ALL SELECT min(readiness_expires) FROM source_item WHERE p>='repo:' AND p<'repo;' AND readiness_expires>${nowMs}
@@ -152,6 +188,8 @@ export function dashboardDeadline(db: Queries, nowMs: number): number {
       UNION ALL SELECT min(at) FROM (${followupWaitDeadlinesAfter(nowMs)})
       UNION ALL SELECT min(at) FROM (${readinessDeadlinesAfter(nowMs)})
       UNION ALL SELECT min(at) FROM (${repairWaitDeadlinesAfter(nowMs)})
+      UNION ALL SELECT min(at) FROM (${standingWaitDeadlinesAfter(nowMs)})
+      UNION ALL SELECT min(at) FROM (${askedRoundDeadlinesAfter(nowMs, REPAIR_READ_BOUND_MS)})
       UNION ALL SELECT min(${wishUntil}) FROM merge_wish WHERE p='work'
         AND json_extract(body,'$.wish.stage') IN ('waiting','checking','sending') AND ${wishUntil}>${nowMs}
     )

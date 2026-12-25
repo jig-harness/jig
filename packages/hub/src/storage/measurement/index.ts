@@ -15,8 +15,10 @@ import {
   storedInteger,
   unchanged,
 } from "../connection.ts";
+import { runOutOperations } from "../run-out.ts";
 import type { RecoveryMutation, RecoveryPurge } from "../recovered.ts";
 import { repoPartition } from "../records.ts";
+import { completeWorkRead } from "../work-read-rows.ts";
 import type { BoundRepository, MeasurementReader } from "./boundary.ts";
 import {
   chargeUpkeep,
@@ -32,6 +34,7 @@ import {
   readHostMetrics,
 } from "./host-metrics.ts";
 import { withdrawUnlinked } from "./lineage.ts";
+import { type CycleQuery, readCycleTimes } from "./cycle-times.ts";
 import { cycleUpkeep } from "./cycle-upkeep.ts";
 import { wrote } from "./model.ts";
 import { horizons } from "./periods.ts";
@@ -197,6 +200,9 @@ function reading(read: Queries, clock: () => number) {
       readQuery(() => readRows(read, reader, query, clock())),
     measurementTotals: (reader: MeasurementReader, query: PeriodQuery) =>
       readQuery(() => readTotals(read, reader, query, clock())),
+    /** How long the merges of the last days took, by day and in the middle. */
+    cycleTimes: (reader: MeasurementReader, query: CycleQuery) =>
+      readQuery(() => readCycleTimes(read, reader, query, clock())),
     firstMergeSeen: (reader: MeasurementReader) =>
       readQuery(() => readFirstMerge(read, reader, clock())),
     hostMetrics24h: (reader: MeasurementReader, hostId: string) =>
@@ -216,7 +222,9 @@ function reading(read: Queries, clock: () => number) {
       workIds: readonly string[],
     ) => readQuery(() => rowRoundsVisibility(read, reader, workIds, clock())),
     deliveredUsage: (reader: MeasurementReader, days: 7 | 14) =>
-      readQuery(() => readDeliveredUsage(read, reader, days, clock())),
+      readQuery(() =>
+        completeWorkRead(readDeliveredUsage(read, reader, days, clock())),
+      ),
   };
 }
 
@@ -231,6 +239,6 @@ export function measurementOperations(
   return Object.assign(
     recording(mutate, clock),
     upkeep(mutate, read, purge, clock, cycles),
-    reading(read, clock),
+    Object.assign(reading(read, clock), runOutOperations(mutate, read, clock)),
   );
 }

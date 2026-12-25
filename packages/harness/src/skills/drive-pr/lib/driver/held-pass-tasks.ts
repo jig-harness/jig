@@ -1,8 +1,11 @@
 /**
- * Stop, witnessed, what a pass whose push was held left running, before the
- * held result lets the loop run another pass in the same tree.
+ * Stop, witnessed, what a repair pass left running, before a pause, another
+ * pass in the same tree or a lock release can follow it.
  */
-import { KILL_ESCALATE_MS } from "../../../../../../../plugin/shared/drive/proc.ts";
+import {
+  KILL_ESCALATE_MS,
+  type RunHandle,
+} from "../../../../../../../plugin/shared/drive/proc.ts";
 import type { DriveLock } from "./locks.ts";
 import {
   describeTasks,
@@ -10,24 +13,33 @@ import {
   stopPendingTasks,
   waitForTasks,
 } from "./pass-processes.ts";
-import { rememberPendingPass } from "./pending-pass-record.ts";
+import {
+  forgetPendingPass,
+  rememberPendingPass,
+} from "./pending-pass-record.ts";
 import { driverRuntime } from "./runtime.ts";
 
+/** Why a pass killed at its deadline is kept as possibly still running. */
+export const UNWITNESSED_KILL =
+  "the pass was killed at its deadline and its termination could NOT be witnessed";
+
 /**
- * Scan for processes the held pass started that are still running and stop
+ * Scan for processes the pass started that are still running and stop
  * them, witnessed. `null` when none is left; otherwise why they could not be
  * looked for or witnessed gone, and the caller must keep the tree's locks.
  */
 export async function stopHeldPassTasks(
   pass: PendingPass,
   what: string,
+  pushHeld = true,
 ): Promise<string | null> {
-  if (process.platform === "win32") return null;
+  // The spawn failed or was refused: there is no process to look for.
+  if (pass.pgid === undefined) return null;
   const scan = await waitForTasks(pass, KILL_ESCALATE_MS);
   if ("unknown" in scan) return scan.unknown;
   if (scan.tasks.length === 0) return null;
   console.error(
-    `the ${what} whose push was held left ${scan.tasks.length} process(es) it started still running; stopping them before the round runs again:`,
+    `the ${what} ${pushHeld ? "whose push was held" : "pass"} left ${scan.tasks.length} process(es) it started still running; stopping them before the drive goes on:`,
   );
   for (const line of describeTasks(scan.tasks)) console.error(line);
   const unstopped = await stopPendingTasks(pass);
@@ -38,8 +50,40 @@ export async function stopHeldPassTasks(
   return typeof unstopped === "string" ? unstopped : unstopped.unknown;
 }
 
-/** How long the driver waits between attempts to record or witness a pass. */
-const RETAIN_RETRY_MS = 1_000;
+/**
+ * How long the driver waits between attempts to record or witness a pass; a
+ * look costs a PowerShell start on Windows.
+ */
+const retainRetryMs = (): number =>
+  process.platform === "win32" ? 5_000 : 1_000;
+
+/**
+ * Make a stop signal or a lost lock end the drive through the pass's
+ * processes. Without an active pass the shutdown would release the locks
+ * beside one that is still running.
+ */
+export function guardPassTasks(
+  locks: readonly DriveLock[],
+  pass: PendingPass,
+  reason = "the driver was stopped before the pass's processes were looked for",
+): Disposable {
+  const handle: RunHandle = {
+    pid: pass.pgid,
+    exited: Promise.resolve(),
+    stop: async () => {
+      if (pass.pgid === undefined || (await stopPendingTasks(pass)) === null)
+        return true;
+      rememberPendingPass(locks, pass, reason);
+      return false;
+    },
+  };
+  driverRuntime.activePass = handle;
+  return {
+    [Symbol.dispose]() {
+      if (driverRuntime.activePass === handle) driverRuntime.activePass = null;
+    },
+  };
+}
 
 /**
  * Settle a held pass whose tasks could not be witnessed gone: `"recorded"`
@@ -47,36 +91,34 @@ const RETAIN_RETRY_MS = 1_000;
  * once a later scan witnesses the tasks gone. While neither holds, this
  * process stays alive with its locks: an exit would leave locks that read as
  * ordinary stale ones, and the next driver would recover them beside the task.
+ * On Windows a record is not enough: only this process has followed the pass's
+ * tree, so no later driver could witness the tasks gone.
  */
 export async function retainHeldPass(
   locks: readonly DriveLock[],
   pass: PendingPass,
   reason: string,
 ): Promise<"recorded" | "gone"> {
-  if (rememberPendingPass(locks, pass, reason)) return "recorded";
+  const windows = process.platform === "win32";
+  const recorded = rememberPendingPass(locks, pass, reason);
+  if (recorded && !windows) return "recorded";
   console.error(
-    `  The pass could not be recorded against this drive's locks either (${reason}). Staying alive and keeping the locks until the record can be written or the processes are gone. Make the drive state directory writable, or stop the processes.`,
+    windows
+      ? `  Staying alive and keeping the locks until the processes are gone (${reason}).`
+      : `  The pass could not be recorded against this drive's locks either (${reason}). Staying alive and keeping the locks until the record can be written or the processes are gone. Make the drive state directory writable, or stop the processes.`,
   );
-  // A signal or a lost lock ends the drive through the active pass: without
-  // one, the shutdown would release the locks beside the task.
-  driverRuntime.activePass = {
-    pid: pass.pgid,
-    exited: Promise.resolve(),
-    stop: async () => {
-      if ((await stopPendingTasks(pass)) === null) return true;
-      rememberPendingPass(locks, pass, reason);
-      return false;
-    },
-  };
+  using _guard = guardPassTasks(locks, pass, reason);
   for (;;) {
-    await new Promise((resolve) => setTimeout(resolve, RETAIN_RETRY_MS));
+    await new Promise((resolve) => setTimeout(resolve, retainRetryMs()));
     const gone = (await stopPendingTasks(pass)) === null;
     if (driverRuntime.driverShuttingDown)
       await new Promise<never>(() => {
         // The shutdown coordinator owns process exit.
       });
-    if (!gone && !rememberPendingPass(locks, pass, reason)) continue;
-    driverRuntime.activePass = null;
-    return gone ? "gone" : "recorded";
+    if (gone) {
+      if (recorded) forgetPendingPass(locks);
+      return "gone";
+    }
+    if (!windows && rememberPendingPass(locks, pass, reason)) return "recorded";
   }
 }

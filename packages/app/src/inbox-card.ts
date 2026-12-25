@@ -11,7 +11,7 @@ import { icon } from "./icons.ts";
 import { prose, proseLine, revealProse } from "./prose.ts";
 import { recordLinks } from "./record-presentation.ts";
 import { asksHub, holdsWork } from "./hub-question.ts";
-import { labelOf, refOf, refusalOf, titleOf } from "./inbox-words.ts";
+import { kindOf, labelOf, refOf, refusalOf, titleOf } from "./inbox-words.ts";
 import { type RepoIcons, repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
 import type { SentAnswer } from "./sent-answers.ts";
@@ -38,8 +38,8 @@ export type Origin = {
 type Option = ViewerDecision["framing"]["call"]["options"][number];
 
 /** Urgency order for Inbox action items: escalated writes, waiting
- * publications, handed-off rounds/follow-ups, merge-ready, human-blocked
- * merges, then remaining exhausted work. */
+ * publications, handed-off rounds/follow-ups and machines away, merge-ready,
+ * human-blocked merges, then remaining exhausted work. */
 export function inboxRank({ category, inboxId }: ViewerInboxItem): number {
   switch (category) {
     case "escalated-effect":
@@ -47,7 +47,7 @@ export function inboxRank({ category, inboxId }: ViewerInboxItem): number {
     case "review-ready":
       return inboxId.startsWith("pull-review:") ? 4 : 1;
     case "budget-exhausted":
-      return /^(round|refused):|^followup/.test(inboxId) ? 2 : 5;
+      return /^(round|refused|away):|^followup/.test(inboxId) ? 2 : 5;
     case "merge-ready":
       return 3;
     case "needs-decision":
@@ -158,11 +158,27 @@ export function reported(
   item: ViewerInboxItem,
   { row }: Origin,
 ): HTMLElement[] {
-  const reason =
-    item.category === "budget-exhausted"
-      ? (item.attemptDecline ?? row?.reason ?? refusalOf(item))
-      : undefined;
-  return reason ? [h("p", "inbox-reported", revealProse(reason))] : [];
+  if (item.category !== "budget-exhausted") return [];
+  const { attemptDecline } = item;
+  // Why the rounds stopped says nothing of what the last one found.
+  const reasons =
+    kindOf(item) === "round"
+      ? [
+          row?.reason,
+          attemptDecline && `The last round said: ${attemptDecline}`,
+        ]
+      : [attemptDecline ?? row?.reason ?? refusalOf(item)];
+  return reasons.flatMap((reason) =>
+    reason ? [h("p", "inbox-reported", revealProse(reason))] : [],
+  );
+}
+
+/** The pull request itself, where a person goes on when Jig stopped. */
+function pullLink(item: ViewerInboxItem, { row }: Origin): HTMLElement[] {
+  if (kindOf(item) !== "round" || !row?.url) return [];
+  const page = sourceLink("Open the pull request on GitHub", row.url);
+  page.dataset.focus = "open-pull";
+  return [h("div", "inbox-line", page)];
 }
 
 /** Where the item comes from, with a direct link to act on it when confirmed. */
@@ -189,6 +205,7 @@ export function originOf(
           ),
         ]
       : []),
+    ...pullLink(item, origin),
   ];
 }
 

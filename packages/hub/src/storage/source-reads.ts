@@ -1,4 +1,4 @@
-import { latestWatermark } from "./source-fence.ts";
+import { latestWatermark, trustedDelta } from "./source-fence.ts";
 import {
   baseMovedWhileReading,
   baseMoveRevision,
@@ -664,11 +664,6 @@ function confirmedAt(tx: Queries, { partition, target }: SourceTarget): number {
   );
   return storedInteger(row?.observed ?? 0, "event_record.occurred_ms");
 }
-
-const trustedDelta = (alias: string) =>
-  sql.raw(
-    `CASE WHEN json_valid(${alias}.delta) THEN json_extract(${alias}.delta,'$.trust') END`,
-  );
 
 export const openGap = (alias: string) =>
   sql.raw(`${alias}.family='coverage-gap' AND json_extract(${alias}.body,'$.status')='open'

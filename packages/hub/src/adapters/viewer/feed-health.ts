@@ -6,7 +6,15 @@ import type {
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
-import { SNAPSHOT_LIFETIME_MS } from "../../storage/index.ts";
+import {
+  type RecoveredHubStorage,
+  SNAPSHOT_LIFETIME_MS,
+} from "../../storage/index.ts";
+import { accountHealth } from "./account-budgets.ts";
+import type { FeedQuery as Query } from "./feed-read-slices.ts";
+import type { createHostCapacity } from "./host-capacity.ts";
+import { withInboxTruncation } from "./inbox-items.ts";
+import type { BoundRepository, workRows } from "./work-rows.ts";
 
 type Views = ViewerSnapshotRequest["payload"]["views"];
 
@@ -15,7 +23,7 @@ export const healthStampOf = (health: ViewerHealthSummary) =>
 export const watchesHealth = (views: Readonly<Views>) =>
   views.includes("health") || views.includes("work") || views.includes("inbox");
 export const watchesInbox = (views: Readonly<Views>) => views.includes("inbox");
-export const canSeeHealth = (access: ViewerAccess, views: Readonly<Views>) =>
+const canSeeHealth = (access: ViewerAccess, views: Readonly<Views>) =>
   views.includes("health") &&
   (access.capabilities.includes("health.read") ||
     access.capabilities.includes("fleet.read"));
@@ -40,5 +48,107 @@ export function createFirstHealth(now: () => number) {
       if (health)
         kept.set(watermark, { health, until: atMs + SNAPSHOT_LIFETIME_MS });
     },
+  };
+}
+
+const HEALTH = ["health.read", "fleet.read"] as const;
+const idsOf = (repositories: readonly BoundRepository[]) =>
+  repositories.map(({ repositoryId }) => repositoryId);
+
+export interface HealthSources {
+  readonly budgetHealth?:
+    | ((
+        repositoryIds: readonly string[],
+      ) => ViewerHealthSummary["sourceBudgetWaits"])
+    | undefined;
+  /** What is held back from the sources of these repositories, and which of
+   * them are short of facts. A Hub that reads no sources may report refusals
+   * alone. */
+  readonly sourceHealth?:
+    | ((repositoryIds: readonly string[]) => Partial<ViewerHealthSummary>)
+    | undefined;
+}
+
+/** Health as one viewer may know it. */
+export function healthReader({
+  storage,
+  given,
+  scope,
+  now,
+  fleet,
+  budgetHealth,
+  sourceHealth,
+}: HealthSources &
+  Pick<ReturnType<typeof workRows>, "given" | "scope"> & {
+    readonly storage: Parameters<typeof accountHealth>[0] &
+      Pick<RecoveredHubStorage, "quarantine" | "escalatedWork" | "workItem">;
+    readonly now: () => number;
+    readonly fleet: Pick<ReturnType<typeof createHostCapacity>, "summary">;
+  }) {
+  return function health(
+    access: ViewerAccess,
+    query: Query,
+    inboxTruncated = false,
+  ) {
+    const { views } = query;
+    const summary: ViewerHealthSummary = {
+      quarantineActive: false,
+      activeHosts: 0,
+      degradedSources: [],
+      escalatedEffects: 0,
+    };
+    if (watchesHealth(views))
+      Object.assign(
+        summary,
+        accountHealth(
+          storage,
+          access,
+          given(access, undefined, "work.read", ...HEALTH),
+          views.includes("health"),
+          now(),
+        ),
+      );
+    const truncated = watchesInbox(views) && inboxTruncated;
+    if (!canSeeHealth(access, views)) {
+      const source =
+        watchesInbox(views) && access.capabilities.includes("health.read")
+          ? sourceHealth?.(
+              idsOf(
+                given(
+                  access,
+                  query.repoId === null ? undefined : [query.repoId],
+                  "health.read",
+                ),
+              ),
+            )
+          : undefined;
+      return {
+        ...summary,
+        degradedSources: withInboxTruncation(
+          source?.degradedSources ?? [],
+          truncated,
+        ),
+      };
+    }
+    const sourceBudgetWaits = budgetHealth?.(
+      idsOf(given(access, undefined, ...HEALTH)),
+    );
+    const source = access.capabilities.includes("health.read")
+      ? sourceHealth?.(idsOf(given(access, undefined, "health.read")))
+      : undefined;
+    return {
+      ...summary,
+      ...(sourceBudgetWaits?.length ? { sourceBudgetWaits } : {}),
+      ...(source ?? {}),
+      degradedSources: withInboxTruncation(
+        source?.degradedSources ?? summary.degradedSources,
+        truncated,
+      ),
+      quarantineActive: storage.quarantine().active,
+      ...fleet.summary(access),
+      escalatedEffects: storage
+        .escalatedWork()
+        .filter((workId) => storage.workItem(workId, scope(access))).length,
+    };
   };
 }

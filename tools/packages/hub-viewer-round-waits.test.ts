@@ -117,7 +117,9 @@ test.each(["checks", "reviewer", "review-witness", "evidence"] as const)(
     expect(added.inboxUpdates).toEqual([
       expect.objectContaining({
         workId: PULL,
-        summary: expect.stringContaining(noticeReason),
+        summary: expect.stringContaining(
+          reason === "evidence" ? "could not read" : noticeReason,
+        ),
       }),
     ]);
     expect(added.updates).toContainEqual(
@@ -312,7 +314,7 @@ test("time without a read does not count toward an answer GitHub works out on de
   await readFor(1);
   const card = (await on.inbox())[0];
   assert(card);
-  expect(card.summary).toContain("evidence");
+  expect(card.summary).toContain("could not read");
   // A gap after the hour does not start another card.
   scratch.advance(3 * 60 * MINUTE);
   await on.read();
@@ -488,5 +490,48 @@ test("an outage that began under the version before is named without its next tr
   scratch.advance(11 * MINUTE);
   expect(await on.reason()).toContain(
     `Jig has not read the pull request since ${since}. The next try is due soon.`,
+  );
+});
+
+test("a page learns that a wait for a red base ended its hour without another read", async () => {
+  using scratch = enrollmentScratch();
+  const gates = {
+    kind: "CheckRun",
+    name: "gates",
+    app: "github-actions",
+    startedAtMs: 1,
+    status: "failed",
+  } as const;
+  const on = await openPull(scratch, {
+    checks: [{ ...gates, id: "1", required: true, reviewSkipped: false }],
+    baseChecks: [gates],
+    points: [],
+  });
+  await using hub = on.hub;
+  // The Hub looks after the pull request since its first read.
+  await on.read();
+  expect(on.decision()).toEqual({ kind: "wait", reason: "base-red" });
+  const endsAtMs = scratch.clock.now() + 60 * MINUTE;
+  scratch.advance(59 * MINUTE);
+  await on.read();
+  scratch.advance(MINUTE - 1);
+  const before = await snapshot(hub, { views: ["work", "inbox"] });
+  expect(before.inbox).toEqual([]);
+  expect(hub.hub.dashboardDeadline(scratch.clock.now())).toBe(endsAtMs);
+  scratch.advance(1);
+  const added = await changes(hub, before.cursor);
+  expect(added.inboxUpdates).toEqual([
+    expect.objectContaining({
+      workId: PULL,
+      createdAtMs: endsAtMs,
+      summary: expect.stringContaining("“gates” also fails on"),
+    }),
+  ]);
+  expect(added.updates).toContainEqual(
+    expect.objectContaining({
+      workId: PULL,
+      reason: expect.stringContaining("so a person takes over"),
+      blockerKinds: expect.arrayContaining(["human-decision"]),
+    }),
   );
 });

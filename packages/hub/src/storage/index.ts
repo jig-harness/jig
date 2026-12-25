@@ -50,7 +50,7 @@ export type {
 } from "./source.ts";
 export * from "./source-model.ts";
 export type { LinkedPull } from "./linked-pulls.ts";
-export { inventoryTarget } from "./inventory.ts";
+export { inventoryTarget } from "./inventory-records.ts";
 export type { OwnerLease } from "./owner-leases.ts";
 export type {
   ExclusiveTarget,
@@ -169,6 +169,7 @@ export type {
   WorkItem,
   WorkItems,
 } from "./work-items.ts";
+export { asksOneMoreRound } from "./one-more-round.ts";
 export { sourceItemOf, workIdOf } from "./work-id.ts";
 export type { StoredSession, StoredViewer, ViewerTerms } from "./viewers.ts";
 export type {
@@ -176,6 +177,7 @@ export type {
   MeasurementReader,
 } from "./measurement/boundary.ts";
 export type { ConfirmedCharge } from "./measurement/charges.ts";
+export type { MedianValue } from "./measurement/cycle-times.ts";
 export type { MeasuredRow } from "./measurement/measured-row.ts";
 export type {
   EvidenceQuery,

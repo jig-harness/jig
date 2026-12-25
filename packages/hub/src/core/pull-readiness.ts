@@ -2,6 +2,7 @@
 // read with it. Authority to send a merge is a separate decision.
 import type { ForgeObservation } from "@jig/protocol/contract";
 import type { EarlierLine } from "@jig/protocol/earlier-line";
+import { carriedLabel } from "../../../../plugin/shared/pr-labels/projection.ts";
 import type { ChangeAreaFacts } from "./change-areas.ts";
 
 type Pull = Omit<ForgeObservation, "sourceRevision">;
@@ -334,7 +335,11 @@ function blockers(
 
 /** Merge states under which the forge lets it merge now. `UNSTABLE` is a check
  * that is not required and has not passed. */
-const MERGES_NOW = new Set<string | null>(["CLEAN", "HAS_HOOKS", "UNSTABLE"]);
+export const MERGES_NOW = new Set<string | null>([
+  "CLEAN",
+  "HAS_HOOKS",
+  "UNSTABLE",
+]);
 
 export function judgePull(
   pull: Pull,
@@ -354,7 +359,9 @@ export function judgePull(
   if (checks === "failed") reasons.add("check-failed");
   if (facts.policy?.reviewWitness && !facts.reviewedHead) reasons.add("review");
   if (
-    facts.policy?.holdLabels.some((label) => pull.pullLabels?.includes(label))
+    facts.policy?.holdLabels.some(
+      (label) => carriedLabel(pull.pullLabels, label) !== undefined,
+    )
   )
     reasons.add("hold");
   // The merge state also covers forge rules whose required check hasn't

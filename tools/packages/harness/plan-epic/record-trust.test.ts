@@ -16,6 +16,7 @@ import {
   claimStatus,
   liveClaim,
 } from "../../../../packages/harness/src/skills/plan-epic/lib/start-evidence.ts";
+import type { CommentFact } from "../../../../plugin/shared/tracker/port.ts";
 
 const at = "2026-12-09T10:00:00.000Z";
 const claim = claimMarkerBody({
@@ -32,65 +33,73 @@ const unresolved = claimOutcomeBody({
   at,
 });
 
+/** A comment the tracker verified as written by a repository writer or the planner's credential. */
+const verified = (body: string, createdAt: string = at): CommentFact => ({
+  body,
+  createdAt,
+  trusted: true,
+});
+
+/** A comment the tracker verified as written by someone who is not a repository writer. */
+const nonWriter = (
+  body: string,
+  association: string,
+  createdAt: string = at,
+): CommentFact => ({
+  body,
+  createdAt,
+  trusted: false,
+  association,
+});
+
+/** A comment whose author's authority could not be verified. */
+const unverifiable = (body: string, createdAt: string = at): CommentFact => ({
+  body,
+  createdAt,
+  trusted: false,
+  unverifiedAuthority: true,
+});
+
 const standing = (digest: string) =>
   markerLine({ token: "t", issue: "X-1", digest, to: { backlog: true } });
 
 describe("a claim is ended only by a comment the planner can vouch for", () => {
   it("stays live when an untrusted commenter posts a released outcome", () => {
-    expect(
-      claimStatus([
-        { body: claim, self: true },
-        { body: released, authorAssociation: "NONE" },
-      ]),
-    ).toBe("live");
-    expect(
-      liveClaim([
-        { body: claim, self: true },
-        { body: released, authorAssociation: "NONE" },
-      ]),
-    ).toBe(true);
-  });
-  it("is over when a trusted author or the credential releases or leaves it unresolved", () => {
-    expect(
-      claimStatus([
-        { body: claim, self: true },
-        { body: released, authorAssociation: "OWNER" },
-      ]),
-    ).toBe("none");
-    expect(
-      claimStatus([
-        { body: claim, self: true },
-        { body: released, self: true },
-      ]),
-    ).toBe("none");
-    expect(
-      claimStatus([
-        { body: claim, self: true },
-        { body: unresolved, self: true },
-      ]),
-    ).toBe("none");
-    expect(
-      claimStatus([
-        { body: claim, authorAssociation: "UNKNOWN" },
-        { body: unresolved, authorAssociation: "MEMBER" },
-      ]),
-    ).toBe("none");
-  });
-  it("ignores a verified non-writer's claim marker", () => {
-    expect(claimStatus([{ body: claim, authorAssociation: "NONE" }])).toBe(
-      "none",
+    expect(claimStatus([verified(claim), nonWriter(released, "NONE")])).toBe(
+      "live",
     );
-    expect(claimStatus([{ body: claim, authorAssociation: "GUEST" }])).toBe(
-      "none",
+    expect(liveClaim([verified(claim), nonWriter(released, "NONE")])).toBe(
+      true,
     );
+  });
+  it("stays live when a relationship label backs an outcome without verified write permission", () => {
+    for (const association of ["OWNER", "MEMBER", "COLLABORATOR"]) {
+      expect(
+        claimStatus([verified(claim), nonWriter(unresolved, association)]),
+      ).toBe("live");
+      expect(
+        claimStatus([verified(claim), nonWriter(released, association)]),
+      ).toBe("live");
+    }
+  });
+  it("is over when a verified comment releases or leaves it unresolved", () => {
+    expect(claimStatus([verified(claim), verified(released)])).toBe("none");
+    expect(claimStatus([verified(claim), verified(unresolved)])).toBe("none");
+  });
+  it("ignores a verified non-writer's claim marker, even with a trusted association label", () => {
+    expect(claimStatus([nonWriter(claim, "NONE")])).toBe("none");
+    expect(claimStatus([nonWriter(claim, "GUEST")])).toBe("none");
+    expect(claimStatus([nonWriter(claim, "MEMBER")])).toBe("none");
+    expect(claimStatus([nonWriter(claim, "OWNER")])).toBe("none");
   });
   it("returns indeterminate when a claim-shaped comment's authorship cannot be verified", () => {
-    expect(claimStatus([{ body: claim, authorAssociation: "UNKNOWN" }])).toBe(
-      "indeterminate",
-    );
-    expect(claimStatus([{ body: claim }])).toBe("indeterminate");
-    expect(liveClaim([{ body: claim, authorAssociation: "UNKNOWN" }])).toBe(
-      false,
+    expect(claimStatus([unverifiable(claim)])).toBe("indeterminate");
+    expect(liveClaim([unverifiable(claim)])).toBe(false);
+    expect(
+      claimStatus([unverifiable(claim), nonWriter(unresolved, "MEMBER")]),
+    ).toBe("indeterminate");
+    expect(claimStatus([{ body: claim, createdAt: at, trusted: false }])).toBe(
+      "none",
     );
   });
 });
@@ -102,10 +111,7 @@ describe("a move reads its markers by their comment time, not listing order", ()
     const record = standing("d1");
     const retracted = markerLine({ token: "t", retracted: true });
     const markers = movesMarkers(
-      [
-        { body: retracted, self: true, createdAt: later },
-        { body: record, self: true, createdAt: earlier },
-      ],
+      [verified(retracted, later), verified(record, earlier)],
       "t",
     );
     expect(recordStands(markers, "d1")).toBe(false);
@@ -115,13 +121,27 @@ describe("a move reads its markers by their comment time, not listing order", ()
     const first = markerLine({ token: "t", destination: "ENG-1" });
     const second = markerLine({ token: "t", destination: "ENG-2" });
     const markers = movesMarkers(
-      [
-        { body: second, self: true, createdAt: later },
-        { body: first, self: true, createdAt: earlier },
-      ],
+      [verified(second, later), verified(first, earlier)],
       "t",
     );
     expect(recordedDestination(markers)).toBe("ENG-2");
+  });
+  it("ignores a move marker whose author is only a repository reader", () => {
+    const record = standing("d1");
+    const retracted = markerLine({ token: "t", retracted: true });
+    const destination = markerLine({ token: "t", destination: "ENG-1" });
+    const markers = movesMarkers(
+      [verified(record, earlier), nonWriter(retracted, "OWNER", later)],
+      "t",
+    );
+    expect(recordState(markers)).toEqual({ kind: "standing", digest: "d1" });
+    expect(recordStands(markers, "d1")).toBe(true);
+    expect(
+      destinationState(
+        movesMarkers([nonWriter(destination, "MEMBER", earlier)], "t"),
+      ),
+    ).toEqual({ kind: "none" });
+    expect(movesMarkers([unverifiable(record, earlier)], "t")).toEqual([]);
   });
   it("compares timestamps as instants across timezone offsets", () => {
     const record = standing("d1");
@@ -129,8 +149,8 @@ describe("a move reads its markers by their comment time, not listing order", ()
     // 10:30Z is later than 11:00+01:00 (10:00Z), even though lexicographically smaller.
     const markers = movesMarkers(
       [
-        { body: retracted, self: true, createdAt: "2026-12-09T10:30:00Z" },
-        { body: record, self: true, createdAt: "2026-12-09T11:00:00+01:00" },
+        verified(retracted, "2026-12-09T10:30:00Z"),
+        verified(record, "2026-12-09T11:00:00+01:00"),
       ],
       "t",
     );
@@ -139,16 +159,11 @@ describe("a move reads its markers by their comment time, not listing order", ()
   });
   it("ignores payload `at` fields and malformed timestamps", () => {
     const spoofed = `<!-- plan-epic:move {"token":"t","destination":"ENG-1","at":"2099-01-01T00:00:00Z"} -->`;
-    const markers = movesMarkers([{ body: spoofed, self: true }], "t");
-    expect(markers).toEqual([]);
+    expect(movesMarkers([verified(spoofed)], "t")).toEqual([]);
     const unparseable = movesMarkers(
       [
-        { body: standing("d1"), self: true, createdAt: "not-a-timestamp" },
-        {
-          body: markerLine({ token: "t", retracted: true }),
-          self: true,
-          createdAt: later,
-        },
+        verified(standing("d1"), "not-a-timestamp"),
+        verified(markerLine({ token: "t", retracted: true }), later),
       ],
       "t",
     );
@@ -163,7 +178,7 @@ describe("a move reads its markers by their comment time, not listing order", ()
     ];
     expect(
       movesMarkers(
-        bad.map((body) => ({ body, self: true, createdAt: earlier })),
+        bad.map((body) => verified(body, earlier)),
         "t",
       ),
     ).toEqual([]);
@@ -172,17 +187,11 @@ describe("a move reads its markers by their comment time, not listing order", ()
     const record = standing("d1");
     const retracted = markerLine({ token: "t", retracted: true });
     const tiedRecord = movesMarkers(
-      [
-        { body: record, self: true, createdAt: earlier },
-        { body: retracted, self: true, createdAt: earlier },
-      ],
+      [verified(record, earlier), verified(retracted, earlier)],
       "t",
     );
     const tiedRecordReversed = movesMarkers(
-      [
-        { body: retracted, self: true, createdAt: earlier },
-        { body: record, self: true, createdAt: earlier },
-      ],
+      [verified(retracted, earlier), verified(record, earlier)],
       "t",
     );
     expect(recordState(tiedRecord).kind).toBe("ambiguous");
@@ -192,20 +201,14 @@ describe("a move reads its markers by their comment time, not listing order", ()
     const first = markerLine({ token: "t", destination: "ENG-1" });
     const second = markerLine({ token: "t", destination: "ENG-2" });
     const tiedDest = movesMarkers(
-      [
-        { body: first, self: true, createdAt: earlier },
-        { body: second, self: true, createdAt: earlier },
-      ],
+      [verified(first, earlier), verified(second, earlier)],
       "t",
     );
     expect(destinationState(tiedDest).kind).toBe("ambiguous");
     expect(recordedDestination(tiedDest)).toBeNull();
 
     const sameDest = movesMarkers(
-      [
-        { body: first, self: true, createdAt: earlier },
-        { body: first, self: true, createdAt: earlier },
-      ],
+      [verified(first, earlier), verified(first, earlier)],
       "t",
     );
     expect(destinationState(sameDest)).toEqual({

@@ -843,14 +843,15 @@ untouched; new hub SQLite tables registered in
 `$JIG_HOME/person.yaml` or personal routines synced to the hub).
 
 **First delivery: company sign-in through OIDC, Okta first.** On the hosted
-Hub, steps O5 to O7 of
+Hub, step O7 of
 [the first delivery](hub-enterprise-auth.md#the-first-delivery-one-company-one-oidc-provider-okta-first)
-come before the waves: the front's sign-in button, a two-person proof, and a
-live test tenant. It runs beside
+comes before the waves: a live test tenant. It runs beside
 the PostgreSQL work, reached only over the private network at first
 ([ADR-0016 v1.21](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-24--company-sign-in-through-oidc-comes-first-on-the-private-network-v121)).
 Teams follow it, starting from the
-[scenarios for two people on one repository](hub-two-people.md).
+[scenarios for two people on one repository](hub-two-people.md), with an
+[API for agents](hub-two-people.md#the-api-for-agents) to export what the Hub has
+and set up teams.
 
 What it will build after that, one pull request per wave:
 
@@ -930,19 +931,25 @@ listener-isolation checks, and planted-secret telemetry tests all pass.
 
 The hosted Hub starts work on GitHub and Linear issues only, so a team that
 tracks its work in Jira Cloud cannot use it. [design/hub-jira.md](hub-jira.md)
-has how it works: one service account per Jira site, whose read credential
-the Hub holds and whose write credential only the dispatcher holds; polling
+has how it works: one account made for the Hub per Jira site, signed in
+through an OAuth 2.0 (3LO) app first and as a service account second, whose
+read credential the Hub holds and whose write credential only the dispatcher
+holds; polling
 first; the Hub's lease as the lock and the claim proved from the issue's
 history; a served project served by that Hub alone; and no start from an
 assignment the issue's history cannot attribute to a person. Jira Cloud
 only; the code stays on GitHub. Steps 1 to 4 of its build order are
 built, so the Hub reads and shows Jira's issues; signing in, claiming and
-writing back are open.
+writing back are open. Step 5 can start now against a fake Jira, and step
+8, the service account, after 5; steps 6 and 7 start when a team on Jira
+has a start date.
 
 Done when a Jira Cloud project served by the Hub has an issue picked up by
 label and by a person's assignment, claimed once under two concurrent
 dispatchers, moved through its statuses, commented with the pull request's
-link and given a linked follow-up, on a Jira Cloud site of Jig's own, and
+link and given a linked follow-up, on a Jira Cloud site of Jig's own signed in
+through a 3LO app; the same site is read and one issue claimed with a service
+account, across a renewal of its token; and
 every GitHub and Linear suite passes unchanged.
 
 ### 54. The line in a team's chat

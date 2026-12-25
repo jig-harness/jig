@@ -148,6 +148,8 @@ function settledChanges(path: string): number | undefined {
 const countChange = (db: Database) =>
   db.run("UPDATE log_home SET changes=changes+1");
 
+const LOCK_WAIT = "PRAGMA busy_timeout=2000";
+
 function verifyFormat(db: Database, path: string) {
   const read = (name: string) => db.query(`PRAGMA ${name}`).values()[0]?.[0];
   if (
@@ -159,7 +161,7 @@ function verifyFormat(db: Database, path: string) {
 }
 
 function configure(db: Database, path: string) {
-  db.run("PRAGMA busy_timeout=2000");
+  db.run(LOCK_WAIT);
   db.run("PRAGMA foreign_keys=ON");
   db.run("PRAGMA synchronous=FULL");
   // Purged evidence is overwritten, not only unlinked.
@@ -239,6 +241,8 @@ function connect(path: string) {
   const keeper = new Database(path, { readonly: true });
   let db: Database | undefined;
   try {
+    // Another program that closes the log locks it for a moment.
+    keeper.run(LOCK_WAIT);
     verifyFormat(keeper, path);
     const opened = new Database(path, { readwrite: true, create: false });
     db = opened;

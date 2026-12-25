@@ -59,6 +59,15 @@ export const negated = (stats: Stats): Stats => ({
   histogram: stats.histogram.map((held) => -held),
 });
 
+/** The middle of these values, or of the two in the middle. */
+export function medianOf(values: readonly number[]): number | undefined {
+  const sorted = [...values].sort((a, b) => a - b);
+  const upper = sorted[sorted.length >> 1];
+  if (upper === undefined || sorted.length % 2 === 1) return upper;
+  const lower = sorted[(sorted.length >> 1) - 1] ?? upper;
+  return lower + Math.round((upper - lower) / 2);
+}
+
 /** Whether some set of facts can have these figures. */
 export const possible = ({ count, missing, histogram }: Stats) =>
   count >= 0 && missing >= 0 && histogram.every((held) => held >= 0);

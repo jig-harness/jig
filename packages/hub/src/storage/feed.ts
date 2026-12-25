@@ -3,7 +3,9 @@
 // caller applies the viewer's scope to every row it builds from them.
 import type { ViewerInboxItem } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
+import { REPAIR_READ_BOUND_MS } from "../drives/round.ts";
 import { followupWaitDeadlinesAfter } from "./followup-waits.ts";
+import { askedRoundDeadlinesAfter } from "./one-more-round.ts";
 import {
   type Decision,
   first,
@@ -20,6 +22,7 @@ import { FEED_DECISIONS, type FeedChange, ordersOn } from "./feed-changes.ts";
 import type { RepairHostsChanged } from "./host-load.ts";
 import { changedRepairPlaces } from "./repair-place-feed.ts";
 import type { managedPullRoster } from "./followup.ts";
+import { RESULT_AWAY_MS } from "./lapse.ts";
 import { measurementPurgeStamp } from "./measurement/erased.ts";
 import { liveMergeWish } from "./merge-pulls.ts";
 import {
@@ -31,6 +34,7 @@ import { managedPulls } from "./publication.ts";
 import { expiredReviewPermissions } from "./pull-readiness.ts";
 import { readinessDeadlinesAfter } from "./readiness-attempt.ts";
 import { repairWaitDeadlinesAfter } from "./round-waits.ts";
+import { standingWaitDeadlinesAfter } from "./standing-waits.ts";
 import { parseStoredJson } from "./records.ts";
 import { readPosition } from "./recovery-position.ts";
 import { sourceIneligibleDeadlinesAfter } from "./repo-hold-labels.ts";
@@ -170,7 +174,9 @@ function lapsed(
         AND readiness_expires>${fromMs} AND readiness_expires<=${toMs}
       UNION ${expiredReviewPermissions(fromMs, toMs, repositoryIds)}
       UNION SELECT partition,item FROM (${readinessDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
-      UNION SELECT partition,item FROM (${repairWaitDeadlinesAfter(fromMs)}) WHERE at<=${toMs}`,
+      UNION SELECT partition,item FROM (${repairWaitDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
+      UNION SELECT partition,item FROM (${standingWaitDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
+      UNION SELECT partition,item FROM (${askedRoundDeadlinesAfter(fromMs, REPAIR_READ_BOUND_MS)}) WHERE at<=${toMs}`,
   );
   const targets = db.all<{ id: string }>(
     sql`SELECT DISTINCT target AS id FROM control_request WHERE p='work'
@@ -808,7 +814,8 @@ export function feedOperations(
           db
             .all<{ work_id: string }>(
               sql`SELECT DISTINCT work_id FROM attempt
-                  WHERE p='work' AND terminal IS NULL AND proposal IS NOT NULL AND expires_ms>${nowMs}`,
+                  WHERE p='work' AND terminal IS NULL AND proposal IS NOT NULL
+                    AND (expires_ms>${nowMs} OR expires_ms<=${nowMs - RESULT_AWAY_MS})`,
             )
             .map(({ work_id }) => work_id),
         );

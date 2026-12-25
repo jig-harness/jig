@@ -183,13 +183,15 @@ export function linearIssueNames(
 
 /** Whether the last trusted read establishes the facts needed for pickup. */
 function readyForPickup(candidate: PickupCandidate): boolean {
-  const { current, item } = candidate.issue;
+  const { current, item, ownClaimStands } = candidate.issue;
   return (
     current &&
     ["issueLabels", "blockedBy"].every(
       (name) => (item.families[name]?.coverage ?? "unknown") !== "unknown",
     ) &&
-    (!isReturnedLinearDispatch(candidate) || !checkTrackerQueue(item))
+    (!isReturnedLinearDispatch(candidate) ||
+      ownClaimStands === true ||
+      !checkTrackerQueue(item))
   );
 }
 

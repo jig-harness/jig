@@ -162,6 +162,15 @@ export const EVENT_FAMILIES = {
     writers: [],
     readers: ["OP-VIEW-02", "OP-VIEW-03"],
   },
+  "round-standing-wait": {
+    name: "round-standing-wait",
+    entity: "Managed pull, in its repository partition",
+    binding: "The pull",
+    body: "What only a change from outside ends: the reason, the comparison, and each run waited for with its start. Only the current wait is kept.",
+    bodyFields: ["reason", "headSha", "baseSha", "baseBranch", "waits"],
+    writers: ["OP-SRC-03"],
+    readers: ["OP-VIEW-02", "OP-VIEW-03"],
+  },
   "reviewer-health": {
     name: "reviewer-health",
     entity: "The managed base, in its repository partition",
@@ -393,7 +402,7 @@ export const EVENT_FAMILIES = {
     name: "inventory-scan",
     entity: "Scan boundary ID, in the source partition",
     binding: "The canonical scope",
-    body: "The scope, grant, connector, baseline and lifetime of one scan boundary, when its enumeration closed and what is left to do with the rows it missed",
+    body: "The scope, grant, connector, baseline and lifetime of one scan boundary, when its enumeration closed, what is left to do with the rows it missed and where an interrupted scan goes on",
     bodyFields: [
       "scope",
       "grantRevision",
@@ -403,6 +412,7 @@ export const EVENT_FAMILIES = {
       "expiresAtMs",
       "completedAtMs",
       "settling",
+      "rest",
     ],
     writers: ["OP-SRC-08"],
     readers: ["OP-SRC-08"],
@@ -412,8 +422,8 @@ export const EVENT_FAMILIES = {
     entity:
       "Scan boundary ID, in the source partition, with the page sequence as revision",
     binding: "The canonical scope",
-    body: "The source IDs one page named, its declared total and whether it closes the enumeration",
-    bodyFields: ["totalPages", "complete", "presentIds"],
+    body: "The source IDs one page named, its declared total, whether it closes the enumeration and the source's cursor of the next page",
+    bodyFields: ["totalPages", "complete", "presentIds", "next"],
     writers: ["OP-SRC-08"],
     readers: ["OP-SRC-08"],
   },

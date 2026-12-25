@@ -83,6 +83,7 @@ import {
 } from "../storage/index.ts";
 import { pullItem } from "../storage/source-facts.ts";
 import { byListedAuthor } from "./adoptions.ts";
+import { firstReadsOf } from "./first-reads.ts";
 import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
 import {
@@ -685,8 +686,16 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     readers,
     onCovered: deliveryTimes.covered,
   });
+  /** The repositories that a check found bound to this Hub. */
+  const served = new Set<string>();
+  const readFirst = firstReadsOf(github, githubReader, {
+    ...notice,
+    refresher,
+    serves: (partition) => served.has(partition),
+  });
   const scanner = createInventoryScanner({
     ...notice,
+    readFirst,
     readers,
     scope,
     refresher,
@@ -725,6 +734,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       ...notice,
       refresher,
       reader: githubReader,
+      readFirst,
       targets(repositoryId) {
         const repository = github.repositories.find(
           (repo) => repo.repositoryId === repositoryId,
@@ -951,6 +961,8 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         ...(lister ? { lister } : {}),
         trackerListers,
         ...(pulls ? { pulls } : {}),
+        readFirst,
+        onServed: (partition) => served.add(partition),
         ...(githubReader
           ? {
               mergeability: {

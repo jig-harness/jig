@@ -21,7 +21,13 @@ import type { RecoveryMutation } from "./recovered.ts";
 import { canonicalJson, decidedNow, parseStoredJson } from "./records.ts";
 import { checkReplay, saveReplay } from "./replay.ts";
 import { reasonEvidence } from "./request-reason.ts";
+import { asksOneMoreRound, endStoppedRounds } from "./one-more-round.ts";
 import { grantRetrySlot } from "./retry.ts";
+import {
+  admitOneMoreRound,
+  openPullOrder,
+  unofferedPull,
+} from "./round-requests.ts";
 import {
   liftHold,
   type ReleasableHold,
@@ -141,13 +147,23 @@ function readState(
   workId: string,
   nowMs: number,
 ): ViewerWorkState | undefined {
-  const order = first<{
+  const stored = first<{
     target: string;
     evidence_rev: bigint;
   }>(
     tx,
     sql`SELECT target,evidence_rev FROM work_order WHERE p='work' AND work_id=${workId}`,
   );
+  const order = stored
+    ? {
+        target: stored.target,
+        evidenceRevision: storedInteger(
+          stored.evidence_rev,
+          "work_order.evidence_rev",
+          1,
+        ),
+      }
+    : unofferedPull(tx, workId, nowMs);
   if (!order) return undefined;
   const newest = first<{ attempt_no: bigint }>(
     tx,
@@ -162,11 +178,7 @@ function readState(
     attempt ? storedInteger(attempt.attempt_no, "attempt.attempt_no", 1) : null;
   const blocking = blockingControls(tx, workId, order.target, nowMs);
   return {
-    evidenceRevision: storedInteger(
-      order.evidence_rev,
-      "work_order.evidence_rev",
-      1,
-    ),
+    evidenceRevision: order.evidenceRevision,
     activeAttempt: numberOf(active),
     newestAttempt: numberOf(newest),
     held: blocking.includes("hold"),
@@ -232,11 +244,39 @@ function encodeControlBody(
     ...(request.attribution === undefined
       ? {}
       : { attribution: request.attribution }),
+    ...(request.action === "retry" && request.principalKind === "human"
+      ? { byPerson: true }
+      : {}),
     reasonDigest,
     recordedAtMs: nowMs,
     repoId: request.repoId,
     updatedAtMs: nowMs,
   });
+}
+
+/** The round that a person's "One more round" names, if this request is one. */
+function roundAsked({
+  action,
+  arguments: { expectedInboxId },
+}: ViewerWorkRecord): string | undefined {
+  return action === "retry" && asksOneMoreRound(expectedInboxId)
+    ? expectedInboxId
+    : undefined;
+}
+
+/** The attempt a request stands on, or why it cannot be taken. */
+function attemptFor(
+  tx: Queries,
+  request: ViewerWorkRecord,
+  moreRound: string | undefined,
+  nowMs: number,
+) {
+  const { action, workId, attempt } = request;
+  if (moreRound !== undefined)
+    return admitOneMoreRound(tx, workId, moreRound, nowMs);
+  return action === "retry"
+    ? grantRetrySlot(tx, workId, request.arguments)
+    : ({ ok: true, attempt } as const);
 }
 
 function recordRequest(
@@ -252,13 +292,14 @@ function recordRequest(
       "invalid-input",
       "a request's reason is no stored argument",
     );
-  if (
-    (action === "stop" || action === "release") &&
-    request.principalKind !== "human"
-  )
+  const moreRound = roundAsked(request);
+  const forPeople = action === "stop" || action === "release" || moreRound;
+  if (forPeople && request.principalKind !== "human")
     return refuse("person-required");
   identifier(requestId);
   safeInteger(request.requestRevision, "request revision", 1);
+  if (action === "hold" || action === "stop" || moreRound)
+    openPullOrder(tx, workId, nowMs);
   const order = first<{ target: string }>(
     tx,
     sql`SELECT target FROM work_order WHERE p='work' AND work_id=${identifier(workId)}`,
@@ -267,16 +308,13 @@ function recordRequest(
   const kept =
     action === "release" ? liftHold(tx, workId, nowMs, request) : undefined;
   if (kept) return kept;
-  let attempt = request.attempt;
-  if (action === "retry") {
-    const granted = grantRetrySlot(tx, workId, request.arguments);
-    if (!granted.ok) return granted;
-    attempt = granted.attempt;
-  }
-  const body = encodeControlBody(request, attempt, reasonDigest, nowMs);
+  const granted = attemptFor(tx, request, moreRound, nowMs);
+  if (!granted.ok) return granted;
+  const body = encodeControlBody(request, granted.attempt, reasonDigest, nowMs);
   tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments,disposition)
     VALUES ('work',${requestId},${workId},${action},${request.principalId},${request.requestRevision},${body},NULL)`);
   if (action === "hold" || action === "stop") endHeldWishes(tx, workId, action);
+  if (action === "stop") endStoppedRounds(tx);
   tx.run(
     sql`UPDATE offer SET status='invalidated' WHERE p='work' AND status='pending'
       AND (work_id=${workId} OR json_extract(payload,'$.followup.issue')=${workId})`,

@@ -1,3 +1,4 @@
+import { askedRetryOperations } from "./asked-retries.ts";
 import { reviewerHealthOperations } from "./reviewer-health.ts";
 import { measureLoopWork, observeLoopPass } from "../adapters/loop-stalls.ts";
 import { baseMergeabilityOperations } from "./base-mergeability.ts";
@@ -148,7 +149,7 @@ import { giveBackOperations, giveBackReads } from "./source-give-back.ts";
 import { sourceOperations } from "./source.ts";
 import { repairTrackerAssignees } from "./tracker-assignees.ts";
 import { deliveryRepairOperations } from "./delivery-repair.ts";
-import { viewerOperations } from "./viewers.ts";
+import { namedViewerOperations } from "./issuer-names.ts";
 import { workOperations } from "./work.ts";
 import { workItemOperations } from "./work-items.ts";
 import { snapshotWork } from "./snapshot-work.ts";
@@ -786,9 +787,12 @@ export async function recoverStorage(
       Object.assign(
         claimOperations(writer.mutate, read, now, held, config),
         offerOperations(writer.mutate, read, now, held, config),
-        resultOperations(writer.mutate, now, config.spendCaps),
+        resultOperations(writer.mutate, now, config),
         Object.assign(
-          pickupOperations(writer.mutate, read, now),
+          Object.assign(
+            pickupOperations(writer.mutate, read, now),
+            askedRetryOperations(writer.mutate, read, now),
+          ),
           roundOfferOperations(writer.mutate, read, now, held),
           Object.assign(
             followupOfferOperations(writer.mutate, read, now, held, config),
@@ -820,7 +824,7 @@ export async function recoverStorage(
       joinOperations(writer.mutate, read, fence.recoveryEpoch, now),
       Object.assign(
         enrolledHostOperations(writer.mutate, read, fence.recoveryEpoch, now),
-        viewerOperations(writer.mutate, read, now),
+        namedViewerOperations(writer.mutate, read, now),
       ),
       Object.assign(
         workItemOperations(read, now, undefined, served),

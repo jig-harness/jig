@@ -20,7 +20,13 @@ import {
   viewerRepositories,
 } from "./connectors-config.ts";
 import { createDispatch } from "./dispatch.ts";
-import { checked, checkedAsync, diagnostic, Refusal } from "./failure.ts";
+import {
+  atStep,
+  checked,
+  checkedAsync,
+  diagnostic,
+  Refusal,
+} from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
 import {
   githubCloseLabelsFor,
@@ -39,7 +45,9 @@ import { startFollowups } from "./followups.ts";
 import { startLapses } from "./lapses.ts";
 import { startInboxUpkeep } from "./inbox-upkeep.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
+import { RUN_OUT_LOG_EVENTS, startRunOutWatch } from "./run-out-watch.ts";
 import { startPickups } from "./pickups.ts";
+import { createRetryTurns } from "./retry-turns.ts";
 import { startRounds } from "./rounds.ts";
 import { createRolloutCommands, rolloutOptions } from "./rollout-commands.ts";
 import {
@@ -100,13 +108,17 @@ import {
 } from "../push/runtime.ts";
 import { preparePushSeed } from "../push/seed.ts";
 
-function viewerPickupLabels(source: IssueSource | undefined): string[] {
-  return [
-    source?.pickupLabel,
-    source?.linear?.pickupLabel,
-    source?.jira?.pickupLabel,
-  ].filter((label) => label !== undefined);
+function viewerPickupLabels(s: IssueSource | undefined): string[] {
+  return [s?.pickupLabel, s?.linear?.pickupLabel, s?.jira?.pickupLabel].filter(
+    (label) => label !== undefined,
+  );
 }
+
+/** How long each opening of the database waits for a program that is closing
+ * it. A slow disk can keep it at that for seconds, and nothing is served yet.
+ * A lock that stays ends the start at the first wait. No signal handler is
+ * installed before the listeners, so a stop ends a start that waits at once. */
+const START_WAIT_MS = 10_000;
 
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
@@ -255,8 +267,8 @@ async function serve(
   startup: StartupLog,
 ) {
   const track = (step: string) => shutdown.step(step);
-  const { storage, server, expectedManifestDigest, expectedPackageDigest } =
-    config;
+  const { server, expectedManifestDigest, expectedPackageDigest } = config;
+  const storage = { ...config.storage, openWaitMs: START_WAIT_MS };
   await startup.step("startup.verify", () =>
     observeLoopPass("startup.verify", () => requireProvisioned(storage)),
   );
@@ -653,12 +665,23 @@ async function serve(
     "shutdown.stop-connectors",
     await startup.step("startup.connector-sweep", () => connectors.start()),
   );
+  const retries = createRetryTurns({
+    storage: authority,
+    clock,
+    onLongWait: ({ workId, attempt, sinceMs }) =>
+      logger.log({
+        level: "warn",
+        event: "hub.retry-waiting",
+        fields: { workId, attempt, sinceMs },
+      }),
+  });
   const offering = (phase: "pickups" | "rounds" | "followups") => ({
     storage: authority,
     clock,
     random: randomBytes,
     source: issueSource,
     inTurn,
+    retries,
     onDefect: () =>
       logger.log({ level: "error", event: "hub.defect", fields: { phase } }),
   });
@@ -743,6 +766,13 @@ async function serve(
             fields: { phase: "inbox-upkeep", ...faultFields(cause) },
           }),
       }),
+    ),
+  );
+  await using _runOutWatch = stopStep(
+    track,
+    "shutdown.stop-run-out-watch",
+    await startup.step("startup.run-out-watch", () =>
+      startRunOutWatch(config, authority, clock, logger),
     ),
   );
   await using _upkeep = stopStep(
@@ -883,6 +913,7 @@ export async function run(command: "start" | "provision", args: string[]) {
         },
         ...WEBHOOK_LOG_EVENTS,
         ...SIGN_IN_LOG_EVENTS,
+        ...RUN_OUT_LOG_EVENTS,
         "hub.defect": {
           phase: {
             codes: [
@@ -905,6 +936,11 @@ export async function run(command: "start" | "provision", args: string[]) {
           hostId: "identifier",
           attempt: "finite",
           try: { codes: ["given-back", "spent"] },
+        },
+        "hub.retry-waiting": {
+          workId: "work-id",
+          attempt: "finite",
+          sinceMs: "finite",
         },
         ...SOURCE_LOG_EVENTS,
         "hub.source-budget-exhausted": {
@@ -929,6 +965,7 @@ export async function run(command: "start" | "provision", args: string[]) {
       clock,
       log: (input) => logger.log(input),
       sinceMs: startedAtMs,
+      refused: atStep,
     });
     startup.record("startup.config", startedAtMs);
     if (!loaded.ok) {

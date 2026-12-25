@@ -64,6 +64,7 @@ import {
 } from "../viewer/work-dispatch.ts";
 import {
   type Obstacle,
+  forOperator,
   obstacleOf,
   offerObstacleAfterReading,
   pullReaderOf,
@@ -278,12 +279,13 @@ export function createDispatch(options: DispatchOptions) {
     const { partition, target } = issue.source;
     const { workId } = issue.work;
     const signal = AbortSignal.timeout(READ_MS);
+    const reader = forOperator(pullReaderOf(source));
     /** Reading the issue again would end an offer or an attempt that rests on
      * it, so each read comes right after this check. */
     async function checkFree() {
       const obstacle = await offerObstacleAfterReading(
         storage,
-        pullReaderOf(source),
+        reader,
         issue.work,
         signal,
       );
@@ -362,9 +364,7 @@ export function createDispatch(options: DispatchOptions) {
           baseSha,
         };
       if (offered.code !== "stale-evidence" || tries === MAX_TRIES)
-        throw refusedFor(
-          obstacleOf(offered.code, storage, pullReaderOf(source), workId),
-        );
+        throw refusedFor(obstacleOf(offered.code, storage, reader, workId));
     }
   }
 
@@ -395,13 +395,22 @@ export function createDispatch(options: DispatchOptions) {
       );
     if (storage.quarantine().active)
       throw new RequestRefusal("quarantine-active");
-    const target = await routedTarget(storage, source, known, signal);
+    const reader = forOperator(pullReaderOf(source));
+    const target = await routedTarget(
+      storage,
+      source,
+      known,
+      reader,
+      signal,
+      // The operator may see every repository.
+      () => undefined,
+    );
     const { repository, number, issue, label } = target;
     const repo = repoName(repository);
     await boundTarget(source, target, signal);
     const obstacle = await offerObstacleAfterReading(
       storage,
-      pullReaderOf(source),
+      reader,
       issue.work,
       signal,
     );
@@ -466,7 +475,7 @@ export function createDispatch(options: DispatchOptions) {
       const { code, reason } = obstacleOf(
         offered.code,
         storage,
-        pullReaderOf(source),
+        reader,
         issue.work.workId,
       );
       throw mapDispatchRefusal(code, reason);

@@ -105,12 +105,14 @@ export async function readCoordinator(ownerUrl: string) {
 }
 
 /** An enrolled host keeps its URL while the installed program restarts.
- * Hold that loopback port in the fixture and forward to the current process. */
-async function openHostForwarder() {
+ * Hold that loopback port in the fixture and forward to the current process.
+ * Without a connection the host reaches no process, also not the next one. */
+export async function openHostForwarder() {
   let target: URL | undefined;
+  let connected = true;
   const clients = new Set<Socket>();
   const server = createServer((client) => {
-    if (!target) {
+    if (!target || !connected) {
       client.destroy();
       return;
     }
@@ -137,6 +139,10 @@ async function openHostForwarder() {
   return {
     origin,
     forwardTo,
+    connect(isConnected: boolean) {
+      connected = isConnected;
+      if (!connected) for (const client of clients) client.destroy();
+    },
     [Symbol.asyncDispose]() {
       forwardTo();
       return new Promise<void>((resolve) => server.close(() => resolve()));
@@ -157,8 +163,9 @@ export async function withProgram(check: (hub: Program) => Promise<void>) {
 interface ServeOptions {
   /** Configuration fields that differ for this start. */
   readonly overrides?: object;
-  /** A module the program loads first, to stand in for the network. */
-  readonly preload?: string;
+  /** A module, or modules, the program loads first, to stand in for the
+   * network or inject a fault. */
+  readonly preload?: string | readonly string[];
   readonly env?: Record<string, string>;
   /** End the program without a chance to finish anything. */
   readonly crash?: boolean;
@@ -244,20 +251,26 @@ async function install(
   function command(
     action: string,
     overrides: object = {},
-    preload?: string,
+    preload?: string | readonly string[],
     args: readonly string[] = [],
   ) {
     writeFileSync(
       join(cwd, "config.json"),
       JSON.stringify({ ...config, ...overrides }),
     );
+    const preloads =
+      preload === undefined
+        ? []
+        : typeof preload === "string"
+          ? [preload]
+          : preload;
     return [
       process.execPath,
       "--no-install",
       "--no-env-file",
       ...clock.preload,
       ...signIn.preload,
-      ...(preload === undefined ? [] : ["--preload", preload]),
+      ...preloads.flatMap((path) => ["--preload", path]),
       "hub/main.js",
       action,
       "config.json",
@@ -428,10 +441,12 @@ async function install(
     enrollment,
     clock,
     signIn,
-    hostConnection: (connected: boolean) =>
-      forwarder.forwardTo(connected ? activeHost : undefined),
+    hostConnection: forwarder.connect,
   };
 }
+
+/** The shortest timer that a moved clock can end. */
+const MOVED_TIMER_MS = 5_000;
 
 /** The wall clock of the installed programs, set from outside them: a preload
  * shifts what each one reads by the offset in a file, or stops it at the time
@@ -439,6 +454,7 @@ async function install(
  * share wall time so that their signed requests agree on the time. */
 function controlledClock(cwd: string) {
   const file = join(cwd, "clock-offset");
+  const moved = join(cwd, "clock-moves-timers");
   const real = () => Temporal.Now.instant().epochMilliseconds;
   let now = real;
   const write = (text: string) => {
@@ -457,7 +473,7 @@ function controlledClock(cwd: string) {
   set(0);
   writeFileSync(
     join(cwd, "clock.js"),
-    `const { readFileSync } = require("node:fs");
+    `const { existsSync, readFileSync } = require("node:fs");
 const real = Date.now;
 const setting = () => readFileSync(${JSON.stringify(file)}, "utf8");
 const read = () => {
@@ -478,12 +494,28 @@ Object.defineProperty(performance, "now", { value: () => {
 } });
 Temporal.Now.instant = () => Temporal.Instant.fromEpochMilliseconds(read());
 Date.now = read;
+if (existsSync(${JSON.stringify(moved)})) {
+  const wait = globalThis.setTimeout;
+  globalThis.setTimeout = Object.assign((run, ms, ...rest) => {
+    if (!(ms >= ${MOVED_TIMER_MS})) return wait(run, ms, ...rest);
+    const due = performance.now() + ms;
+    const timer = setInterval(() => {
+      if (performance.now() < due) return;
+      clearInterval(timer);
+      run(...rest);
+    }, 100);
+    return timer;
+  }, wait);
+}
 `,
   );
   return {
     preload: ["--preload", "./clock.js"],
     set,
     freeze,
+    /** Programs that start from now on also end a long timer once a forward
+     * offset has moved the clock past it. */
+    movesTimers: () => writeFileSync(moved, ""),
     now: () => now(),
   };
 }

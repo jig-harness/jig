@@ -83,6 +83,7 @@ export function viewerRowFields(
     pausedLane,
     followupWrites,
     workChangeAreas,
+    pullStanding,
   }: Pick<
     HubRequest,
     | "workTiming"
@@ -94,6 +95,7 @@ export function viewerRowFields(
     | "pausedLane"
     | "followupWrites"
     | "workChangeAreas"
+    | "pullStanding"
   >,
 ): HubReply {
   if (
@@ -105,7 +107,8 @@ export function viewerRowFields(
     workParentRef &&
     pausedLane &&
     followupWrites &&
-    workChangeAreas
+    workChangeAreas &&
+    pullStanding
   )
     return reply;
   const message = object(reply.message);
@@ -120,6 +123,10 @@ export function viewerRowFields(
     if (!pausedLane) delete fields.pausedLane;
     if (!followupWrites) delete fields.followupWrites;
     if (!workChangeAreas) delete fields.changeAreas;
+    if (!pullStanding) {
+      delete fields.openedOutside;
+      delete fields.readySinceMs;
+    }
     if (!workParentRef) delete fields.parentIssueRef;
     if (!workIdentity) {
       delete fields.assigneeId;

@@ -149,16 +149,37 @@ function waitOn(
   headSha: string,
 ): KnownWait | undefined {
   const wait = event?.body.roundWait as Wait | undefined;
-  return wait && event?.body.headSha === headSha
-    ? {
-        wait,
-        freshUntilMs: Math.min(
-          Number(event.body.expiresAtMs),
-          unreadSince(db, ref, event.occurredAtMs) ?? Infinity,
-        ),
-      }
+  const freshUntilMs = speaksUntil(db, ref, event, headSha);
+  return wait && freshUntilMs !== undefined
+    ? { wait, freshUntilMs }
     : undefined;
 }
+
+/** Until when this read speaks for the pull, if it read this head. */
+const speaksUntil = (
+  db: Queries,
+  ref: SourceItemRef,
+  event: ReturnType<typeof latestEvent>,
+  headSha: string,
+): number | undefined =>
+  event?.body.headSha === headSha
+    ? Math.min(
+        Number(event.body.expiresAtMs),
+        unreadSince(db, ref, event.occurredAtMs) ?? Infinity,
+      )
+    : undefined;
+
+export const readSpeaksUntil = (
+  db: Queries,
+  ref: SourceItemRef,
+  headSha: string,
+) =>
+  speaksUntil(
+    db,
+    ref,
+    latestEvent(db, ref.partition, PULL_READINESS, ref.item),
+    headSha,
+  );
 
 /** Whether the wait lasted its hour while the Hub still read the pull. Time
  * after the last read went stale says nothing about the pull. */
