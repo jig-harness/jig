@@ -3,7 +3,7 @@
 // credential and how it names the end of a spent quota. The budget, the
 // circuit breaker, the one repeat and the quota wait are those of every source.
 import type { Deadline } from "../../core/clock.ts";
-import type { ProbeRequest } from "../../core/governed-call.ts";
+import type { ProbeRequest, SendResult } from "../../core/governed-call.ts";
 import type { RestPage, SourceTransport } from "../../intake/read.ts";
 import { probeResult } from "./graphql-transport.ts";
 import {
@@ -31,6 +31,9 @@ export interface RestTransportOptions extends HttpOptions {
   readonly quotaReset: QuotaReset;
   /** The longest wait to believe: the quota window of this kind of source. */
   readonly longestWaitMs: number;
+  /** Told of each request before it is sent, recovery checks too. What it
+   * returns is told the answer. */
+  readonly follow?: (path: string) => (answer: SendResult<unknown>) => void;
 }
 
 /** A source was wired with an address its credential may not be sent to. */
@@ -118,12 +121,14 @@ export function createRestTransport(given: RestTransportOptions): {
         call.destination === base ? addressOf(base, path, query) : undefined;
       if (url === undefined)
         return { kind: "refused", code: "invalid-reply", unsent: true };
+      const told = options.follow?.(path);
       const answer = await quota.send(() =>
         sendRead(
           options,
           request(url, deadline, { budgetKey, priority, onSend }),
         ),
       );
+      told?.(answer);
       return answer.kind === "success"
         ? { kind: "success", value: { data: answer.value.body } }
         : answer;
@@ -131,10 +136,12 @@ export function createRestTransport(given: RestTransportOptions): {
     quotaResetAtMs: quota.resetAtMs,
     async probe({ destination, deadline }) {
       if (destination !== base) return { kind: "cancelled" };
+      const told = options.follow?.(options.probePath);
       // A recovery check is one request, and is never repeated.
       const answer = await quota.send(() =>
         sendOnce(options, request(probeUrl, deadline)),
       );
+      told?.(answer);
       // A check that was not sent does not show that the source answers.
       return answer.kind === "refused" && answer.unsent
         ? { kind: "cancelled" }

@@ -7,7 +7,10 @@ import type {
   QuotaReset,
 } from "../adapters/sources/http.ts";
 import { createRestTransport } from "../adapters/sources/rest-transport.ts";
-import type { GovernedDependencies } from "../core/governed-call.ts";
+import type {
+  GovernedDependencies,
+  SendResult,
+} from "../core/governed-call.ts";
 import {
   createJiraReader,
   createJiraStartCheck,
@@ -15,11 +18,7 @@ import {
   JIRA_SITE_READS,
 } from "../intake/jira-reader.ts";
 import { createLinearIssueLister } from "../intake/linear-listing.ts";
-import type {
-  RestPage,
-  SourceScope,
-  SourceTransport,
-} from "../intake/index.ts";
+import type { SourceScope } from "../intake/index.ts";
 import type { TrackerIssueSource } from "./issue-offers.ts";
 import { KEYS } from "./source-breakers.ts";
 import {
@@ -47,29 +46,46 @@ const jiraQuotaReset: QuotaReset = (headers) => {
  * ended while the Hub was down, and a new one can be a wrong one. Jira can also
  * refuse the reads of the whole site and still answer for one issue, so each of
  * those has to be answered since the start and since its last refusal.
+ *
+ * Answers can come in another order than their requests went out. So only a
+ * request that began after a refusal takes it back, and only while the token it
+ * began with is still in use.
  */
 function followAccess(authorization: () => string | undefined) {
   let taken: string | undefined;
-  const unanswered = new Set(JIRA_SITE_READS);
+  /** The last refusal of the token, and of each site read not answered since. */
+  let refusal = {};
+  const unanswered = new Map([...JIRA_SITE_READS].map((path) => [path, {}]));
   return {
     isReadable: () =>
       unanswered.size === 0 && taken !== undefined && taken === authorization(),
-    onCredential(verdict: CredentialVerdict, sent: string) {
-      taken = verdict === "accepted" ? sent : undefined;
+    onCredential(verdict: CredentialVerdict) {
+      if (verdict === "accepted") return;
+      taken = undefined;
+      refusal = {};
     },
-    following:
-      (send: SourceTransport<RestPage>): SourceTransport<RestPage> =>
-      async (call) => {
-        const answer = await send(call);
-        if (answer.kind === "success") unanswered.delete(call.path);
-        else if (
+    follow(path: string) {
+      const sent = authorization();
+      const before = refusal;
+      return (answer: SendResult<unknown>) => {
+        if (answer.kind === "success") {
+          if (refusal === before && sent === authorization()) taken = sent;
+        } else if (
           answer.kind === "refused" &&
           answer.code === "access-missing" &&
-          JIRA_SITE_READS.has(call.path)
+          JIRA_SITE_READS.has(path)
         )
-          unanswered.add(call.path);
-        return answer;
-      },
+          unanswered.set(path, {});
+      };
+    },
+    siteRead(path: string) {
+      const sent = authorization();
+      const before = unanswered.get(path);
+      return () => {
+        if (unanswered.get(path) === before && sent === authorization())
+          unanswered.delete(path);
+      };
+    },
   };
 }
 
@@ -107,7 +123,7 @@ export function buildJiraSource({
   const transport = createRestTransport({
     ...http,
     onCredential(verdict, sent) {
-      access.onCredential(verdict, sent);
+      access.onCredential(verdict);
       http.onCredential?.(verdict, sent);
     },
     key: KEYS.jira,
@@ -116,12 +132,13 @@ export function buildJiraSource({
     authorization,
     quotaReset: jiraQuotaReset,
     longestWaitMs: LONGEST_WAIT_MS,
+    follow: access.follow,
   });
   const source = {
     governed,
     key: KEYS.jira,
     scope,
-    transport: access.following(transport.send),
+    transport: transport.send,
     quotaResetAtMs: transport.quotaResetAtMs,
     requestId: randomUUID,
   };
@@ -132,6 +149,7 @@ export function buildJiraSource({
     ...(delivery > 0 ? { deliveryBudgetKey: KEYS.jiraDelivery } : {}),
     sourceInstanceId,
     projects: jira.projects,
+    siteRead: access.siteRead,
   });
   const issues: TrackerIssueSource = {
     organizationId: sourceInstanceId,

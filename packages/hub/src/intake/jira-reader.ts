@@ -36,7 +36,11 @@ import { instantMs, type Json, stableId } from "./values.ts";
 
 export interface JiraReaderOptions
   extends TrackerLaneOptions<RestPage>,
-    JiraContext {}
+    JiraContext {
+  /** Told before each read of `JIRA_SITE_READS`. What it returns is called once
+   * the reader could use the answer. */
+  readonly siteRead: (path: string) => () => void;
+}
 
 const LISTED_PER_PAGE = "100";
 /** The storage records at most this many IDs of an inventory at once. */
@@ -229,7 +233,7 @@ async function readIssue(
 }
 
 export function createJiraReader(options: JiraReaderOptions): LinearReader {
-  const { sourceInstanceId, projects } = options;
+  const { sourceInstanceId, projects, siteRead } = options;
   const context = { sourceInstanceId, projects };
   const partition = trackerPartition(sourceInstanceId);
   const { background, pollFrom, readFrom } = trackerLanes(options);
@@ -253,13 +257,16 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
   /** Jira reads the times of a search on the clock of the profile that asks,
    * and its owner can change that zone, so each listing begins by asking. */
   async function profileZone({ pages }: Session): Promise<ReadOutcome<string>> {
+    const answered = siteRead(JIRA_PROFILE_PATH);
     const profile = await pages.page({
       operation: "JigJiraProfile",
       path: JIRA_PROFILE_PATH,
     });
     if (!profile.ok) return profile;
     const timeZone = timeZoneOf(profile.value.data);
-    return timeZone === undefined ? unread("invalid-reply") : ok(timeZone);
+    if (timeZone === undefined) return unread("invalid-reply");
+    answered();
+    return ok(timeZone);
   }
 
   async function listIssues(
@@ -272,6 +279,7 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
     const zone =
       begunIn === undefined ? await profileZone(session) : ok(begunIn);
     if (!zone.ok) return zone;
+    const answered = siteRead(SEARCH_PATH);
     const page = await searchPage(session.pages, "JigJiraIssues", token, {
       jql: listingQuery(session.project, selection, zone.value),
       maxResults: LISTED_PER_PAGE,
@@ -285,6 +293,7 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
       if (!listed) return unread("incomplete-read");
       issues.push(listed);
     }
+    answered();
     // Without facts, every issue that changed is read directly.
     return ok({
       issues,
@@ -298,6 +307,7 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
     { pages, project }: Session,
     cursor: string | null,
   ): Promise<ReadOutcome<InventoryAnswer>> {
+    const answered = siteRead(SEARCH_PATH);
     const page = await searchPage(pages, "JigJiraInventory", cursor, {
       jql: `project = ${project.projectId} ORDER BY created ASC, key ASC`,
       maxResults: IDS_PER_PAGE,
@@ -306,9 +316,9 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
     if (!page.ok) return page;
     const { issues, next, authorityGeneration } = page.value;
     const presentIds = issues.flatMap(({ id }) => stableId(id) ?? []);
-    return presentIds.length === issues.length
-      ? ok({ authorityGeneration, presentIds, next })
-      : unread("incomplete-read");
+    if (presentIds.length !== issues.length) return unread("incomplete-read");
+    answered();
+    return ok({ authorityGeneration, presentIds, next });
   }
 
   return {
