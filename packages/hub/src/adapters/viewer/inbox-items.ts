@@ -170,10 +170,10 @@ export function inboxStampOf(items: readonly ViewerInboxItem[]): string {
 type DescribedEffect = NonNullable<ReturnType<InboxStorage["describedEffect"]>>;
 
 /** Whether whoever sees these hosts beside the work sees this effect. */
-const effectVisible = (
+export const effectVisible = (
   access: ViewerAccess,
   repoId: string,
-  { hostId, hostRevoked }: DescribedEffect,
+  { hostId, hostRevoked }: Pick<DescribedEffect, "hostId" | "hostRevoked">,
 ): boolean =>
   hostsOn(access, repoId).includes(hostId) ||
   (hostRevoked && fleetScopeOn(access, repoId) === "all");

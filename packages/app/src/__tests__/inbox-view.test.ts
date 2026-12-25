@@ -569,10 +569,10 @@ test("escalated merge, agent launch, and write each give their accurate next ste
     "reconnect",
   );
 
-  // Ordinary write still points to destination check + resolve-effect.
+  // Ordinary write is settled on its own card.
   show(true, "effect:push-1");
   expect(view.detail.querySelector(".inbox-guidance")?.textContent).toContain(
-    "resolve-effect",
+    "looks at the destination again",
   );
   view.dispose();
 });

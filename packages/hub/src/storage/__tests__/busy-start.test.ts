@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createSqliteRecoveryLog,
+  openSqliteRecoveryCoordinator,
   openSqliteRecoveryLog,
 } from "../../recovery-log/sqlite.ts";
 import { connect } from "../connection.ts";
@@ -62,18 +63,20 @@ const WAITED_MS = 1_200;
 // Longer than a statement waits.
 const OPEN_WAIT_MS = 1_300;
 
+const configOf = (databasePath: string) => ({
+  openWaitMs: OPEN_WAIT_MS,
+  databasePath,
+  instance: {
+    instanceId: "hub",
+    generation: 1,
+    manifestDigest: `sha256:${"0".repeat(64)}`,
+  },
+});
+
 test(
   "every read of a start waits for a program that is closing the database",
   inFolder(async (databasePath) => {
-    const config = {
-      openWaitMs: OPEN_WAIT_MS,
-      databasePath,
-      instance: {
-        instanceId: "hub",
-        generation: 1,
-        manifestDigest: `sha256:${"0".repeat(64)}`,
-      },
-    };
+    const config = configOf(databasePath);
     const database = databaseOf(config);
     await database.provision();
     {
@@ -111,6 +114,56 @@ test(
       );
     }
     openSqliteRecoveryLog(path)[Symbol.dispose]();
+  }),
+  30_000,
+);
+
+test(
+  "every read of a rehearsal waits for a program that is closing the database",
+  inFolder(async (databasePath) => {
+    const database = databaseOf(configOf(databasePath));
+    await database.provision();
+    const logPath = `${databasePath}-recovery`;
+    createSqliteRecoveryLog(logPath, "hub");
+    using log = openSqliteRecoveryLog(logPath);
+    using coordinator = openSqliteRecoveryCoordinator(logPath);
+    const current = await coordinator.readCoordinator("hub");
+    if (!current.ok) throw new Error(current.code);
+    // The database misses this partition, so the rehearsal needs a copy.
+    const added = await log.addPartition(current.value, 'repo:["org","repo"]');
+    expect(added.ok).toBe(true);
+    const failures: unknown[] = [];
+    const rehearse = (own: typeof log) =>
+      database.rehearse({
+        log: own,
+        coordinator,
+        expectedFence: current.value,
+        reason: "reconcile",
+        onFailure: (error) => failures.push(error),
+      });
+    const waitedFor = (own: typeof log) =>
+      waited(async () => {
+        expect(await rehearse(own)).toMatchObject({ code: "unavailable" });
+        throw failures.pop();
+      });
+    {
+      using _held = hold(databasePath);
+      expect(await waitedFor(log)).toBeGreaterThan(WAITED_MS);
+    }
+    // The lock comes after the last read of the log, before the copy.
+    using late = new DisposableStack();
+    expect(
+      await waitedFor({
+        ...log,
+        async readPurgeMarkers(fence) {
+          const markers = await log.readPurgeMarkers(fence);
+          late.use(hold(databasePath));
+          return markers;
+        },
+      }),
+    ).toBeGreaterThan(WAITED_MS);
+    late.dispose();
+    expect(await rehearse(log)).toMatchObject({ ok: true });
   }),
   30_000,
 );
