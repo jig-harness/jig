@@ -422,9 +422,15 @@ test("Health that changes between the parts is told by the feed", async () => {
   await using hub = await openWork(scratch);
   seed(hub, scratch.clock.now(), 100, 102);
   let degradedSources: string[] = [];
-  const parted = partedFeed(hub, scratch, 2, {}, {
-    sourceHealth: () => ({ degradedSources }),
-  });
+  const parted = partedFeed(
+    hub,
+    scratch,
+    2,
+    {},
+    {
+      sourceHealth: () => ({ degradedSources }),
+    },
+  );
   const options = {
     access: {
       ...reader,
@@ -482,7 +488,6 @@ test("the list goes on in the order of its first page", async () => {
   const pulls = ids(rows).filter((workId) => workId.startsWith("pull:"));
   expect(pulls.length).toBeGreaterThanOrEqual(999);
 });
-
 
 test("an attempt whose lease has ended does not come before running work", async () => {
   using scratch = enrollmentScratch();
