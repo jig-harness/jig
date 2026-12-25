@@ -333,7 +333,7 @@ function observationMatchesDelta(
 }
 
 /** One claim write, and the issue's update time that Linear gave it. */
-interface ClaimedField {
+export interface ClaimedField {
   readonly value: string;
   readonly revision: number;
 }
@@ -389,7 +389,7 @@ export function trackerFacts(
   return read && { ...read, revision: delta.sourceRevision };
 }
 
-const OPEN_WORKFLOWS = new Set(["backlogged", "queued", "in-progress"]);
+export const OPEN_WORKFLOWS = new Set(["backlogged", "queued", "in-progress"]);
 
 function sameAfterClaim(
   admittedRaw: string,
@@ -454,7 +454,7 @@ export function newerTrustedWatermark(tx: Queries, input: SourcePosition) {
     : undefined;
 }
 
-function matchesTrackerEvidence(
+export function matchesTrackerEvidence(
   tx: Queries,
   input: SourcePosition,
   compare: (admitted: string, current: number) => boolean,
@@ -521,114 +521,10 @@ export function closedSinceDispatch(
   );
 }
 
-/** What a person may change in an issue while its agent works. None of it says
- * that the work is no longer wanted. */
-const EDITABLE = [
-  "title",
-  "issueLabels",
-  "priority",
-  "assignee",
-  "assigneeId",
-  "assignees",
-  "parentIssueId",
-  "epicId",
-] as const;
-
-type Observed = Record<string, unknown>;
+export type Observed = Record<string, unknown>;
 
 export const observed = (raw: string) =>
   (parseStoredJson(raw) as { observation?: Observed } | undefined)?.observation;
-
-/** Whether the latest read of an issue still lets a finished result publish.
- * The issue must be stated open, with all its labels and no hold label among
- * them, and say what it said at the admission apart from what a person may
- * edit and what the claim wrote. An edited fact still counts as stated or not:
- * a fact the read no longer states is not known to be unchanged. */
-function stillAdmits(
-  admittedRaw: string,
-  currentRaw: string,
-  claims: ClaimedTrackerFields | undefined,
-  readRevision: number,
-  holdLabels: readonly string[],
-  pickupLabels: readonly string[],
-): boolean {
-  // A read older than a write of the claim shows the field before it.
-  const shown = (field?: ClaimedField) =>
-    field && field.revision <= readRevision ? field.value : undefined;
-  const stateMoved = shown(claims?.stateMoved);
-  const assignedTo = shown(claims?.assignedTo);
-  const admitted = observed(admittedRaw);
-  const current = observed(currentRaw);
-  if (!admitted || !current) return false;
-  // Labels and the close must be stated: an omitted one is unknown.
-  const labels = current.issueLabels;
-  const before = admitted.issueLabels;
-  if (!Array.isArray(labels) || !Array.isArray(before)) return false;
-  if (
-    // A pickup label taken off withdraws the start.
-    pickupLabels.some((one) => holds(before, one) && !holds(labels, one)) ||
-    // The claim gave the issue to the Hub, and a person took it back.
-    (assignedTo !== undefined && current.assigneeId !== assignedTo) ||
-    current.closedAtMs !== null ||
-    (current.workflowState !== undefined &&
-      !OPEN_WORKFLOWS.has(String(current.workflowState))) ||
-    labels.some((label) => holds(holdLabels, String(label))) ||
-    (stateMoved !== undefined && current.state !== stateMoved)
-  )
-    return false;
-  const kept = (raw: string, observation: Observed) => {
-    const { parentIssueRef, ...copy } = observation;
-    if (parentIssueRef !== undefined) copy.parentIssueId = true;
-    for (const fact of EDITABLE) if (fact in copy) copy[fact] = true;
-    if (stateMoved !== undefined) {
-      delete copy.state;
-      delete copy.workflowState;
-    }
-    return canonicalJson({
-      ...(parseStoredJson(raw) as object),
-      observation: copy,
-    });
-  };
-  return kept(admittedRaw, admitted) === kept(currentRaw, current);
-}
-
-/**
- * Whether a finished result may still be published although its issue was
- * read again since the admission. The newer read must be as complete as for an
- * offer. It may differ in the title, the labels, the priority, the assignee and
- * the parent, which a person sorts while the agent works, and in what this
- * attempt's claim wrote. A closed issue, one of `holdLabels`, one of
- * `pickupLabels` taken off, an assignee other than the claim's, or any other
- * change stops the result.
- */
-export function editedEvidenceMatches(
-  tx: Queries,
-  input: SourcePosition,
-  {
-    claimed,
-    holdLabels,
-    pickupLabels,
-  }: {
-    readonly claimed?: ClaimedTrackerFields | undefined;
-    readonly holdLabels: readonly string[];
-    readonly pickupLabels: readonly string[];
-  },
-): boolean {
-  return matchesTrackerEvidence(tx, input, (admitted, current) => {
-    const latest = trackerFacts(tx, input.partition, input.target, current);
-    return (
-      latest !== undefined &&
-      stillAdmits(
-        admitted,
-        latest.facts,
-        claimed,
-        latest.revision,
-        holdLabels,
-        pickupLabels,
-      )
-    );
-  });
-}
 
 export function sourceEvidenceMatches(
   tx: Queries,

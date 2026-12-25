@@ -47,15 +47,19 @@ function requireLinearRoute(
   return checked.route;
 }
 
-/** Verify a Linear pickup issue's key from Linear and include it in the title. */
-export async function linearPickupTitle(
+/** Verify a Linear pickup issue's key from Linear and include it in the title.
+ * Says what the description is now, if Linear shows it. */
+export async function linearPickupIssue(
   settings: PublisherSettings,
   workId: string,
   repo: string,
   title: string,
-): Promise<string> {
+): Promise<
+  | { readonly title: string; readonly description: string | undefined }
+  | undefined
+> {
   const route = requireLinearRoute(settings, workId, repo);
-  if (!route) return title;
+  if (!route) return undefined;
   const client = linearClient(
     route.work.organizationId,
     route.org.endpoint,
@@ -64,7 +68,10 @@ export async function linearPickupTitle(
   const read = await client.readIssue(route.work.teamId, route.work.itemId, {
     openOnly: false,
   });
-  return withIssueKey(title, read.issueKey);
+  return {
+    title: withIssueKey(title, read.issueKey),
+    description: read.bodyIncomplete ? undefined : read.issue.body,
+  };
 }
 
 /** Tracker adapter for settling a Linear issue after its GitHub PR merges. */

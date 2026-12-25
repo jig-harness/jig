@@ -23,6 +23,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { issueStop } from "./edited-issue.ts";
 import { followupOfAttempt } from "./followup.ts";
 import { recordSpend, type SpendCaps } from "./launch-spend.ts";
 import { foldWorkResult, type WorkResult } from "./measurement/report.ts";
@@ -239,6 +240,19 @@ function refusedAs({ outcome, summary = "" }: TerminalResult): {
     : { refusal: publicationRefusalCode(summary) };
 }
 
+/** The same with what stopped the result, where a host only learned that its
+ * issue changed. The Hub knows what did. */
+function namedRefusal(
+  tx: Queries,
+  result: TerminalResult,
+  pickupLabels: readonly string[],
+): ReturnType<typeof refusedAs> {
+  const refused = refusedAs(result);
+  if (refused.refusal !== "issue-changed") return refused;
+  const stop = issueStop(tx, result.workId, result.attempt, pickupLabels);
+  return stop ? { refusal: stop } : refused;
+}
+
 /** The host prefixes an agent's decline with its refusal code. */
 const DECLINE =
   /^(?:stale-revision|effect-forbidden|outside-scope|dependency-unavailable): /;
@@ -286,6 +300,7 @@ function closeAttempt(
   result: TerminalResult,
   nowMs: number,
   previous: string | null,
+  pickupLabels: readonly string[],
   unasked?: Unasked,
 ) {
   const { workId, attempt, outcome } = result;
@@ -300,7 +315,7 @@ function closeAttempt(
     result.roundComparisonMoved &&
     workId.startsWith("pull:");
   const followupSummary = summaryOfFollowup(tx, result);
-  const { refusal, ...agentRefusal } = refusedAs(result);
+  const { refusal, ...agentRefusal } = namedRefusal(tx, result, pickupLabels);
   const details = {
     ...agentRefusal,
     ...(checkoutRefusal ? { checkoutRefusal } : {}),
@@ -372,6 +387,7 @@ export function resultOperations(
   mutate: RecoveryMutation,
   now: () => number,
   spendCaps: SpendCaps = new Map(),
+  pickupLabels: readonly string[] = [],
 ) {
   return {
     /**
@@ -439,7 +455,15 @@ export function resultOperations(
           )
             recordProposal(tx, result, nowMs, stored.proposal);
           if (open && result.resultKind === "terminal")
-            closeAttempt(tx, opId, result, nowMs, stored.proposal, unasked);
+            closeAttempt(
+              tx,
+              opId,
+              result,
+              nowMs,
+              stored.proposal,
+              pickupLabels,
+              unasked,
+            );
           if (result.resultKind === "terminal")
             recordFollowupWrites(tx, result);
           const value: WorkResultReceipt = {
