@@ -2538,7 +2538,7 @@ The installed walkthroughs cover a
 [squashed merge while the Hub is down](../../tools/packages/after-merge.test.ts)
 and a merge that is seen again, a
 [host that dies](../../tools/packages/after-merge-kills.test.ts), a
-[stop and a revert](../../tools/packages/after-merge-queue.test.ts), and a
+[stop and a revert](../../tools/packages/after-merge-stops.test.ts), and a
 [pull request closed without a merge](../../tools/packages/after-merge-limits.test.ts).
 
 ## When work stops

@@ -1,4 +1,4 @@
-// Scope: `first-run-recovery-cases.ts` where nobody changed anything meanwhile.
+// Scope: `first-run-recovery-cases.ts` where the draft follows.
 import { afterAll, beforeAll } from "bun:test";
 import { LEFT_ALONE, recoveryCases } from "./first-run-recovery-cases.ts";
 import { isSkipped, SLOW } from "./first-run-walkthrough.ts";

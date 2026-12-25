@@ -1,6 +1,7 @@
 // Scope: an approved attempt of a first run whose dispatcher is killed on the
 // way to its draft, in the installed dispatcher, Hub and effect ledger.
 import { expect, test } from "bun:test";
+import { byCodeUnit } from "../../plugin/shared/code-unit-order.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import type { FirstRun } from "./first-run-fixture.ts";
 import { firstRunOf, isSkipped, SLOW } from "./first-run-walkthrough.ts";
@@ -15,23 +16,26 @@ type Cut =
 type Outcome = "published" | "missing" | "moved" | "stopped" | "held" | "lost";
 type Recovery = readonly [name: string, cut: Cut, outcome: Outcome];
 
-/** The forge has what the dead dispatcher left there, or no branch. */
+/** The forge has what the dead dispatcher left there, and the draft follows. */
 export const LEFT_ALONE: readonly Recovery[] = [
   ["before the push was admitted", "beforeConsume", "published"],
-  ["before the push", "beforePush", "missing"],
   ["after the push", "afterPush", "published"],
   ["after the forge accepted the draft", "afterPull", "published"],
   ["before the Hub heard of the draft", "beforeReport", "published"],
-  ["with the branch deleted", "afterPush", "missing"],
 ];
 
-/** Somebody changed the branch, the work or its lease meanwhile. */
+/** The branch is not the approved one, or the work or its lease ended
+ * meanwhile, and there is no draft. */
 export const CHANGED: readonly Recovery[] = [
+  ["before the push", "beforePush", "missing"],
+  ["with the branch deleted", "afterPush", "missing"],
   ["with the branch replaced", "afterPush", "moved"],
   ["with a stop", "afterPush", "stopped"],
-  ["with a hold", "afterPush", "held"],
   ["with an expired lease", "afterPush", "lost"],
 ];
+
+/** Its owner holds the work, and releases it. */
+export const HELD: readonly Recovery[] = [["with a hold", "afterPush", "held"]];
 
 const ISSUE = 12;
 const PROPOSED = "jig/issue-12-1";
@@ -124,7 +128,9 @@ function expectPublished(
   expect(forge.pulls).toMatchObject([
     { draft: true, head: PROPOSED, base: baseBranch },
   ]);
-  expect(forge.branches()).toEqual([...priorBranches, PROPOSED].sort());
+  expect(forge.branches()).toEqual(
+    [...priorBranches, PROPOSED].sort(byCodeUnit),
+  );
   expect(world.attempts(ISSUE)).toEqual(["completed"]);
   expect(world.effects(ISSUE)).toEqual([
     "1 launch settled",

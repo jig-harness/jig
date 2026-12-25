@@ -3,6 +3,7 @@
 import * as storage from "../../packages/hub/src/storage/index.ts";
 import { provisionPostgres } from "../../packages/hub/src/storage/postgres/connection.ts";
 import { RECORDED_TABLES } from "../../packages/hub/src/storage/row-changes.ts";
+import { byCodeUnit } from "../../plugin/shared/code-unit-order.ts";
 import { instance } from "../design/hub-storage-fixture.ts";
 import {
   initial,
@@ -74,7 +75,7 @@ const rowsOf = async (
             .sort(([a], [b]) => (`${a}` < `${b}` ? -1 : 1)),
         ),
       )
-      .sort();
+      .sort(byCodeUnit);
   return found;
 };
 const TABLES = [...RECORDED_TABLES, "database_origin", "stream_delta"];

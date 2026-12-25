@@ -60,19 +60,24 @@ const ASK_MS = 500;
 
 /** Where a host unit counts its owner's approvals, beside its programs. The
  * preload of the dispatcher reads it, see `afterApproval`. */
-const approvalsIn = (cwd: string) => join(cwd, "approvals");
+export const approvalsIn = (cwd: string) => join(cwd, "approvals");
 
 /** For a preload of the dispatcher: a `setTimeout`. A publication looks
- * for its approval every five seconds. Here an approval ends the pause that it
- * falls into, so the dispatcher looks at once, by the same look and with the
- * same count of tries. No other timer of five seconds changes: the end of a
- * pause is the only one that runs a function called `done`. */
+ * for its approval every five seconds. Here an approval ends the pause between
+ * two of those looks, so the dispatcher looks at once, by the same look and
+ * with the same count of tries. The other pauses of five seconds, such as the
+ * one before it asks an unreachable Hub again, last as long as ever: only
+ * `approved` in `packages/dispatcher/src/publisher/publish.ts` waits for an
+ * approval, and under another name the walkthroughs would only be slower. */
 export const afterApproval = (cwd: string) => `((wait) => {
   const { statSync } = require("node:fs");
   const count = () =>
     statSync(${JSON.stringify(approvalsIn(cwd))}, { throwIfNoEntry: false })?.size ?? 0;
+  const awaitsApproval = () =>
+    /\\bapproved\\d* \\(/.test(new Error("who waits").stack ?? "");
   return (run, ms, ...rest) => {
-    if (ms !== 5_000 || run.name !== "done") return wait(run, ms, ...rest);
+    if (ms !== 5_000 || run.name !== "done" || !awaitsApproval())
+      return wait(run, ms, ...rest);
     const before = count();
     const until = performance.now() + ms;
     const approved = setInterval(() => {

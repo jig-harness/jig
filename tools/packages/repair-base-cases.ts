@@ -173,6 +173,50 @@ export function recordedBaseCases(getSuite: () => Suite) {
   );
 }
 
+/** A host that loses its token goes on after the round. */
+export function lostTokenCase(getSuite: () => Suite) {
+  test.skipIf(isSkipped)(
+    "a token that is lost during admission ends its own attempt and not the host",
+    async () => {
+      const suite = getSuite();
+      await withPull(
+        suite,
+        async (world, serve) => {
+          await serve(async () => {
+            const { forge, review, publisherToken } = world;
+            assert(publisherToken, "Missing publisher token");
+            forge.recordedBase = review.recordedBase = forge.commit(
+              BASE_BRANCH,
+              "From the base.\n",
+              "README.md",
+            );
+            const away = `${publisherToken}.away`;
+            forge.beforeRoundRead = () => {
+              if (!world.effects(PULL).includes("1 launch possibly-started"))
+                return;
+              forge.beforeRoundRead = () => undefined;
+              renameSync(publisherToken, away);
+            };
+            planResolution(suite, "The sample, resolved.");
+            const pid = world.mainPid();
+            await world.tell();
+            await world.event("released", PULL);
+            renameSync(away, publisherToken);
+            expect(world.effects(PULL)).toEqual(["1 launch confirmed-absent"]);
+            expect(
+              world.events().filter(({ event }) => event === "following"),
+            ).toHaveLength(1);
+            expect(world.mainPid()).toBe(pid);
+          });
+        },
+        { approval: false },
+        BASE_BRANCH,
+      );
+    },
+    SLOW,
+  );
+}
+
 /** A round that starts no agent, or whose branch is no longer its own. */
 export function refusedRoundCases(getSuite: () => Suite) {
   test
@@ -228,47 +272,6 @@ export function refusedRoundCases(getSuite: () => Suite) {
             await world.says("head or base changes");
             expect(world.attempts(PULL)).toHaveLength(1);
             expect(forge.pushes).toBe(1);
-          });
-        },
-        { approval: false },
-        BASE_BRANCH,
-      );
-    },
-    SLOW,
-  );
-
-  test.skipIf(isSkipped)(
-    "a token that is lost during admission ends its own attempt and not the host",
-    async () => {
-      const suite = getSuite();
-      await withPull(
-        suite,
-        async (world, serve) => {
-          await serve(async () => {
-            const { forge, review, publisherToken } = world;
-            assert(publisherToken, "Missing publisher token");
-            forge.recordedBase = review.recordedBase = forge.commit(
-              BASE_BRANCH,
-              "From the base.\n",
-              "README.md",
-            );
-            const away = `${publisherToken}.away`;
-            forge.beforeRoundRead = () => {
-              if (!world.effects(PULL).includes("1 launch possibly-started"))
-                return;
-              forge.beforeRoundRead = () => undefined;
-              renameSync(publisherToken, away);
-            };
-            planResolution(suite, "The sample, resolved.");
-            const pid = world.mainPid();
-            await world.tell();
-            await world.event("released", PULL);
-            renameSync(away, publisherToken);
-            expect(world.effects(PULL)).toEqual(["1 launch confirmed-absent"]);
-            expect(
-              world.events().filter(({ event }) => event === "following"),
-            ).toHaveLength(1);
-            expect(world.mainPid()).toBe(pid);
           });
         },
         { approval: false },
@@ -336,10 +339,10 @@ export const UNTIL_PUSHED = [
   "before consume",
   "after consume",
   "after handover",
-  "after push",
 ] as const;
 /** Every kill of a repair after that. */
 export const ONCE_PUSHED = [
+  "after push",
   "before reconciliation",
   "before reporting the result",
 ] as const;

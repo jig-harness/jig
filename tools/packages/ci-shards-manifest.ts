@@ -3,18 +3,19 @@
  *
  * A shard has a PostgreSQL pair of its own and runs its two halves at once,
  * each a list of whole files (`ci-shard-halves.ts`, which also has the seconds
- * of each file). Six shards with about 390 s of files each keep a job to about
- * five minutes, a minute of setup included. A shard has its name from the
- * walkthroughs that lead it; the others fill it up:
+ * of each file). About 400 s of files keep the job of a shard to four or five
+ * minutes, its setup included. A shard has its name from the walkthroughs that
+ * lead it; the others fill it up:
  * - `boundary`: package boundary checks with Turborepo cache (no PostgreSQL)
  * - `first-run`: an issue from its offer to one draft
  * - `repair-rounds`: review, checks and conflict rounds, and the store's cases
- * - `repair-base`: repairs whose base changes, and the start on a long log
- * - `after-merge`: what follows a merge, and the owners' first run
+ * - `repair-base`: repairs whose base changes, and the owners' first run
+ * - `after-merge`: what follows a merge
  * - `program`: the Hub's own walkthroughs, retry cases and checkpoint tests,
  *   and every other PostgreSQL test file that no shard names
- * - `hub-postgres`: outages of a host or the Hub, and the Hub's database in
- *   PostgreSQL: every `hub-postgres-*` and `postgres-*` file that no shard names
+ * - `hub-postgres`: outages of a host or the Hub, first runs that are held, and
+ *   the Hub's database in PostgreSQL: its start on a long log, and every
+ *   `hub-postgres-*` and `postgres-*` file that no shard names
  *
  * The storage tests' second run (`hub-postgres-storage-<number>`) keeps three
  * cores busy, so no shard has two parts of it.
@@ -52,34 +53,29 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/first-run.test.ts",
           "tools/packages/first-run-kills.test.ts",
           "tools/packages/first-run-waits.test.ts",
-          "tools/packages/first-run-recovery.test.ts",
+          "tools/packages/first-run-outages.test.ts",
           "tools/packages/first-run-recovery-changes.test.ts",
           "tools/packages/hub-postgres-storage-1.test.ts",
         ],
         requiredCases: {
           "tools/packages/first-run.test.ts": [
             "take an issue from dispatch to one draft pull request, and then the next issue",
+            "claim and publish from the configured base after it changes",
           ],
           "tools/packages/first-run-kills.test.ts": [
             "do nothing twice when the Hub, the dispatcher or the harness is killed",
-            "claim and publish from the configured base after it changes",
           ],
           "tools/packages/first-run-waits.test.ts": [
-            "a result that waits for approval outlives a restart of the dispatcher",
             "outlive every token while a timer renews them, and wait when none does",
           ],
-          "tools/packages/first-run-recovery.test.ts": [
-            "recover an approved attempt after SIGKILL before the push was admitted",
-            "recover an approved attempt after SIGKILL before the push",
-            "recover an approved attempt after SIGKILL after the push",
-            "recover an approved attempt after SIGKILL after the forge accepted the draft",
-            "recover an approved attempt after SIGKILL before the Hub heard of the draft",
-            "recover an approved attempt after SIGKILL with the branch deleted",
+          "tools/packages/first-run-outages.test.ts": [
+            "a result that waits for approval outlives a restart of the dispatcher",
           ],
           "tools/packages/first-run-recovery-changes.test.ts": [
+            "recover an approved attempt after SIGKILL before the push",
+            "recover an approved attempt after SIGKILL with the branch deleted",
             "recover an approved attempt after SIGKILL with the branch replaced",
             "recover an approved attempt after SIGKILL with a stop",
-            "recover an approved attempt after SIGKILL with a hold",
             "recover an approved attempt after SIGKILL with an expired lease",
           ],
           "tools/packages/hub-postgres-storage-1.test.ts": [
@@ -147,6 +143,8 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/repair-base-refusals.test.ts",
           "tools/packages/repair-base-kills.test.ts",
           "tools/packages/repair-base-kills-once-pushed.test.ts",
+          "tools/packages/repair-base-survives.test.ts",
+          "tools/packages/first-run-owners.test.ts",
           "tools/packages/hub-postgres-storage-2.test.ts",
         ],
         requiredCases: {
@@ -161,7 +159,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "a conflict never launches an agent for a stale offer",
             "a conflict never launches an agent for a base advance during admission",
             "a conflict never launches an agent for a retarget during admission",
-            "a token that is lost during admission ends its own attempt and not the host",
             "a round whose branch moved during a restart pushes nothing and says why: before the Hub had the result",
             "a round whose branch moved during a restart pushes nothing and says why: while it waited for approval",
           ],
@@ -170,25 +167,22 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "a repair against an advancing base pushes once when killed before consume",
             "a repair against an advancing base pushes once when killed after consume",
             "a repair against an advancing base pushes once when killed after handover",
-            "a repair against an advancing base pushes once when killed after push",
           ],
           "tools/packages/repair-base-kills-once-pushed.test.ts": [
+            "a repair against an advancing base pushes once when killed after push",
             "a repair against an advancing base pushes once when killed before reconciliation",
             "a repair against an advancing base pushes once when killed before reporting the result",
+          ],
+          "tools/packages/repair-base-survives.test.ts": [
+            "a token that is lost during admission ends its own attempt and not the host",
             "a round killed at every step after its agent pushes, replies and resolves once (reserve)",
             "a round killed at every step after its agent pushes, replies and resolves once (consume)",
           ],
+          "tools/packages/first-run-owners.test.ts": [
+            "take an issue of each owner to a draft with that owner's tokens alone",
+          ],
           "tools/packages/hub-postgres-storage-2.test.ts": [
             "every storage test of part 2 passes on PostgreSQL",
-          ],
-        },
-      },
-      {
-        kind: "checkpoint",
-        files: ["tools/packages/recovery-log/hub-start-long-log.test.ts"],
-        requiredCases: {
-          "tools/packages/recovery-log/hub-start-long-log.test.ts": [
-            "a start verifies a log of 400,000 entries over a 10 ms round trip",
           ],
         },
       },
@@ -204,8 +198,8 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/after-merge.test.ts",
           "tools/packages/after-merge-kills.test.ts",
           "tools/packages/after-merge-queue.test.ts",
+          "tools/packages/after-merge-stops.test.ts",
           "tools/packages/after-merge-limits.test.ts",
-          "tools/packages/first-run-owners.test.ts",
           "tools/packages/hub-connector-program.test.ts",
           "tools/packages/hub-postgres-storage-3.test.ts",
         ],
@@ -217,18 +211,17 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/after-merge-kills.test.ts": [
             "a follow-up killed at every step after its agent files, comments and closes once (reserve)",
             "a follow-up killed at every step after its agent files, comments and closes once (consume)",
-            "an upgrade writes a follow-up that waited for approval once, and a reopened issue stays open",
           ],
           "tools/packages/after-merge-queue.test.ts": [
-            "write nothing twice when the host dies, and nothing after a stop or a revert",
+            "an upgrade writes a follow-up that waited for approval once, and a reopened issue stays open",
             "settle five queued merges through one host slot",
+          ],
+          "tools/packages/after-merge-stops.test.ts": [
+            "write nothing twice when the host dies, and nothing after a stop or a revert",
           ],
           "tools/packages/after-merge-limits.test.ts": [
             "a follow-up whose agent never answers ends at its deadline, and the next one writes once",
             "leave the issue of a pull request closed without a merge to a person",
-          ],
-          "tools/packages/first-run-owners.test.ts": [
-            "take an issue of each owner to a draft with that owner's tokens alone",
           ],
           "tools/packages/hub-connector-program.test.ts": [
             "take an enrolled connector's reports on the installed Hub, and nothing its grant does not cover",
@@ -254,6 +247,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/hub-shipped-routes.test.ts",
           "tools/packages/hub-restore-bindings.test.ts",
           "tools/packages/hub-merge-readiness.test.ts",
+          "tools/packages/first-run-recovery.test.ts",
           "tools/packages/hub-postgres-storage-4.test.ts",
         ],
         requiredCases: {
@@ -290,6 +284,12 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "a green reviewer check needs a witness for this head",
             "readiness keeps a complete pinned comparison including previous paths",
             "a Hub restart keeps the comparison and original readiness expiry",
+          ],
+          "tools/packages/first-run-recovery.test.ts": [
+            "recover an approved attempt after SIGKILL before the push was admitted",
+            "recover an approved attempt after SIGKILL after the push",
+            "recover an approved attempt after SIGKILL after the forge accepted the draft",
+            "recover an approved attempt after SIGKILL before the Hub heard of the draft",
           ],
           "tools/packages/hub-postgres-storage-4.test.ts": [
             "every storage test of part 4 passes on PostgreSQL",
@@ -334,6 +334,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
         files: [
           "tools/packages/host-outage.test.ts",
           "tools/packages/host-outage-kept.test.ts",
+          "tools/packages/first-run-held.test.ts",
           "tools/packages/hub-postgres-store-breaks.test.ts",
           "tools/packages/hub-postgres-storage-5.test.ts",
         ],
@@ -344,6 +345,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/host-outage-kept.test.ts": [
             "a result that the Hub knows stays with its host while that host is away",
             "a result that ended while the Hub was killed is published by its own host, also when that one is back last",
+          ],
+          "tools/packages/first-run-held.test.ts": [
+            "recover an approved attempt after SIGKILL with a hold",
           ],
           "tools/packages/hub-postgres-store-breaks.test.ts": [
             "a store that cannot learn what became of a decision decides and reads nothing more",
@@ -356,10 +360,14 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
       {
         kind: "checkpoint",
         files: [
+          "tools/packages/recovery-log/hub-start-long-log.test.ts",
           "tools/packages/hub-postgres-schema.test.ts",
           "tools/packages/hub-head-changes.test.ts",
         ],
         requiredCases: {
+          "tools/packages/recovery-log/hub-start-long-log.test.ts": [
+            "a start verifies a log of 400,000 entries over a 10 ms round trip",
+          ],
           "tools/packages/hub-postgres-schema.test.ts": [
             "every SQLite schema step has a PostgreSQL side",
             "a PostgreSQL database holds the same tables, keys and indexes as SQLite at every version",

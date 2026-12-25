@@ -45,6 +45,8 @@ export interface Merges extends FirstRun {
   approveFollowup(pull: number): Promise<void>;
 }
 
+const WITH_APPROVAL = { followupApproval: true };
+
 /** For the suite of one test file, which starts after the file is read. */
 export function mergesOf(getSuite: () => Suite) {
   /** What the agent leaves, at once or when it is told to. */
@@ -133,7 +135,7 @@ export function mergesOf(getSuite: () => Suite) {
       ) => Promise<unknown>,
     ) => Promise<void>,
     baseBranch = "main",
-    publisher: object = { followupApproval: true },
+    publisher: object = WITH_APPROVAL,
   ) {
     await withProgram(async (program: Program) => {
       const { clock } = program;
