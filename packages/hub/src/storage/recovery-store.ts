@@ -38,8 +38,27 @@ export interface RunCommits {
    * is slow. `committed` runs in the caller's turn, as soon as readers see the
    * commit. The promise settles once the commit is durable. It rejects with
    * `UnflushedCommit` when nobody can say so, and with anything else when the
-   * transaction left nothing. */
-  commitServing(committed?: () => void): Promise<number>;
+   * transaction left nothing. `ends` says that the run makes no other commit,
+   * so the next start folds the log. */
+  commitServing(
+    committed?: (commits: number) => void,
+    ends?: boolean,
+  ): Promise<number>;
+}
+
+/** Make the last commit of a run and `record` its number. That starts as soon as
+ * the commit stands, and both then wait for the disk, so a stop that is killed
+ * while it waits has recorded its end. */
+export async function endRun<T>(
+  run: RunCommits,
+  record: (commits: number) => Promise<T>,
+): Promise<T> {
+  const recorded = Promise.withResolvers<T>();
+  const [, ended] = await Promise.all([
+    run.commitServing((commits) => recorded.resolve(record(commits)), true),
+    recorded.promise,
+  ]);
+  return ended;
 }
 
 export interface RecoveryStore {
@@ -133,9 +152,11 @@ export function sqliteStore(
       return refused?.ok === false ? refused : undefined;
     },
     close() {
-      reader?.close();
       run.close();
+      // The last connection to close folds the log if it can write. This one
+      // cannot, so the next start does it.
       sqlite.close();
+      reader?.close();
     },
   };
 }

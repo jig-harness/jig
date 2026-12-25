@@ -284,6 +284,8 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     | { path: string; connection: ReturnType<typeof connect> }
     | undefined;
   let foldDue = false;
+  /** Purged evidence still stands in the write-ahead log. */
+  let evidenceLeft = false;
   try {
     path = locate(given);
     connection = connect(path);
@@ -486,7 +488,8 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     });
     const copyEmptied =
       copyPath === undefined || walSalts(copyPath) !== copyBefore;
-    if (emptied.ok && walSalts(path) !== before && copyEmptied) foldDue = false;
+    if (emptied.ok && walSalts(path) !== before && copyEmptied)
+      foldDue = evidenceLeft = false;
   }
 
   /** Both files as they are now, after a write under this fence. */
@@ -613,18 +616,22 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     }
   }
 
-  /** Commit as the holder of the fence, who then looks after both files. */
+  /** Commit as the holder of the fence, who then looks after both files. The
+   * write that ends a run leaves the write-ahead log to the first write of the
+   * next one, unless purged evidence is in it. */
   async function write<T>(
     expected: RecoveryFence,
     run: () => RecoveryResult<T>,
+    ends = false,
   ): Promise<RecoveryResult<T>> {
     while (writing) await writing;
     if (stopped || closing) return failure("unavailable");
     const turn = Promise.withResolvers<void>();
     writing = turn.promise;
+    const begun = last !== undefined && matchesFence(last.fence, expected);
     try {
       const result = await commitFlushed(expected, run);
-      if (!result.ok) return result;
+      if (!result.ok || (ends && begun && !evidenceLeft)) return result;
       try {
         afterCommit(expected);
       } catch (error) {
@@ -698,7 +705,7 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
 
   function closeNow() {
     try {
-      if (last && !stopped) fold(last.fence);
+      if (evidenceLeft && last && !stopped) fold(last.fence);
     } catch (error) {
       refuse(error);
     } finally {
@@ -721,9 +728,10 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
       whenIdle(() => read(run, expected)),
     /** The next write empties the write-ahead log of what was deleted. */
     emptyLog() {
-      foldDue = true;
+      foldDue = evidenceLeft = true;
     },
-    /** A write that still waits for the disk ends first. One that waits for
+    /** Leaves the write-ahead log to the next run, which finds it as after a
+     * crash. A write that still waits for the disk ends first. One that waits for
      * its turn has changed nothing, and is refused. */
     close() {
       closing = true;

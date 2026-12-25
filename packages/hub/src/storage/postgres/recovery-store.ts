@@ -116,9 +116,9 @@ function countedCommits(
       return commits;
     },
     // The server flushes, and the session waits for its answer.
-    async commitServing(committed?: () => void) {
+    async commitServing(committed?: (commits: number) => void) {
       const number = run.commit();
-      committed?.();
+      committed?.(number);
       return number;
     },
   };
