@@ -215,7 +215,7 @@ const LABEL_MAX = 60;
 
 export function labelOf(item: ViewerInboxItem): string {
   const kind = kindOf(item);
-  if (kind === "round" && isUnread(item)) return "Not read from GitHub";
+  if (kind === "round" && isUnread(item)) return "Not fully read from GitHub";
   if (kind !== "question") return texts[kind].label;
   const label = words(item.decision?.framing.class ?? "Decision");
   // An agent may name the kind of its question as it likes.
