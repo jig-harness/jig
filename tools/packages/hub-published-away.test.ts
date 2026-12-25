@@ -61,10 +61,15 @@ function heldBack({ hub, scratch, enrollment }: On) {
 }
 
 /** Why a person's request for another try is refused. */
-function retryRefusal({ hub }: On) {
+function retryRefusal({ hub, scratch }: On) {
   using db = new Database(hub.config.databasePath, { readonly: true });
   db.run("PRAGMA query_only=1");
-  const asked = grantRetrySlot(drizzle({ client: db }), ISSUE, { attempt: 1 });
+  const asked = grantRetrySlot(
+    drizzle({ client: db }),
+    ISSUE,
+    { attempt: 1 },
+    { isPerson: true, nowMs: scratch.clock.now() },
+  );
   return asked && "code" in asked ? asked.code : undefined;
 }
 

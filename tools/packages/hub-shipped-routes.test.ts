@@ -62,6 +62,8 @@ const BESIDE = new Map<string, string>([
     "/feed/rollout/status": "rollout.status",
     "/feed/work/diff": "work.diff",
     "/feed/work/rounds": "work.rounds",
+    "/feed/write/check": "write.check",
+    "/feed/write/settle": "write.settle",
   }).flatMap(([path, name]) =>
     viewer(`POST ${path}`).map((route) => [route, name] as const),
   ),

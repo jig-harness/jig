@@ -27,6 +27,7 @@ import {
   awaitsApproval,
   isFollowup,
   isPublished,
+  isSettled,
   ROUND_WAIT_EXPIRED,
   time,
 } from "./attempt-facts.ts";
@@ -170,10 +171,10 @@ export function inboxStampOf(items: readonly ViewerInboxItem[]): string {
 type DescribedEffect = NonNullable<ReturnType<InboxStorage["describedEffect"]>>;
 
 /** Whether whoever sees these hosts beside the work sees this effect. */
-const effectVisible = (
+export const effectVisible = (
   access: ViewerAccess,
   repoId: string,
-  { hostId, hostRevoked }: DescribedEffect,
+  { hostId, hostRevoked }: Pick<DescribedEffect, "hostId" | "hostRevoked">,
 ): boolean =>
   hostsOn(access, repoId).includes(hostId) ||
   (hostRevoked && fleetScopeOn(access, repoId) === "all");
@@ -595,7 +596,7 @@ function exhaustedEntry(
     work.controls.length === 0 &&
     attempt !== undefined &&
     attempt.terminal !== null &&
-    work.settled === undefined &&
+    !isSettled(work) &&
     work.order?.remaining === 0 &&
     !(hostVisible && isPublished(work));
   if (!eligible) return undefined;

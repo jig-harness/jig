@@ -125,6 +125,25 @@
   margin-block-start: 0;
 }
 
+.unknown-write :is(h3, p) {
+  margin: 0;
+}
+.unknown-write > div:not(.unknown-write-answers) {
+  display: grid;
+  gap: 4px;
+}
+.unknown-write [role="status"]:empty {
+  display: none;
+}
+.unknown-write-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.unknown-write > .button {
+  justify-self: start;
+}
+
 @media (max-width: 760px) {
   .inbox-why {
     font-size: 14px;
@@ -132,7 +151,9 @@
   .inbox-since {
     padding-block-end: 12px;
   }
-  [data-section="inbox"] :is(.publication-result, .merge-standing) > .button {
+  [data-section="inbox"]
+    :is(.publication-result, .merge-standing, .unknown-write-answers)
+    > .button {
     width: 100%;
     min-height: 44px;
   }

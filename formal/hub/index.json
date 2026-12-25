@@ -1641,10 +1641,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "23648b5ad41ea8c26780c7bcd6bb047e82ea7b440c501d8e1da721f3e19f072f",
+      "specSha256": "5a0e37345d2ce05b0f60e965a27d70a9e3651f8688ccefe0e877ada7e75400aa",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "The bounded models have no escalated state, and they treat a proof as valid or not: which names a valid one compares, and whose word ends the effects of a revoked host, also once it is enrolled again, are below them. The Lean admission model, which has the state, lets an administrator end any launch, so it proves more than the Hub allows."
+      "unchangedReason": "The bounded models have no escalated state, and they treat a proof as valid or not: which names a valid one compares, and whose word ends the effects of a revoked host, also once it is enrolled again, are below them. The Lean admission model, which has the state, lets an administrator end any launch, so it proves more than the Hub allows. That the Hub itself or a dashboard operator may name the outcome of a write uses the same operator decision, so no modeled rule reads who decides."
     },
     {
       "id": "OP-EFF-05",
@@ -1692,10 +1692,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "fbdaecbfb243ca5d9cca5e236723b4655115dff4a3105d45530a9b682542985c",
+      "specSha256": "bca34c061e0a2ad21b3141b857d46119ee9f65298673c2c279e0fb651bc58859",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "The existing escalation is unchanged; its section now ends before the new hosted merge operation."
+      "unchangedReason": "The existing escalation is unchanged. The section only stops naming the server command as the one way to an operator decision, and the model has no escalated state."
     },
     {
       "id": "OP-EFF-10",

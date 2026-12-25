@@ -59,6 +59,7 @@ import {
 } from "../../packages/hub/src/program/issue-offers.ts";
 import { answerActions } from "../../packages/hub/src/viewer/answer-actions.ts";
 import { publicationActions } from "../../packages/hub/src/viewer/publication-actions.ts";
+import { writeActions } from "../../packages/hub/src/viewer/write-actions.ts";
 import { workDispatchActions } from "../../packages/hub/src/viewer/work-dispatch.ts";
 import {
   type FeedReadOptions,
@@ -468,6 +469,7 @@ export async function openHub(
             verifiedHosts: options.dashboardApprovalHosts,
           })
         : {}),
+      ...writeActions({ ...views, repositoryOf, forge: options.forge }),
       ...answerActions({
         ...views,
         repositoryOf,

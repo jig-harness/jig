@@ -221,24 +221,31 @@ export function byOwner(
  * refuses a repository of an owner this Hub does not read. */
 export function forgeByOwner(
   repositories: readonly GithubRepository[],
-  apiOf: (ownerId: string) => Pick<GitHubApi, "rest">,
-): Pick<GitHubApi, "rest"> {
+  apiOf: (ownerId: string) => Pick<GitHubApi, "rest" | "graphql">,
+): Pick<GitHubApi, "rest" | "graphql"> {
   const owners = new Map(
     repositories.map(({ owner, ownerId }) => [owner.toLowerCase(), ownerId]),
   );
+  const readerOf = (owner = "") => {
+    const ownerId = owners.get(owner.toLowerCase());
+    return ownerId === undefined ? undefined : apiOf(ownerId);
+  };
+  const unread = {
+    ok: false,
+    failure: {
+      code: "unauthorized",
+      reason: "no configured owner reads this repository",
+    },
+  } as const;
   return {
-    rest(request) {
-      const [, owner = ""] = /^repos\/([^/]+)\//.exec(request.path) ?? [];
-      const ownerId = owners.get(owner.toLowerCase());
-      return ownerId === undefined
-        ? Promise.resolve({
-            ok: false,
-            failure: {
-              code: "unauthorized",
-              reason: "no configured owner reads this repository",
-            },
-          })
-        : apiOf(ownerId).rest(request);
+    async rest(request) {
+      const [, owner] = /^repos\/([^/]+)\//.exec(request.path) ?? [];
+      return (await readerOf(owner)?.rest(request)) ?? unread;
+    },
+    // A query names nodes, so its caller names the repository beside it.
+    async graphql(request) {
+      const [owner] = request.repository?.split("/") ?? [];
+      return (await readerOf(owner)?.graphql(request)) ?? unread;
     },
   };
 }
