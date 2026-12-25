@@ -1,7 +1,7 @@
 /**
  * Measured CI shard manifest for the `packages` job in `.github/workflows/gates.yml`.
  *
- * Shards are balanced from hosted runs of 2026-12-23 and 2026-12-24 so that
+ * Shards are balanced from hosted runs of 2026-12-23 to 2026-12-25 so that
  * each PostgreSQL job, which runs its two halves at once, takes about 5-6
  * minutes including setup:
  * - `boundary`: package boundary checks with Turborepo cache (no PostgreSQL)
@@ -9,7 +9,7 @@
  * - `repair-rounds`: `tools/packages/repair-rounds.test.ts`
  * - `repair-base`: `tools/packages/repair-base.test.ts` and the owners' first run
  * - `after-merge`: `tools/packages/after-merge.test.ts` and the PostgreSQL
- *   store's cases (~575s of tests)
+ *   store's cases (~545s of tests)
  * - `program`: the remaining walkthroughs, retry cases and checkpoint tests
  *   (~445s of tests), and every other PostgreSQL test file that no shard names
  * - `hub-postgres`: the Hub's database in PostgreSQL. It holds every

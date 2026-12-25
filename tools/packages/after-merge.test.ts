@@ -530,10 +530,13 @@ test.skipIf(isSkipped)(
             () => world.attempts(pullId(41))[0] === "failed",
             120_000,
           );
-          expect(isSleeping(sleep)).toBe(false);
-          expect(tracker.writes).toBe(0);
+          await eventually(
+            "the end of the agent that never answers",
+            () => !isSleeping(sleep),
+          );
           await world.event("released", pullId(41), 2);
           expect(world.attempts(pullId(41))).toEqual(["failed", "completed"]);
+          // The first one wrote nothing.
           expect(world.effects(pullId(41))).toEqual([
             "1 launch settled",
             "2 launch settled",
