@@ -430,6 +430,17 @@ another process holds the lock past the wait, or when a confirmed dead
 collector still owns the scratch writer record. An inherited scope uses its
 existing registration.
 
+A run inside another scope does not go on in report-only mode when a
+collection holds the lock past the wait: it fails with `collection in
+progress`, `retry creation`. Such a run is a child that
+inherits a run's registration, or a scope made under another scope's root. It
+needs the lock to acknowledge its launch, to write its owner record and to add
+its root to the registration it joins, and a collection that holds the lock
+may be proving that enclosing tree abandoned and moving it. Only the admission
+puts the new scope's records before that proof, so such a run refuses rather
+than risk its scratch. A full registry does not stop it, because it takes no
+new slot. Run it again once the collection has ended.
+
 The collector reads up to 100,000 registration folders a page, the default
 limit, with a two-minute read budget, so one run covers a full store. It builds
 a name index from the existing directory and records where a collecting run
