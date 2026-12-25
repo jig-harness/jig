@@ -901,11 +901,12 @@ After a lapse, the agent launch stays for its host to settle when it returns, an
 keeps back no other round, follow-up or retry: an isolated agent reaches no
 forge, and the ended attempt can reserve no push, pull request or tracker
 write. A host that returns finds the attempt closed. An attempt whose result
-waits for its owner is not ended this way, because only its own host holds
+is not published yet is not ended this way, because only its own host holds
 the change: a pull request is therefore published once, by that host. The Hub
-starts no other attempt meanwhile, however long the host stays away.
+starts no other attempt meanwhile, however long the host stays away. An attempt
+whose pull request is open already needs nothing from you, as described below.
 
-Once the lease of such a result has been over for an hour, for an issue, a
+Once the lease of such an unpublished result has been over for an hour, for an issue, a
 repair round or a follow-up, one Inbox card says that its machine is away. It
 names the work, and the machine to viewers who may see it. It goes away when the
 host renews the lease or publishes the result, and when a person stops the work.
@@ -916,6 +917,20 @@ Only the dispatcher process that still holds the result can renew a lease that
 has ended. If that process or its host never returns, stop the work. The Hub
 then ends the attempt as `released:stopped` with its next look, and the work can
 be tried again once you release the stop.
+
+An attempt on an issue whose pull request is open has nothing left to publish.
+If its machine goes away before it reports the end, the pull request gets no
+repair round until the Hub ends the attempt as `published`, an hour after its
+lease ended, and logs `hub.attempt-lapsed`. You need not stop the work. While
+another write of the attempt has an unknown outcome, it stays open, and after
+that hour one Inbox card tells viewers who may see its machine that it is away,
+also when the issue was closed meanwhile. Once the write itself waits for a
+person, its own card takes that place for viewers who may see it. Stop does not
+settle the write. If the machine never returns, revoke its host: the write then
+waits for [your decision](#decide-an-effect-that-nothing-settles), and once you
+decided it, the Hub ends the attempt. A machine that comes back later finds the
+attempt closed: it can write nothing for it. Its late report does not change how
+the attempt ended, but the usage in it is still counted.
 
 Relay can approve results only while `dashboardApprovalHosts` names every
 active dispatcher host. Until a new host's ID is added there, the results of
@@ -2608,7 +2623,9 @@ These came after its launch was recorded:
 | `released:stopped` | Its machine was told to stop | a person | 2 tries, then a person | 3 tries, then a person |
 | `released:superseded` | Other work took its place | a person | 2 tries, then a person | 3 tries, then a person |
 
-`completed` and `released:completed` end finished work. The tries of a repair
+`completed` and `released:completed` end finished work, and so does `published`,
+with which the Hub ends an attempt on an issue whose machine opened the pull
+request and stayed away for an hour after the lease ended. The tries of a repair
 round are those on one head, since a new commit starts the count again; for a
 conflict round a new base commit does too. Five rounds of a kind reach a person
 on any head (`round-limit`). For `released:source-ineligible`, a repair round
