@@ -149,7 +149,7 @@ export function recordPullReadiness(
       headSha,
       observedAtMs,
       isOpen: pull.state === "open",
-      sameBase,
+      baseChanged: !sameBase,
       verdict,
       mergeState: pullReadiness.mergeState,
     },

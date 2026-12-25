@@ -27,7 +27,8 @@ export interface SettledPull {
 interface PullState {
   readonly autoMergeUntilMs?: number;
   readonly baseChanged?: true;
-  /** Neither opened by an attempt of the Hub nor handed over to it. */
+  /** Neither opened by an attempt of the Hub nor handed over to it. A read
+   * with shared openings serves notifications, which do not say it. */
   readonly outside?: true;
   readonly repairRounds?: {
     readonly count: number;
@@ -95,7 +96,9 @@ function pullState(
   return {
     ...(autoMergeUntilMs === undefined ? {} : { autoMergeUntilMs }),
     ...(baseChanged ? { baseChanged: true } : {}),
-    ...(wasDoneOutside(db, own, branch) ? { outside: true } : {}),
+    ...(!sharedOpenings && wasDoneOutside(db, own, branch)
+      ? { outside: true }
+      : {}),
     ...(repoIds.length
       ? {
           repairRounds: {

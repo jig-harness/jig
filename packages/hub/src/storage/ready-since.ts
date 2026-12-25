@@ -16,7 +16,8 @@ interface Read {
   readonly headSha: string | undefined;
   readonly observedAtMs: number;
   readonly isOpen: boolean;
-  readonly sameBase: boolean;
+  /** The read saw it aimed at another branch than it was opened for. */
+  readonly baseChanged: boolean;
   readonly verdict: PullJudgment;
   readonly mergeState: string | null;
 }
@@ -74,8 +75,8 @@ export function readySince(
   before: ReadySince | undefined,
   read: Read,
 ): ReadySince | undefined {
-  const { headSha, observedAtMs, isOpen, sameBase, verdict } = read;
-  if (!isOpen || !sameBase || !isUnknown(read)) return undefined;
+  const { headSha, observedAtMs, isOpen, baseChanged, verdict } = read;
+  if (!isOpen || baseChanged || !isUnknown(read)) return undefined;
   const kept =
     before && (headSha === undefined || headSha === before.headSha)
       ? before

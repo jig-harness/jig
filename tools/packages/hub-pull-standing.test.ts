@@ -21,6 +21,7 @@ import {
   MINUTE,
   openWork,
   PULL,
+  storeRunningAttempts,
   storeWork,
 } from "./hub-work-fixture.ts";
 
@@ -126,19 +127,22 @@ test("a pull request that an attempt opened is the Hub's own", async () => {
   });
 });
 
-test("an opening without a known outcome claims nothing on its branch", async () => {
-  await withPull(async ({ hub, read, row }) => {
-    opening(hub, "possibly-sent", {});
-    const paths = ["src/widget.ts"];
-    await read({ paths, headBranch: "feat/widget" });
-    expect(await row()).not.toHaveProperty("openedOutside");
-    // Its branch is not known, so it may be that one.
-    await read();
-    expect(await row()).not.toHaveProperty("openedOutside");
-    await read({ paths, headBranch: "feat/another" });
-    expect((await row()).openedOutside).toBe(true);
-  });
-});
+test.each(["possibly-sent", "escalated"])(
+  "an opening that is %s claims nothing on its branch",
+  async (status) => {
+    await withPull(async ({ hub, read, row }) => {
+      opening(hub, status, {});
+      const paths = ["src/widget.ts"];
+      await read({ paths, headBranch: "feat/widget" });
+      expect(await row()).not.toHaveProperty("openedOutside");
+      // Its branch is not known, so it may be that one.
+      await read();
+      expect(await row()).not.toHaveProperty("openedOutside");
+      await read({ paths, headBranch: "feat/another" });
+      expect((await row()).openedOutside).toBe(true);
+    });
+  },
+);
 
 test("a pull request that was handed over is no longer outside work", async () => {
   await using on = await openTakeover();
@@ -219,6 +223,37 @@ test("a hold in the Hub hides the wait and starts it again", async () => {
     storeWork(hub, (db) =>
       db.run("UPDATE control_request SET disposition='superseded'"),
     );
+    const since = await read();
+    expect((await row()).readySinceMs).toBe(since);
+  });
+});
+
+test("a running attempt hides the wait and starts it again", async () => {
+  await withPull(async ({ scratch, hub, read, row }) => {
+    await read();
+    storeRunningAttempts(hub, [PULL], scratch.clock.now());
+    await read();
+    expect(await row()).not.toHaveProperty("readySinceMs");
+    storeWork(hub, (db) =>
+      db.run("UPDATE attempt SET terminal='completed' WHERE work_id=?", [PULL]),
+    );
+    const since = await read();
+    // An attempt on it does not make the work the Hub's own.
+    expect(await row()).toMatchObject({
+      readySinceMs: since,
+      openedOutside: true,
+    });
+  });
+});
+
+test("another base than it was opened for starts the wait again", async () => {
+  await withPull(async ({ hub, read, row }) => {
+    opening(hub, "confirmed-applied", {
+      appliedProof: { forgeRecordId: "7" },
+    });
+    await read();
+    await read({ ref: "other" });
+    expect(await row()).not.toHaveProperty("readySinceMs");
     const since = await read();
     expect((await row()).readySinceMs).toBe(since);
   });

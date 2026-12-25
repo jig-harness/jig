@@ -335,9 +335,7 @@ function mergeRow(work: WorkItem, repoId: string, nowMs: number): Partial<Row> {
   const readiness = readinessOf(work, nowMs);
   const readySinceMs = work.pullJudgment?.readySinceMs;
   return {
-    ...(work.outside && !work.attempt && readiness
-      ? { openedOutside: true }
-      : {}),
+    ...(work.outside && readiness ? { openedOutside: true } : {}),
     ...(readiness === "ready" && readySinceMs !== undefined
       ? { readySinceMs }
       : {}),

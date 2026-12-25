@@ -6,7 +6,8 @@ import { once } from "./item-facts.ts";
 import type { ManagedPull } from "./publication.ts";
 
 /** The branches of pull requests that a host may have opened without the Hub
- * knowing the outcome yet. */
+ * knowing the outcome yet. A write is `possibly-sent` before its host makes it:
+ * only a launch ever starts or runs. */
 const undecidedOpenings = (db: Queries): ReadonlySet<string> =>
   once(
     db,
