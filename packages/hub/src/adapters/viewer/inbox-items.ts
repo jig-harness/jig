@@ -389,32 +389,32 @@ function followupEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   };
 }
 
-/** What an open attempt still owes that only its host can say or do. One that
- * opened its pull request and owes nothing more is ended by the Hub. Of an
- * unknown write only a viewer is told who may see the host. */
+/** What an attempt still owes that only its host can say or do. A stop gives
+ * up an unpublished result, but settles no write. An unknown write counts also
+ * after the work was closed, because it still keeps other work waiting, and
+ * only a viewer is told of it who may see the host. One that opened its pull
+ * request and owes nothing more is ended by the Hub. */
 function owedByHost(
-  attempt: Attempt,
+  { item, settled, controls }: WorkItem,
+  { terminal, publication, hasUnknownWrite }: Attempt,
   hostVisible: boolean,
 ): string | undefined {
-  const { terminal, publication, hasUnknownWrite } = attempt;
-  if (terminal !== null || !publication) return undefined;
-  if (publication.state !== "opened") return "an unpublished result";
+  if (!publication) return undefined;
+  const isGivenUp = terminal !== null || controls.includes("stop");
+  if (!isGivenUp && publication.state !== "opened")
+    // A merged pull request counts while its follow-up is owed.
+    return !sourceEnd(item) || settled?.followup
+      ? "an unpublished result"
+      : undefined;
   return hasUnknownWrite && hostVisible
     ? "a write of unknown outcome"
     : undefined;
 }
 
-/** Whether a person still has to decide about the work. A merged pull request
- * counts while its follow-up is owed. An unknown write counts also after its
- * issue was closed, because it keeps the open pull request waiting. */
-const isUndecided = ({ item, settled, controls, attempt }: WorkItem): boolean =>
-  !controls.includes("stop") &&
-  (!sourceEnd(item) || !!settled?.followup || !!attempt?.hasUnknownWrite);
-
 /** An unpublished result, or a write of unknown outcome beside an open pull
- * request, whose host stayed away. The Hub starts nothing in its place, so a
- * person waits for the host, or stops the work of an unpublished result, or
- * revokes the host of an unknown write. */
+ * request or after a stop, whose host stayed away. The Hub starts nothing in
+ * its place, so a person waits for the host, or stops the work of an
+ * unpublished result, or revokes the host of an unknown write. */
 function awayEntry(
   work: WorkItem,
   repoId: string,
@@ -422,12 +422,8 @@ function awayEntry(
   nowMs: number,
 ): RankedItem | undefined {
   const { attempt } = work;
-  const owed = attempt && owedByHost(attempt, hostVisible);
-  if (
-    !owed ||
-    nowMs < attempt.leaseExpiresAtMs + RESULT_AWAY_MS ||
-    !isUndecided(work)
-  )
+  const owed = attempt && owedByHost(work, attempt, hostVisible);
+  if (!owed || nowMs < attempt.leaseExpiresAtMs + RESULT_AWAY_MS)
     return undefined;
   const inboxId = inboxSubjectId("away", `${work.workId}:${attempt.number}`);
   return {
@@ -604,7 +600,8 @@ function exhaustedEntry(
     attempt.terminal !== null &&
     !isSettled(work) &&
     work.order?.remaining === 0 &&
-    !(hostVisible && isPublished(work));
+    // The Hub refuses a retry while the outcome of a write is unknown.
+    !(hostVisible && (isPublished(work) || attempt.hasUnknownWrite));
   if (!eligible) return undefined;
   const inboxId = retryInboxId(work.workId, attempt.number);
   return {

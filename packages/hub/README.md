@@ -922,6 +922,10 @@ Once the lease of such an unpublished result has been over for an hour, for an i
 repair round or a follow-up, one Inbox card says that its machine is away. It
 names the work, and the machine to viewers who may see it. It goes away when the
 host renews the lease or publishes the result, and when a person stops the work.
+A stop settles no write, though. If the outcome of one is unknown, the card
+stays, or comes once the hour is over, for viewers who may see the machine: it
+then names the write instead of the result, also after the attempt ended and the
+stop was released. It goes away when the write is settled or its host is revoked.
 If a write of the attempt has an unknown outcome, a viewer who sees the card for
 that write gets only that one until it is settled. After the Hub itself was down
 for longer than an hour, such a card can show until the host renews its lease.
@@ -938,7 +942,7 @@ another write of the attempt has an unknown outcome, it stays open, and after
 that hour one Inbox card tells viewers who may see its machine that it is away,
 also when the issue was closed meanwhile. Once the write itself waits for a
 person, its own card takes that place for viewers who may see it. Stop does not
-settle the write. If the machine never returns, revoke its host: the write then
+settle the write, so the card stays after one. If the machine never returns, revoke its host: the write then
 waits for [your decision](#decide-an-effect-that-nothing-settles), and once you
 decided it, the Hub ends the attempt. A machine that comes back later finds the
 attempt closed: it can write nothing for it. Its late report does not change how
