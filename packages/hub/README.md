@@ -3357,6 +3357,15 @@ reads Jira: it writes no label, comment or status there.
   itself (401), the Hub also logs `hub.source-credential` (`source: jira`), once
   when that begins and once when it ends. A 403 to the searches or to the profile
   writes no such line: Health shows it, with Jira's reads as `failing`.
+- **Right before the Hub offers an issue by its label**, once a host has room
+  for it, it reads that issue from Jira again, and then each issue that blocks
+  it. It offers the issue only when every one of these reads worked, the
+  blockers are closed, and the issue's status, labels, assignee and project are
+  what they were. So an issue that was closed, moved, deleted or lost its label
+  since the last search is not offered, also while Jira is down or limits
+  requests. After a try without an offer the Hub waits a minute before it reads
+  that issue for an offer again. An offer that is already out is not checked
+  again.
 - **`projects`** names each project by its ID, which stays when its key is
   renamed. `GET /rest/api/3/project/<key>` shows the ID. After a rename, change
   `key` here: the Hub uses it to recognise blockers between served projects.

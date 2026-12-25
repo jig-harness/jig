@@ -100,6 +100,7 @@ export function buildJiraSource({
     pickupLabel: jira.pickupLabel,
     startOf: createJiraStartCheck(source, sourceInstanceId),
     isReadable: access.isReadable,
+    readsBeforeOffer: true,
     readOnly: true,
   };
   const lister = (

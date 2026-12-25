@@ -19,6 +19,7 @@ export const JIRA_INSTANCE = `jira.${CLOUD_ID}`;
 export const JIRA_PARTITION = trackerPartition(JIRA_INSTANCE);
 export const SITE = "https://example.atlassian.net";
 export const PROJECT_ID = "10001";
+export const OTHER_PROJECT_ID = "10002";
 export const JIRA_TOKEN = "example-jira-access-token-001";
 const HOST = "api.atlassian.com";
 const BASE = `/ex/jira/${CLOUD_ID}`;
@@ -199,7 +200,9 @@ function condition(text: string, timeZone: string, nowMs: number): Listed {
   throw new HubFixtureError(`Jira cannot read this condition: ${text}`);
 }
 
-type Override = (request: JiraRequest) => Response | undefined;
+type Override = (
+  request: JiraRequest,
+) => Response | undefined | Promise<Response | undefined>;
 
 export function startStandInJira(options: { pageSize?: number } = {}) {
   const issues = new Map<string, StandInJiraIssue>();
@@ -274,7 +277,7 @@ export function startStandInJira(options: { pageSize?: number } = {}) {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch(raw) {
+    async fetch(raw) {
       try {
         const url = new URL(raw.url);
         // Only the site's own address leads here. A client that another test
@@ -292,7 +295,7 @@ export function startStandInJira(options: { pageSize?: number } = {}) {
         requests.push(request);
         if (request.authorization !== `Bearer ${state.token}`)
           return refusal(401);
-        const overridden = state.override?.(request);
+        const overridden = await state.override?.(request);
         if (overridden) return overridden;
         const body = bodyOf(request);
         if (!body) return refusal(404);
@@ -320,18 +323,31 @@ export function startStandInJira(options: { pageSize?: number } = {}) {
   };
 }
 
-export const jiraConfig = (tokenFile: string) => ({
+export const jiraConfig = (
+  tokenFile: string,
+  { callsPerHour = 5_000, hasTwoProjects = false } = {},
+) => ({
   tokenFile,
-  callsPerHour: 5_000,
+  callsPerHour,
   cloudId: CLOUD_ID,
   site: SITE,
-  projects: { [PROJECT_ID]: { key: "PROJ", repositoryId: REPO_ID } },
+  projects: {
+    [PROJECT_ID]: { key: "PROJ", repositoryId: REPO_ID },
+    ...(hasTwoProjects
+      ? { [OTHER_PROJECT_ID]: { key: "ELSE", repositoryId: REPO_ID } }
+      : {}),
+  },
   pickupLabel: PICKUP_LABEL,
 });
 
-/** A Hub that reads GitHub, Linear and one Jira project bound to it. */
+/** A Hub that reads GitHub, Linear and one or two Jira projects bound to it. */
 export async function openJiraHub(
-  options: { pageSize?: number; hasToken?: boolean } = {},
+  options: {
+    pageSize?: number;
+    hasToken?: boolean;
+    callsPerHour?: number;
+    hasTwoProjects?: boolean;
+  } = {},
 ) {
   const jira = startStandInJira(options);
   let jiraTokenFile = "";
@@ -343,13 +359,15 @@ export async function openJiraHub(
         jiraTokenFile = join(cwd, "jira-token");
         if (options.hasToken !== false)
           writeFileSync(jiraTokenFile, `${JIRA_TOKEN}\n`, { mode: 0o600 });
-        return { jira: jiraConfig(jiraTokenFile) };
+        return { jira: jiraConfig(jiraTokenFile, options) };
       },
     },
   });
   jira.state.nowMs = env.clock.wallMs;
   await env.hub.hub.addPartition(JIRA_PARTITION);
   await env.intake.bindings.bind(PROJECT_ID, "operator", REPO);
+  if (options.hasTwoProjects)
+    await env.intake.bindings.bind(OTHER_PROJECT_ID, "operator", REPO);
   return Object.assign(env, {
     jira,
     jiraTokenFile,

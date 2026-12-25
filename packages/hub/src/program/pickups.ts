@@ -45,6 +45,7 @@ import {
 } from "./issue-offers.ts";
 import type { Priorities, PriorityOrder } from "./priorities.ts";
 import { BINDING_WAIT_MS, createPickupBindings } from "./pickup-bindings.ts";
+import { createPickupConfirmation } from "./pickup-confirmation.ts";
 import {
   type Answers,
   eligibilityInput,
@@ -210,6 +211,13 @@ export function createPickups(options: PickupOptions) {
     clock,
     waitMs: bindingWaitMs,
   });
+  const confirmation = createPickupConfirmation({
+    storage,
+    source,
+    clock,
+    retryMs: RETRY_MS,
+    readMs: READ_MS,
+  });
   const { repositories } = source;
   const githubLabel = options.label;
   let lastOfferedRepo: string | undefined;
@@ -254,7 +262,9 @@ export function createPickups(options: PickupOptions) {
       ...tracked.flatMap(({ names, work }) =>
         work.issues.map((issue) => ({
           names,
-          issue,
+          issue: confirmation.waits(issue.workId)
+            ? { ...issue, current: false }
+            : issue,
           teamId: names.nameOf(issue.item.item).repositoryId,
         })),
       ),
@@ -371,11 +381,13 @@ export function createPickups(options: PickupOptions) {
         testPostgres: base.testPostgres,
       },
       async (host, lifetimeMs) => {
-        if (!isWorkReadable(source, issue.workId)) return { ok: false };
-        return await storage.offerWork({
+        const watermark = await confirmation.confirm(own.source, issue);
+        if (watermark === undefined || !isWorkReadable(source, issue.workId))
+          return { ok: false };
+        const offered = await storage.offerWork({
           ...pickupTerms(own, host, {
             offerId: random(16).toString("hex"),
-            watermark: issue.watermark,
+            watermark,
             repo,
             number,
             ...base,
@@ -390,6 +402,8 @@ export function createPickups(options: PickupOptions) {
             ...(wait ? { wait } : {}),
           },
         });
+        if (offered.ok) confirmation.offered(issue.workId);
+        return offered;
       },
       retries,
     );
@@ -540,6 +554,7 @@ export function createPickups(options: PickupOptions) {
    * is decided until then. */
   async function evaluate(signal: AbortSignal): Promise<number | null> {
     retries?.begins("pickups");
+    confirmation.begins(signal);
     const choice = hostChoice(storage, clock.wallMs());
     await readBlockers(signal);
     const looked = look(choice);
@@ -591,7 +606,7 @@ export function createPickups(options: PickupOptions) {
       unsure || pending || failed || choice.awaited
         ? clock.wallMs() + (pending ? bindingWaitMs : RETRY_MS)
         : null;
-    return earlier(dueAtMs, again);
+    return earlier(earlier(dueAtMs, again), confirmation.retryAtMs());
   }
 
   return { evaluate };

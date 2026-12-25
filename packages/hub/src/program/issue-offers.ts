@@ -95,6 +95,9 @@ export interface LinearIssueSource {
    * stored of its issues can be old, and none of them is offered. Unset for a
    * tracker that does not follow this. */
   readonly isReadable?: () => boolean;
+  /** The Hub hears of a change only when it next lists the tracker, so its own
+   * pickup reads each issue again right before it offers it. */
+  readonly readsBeforeOffer?: true;
   /** The Hub writes nothing to this tracker, not even a label. */
   readonly readOnly?: true;
 }
@@ -108,7 +111,8 @@ export interface IssueSource {
   readonly forgeId: string;
   readonly repositories: readonly GithubRepository[];
   readonly scope: SourceScope;
-  readonly refresher: Pick<SourceRefresher, "refresh" | "refreshUnmoved">;
+  readonly refresher: Pick<SourceRefresher, "refresh" | "refreshUnmoved"> &
+    Partial<Pick<SourceRefresher, "confirm">>;
   readonly reader: Pick<
     GithubReader,
     | "base"
