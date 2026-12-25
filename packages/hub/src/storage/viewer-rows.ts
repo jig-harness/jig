@@ -34,7 +34,9 @@ type Body = Readonly<Record<string, unknown>>;
 type Check = (value: unknown) => boolean;
 
 const text: Check = (value) => typeof value === "string";
-const whole: Check = (value) => Number.isSafeInteger(value);
+/** A time or a revision, neither of which is ever below zero. */
+const whole: Check = (value) =>
+  Number.isSafeInteger(value) && Number(value) >= 0;
 const listOf =
   (check: Check): Check =>
   (value) =>

@@ -63,6 +63,7 @@ const ROWS = [
   // Whole but for the accounts of the person.
   event("viewer", "accounts", 1, grant('"workIdentities":42')),
   event("viewer", "logins", 1, grant('"forgeLogins":{"sample":7}')),
+  event("viewer", "since", 1, grant('"unchangedSince":-1')),
   event("viewer", "known", 1, grant('"forgeLogins":{"sample":"alice"}')),
   // Only the newest record of a person counts.
   event("viewer-profile", "mended", 1, PRIVATE),
@@ -88,7 +89,7 @@ const ROWS = [
   request("own", "hub", '{"attempt":1}'),
 ];
 const FOUND = {
-  grant: 5,
+  grant: 6,
   profile: 1,
   "group-mapping": 2,
   session: 2,
