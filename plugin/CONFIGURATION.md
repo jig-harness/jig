@@ -304,8 +304,8 @@ How agents open and stack pull requests. `do-item` applies it through
 its `pr-plan` script when it opens a pull request; `drive-pr` applies
 `mark_ready` as a drive runs, and `drive-pr`, `fix-ci`, `resolve-conflicts`
 and `do-item` apply `commit_prefix` before they push. A person merges by
-default; the hosted Hub and its host publisher read the
-[dashboard merge policy](#delegated-merge) from the base branch.
+default; [§ Delegated merge](#delegated-merge) says who reads each
+`pull_requests.merge` key.
 Without the section the policy is: one pull request
 per change against the integration branch, branch named `{key_lower}-{slug}`,
 opened as a draft, marked Ready after the first review round, closing its
@@ -424,37 +424,51 @@ ordinary Markdown files in that directory. Fixed paths such as
 protection. Exclusions require plain repository-relative paths and evidence
 of regular file modes. Dashboard merge keeps both rename paths under the
 positive globs. The publisher checks the old and new paths as separate
-changes, with the mode at each path. The legacy
-delegated-merge reader in `v0.442.5` does not apply these exclusions.
+changes, with the mode at each path. The delegated-merge
+reader of release v0.442.6 does not apply these exclusions.
 
 ### Delegated merge
 
-Delegated merge through the standalone dispatcher's configured GitHub App ran
-in the released plugin (`v0.442.5`) and left with its dispatcher. The
-`pull_requests.merge.mode`, `merge.classes` and `merge.identity` keys stay
-readable for repositories that configured that release; its
-[reference](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#delegated-merge)
-has the policy's behaviour, its classes and the App's key. The hosted Hub's
-dashboard merge reads `merge.check`, `merge.method`, `merge.when_ready` and
-`merge.protected_paths` below; [the installed Hub procedure](https://github.com/jig-harness/jig/blob/main/packages/hub/README.md#send-dashboard-merges-from-this-host)
-describes setting it up. A person merges by default.
+Delegated merge, where the dispatcher merges an eligible pull request through
+a configured GitHub App at the certified head, is not built on the hosted Hub.
+Release v0.442.6's dispatcher was the last to run it; its
+[reference](https://github.com/jig-harness/jig/blob/v0.442.6/plugin/CONFIGURATION.md#delegated-merge)
+has the policy's behaviour, its classes and the App's key.
 [ADR-0030](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
 records the decision.
 
-| Field | Type | What it is |
-|-------|------|------------|
-| `pull_requests.merge.mode` | `merge`, `shadow` | Whether the policy merges, or only records what it would do |
-| `pull_requests.merge.check` | `none`, `always` (default) | Whether the Hub requires a separate Jig check before it will send a dashboard merge |
-| `pull_requests.merge.method` | `merge`, `squash` | Method the publisher sends for a dashboard merge, read from `.config/jig.yaml` on the target base commit; an explicit choice that GitHub disallows sends nothing, and only an unset field falls back to `merge` when allowed else `squash` (upgrade dispatchers before setting `squash` on dual-method repositories) |
-| `pull_requests.merge.identity.app_id` | positive integer | The dedicated GitHub App that makes the merge |
-| `pull_requests.merge.identity.installation_id` | positive integer | The App installation, which must select exactly the target repository |
-| `pull_requests.merge.protected_paths` | list of path globs | Paths that refuse a delegated merge or require confirmation to merge from the dashboard (does not affect publishing) |
-| `pull_requests.merge.classes` | ordered list | The classes of pull request the policy may merge, each with its selectors and checks |
+On the hosted Hub, a person merges, from the dashboard or at GitHub. The Hub
+reads `check`, `protected_paths` and `when_ready` from `.config/jig.yaml` on the
+pull request's base branch, and its publisher reads `method` there at the exact
+base commit it merges into. Nothing reads `mode`, `identity.*` or `classes`:
+they are still accepted, and the audit warns when a repository sets them. A host
+that still runs v0.442.6 reads those keys and `protected_paths` from the default
+branch, and refuses the policy when `check`, `method` or `when_ready` stands
+beside them. Every `pull_requests.merge` field is repository-only: its readers
+take it from the committed file, never from the user layer or environment
+overrides.
+
+A present but unusable value offers no merge rather than falling back to the
+default: a `merge` section or a `protected_paths` that is `null`, more than 200
+protected globs, or a malformed glob leaves the Hub without dashboard merges,
+and a `null` `method` sends nothing. The audit reports each as an error.
+
+| Field | Type | Default | Read by | What it is |
+|-------|------|---------|---------|------------|
+| `pull_requests.merge.mode` | `merge`, `shadow` | `merge` | none (last read by release v0.442.6's dispatcher) | Whether the delegated-merge policy merges, or only records what it would do. Has no effect now; the audit warns when it is set |
+| `pull_requests.merge.check` | `none`, `always` | `always` | hub (base branch) | Whether the Hub requires a separate Jig check before it will send a dashboard merge |
+| `pull_requests.merge.method` | `merge`, `squash` | none: `merge` if the repository and its branch rules allow it, else `squash` if they allow that; if they allow neither, nothing is sent | dispatch (publisher, target base commit) | Method the publisher sends for a dashboard merge, read from `.config/jig.yaml` on the target base commit; an explicit choice that the repository or a branch rule disallows sends nothing, with no fallback (upgrade dispatchers before setting `squash` on dual-method repositories) |
+| `pull_requests.merge.identity.app_id` | positive integer | none | none (last read by release v0.442.6's dispatcher) | The dedicated GitHub App that makes the delegated merge. Has no effect now; the audit warns when it is set |
+| `pull_requests.merge.identity.installation_id` | positive integer | none | none (last read by release v0.442.6's dispatcher) | The App installation, which must select exactly the target repository. Has no effect now; the audit warns when it is set |
+| `pull_requests.merge.protected_paths` | list of path globs, at most 200 | none (fixed protections still apply) | hub (base branch) | Additional paths whose change needs a confirmation on a computer to merge from the dashboard and is never offered **Merge when ready**; does not affect publishing |
+| `pull_requests.merge.when_ready` | boolean | `false` | hub (base branch) | Allows a person's **Merge when ready** switch in the dashboard; the switch is never offered when the pull request touches protected paths |
+| `pull_requests.merge.classes` | ordered list | none | none (last read by release v0.442.6's dispatcher) | The classes of pull request the delegated-merge policy may merge, each with its selectors and checks. Has no effect now; the audit warns when it is set |
 
 #### Shadow mode
 
-`pull_requests.merge.mode: shadow` runs the policy against live pull requests
-and merges none.
+In release v0.442.6, `pull_requests.merge.mode: shadow` ran the delegated-merge
+policy against live pull requests and merged none. On the hosted Hub, where no
+delegated-merge policy runs, the key has no effect.
 
 ### Trusted automation
 
@@ -2728,15 +2742,16 @@ pull_requests:
     - dependabot[bot]
   publish:                               # optional extra paths that wait for publish approval
     protected_paths: ["scripts/ci/**"]
-  merge:                                 # opt in on the default branch after provisioning the merge App
-    mode: merge                          # or shadow: record what it would merge, merge nothing
+  merge:                                 # dashboard merge keys, read from the base branch
+    mode: merge                          # delegated-merge policy only: nothing reads it now
     check: always                        # require a Jig check before a dashboard send
     method: squash                       # or merge: method sent for dashboard merges when allowed by GitHub
-    identity:
+    identity:                            # delegated-merge policy only: nothing reads it now
       app_id: 12345
       installation_id: 67890
     protected_paths: ["review/**"]
-    classes:
+    when_ready: true                     # allows the dashboard's Merge when ready switch; never offered when protected paths are touched
+    classes:                             # delegated-merge policy only: nothing reads it now
       - name: small-fixes
         commits: [fix]
         authors: [own]
@@ -3171,9 +3186,9 @@ priorities:
 
 | Field | Type | Default and behavior (`v0.442.5`) | Read by |
 | --- | --- | --- | --- |
-| `priorities.start_policy.unallocated` | `start`, `hold`, or a filter | `start`: admit unallocated pickups | dispatch (the `v0.442.5` dispatcher, retired after that release; validated only by audit) |
-| `priorities.start_policy.hold_bug_other` | boolean | `false`: use the host's weighting for the repository's `bug-other` lane | dispatch (the `v0.442.5` dispatcher, retired after that release; validated only by audit) |
-| `priorities.start_policy.objective_bugs` | boolean | `false`: keep assigned Medium, Low and unprioritized bugs in `bug-other` | dispatch (the `v0.442.5` dispatcher, retired after that release; validated only by audit) |
+| `priorities.start_policy.unallocated` | `start`, `hold`, or a filter | `start`: admit unallocated pickups | dispatch (last read by release v0.442.6's dispatcher; validated only by audit) |
+| `priorities.start_policy.hold_bug_other` | boolean | `false`: use the host's weighting for the repository's `bug-other` lane | dispatch (last read by release v0.442.6's dispatcher; validated only by audit) |
+| `priorities.start_policy.objective_bugs` | boolean | `false`: keep assigned Medium, Low and unprioritized bugs in `bug-other` | dispatch (last read by release v0.442.6's dispatcher; validated only by audit) |
 
 A filter was a mapping such as `unallocated: {types: [bug], labels: [security],
 priority: high}`. A matching type or label admitted an item only when it also
