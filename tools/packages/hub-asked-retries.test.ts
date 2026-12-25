@@ -670,6 +670,10 @@ test("a retry says that a merged pull request for its issue came first", async (
   expect(await on.says()).toContain(
     "was overtaken: a pull request for the issue came first.",
   );
+  expect(on.item()?.askedRetry).toMatchObject({
+    linked: [],
+    covering: [{ repositoryId: String(REPO_ID) }],
+  });
   await on.slots(1);
   await on.evaluate();
   expect(await on.offered()).toEqual([]);

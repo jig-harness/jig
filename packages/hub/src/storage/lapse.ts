@@ -29,7 +29,7 @@ export const resultAwayDeadlinesAfter = (fromMs: number) =>
       AND expires_ms>${fromMs - RESULT_AWAY_MS}`;
 /** How an attempt ended that its host never gave back. */
 export const LAPSED = "released:lease-lapsed";
-export const SHUTDOWN_TRY_RETURNED = "shutdown-try-returned";
+const SHUTDOWN_TRY_RETURNED = "shutdown-try-returned";
 const UNSETTLED =
   "status IN ('possibly-started','running','possibly-sent','escalated')";
 /** An `effect` that keeps its work from going on: one that may still act, or

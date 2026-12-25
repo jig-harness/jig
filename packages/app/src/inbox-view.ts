@@ -66,6 +66,7 @@ const NO_ACCESS =
  * left the list, for as long as the page is open. */
 type Pressed = {
   readonly item: ViewerInboxItem;
+  /** What the button said. */
   readonly press: string;
   readonly atMs: number;
   left?: boolean;
@@ -280,12 +281,12 @@ export class InboxView {
       viewer &&
       new InboxSettlement(
         viewer,
-        (workId, press, said) => {
+        (workId, press, said = press) => {
           const item = this.#item;
           if (item?.workId !== workId || pressOf(item) !== press) return;
           this.#pressed.set(item.inboxId, {
             item,
-            press: said ?? press,
+            press: said,
             atMs: deviceNow(),
           });
           // The feed may have dropped the item before this reply, and may have

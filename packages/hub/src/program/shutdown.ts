@@ -89,3 +89,38 @@ export function listenerDrainMs(
       : Math.max(0, shutdownMs - Math.max(0, nowMs - startedAtMs));
   return Math.max(0, remainingMs - reserveMs);
 }
+
+type DisposableResource = {
+  [Symbol.dispose]?: () => void;
+  [Symbol.asyncDispose]?: () => unknown;
+};
+
+// Mark the disposal that is running, so a shutdown deadline can name it.
+export function stopStep(
+  track: (step: string) => void,
+  step: string,
+  resource: DisposableResource,
+): AsyncDisposable;
+export function stopStep(
+  track: (step: string) => void,
+  step: string,
+  resource: DisposableResource | undefined,
+): AsyncDisposable | undefined;
+export function stopStep(
+  track: (step: string) => void,
+  step: string,
+  resource: DisposableResource | undefined,
+): AsyncDisposable | undefined {
+  if (resource === undefined) return undefined;
+  return {
+    async [Symbol.asyncDispose]() {
+      track(step);
+      const asyncDispose = resource[Symbol.asyncDispose];
+      if (asyncDispose !== undefined) {
+        await asyncDispose.call(resource);
+        return;
+      }
+      resource[Symbol.dispose]?.call(resource);
+    },
+  };
+}

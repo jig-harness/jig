@@ -3839,7 +3839,7 @@ make, use the entry's term instead.
   encrypted. A phone reads
   the *dispatch dashboard* through its encrypted private-network front for this reason. See
   [MDN's secure-context definition](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts).
-- **Private-network front** — a layer that publishes a
+- <a id="private-network-front"></a>**Private-network front** — a layer that publishes a
   machine's *dispatch dashboard* from its loopback address to a private network, with a
   certificate, so a phone can open the page; called a front for short.
   Tailscale Serve is its first implementation: it can name the viewer in a
@@ -3934,9 +3934,16 @@ make, use the entry's term instead.
   optional. See [tighten security later](packages/hub/README.md#tighten-security-later).
 - <a id="service-account"></a>**Service account** — an account in a
   tracker's or forge's organization that belongs to no person, so it keeps
-  working when people leave. On Jira Cloud the hub reads a served site with
-  one service account's read credential, and only the dispatcher holds its
-  read-and-write credential. See [Jira as a source](design/hub-jira.md).
+  working when people leave. On Jira Cloud it is the second way to sign the
+  hub in, beside a [3LO app](#3lo-app): the hub holds its read credential,
+  and only the dispatcher holds its read-and-write credential. See
+  [Jira as a source](design/hub-jira.md#signing-in).
+- <a id="3lo-app"></a>**3LO app** — an app registered with Atlassian that acts
+  for an account which agreed to it once in a browser ("three-legged OAuth",
+  the OAuth 2.0 authorization code flow). The app gets an access token that
+  ends soon and a refresh token that is replaced at every use. The hub signs
+  in to Jira Cloud this way with an account made for it. See
+  [Jira as a source](design/hub-jira.md#signing-in).
 - <a id="checkpoint"></a>**Checkpoint** — a signed snapshot in a protected
   [source-binding](#source-binding) registry. Its root file `checkpoint.json`
   holds the snapshot or lists its parts. The snapshot records every subject

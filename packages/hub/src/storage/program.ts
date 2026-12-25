@@ -5,13 +5,13 @@ import {
   type ListenerStorageConfig,
   verifyStored,
 } from "./connection.ts";
-import { inspectDatabase } from "./origin.ts";
+import { inspectDatabase, openToRead } from "./origin.ts";
 import { migrateHub } from "./schema.ts";
 import { HUB_SCHEMA_VERSION } from "./version.ts";
 
 /** Whether provisioning ran to its end: the file holds the instance row. An
  * absent or empty file, or one with a schema but no instance row, is not. */
-export function isProvisioned(databasePath: string): boolean {
+export function isProvisioned(databasePath: string, waitMs?: number): boolean {
   let size: number;
   try {
     size = statSync(databasePath).size;
@@ -21,7 +21,7 @@ export function isProvisioned(databasePath: string): boolean {
     throw error;
   }
   if (size === 0) return false;
-  using db = new Database(databasePath, { readonly: true });
+  using db = openToRead(databasePath, waitMs);
   return Boolean(
     db
       .query(
@@ -35,12 +35,12 @@ export function isProvisioned(databasePath: string): boolean {
  * a recovery log would have to repeat. */
 export function isUnused(databasePath: string): boolean {
   if (inspectDatabase(databasePath).progress.fence > 0) return false;
-  using db = new Database(databasePath, { readonly: true });
+  using db = openToRead(databasePath);
   return !db.query("SELECT 1 FROM partition_head WHERE applied_seq>0").get();
 }
 
 function schemaVersion(databasePath: string): number {
-  using db = new Database(databasePath, { readonly: true });
+  using db = openToRead(databasePath);
   return Number(db.query("PRAGMA main.user_version").values()[0]?.[0]);
 }
 

@@ -1,12 +1,14 @@
 // Scope: the Hub-run inventory scan (OP-SRC-08, Mode A). It enumerates one
 // scope page by page through governed reads. Only a whole enumeration may
 // nominate rows, and only a direct read of each one may remove it. The rows a
-// connector's scan missed are asked about the same way.
+// connector's scan missed are asked about the same way. A scan that is
+// interrupted keeps its place, and the next one goes on from there.
 import { randomBytes } from "node:crypto";
 import type {
   CapturedTarget,
   CoverageGapReason,
   InventoryCandidate,
+  InventoryRest,
   InventoryScope,
   StorageRefusal,
 } from "../storage/index.ts";
@@ -27,6 +29,9 @@ export type ScanStorage = StoragePort<
   | "settleInventoryScan"
   | "inventoryDeletionCandidates"
   | "confirmInventoryDeletion"
+  | "unfinishedInventoryScan"
+  | "renewInventoryScan"
+  | "recordInventoryRest"
 > &
   RefreshStorage;
 
@@ -42,9 +47,10 @@ export interface ScanRequest {
   readonly partition: string;
   readonly scope: InventoryScope;
   readonly signal?: AbortSignal;
-  /** Reconcile an open GitHub inventory and read its current facts. */
+  /** Reconcile an open GitHub inventory and read its current facts. The set
+   * notes what was read, so such a scan starts over and keeps no place. */
   readonly refreshOpen?: Set<string>;
-  /** After a whole scan, read every open item too. */
+  /** After a whole scan of a repository's pulls, read every open one too. */
   readonly readOpen?: boolean;
 }
 
@@ -53,14 +59,30 @@ interface RunningScan extends ScanRequest {
   /** The pulls that were read ahead of others meanwhile. It saves a second read
    * of one that the listing names, and says of no other whether it is gone. */
   readonly readAhead: Set<string>;
+  /** Where the next part goes on if this one stops now. */
+  readonly place: { rest: InventoryRest };
+  /** Keep that place now, for a Hub that dies before the part ends. */
+  checkpoint(): Promise<Stopped | undefined>;
 }
+
+/** What a part of a scan begins with. A new scan has no page yet. */
+interface Part {
+  readonly scanBoundaryId: string;
+  readonly pages: number;
+  /** Whether those pages are the whole scope. */
+  readonly complete: boolean;
+  readonly cursor: string | null;
+  readonly rest: InventoryRest;
+}
+
+const BEGINNING: InventoryRest = { step: "scope", cursor: null, after: null };
 
 export type ScanResult =
   | {
       readonly kind: "completed";
       readonly scanBoundaryId: string;
       readonly pages: number;
-      /** Items a direct read confirmed absent. */
+      /** Items a direct read confirmed absent, in this part of the scan. */
       readonly deleted: readonly string[];
       /** Candidates whose row stays, because nothing proved them gone. */
       readonly kept: readonly string[];
@@ -120,6 +142,18 @@ export async function settleScan(
   return undefined;
 }
 
+/** After one of these the place says nothing any more, or may be what is
+ * wrong, so the next scan starts over. */
+const STARTS_OVER: ReadonlySet<CoverageGapReason> = new Set([
+  "outside-scope",
+  "not-visible",
+  "invalid-reply",
+  "incomplete-read",
+  "source-moved",
+  "stale-evidence",
+  "defect",
+]);
+
 const MAX_PAGES = 1_000;
 const CANDIDATE_PAGE = 100;
 
@@ -178,13 +212,26 @@ export function createInventoryScanner(options: InventoryScanOptions) {
       readAhead.add(read);
   }
 
-  /** Read what is named now. An item that cannot be read leaves its own gap,
-   * and only a reason that meets every other one too ends the scan. */
+  /** Read one item. If it cannot be read it leaves its own gap, and only a
+   * reason that meets every other one too ends the scan. */
+  async function refreshItem(
+    request: RunningScan,
+    target: string,
+  ): Promise<Stopped | undefined> {
+    const { partition, signal } = request;
+    const result = await refresher.refresh({ partition, target }, signal);
+    if (result.kind === "refused") return await ended(request, result.code);
+    return result.kind === "unread" && ENDS_PASS.includes(result.reason)
+      ? await interrupted(request, result.reason, result.holdUntilAtMs)
+      : undefined;
+  }
+
+  /** Read what is named now, but nothing twice in one scan. */
   async function refreshPresent(
     request: RunningScan,
     ids: readonly string[],
   ): Promise<Stopped | undefined> {
-    const { partition, scope, signal, refreshOpen } = request;
+    const { scope, signal, refreshOpen, place } = request;
     if (!refreshOpen) return undefined;
     for (const id of ids) {
       if (signal?.aborted) return { kind: "interrupted", reason: "cancelled" };
@@ -194,12 +241,12 @@ export function createInventoryScanner(options: InventoryScanOptions) {
           : issueTarget(scope.namespace, id);
       await readFirst(request);
       if (request.readAhead.has(target)) refreshOpen.add(target);
-      if (refreshOpen.has(target)) continue;
-      const result = await refresher.refresh({ partition, target }, signal);
-      if (result.kind === "refused") return await ended(request, result.code);
-      if (result.kind === "unread" && ENDS_PASS.includes(result.reason))
-        return await interrupted(request, result.reason, result.holdUntilAtMs);
-      refreshOpen.add(target);
+      if (!refreshOpen.has(target)) {
+        const stopped = await refreshItem(request, target);
+        if (stopped) return stopped;
+        refreshOpen.add(target);
+      }
+      if (place.rest.step === "open") place.rest = { ...place.rest, after: id };
     }
     return undefined;
   }
@@ -217,37 +264,47 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     return await interrupted(request, failure.code, failure.holdUntilAtMs);
   }
 
-  /** Read every open item. One whose delivery was lost has no row yet, so no
-   * other read would ask about it. */
+  /** Read every open pull. One whose delivery was lost has no row yet, so no
+   * other read would ask about it. A later part goes on after the last one
+   * that was read. */
   async function readOpenItems(
     request: RunningScan,
     reader: SourceReader,
   ): Promise<Stopped | undefined> {
-    const { partition, scope, signal } = request;
+    const { partition, scope, signal, place } = request;
     const refreshOpen = new Set<string>();
-    let cursor: string | null = null;
+    if (place.rest.step === "scope")
+      place.rest = { step: "open", cursor: null, after: null };
     for (let seq = 1; seq <= MAX_PAGES; seq += 1) {
+      // A Hub that dies during a page goes on from its start.
+      const unkept = await request.checkpoint();
+      if (unkept) return unkept;
+      const { cursor, after } = place.rest;
       const page = await reader.list(partition, scope, cursor, signal, true);
       if (!page.ok) return await failedPage(request, page.failure);
       const { presentIds, next } = page.value;
-      const open = { ...request, refreshOpen };
-      const stopped = await refreshPresent(open, presentIds);
+      // Pulls are listed as they were opened, so their numbers rise.
+      const left = presentIds.filter(
+        (id) => after === null || !(Number(id) <= Number(after)),
+      );
+      const stopped = await refreshPresent({ ...request, refreshOpen }, left);
       if (stopped || next === null) return stopped;
-      cursor = next;
+      place.rest = { step: "open", cursor: next, after: null };
     }
     return await interrupted(request, "incomplete-read");
   }
 
-  /** Record every page of the scope. Answers the page count, or how the scan
-   * ended before the last page. */
+  /** Record every page of the scope that is not recorded yet. Answers the page
+   * count, or how the scan ended before the last page. */
   async function enumerate(
     request: RunningScan,
     reader: SourceReader,
-    scanBoundaryId: string,
+    { scanBoundaryId, pages, complete, ...part }: Part,
   ): Promise<number | Stopped> {
+    if (complete) return pages;
     const { partition, scope, signal, refreshOpen } = request;
-    let cursor: string | null = null;
-    for (let pageSeq = 1; pageSeq <= MAX_PAGES; pageSeq += 1) {
+    let { cursor } = part;
+    for (let pageSeq = pages + 1; pageSeq <= MAX_PAGES; pageSeq += 1) {
       const page = await reader.list(
         partition,
         scope,
@@ -267,6 +324,7 @@ export function createInventoryScanner(options: InventoryScanOptions) {
         ...(next === null ? { totalPages: pageSeq } : {}),
         complete: next === null,
         presentIds: [...new Set(presentIds)],
+        ...(isResumable(request) ? { next } : {}),
         nowMs: nowMs(),
       });
       if (!decision.ok) return await ended(request, decision.code);
@@ -324,6 +382,26 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     return await ended(request, decision.code);
   }
 
+  /** Settle some missed rows, and keep the place after the last one. */
+  async function settleEach(
+    request: RunningScan,
+    candidates: readonly InventoryCandidate[],
+    settle: (candidate: InventoryCandidate) => Promise<Stopped | undefined>,
+  ): Promise<Stopped | undefined> {
+    for (const candidate of candidates) {
+      if (request.signal?.aborted)
+        return await interrupted(request, "cancelled");
+      const stopped = await settle(candidate);
+      if (stopped) return stopped;
+      request.refreshOpen?.add(candidate.target);
+      request.place.rest = { ...BEGINNING, after: candidate.item };
+    }
+    // The last rows are followed by the next step, which keeps its own place.
+    return candidates.length < CANDIDATE_PAGE
+      ? undefined
+      : await request.checkpoint();
+  }
+
   /** Ask about every row the whole enumeration missed. A refusal, a spent quota
    * or a cancelled signal ends that early, and then the result says so. */
   async function removeConfirmed(
@@ -334,7 +412,7 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     const { scanBoundaryId, pages } = enumerated;
     const deleted: string[] = [];
     const kept: string[] = [];
-    let after: string | undefined;
+    let after = request.place.rest.after ?? undefined;
     for (;;) {
       const candidates = await storage.inventoryDeletionCandidates(
         request.partition,
@@ -342,14 +420,14 @@ export function createInventoryScanner(options: InventoryScanOptions) {
         CANDIDATE_PAGE,
         after,
       );
-      for (const candidate of candidates) {
-        if (request.signal?.aborted)
-          return { ...(await interrupted(request, "cancelled")), deleted };
+      const settle = async (candidate: InventoryCandidate) => {
         const gone = await confirm(request, reader, enumerated, candidate);
-        if (typeof gone !== "boolean") return { ...gone, deleted };
-        request.refreshOpen?.add(candidate.target);
+        if (typeof gone !== "boolean") return gone;
         (gone ? deleted : kept).push(candidate.item);
-      }
+        return undefined;
+      };
+      const stopped = await settleEach(request, candidates, settle);
+      if (stopped) return { ...stopped, deleted };
       if (candidates.length < CANDIDATE_PAGE)
         return { kind: "completed", scanBoundaryId, pages, deleted, kept };
       after = candidates.at(-1)?.item;
@@ -371,40 +449,133 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     return { reader, authorityGeneration: served.authorityGeneration };
   }
 
-  return {
-    /** Scan one scope once. The boundary is new and is never reused. */
-    async scan(asked: ScanRequest): Promise<ScanResult> {
-      const request = { ...asked, readAhead: new Set<string>() };
-      const { partition, scope } = request;
-      const served = await servedBy(request);
-      if (typeof served === "string") return await interrupted(request, served);
-      const { reader, authorityGeneration } = served;
-      const scanBoundaryId = randomBytes(16).toString("hex");
+  const isResumable = ({ refreshOpen }: ScanRequest) =>
+    refreshOpen === undefined;
+
+  /** Keep where the next part goes on, or null when none does. */
+  async function keepPlace(
+    request: ScanRequest,
+    scanBoundaryId: string,
+    rest: InventoryRest | null,
+    done = false,
+  ): Promise<StorageRefusal | undefined> {
+    if (!isResumable(request)) return undefined;
+    const { partition } = request;
+    const decision = await storage.recordInventoryRest({
+      partition,
+      scanBoundaryId,
+      rest,
+      done,
+      nowMs: nowMs(),
+    });
+    return decision.ok ? undefined : decision.code;
+  }
+
+  /** Go on with the interrupted scan of this scope, or start a new one. A
+   * boundary is never extended: one that has ended is followed by another. */
+  async function begin(
+    request: ScanRequest,
+    grantRevision: number,
+  ): Promise<Part | Stopped> {
+    const { partition, scope } = request;
+    const scanBoundaryId = randomBytes(16).toString("hex");
+    const earlier = isResumable(request)
+      ? await storage.unfinishedInventoryScan(partition, scope, nowMs())
+      : undefined;
+    if (earlier?.scan.grantRevision !== grantRevision) {
       const started = await storage.startInventoryScan({
         partition,
         scope,
         scanBoundaryId,
-        grantRevision: authorityGeneration,
+        grantRevision,
+        resumable: isResumable(request),
         nowMs: nowMs(),
       });
-      if (!started.ok) return await ended(request, started.code);
-      const pages = await enumerate(request, reader, scanBoundaryId);
-      if (typeof pages !== "number") return pages;
-      const refused = await settleScan(
-        storage,
-        { partition, scanBoundaryId },
-        nowMs,
-        request.signal,
+      const none = { pages: 0, complete: false, cursor: null, rest: BEGINNING };
+      return started.ok
+        ? { scanBoundaryId, ...none }
+        : await ended(request, started.code);
+    }
+    const { scan, rest, next: cursor } = earlier;
+    const { pagesReceived: pages, complete } = scan;
+    const part = { pages, complete, cursor, rest };
+    // The open items are read like any other, under no boundary.
+    if (rest.step === "open" || nowMs() < scan.expiresAtMs)
+      return { scanBoundaryId: scan.scanBoundaryId, ...part };
+    const renewed = await storage.renewInventoryScan({
+      partition,
+      scanBoundaryId: scan.scanBoundaryId,
+      renewedBoundaryId: scanBoundaryId,
+      nowMs: nowMs(),
+    });
+    return renewed.ok
+      ? { scanBoundaryId, ...part }
+      : await ended(request, renewed.code);
+  }
+
+  /** List what is left of the scope and ask about the rows it missed. */
+  async function scanScope(
+    request: RunningScan,
+    reader: SourceReader,
+    part: Part,
+  ): Promise<ScanResult> {
+    const { partition, signal } = request;
+    const { scanBoundaryId } = part;
+    const pages = await enumerate(request, reader, part);
+    if (typeof pages !== "number") return pages;
+    const scan = { partition, scanBoundaryId };
+    const refused = await settleScan(storage, scan, nowMs, signal);
+    if (refused !== undefined) return await ended(request, refused);
+    return await removeConfirmed(request, reader, { scanBoundaryId, pages });
+  }
+
+  async function runPart(
+    request: RunningScan,
+    reader: SourceReader,
+    part: Part,
+  ): Promise<ScanResult> {
+    const { scanBoundaryId, pages } = part;
+    const result: ScanResult =
+      part.rest.step === "scope"
+        ? await scanScope(request, reader, part)
+        : { kind: "completed", scanBoundaryId, pages, deleted: [], kept: [] };
+    const stopped =
+      result.kind === "completed" && request.readOpen
+        ? await readOpenItems(request, reader)
+        : undefined;
+    return stopped ?? result;
+  }
+
+  return {
+    /** Scan one scope, from where the last scan of it was interrupted. */
+    async scan(asked: ScanRequest): Promise<ScanResult> {
+      const served = await servedBy(asked);
+      if (typeof served === "string") return await interrupted(asked, served);
+      const part = await begin(asked, served.authorityGeneration);
+      if ("kind" in part) return part;
+      const place = { rest: part.rest };
+      const checkpoint = async () => {
+        const code = await keepPlace(asked, part.scanBoundaryId, place.rest);
+        return code && (await ended(asked, code));
+      };
+      const readAhead = new Set<string>();
+      const request = { ...asked, readAhead, place, checkpoint };
+      const result = await runPart(request, served.reader, part);
+      const isDone = result.kind === "completed";
+      const isOver =
+        isDone ||
+        (result.kind === "interrupted" && STARTS_OVER.has(result.reason));
+      const unkept = await keepPlace(
+        request,
+        part.scanBoundaryId,
+        isOver ? null : place.rest,
+        isDone,
       );
-      if (refused !== undefined) return await ended(request, refused);
-      const enumerated = { scanBoundaryId, pages };
-      const result = await removeConfirmed(request, reader, enumerated);
-      const stopped =
-        result.kind === "completed" && request.readOpen
-          ? await readOpenItems(request, reader)
-          : undefined;
-      await notifyWork(options, partition);
-      return stopped ?? result;
+      await notifyWork(options, asked.partition);
+      if (unkept === undefined) return result;
+      const { partition, scope: target } = asked;
+      options.onDefect?.({ stage: "read", partition, target, cause: unkept });
+      return isDone ? await ended(request, unkept) : result;
     },
 
     /** Ask the source about every row a connector's complete scan missed. A
@@ -412,7 +583,11 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     async confirmMissing(scan: EnumeratedScan): Promise<void> {
       const served = await servedBy(scan);
       if (typeof served === "string") return;
-      const request = { ...scan, readAhead: new Set<string>() };
+      const place = { rest: BEGINNING };
+      // This scan is a connector's, which keeps its own place.
+      const checkpoint = async () => undefined;
+      const readAhead = new Set<string>();
+      const request = { ...scan, readAhead, place, checkpoint };
       await removeConfirmed(request, served.reader, scan);
       await notifyWork(options, scan.partition);
     },

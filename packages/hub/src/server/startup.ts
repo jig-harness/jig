@@ -62,7 +62,8 @@ export function bindAddress(
     );
   if ("path" in address) {
     if (
-      listener !== "feed" ||
+      // Only a front on this machine reads these two.
+      (listener !== "feed" && listener !== "auth") ||
       typeof address.path !== "string" ||
       !address.path.startsWith("/") ||
       address.path.length < 2 ||

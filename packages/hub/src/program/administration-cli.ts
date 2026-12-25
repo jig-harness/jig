@@ -282,7 +282,7 @@ export const askHub = (
 
 /** Text for a terminal. Another machine chose some of the names in it, so every
  * character that could steer or disguise what the terminal shows is escaped. */
-const printable = (value: string) =>
+export const printable = (value: string) =>
   value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) =>
     Array.from(
       { length: character.length },

@@ -88,7 +88,7 @@ export function answeredPoints(
   db: Queries,
   workId: string,
 ): ReadonlyMap<string, number> {
-  if (lacks(db, workId, "effect")) return new Map();
+  if (lacks(db, workId, "forgeWrite")) return new Map();
   return new Map(
     db
       .all<{ id: string; revision: bigint }>(
@@ -568,15 +568,38 @@ function inOrder<T>(
 export const allOpenedPulls = (db: Queries): readonly OpenedPull[] =>
   readOpenedPulls(db);
 
+/** `allOpenedPulls`, with a pause after each part of the effects. Only a reader
+ * that is pinned to one position may let others in there. */
+export function* openedPullsInParts(
+  db: Queries,
+  part = READ_PART,
+): Generator<void, readonly OpenedPull[]> {
+  const opened: OpenedPull[] = [];
+  let sought = openedPullEffect;
+  for (;;) {
+    const rows = readOpeningRows(db, sought, false, part);
+    opened.push(...openedPullsOf(rows));
+    const last = rows.at(-1);
+    if (!last || rows.length < part) return opened;
+    yield;
+    sought = sql`${openedPullEffect} AND (e.work_id,e.attempt_no,e.reservation)
+      >(${last.work_id},${last.attempt_no},${last.reservation})`;
+  }
+}
+
 /** Pulls opened by these work orders, including orders whose own item is a pull. */
 export const openedByWork = (
   db: Queries,
   workIds: readonly string[],
 ): readonly OpenedPull[] => openedPullsBy(db, opensAmong(db, workIds, []));
 
+/** The most rows that a read which gives way takes in one statement. */
+export const READ_PART = 500;
+
 interface OpeningRow {
   readonly work_id: string;
   readonly attempt_no: bigint;
+  readonly reservation: string;
   readonly number: ExtractedJson;
   readonly repo: string | null;
   readonly host_id: string | null;
@@ -586,20 +609,31 @@ interface OpeningRow {
 }
 
 // The repository batch retains effects with no attempt to compare their bases.
-function readOpeningRows(db: Queries, sought: SQL, repositoryBatch = false) {
+// The effects lead to their attempts. Without statistics SQLite may go the
+// other way, which reads every attempt to find those of a few effects.
+function readOpeningRows(
+  db: Queries,
+  sought: SQL,
+  repositoryBatch = false,
+  limit?: number,
+) {
   return db.all<OpeningRow>(
-    sql`SELECT e.work_id,e.attempt_no,${openedPullNumber} AS number,
+    sql`SELECT e.work_id,e.attempt_no,e.reservation,${openedPullNumber} AS number,
         json_extract(e.target_body,'$.repo') AS repo,a.host_id,
         ${repositoryBatch ? sql`NULL` : publicationBranch} AS branch_target,
         ${repositoryBatch ? sql`json_extract(e.target_body,'$.baseBranch')` : sql`NULL`} AS base_branch,
         ${repositoryBatch ? sql`json_extract(e.target_body,'$.headBranch')` : sql`NULL`} AS head_branch
-      FROM effect AS e ${repositoryBatch ? sql`LEFT JOIN` : sql`JOIN`} attempt AS a
+      FROM effect AS e ${repositoryBatch ? sql`LEFT JOIN` : sql`CROSS JOIN`} attempt AS a
         ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
-      WHERE ${sought} ORDER BY e.work_id,e.attempt_no,e.reservation`,
+      WHERE ${sought} ORDER BY e.work_id,e.attempt_no,e.reservation
+      ${limit === undefined ? sql`` : sql`LIMIT ${limit}`}`,
   );
 }
 
-function openedPullOf(row: OpeningRow, pullId: string): OpenedPull | undefined {
+function openedPullOf(
+  row: Omit<OpeningRow, "reservation">,
+  pullId: string,
+): OpenedPull | undefined {
   if (!row.repo || row.host_id === null) return undefined;
   return {
     workId: row.work_id,
@@ -673,7 +707,7 @@ export function readPullOpenings(
   const asked = [...effects.values()].flat();
   const rows = asked.length
     ? db.all<
-        Omit<OpeningRow, "branch_target"> & {
+        Omit<OpeningRow, "branch_target" | "reservation"> & {
           effect: bigint;
           name: string;
           branch: string;
@@ -733,7 +767,10 @@ const preparedPulls = (db: Queries, id: string) => {
 };
 
 const openedPullsBy = (db: Queries, sought: SQL, pullId?: string) =>
-  readOpeningRows(db, sought).flatMap((row) => {
+  openedPullsOf(readOpeningRows(db, sought), pullId);
+
+const openedPullsOf = (rows: readonly OpeningRow[], pullId?: string) =>
+  rows.flatMap((row) => {
     const openedId = pullId ?? pullIdFromOpening(row);
     const opened = openedId && openedPullOf(row, openedId);
     return opened ? [opened] : [];

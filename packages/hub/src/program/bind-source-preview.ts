@@ -65,7 +65,9 @@ function workflowOfStateType(
     : undefined;
 }
 
-/** Intake filter matching `linear-reader.ts` + `storage/pickups.ts` `pickupWork`. */
+/** Intake filter matching `linear-reader.ts` + `storage/pickups.ts` `pickupWork`.
+ * Both compare the pickup label exactly, so the preview does too: it must not
+ * list an issue that the Hub never offers. */
 function intakeExclusionReasons(
   issue: LinearCheckIssue,
   rules: {
