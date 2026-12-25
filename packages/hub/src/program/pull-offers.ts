@@ -2,6 +2,7 @@ import { observeLoopPass } from "../adapters/loop-stalls.ts";
 // Scope: offer due pull request work after decisions, host reports and deadlines.
 import type { AllowedProviders } from "@jig/protocol/contract";
 import type { HubClock } from "../core/clock.ts";
+import type { GithubRepository } from "../intake/index.ts";
 import type { HostStage } from "../storage/host-stages.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import type { PullOfferTerms } from "../storage/pull-offer.ts";
@@ -14,6 +15,7 @@ import {
 } from "./issue-offers.ts";
 import { keepWorkProviderRefusal } from "../storage/provider-refusal.ts";
 import { readProviderPolicy } from "./provider-policy.ts";
+import type { RetryTurns } from "./retry-turns.ts";
 
 /** How soon a decision or a host is noticed. A look reads two numbers. */
 const LOOK_MS = 1_000;
@@ -27,6 +29,8 @@ export interface PullOfferOptions {
   readonly source: IssueSource | undefined;
   readonly inTurn: InTurn;
   readonly onDefect: () => void;
+  /** Lets the retries that a person asked for go before automatic work. */
+  readonly retries?: RetryTurns | undefined;
 }
 
 /** Which host a round or follow-up of a pull request prefers, and which one
@@ -74,9 +78,28 @@ async function offerPull(
         lifetimeMs,
         ...(allowedProviders ? { allowedProviders } : {}),
       }),
+    options.retries,
   );
   if (result === "provider-not-allowed")
     await keepWorkProviderRefusal(storage, workId, NO_ALLOWED_RUNNER);
+}
+
+/** The due work by repository. A retry that a person asked for goes first,
+ * whatever its repository. */
+function dueWork(
+  { storage, clock, retries }: PullOfferOptions,
+  source: IssueSource,
+  pull: PullWork,
+) {
+  const served = hostChoice(storage, clock.wallMs()).servedRepositories();
+  const due = source.repositories
+    .filter((repository) => served.has(repoName(repository)))
+    .flatMap((repository) =>
+      pull
+        .due(source.forgeId, repository.repositoryId)
+        .map((workId) => ({ repository, workId })),
+    );
+  return retries?.askedFirst(due, ({ workId }) => workId) ?? due;
 }
 
 async function offerPullWork(
@@ -85,26 +108,41 @@ async function offerPullWork(
   source: IssueSource,
   pull: PullWork,
 ): Promise<void> {
-  const { storage, clock } = options;
-  const served = hostChoice(storage, clock.wallMs()).servedRepositories();
-  for (const repository of source.repositories) {
-    const repo = repoName(repository);
-    if (!served.has(repo)) continue;
-    const work = pull.due(source.forgeId, repository.repositoryId);
-    if (!work.length) continue;
-    const bound = await source.scope.check(
-      repositorySubject(source, repository),
-      true,
-      signal,
-    );
-    if (bound.kind !== "served") continue;
-    const policy = await readProviderPolicy(source, repository, signal);
-    if (signal.aborted) return;
-    for (const workId of work)
-      if (policy.reason)
-        await keepWorkProviderRefusal(storage, workId, policy.reason);
-      else await offerPull(options, pull, repo, workId, policy.providers);
+  const { storage, retries } = options;
+  retries?.begins(pull.pass);
+  const policies = new Map<
+    GithubRepository,
+    Awaited<ReturnType<typeof readProviderPolicy>> | undefined
+  >();
+  for (const { repository, workId } of dueWork(options, source, pull)) {
+    if (!policies.has(repository)) {
+      const bound = await source.scope.check(
+        repositorySubject(source, repository),
+        true,
+        signal,
+      );
+      policies.set(
+        repository,
+        bound.kind === "served"
+          ? await readProviderPolicy(source, repository, signal)
+          : undefined,
+      );
+      if (signal.aborted) return;
+    }
+    const policy = policies.get(repository);
+    if (!policy) continue;
+    if (policy.reason)
+      await keepWorkProviderRefusal(storage, workId, policy.reason);
+    else
+      await offerPull(
+        options,
+        pull,
+        repoName(repository),
+        workId,
+        policy.providers,
+      );
   }
+  if (pull.pass === "followups") await retries?.passed("followups");
 }
 
 /** Offer due work of a pull request until the program stops. */
@@ -125,6 +163,8 @@ export function startPullOffers(
         await observeLoopPass(work.pass, async () => {
           const changes = storage.decisions() + storage.hostsAnnounced();
           if (changes !== seen || dueAtMs <= clock.wallMs()) {
+            // Not counted as a look, so this asks again in a second.
+            if (options.retries?.letsFirst(work.pass)) return;
             // Read before the offers, so one made meanwhile counts as new.
             seen = changes;
             dueAtMs = clock.wallMs() + AGAIN_MS;

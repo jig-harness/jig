@@ -744,6 +744,7 @@ export function hostAttempts(
     });
     saveWorkspace({ identity: claimed.workspace?.identity, setupEnded: true });
     let reads = 0;
+    let description: string | undefined;
     const read = async (timeoutMs: number, isRunning = false) => {
       reads += 1;
       const name = String(reads);
@@ -753,6 +754,7 @@ export function hostAttempts(
         isRunning || offer.target.targetKind === "pickup"
           ? await evidence(signal)
           : await untilHubRead(evidence, signal);
+      description ??= said.tracker?.body;
       return workspace.freeze(name, offer, grant, said, clock.now());
     };
     const prevented = new ProgramFailed("The attempt can no longer launch");
@@ -827,6 +829,7 @@ export function hostAttempts(
         grant,
         answer,
         signal,
+        ...(description === undefined ? {} : { description }),
         ...executionDetails(hub, order.payload.execution, exitCode, elapsedMs),
       },
       lease,

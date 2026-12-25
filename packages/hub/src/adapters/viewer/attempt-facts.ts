@@ -10,6 +10,7 @@ import {
   type RepairPlace,
   type RepairReadWait,
   type RoundDecision,
+  type StandingWait,
 } from "../../drives/round.ts";
 import { isLiveAttempt, readinessOf, sourceEnd } from "./merge-facts.ts";
 
@@ -56,15 +57,21 @@ const FOLLOWUPS: Record<
   done: "Its follow-up is done.",
 };
 
+const FOLLOWUP_REFUSED =
+  "Machines keep finding the issue of its follow-up held or closed, but Jig does not, so a person takes over or retries.";
+
 /** How the pull request of this work ended, and where its follow-up stands. */
 export function settledText({ settled }: WorkItem): string[] {
   if (!settled) return [];
   const { prNumber, settlement, followup, followupUntilMs } = settled;
+  const followupText =
+    followup &&
+    (settled.followupRefused ? FOLLOWUP_REFUSED : FOLLOWUPS[followup]);
   if (settlement.outcome !== "merged")
     return [`Pull request #${prNumber} was closed without a merge.`];
   return [
     `Pull request #${prNumber} was merged as ${settlement.mergeSha.slice(0, 12)}.`,
-    ...(followup ? [FOLLOWUPS[followup]] : []),
+    ...(followupText ? [followupText] : []),
     ...(followupUntilMs === undefined
       ? []
       : [`No machine starts it before ${time(followupUntilMs)}.`]),
@@ -120,11 +127,18 @@ export function placeText({ repair }: WorkItem): string[] {
   return repair?.place ? [PLACE_TEXT[repair.place]] : [];
 }
 
-export const ROUND_WAIT_EXPIRED: Record<RepairReadWait, string> = {
-  checks: "The checks did not finish in time",
-  reviewer: "The reviewer did not report in time",
-  evidence: "Jig did not get enough evidence in time",
-};
+export const ROUND_WAIT_EXPIRED: Record<RepairReadWait | StandingWait, string> =
+  {
+    checks: "The checks did not finish in time",
+    reviewer: "The reviewer did not report in time",
+    evidence: "Jig did not get enough evidence in time",
+    "base-red":
+      "The failed check also fails on the base branch and did not pass there in time",
+    "unrelated-check":
+      "The failed check is outside the pull request's change and did not run again in time",
+    "comparison-refused":
+      "A machine refused this head and base as moved, and neither changed in time",
+  };
 
 /** Why a pull request gets no repair round now, although something asks for
  * one. */
@@ -419,6 +433,24 @@ function endText(
 const unattemptedText = ({ refusalHold }: WorkItem): string[] =>
   refusalHold ? [refusalHold.reason] : [];
 
+/** An open attempt whose lease is over. Whether it has a result, or published
+ * one, is a detail of its host, so other viewers read neither. */
+function leaseOverText(
+  work: WorkItem,
+  { leaseExpiresAtMs, publication }: NonNullable<WorkItem["attempt"]>,
+  hostVisible: boolean,
+): string {
+  const name = nameOf(work);
+  if (!hostVisible)
+    return `The lease of ${name} ended, and the attempt is still open.`;
+  const at = time(leaseExpiresAtMs);
+  if (publication?.state === "opened")
+    return `The lease of ${name} ended at ${at} after it opened pull request #${publication.pullNumber}.`;
+  return publication
+    ? `The lease of ${name} ended at ${at} before its result was published.`
+    : `${capital(name)} has no result, and its lease ended at ${at}.`;
+}
+
 /** Where the newest attempt stands. */
 function attemptStateText(
   work: WorkItem,
@@ -430,15 +462,10 @@ function attemptStateText(
   const { terminal, leaseExpiresAtMs, publication } = attempt;
   const name = nameOf(work);
   if (terminal !== null) return endText(work, terminal, hostVisible);
-  const lease = hostVisible ? ` at ${time(leaseExpiresAtMs)}` : "";
   if (hostVisible && publication?.approvedBy && !work.controls.length)
     return resultText(work);
   if (!isLiveAttempt(work, nowMs))
-    return [
-      hostVisible && publication
-        ? `The lease of ${name} ended${lease} before its result was published.`
-        : `${capital(name)} has no result, and its lease ended${lease}.`,
-    ];
+    return [leaseOverText(work, attempt, hostVisible)];
   const result = hostVisible ? resultText(work) : [];
   if (result.length) return result;
   const running =
@@ -447,7 +474,7 @@ function attemptStateText(
       : capital(name);
   return [
     hostVisible
-      ? `${running}${agentOf(work)} is running; its lease ends${lease}.`
+      ? `${running}${agentOf(work)} is running; its lease ends at ${time(leaseExpiresAtMs)}.`
       : `${running} is running.`,
   ];
 }

@@ -1,7 +1,7 @@
 // Scope: "When work stops" in the Hub's README names every way that an attempt
 // can end, a repair round can wait and a marked issue can wait. The recovery it
-// gives for each ending is what a Hub does, and so are the waits and endings
-// that reach nobody.
+// gives for each ending is what a Hub does, and so are the endings that reach
+// nobody.
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
@@ -26,7 +26,7 @@ import { claim, REPO, WORK_ID } from "./hub-offers-fixture.ts";
 import { openPickups, signal } from "./hub-pickups-fixture.ts";
 import { questionOf } from "./hub-question-fixture.ts";
 import { list } from "./hub-read-fixture.ts";
-import { checked, pullOnHub, ROUND } from "./hub-rounds-fixture.ts";
+import { checked, pullOnHub, readAtHead, ROUND } from "./hub-rounds-fixture.ts";
 import { merged, openTakeover, PULL_WORK } from "./hub-takeover-fixture.ts";
 import { storeWork } from "./hub-work-fixture.ts";
 
@@ -191,8 +191,8 @@ const hostIdOf = ({ hub }: World) => {
 const attemptOf = ({ hub }: World, workId: string) =>
   hub.hub.workItem(workId, [String(REPO_ID)])?.attempt;
 
-/** Whether the Inbox of a person who sees everything names the work. */
-const isTold = ({ hub, scratch }: World, workId: string) =>
+/** What the Inbox of a person who sees everything says of the work. */
+const cardsOf = ({ hub, scratch }: World, workId: string) =>
   createInboxItems({
     storage: hub.hub,
     repositories: [{ repositoryId: String(REPO_ID), repoId: REPO }],
@@ -206,7 +206,9 @@ const isTold = ({ hub, scratch }: World, workId: string) =>
       [String(REPO_ID)],
       scratch.clock.now(),
     )
-    .items.some((item) => item.workId === workId);
+    .items.filter((item) => item.workId === workId);
+
+const isTold = (on: World, workId: string) => cardsOf(on, workId).length > 0;
 
 /** Record that the harness was started for this attempt and ended. */
 const recordLaunch = (
@@ -392,7 +394,7 @@ test.each(cases)(
   SLOW,
 );
 
-// The first of the two cases that reach nobody yet. One that is repaired leaves
+// The one case that reaches nobody yet. Once it is repaired, it leaves
 // the README's paragraph and this test.
 test.each(cases)(
   "$name leaves a dispatched issue without the label as the README says",
@@ -411,7 +413,7 @@ test.each(cases)(
 );
 
 test(
-  "a result whose machine stays away reaches nobody until a person stops the work",
+  "a result whose machine stays away reaches a person an hour after its lease ended",
   async () => {
     await using issue = await issueLine();
     await using round = await pullLine("offerRound");
@@ -423,12 +425,18 @@ test(
       recordLaunch(on, lease, on.workflow);
       await report(on, lease, PROPOSED);
       const terminal = () => attemptOf(on, workId)?.terminal;
+      const leaseEndsAtMs = attemptOf(on, workId)?.leaseExpiresAtMs;
+      assert(leaseEndsAtMs !== undefined);
+      on.scratch.advance(leaseEndsAtMs + HOUR - 1 - on.scratch.clock.now());
+      expect(isTold(on, workId)).toBe(false);
+      on.scratch.advance(1);
+      expect(isTold(on, workId)).toBe(true);
       for (let days = 0; days < 3; days += 1) {
         on.scratch.advance(DAY);
         expect(await on.hub.hub.lapseAttempts()).toMatchObject({ value: [] });
         expect(await on.next()).toBeUndefined();
         expect(terminal()).toBeNull();
-        expect(isTold(on, workId)).toBe(false);
+        expect(isTold(on, workId)).toBe(true);
       }
       expect(
         await on.hub.hub.recordWorkControl({
@@ -480,11 +488,15 @@ async function runRound(on: On, results: readonly object[]) {
 }
 
 const WAITS: Readonly<
-  Record<string, { more: object; prepare?: (on: On) => Promise<void> }>
+  Record<
+    string,
+    { more: object; names: string; prepare?: (on: On) => Promise<void> }
+  >
 > = {
-  "base-red": { more: { ...redHead, ...redBase } },
+  "base-red": { more: { ...redHead, ...redBase }, names: "gates" },
   "unrelated-check": {
     more: redHead,
+    names: "gates",
     prepare: (on) =>
       runRound(on, [
         { ...PROPOSED, unrelatedChecks: ["gates"] },
@@ -493,32 +505,66 @@ const WAITS: Readonly<
   },
   "comparison-refused": {
     more: redHead,
+    names: "head and base",
     prepare: (on) =>
       runRound(on, [{ outcome: "failed", roundComparisonMoved: true }]),
   },
 };
 
-test(
-  "the waits of a repair round that reach nobody are the README's",
-  async () => {
-    expect(
-      [...roundWaits]
-        .flatMap(([code, cells]) => (cells[1] === "Work only" ? [code] : []))
-        .sort(),
-    ).toEqual(Object.keys(WAITS).sort());
-    for (const [reason, { more, prepare }] of Object.entries(WAITS)) {
-      await using on = await pullOnHub();
-      await prepare?.(on);
-      for (let days = 0; days < 3; days += 1) {
-        await on.read({}, { ...more });
-        const work = on.hub.hub.workItem(ROUND, [String(REPO_ID)]);
-        const decision: unknown = work?.repair?.decision;
-        expect(decision).toEqual({ kind: "wait", reason });
-        expect(on.due()).toEqual([]);
-        expect(isTold(on, ROUND)).toBe(false);
-        on.scratch.advance(DAY);
-      }
+const decisionOf = (on: On) =>
+  on.hub.hub.workItem(ROUND, [String(REPO_ID)])?.repair?.decision;
+
+test.each(Object.entries(WAITS))(
+  "a repair round that waits an hour for %s reaches a person once",
+  async (reason, { more, names, prepare }) => {
+    expect(Object.keys(ROUND_WAIT_EXPIRED)).toContain(reason);
+    await using on = await pullOnHub();
+    await prepare?.(on);
+    await on.read({}, { ...more });
+    const deadline = on.scratch.clock.now() + HOUR;
+    while (on.scratch.clock.now() < deadline - 2 * MINUTE) {
+      expect(decisionOf(on)).toEqual({ kind: "wait", reason } as never);
+      expect(cardsOf(on, ROUND)).toEqual([]);
+      on.scratch.advance(MINUTE);
+      await on.read({}, { ...more });
     }
+    // The read just before the hour ends still speaks for the pull request.
+    on.scratch.advance(deadline - 1_001 - on.scratch.clock.now());
+    await on.read({}, { ...more });
+    expect(on.scratch.clock.now()).toBe(deadline - 1);
+    expect(cardsOf(on, ROUND)).toEqual([]);
+    const place = on.hub.hub.feedPosition(deadline - 1);
+    on.scratch.advance(1);
+    // An open page and the notifications follow the clock, not a read.
+    expect(
+      on.hub.hub
+        .feedChanges(place, deadline, [String(REPO_ID)])
+        ?.work.has(ROUND),
+    ).toBe(true);
+    const cards = cardsOf(on, ROUND);
+    expect(cards).toEqual([
+      expect.objectContaining({
+        category: "budget-exhausted",
+        createdAtMs: deadline,
+        summary: expect.stringContaining(names),
+      }),
+    ]);
+    expect(decisionOf(on)).toMatchObject({
+      kind: "person",
+      reason: "wait-expired",
+      waitingFor: reason,
+    });
+    // The same card stays, and no agent starts only to wait.
+    for (let days = 0; days < 3; days += 1) {
+      on.scratch.advance(DAY);
+      await on.read({}, { ...more });
+      expect(cardsOf(on, ROUND)).toEqual(cards);
+      expect(on.due()).toEqual([]);
+    }
+    // A push starts over.
+    await on.read({}, readAtHead("d".repeat(40)));
+    expect(cardsOf(on, ROUND)).toEqual([]);
+    expect(on.due()).toEqual([ROUND]);
   },
   SLOW,
 );

@@ -251,7 +251,7 @@ the forge login too, never the sign-in name, which is often an email address.
 
 ## The merge check
 
-- **Policy**, from the default branch: `pull_requests.merge.check` is `none`,
+- **Policy**, from the pull request's base branch: `pull_requests.merge.check` is `none`,
   `always` or `by-change` (only above a size, or on listed paths). Missing
   means `always`.
 - **Reads** the diff, the merged result in a worktree, the issue's acceptance

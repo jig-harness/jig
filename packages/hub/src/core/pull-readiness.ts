@@ -334,7 +334,11 @@ function blockers(
 
 /** Merge states under which the forge lets it merge now. `UNSTABLE` is a check
  * that is not required and has not passed. */
-const MERGES_NOW = new Set<string | null>(["CLEAN", "HAS_HOOKS", "UNSTABLE"]);
+export const MERGES_NOW = new Set<string | null>([
+  "CLEAN",
+  "HAS_HOOKS",
+  "UNSTABLE",
+]);
 
 export function judgePull(
   pull: Pull,

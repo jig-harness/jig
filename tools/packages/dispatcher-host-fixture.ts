@@ -4,11 +4,14 @@
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
 import {
+  accessSync,
   chmodSync,
+  constants,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -17,6 +20,8 @@ import type { Held, Offer } from "../../packages/dispatcher/src/host/slot.ts";
 import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
 import type { HubHandler } from "../../packages/hub/src/server/types.ts";
 import { measureProgram } from "../../packages/protocol/src/package-digest.ts";
+import { swallow } from "../../plugin/shared/errors.ts";
+import { memoryScratchRoot } from "../design/memory-scratch.ts";
 import { git, gitEnv, runChecked } from "../plugin/artifact.ts";
 import {
   FORGE_HOST,
@@ -26,6 +31,7 @@ import {
 } from "./harness/suite.ts";
 import {
   enrollmentScratch,
+  joinUntilAnswered,
   openHost,
   openHub,
   request,
@@ -34,6 +40,8 @@ import {
 import { OFFER, workIdOf, workOffers } from "./hub-offer-fixture.ts";
 
 import { registerPackageTestUnit } from "./package-test-units.ts";
+
+export { joinUntilAnswered };
 
 const REPO = "acme/app";
 const ITEM = 12;
@@ -187,6 +195,24 @@ export async function eventually<T>(
   }
 }
 
+/** Memory that programs may run from, or nothing. A host test keeps its `gh`
+ * beside its files, and containers often mount /dev/shm with `noexec`. */
+function programScratchRoot(): string | undefined {
+  const root = memoryScratchRoot();
+  if (!root) return undefined;
+  const probe = join(root, `jig-exec-${crypto.randomUUID()}`);
+  try {
+    writeFileSync(probe, "", { mode: 0o700 });
+    accessSync(probe, constants.X_OK);
+    return root;
+  } catch (error) {
+    swallow(error, "tmpfs that runs no programs is no place for a host test");
+    return undefined;
+  } finally {
+    rmSync(probe, { force: true });
+  }
+}
+
 interface FleetFixture {
   readonly hub: TestHub;
   readonly feeds: Map<string, HubHandler>;
@@ -222,7 +248,13 @@ export async function openExecutionHost(
 ) {
   const { fleet, totalSlots, liveRepo, repositories, spendCaps } = options;
   const repo = liveRepo ?? REPO;
-  const scratch = enrollmentScratch({ realTime: true });
+  // The Hub and the dispatcher flush each commit to disk, and on a busy disk
+  // that alone passes the deadlines between them. Nothing here loses power, so
+  // the files are kept in memory where the machine has it.
+  const scratch = enrollmentScratch({
+    realTime: true,
+    parent: programScratchRoot(),
+  });
   const at = (...parts: string[]) => join(scratch.directory, ...parts);
   const home = await installInto(suite, `host-${name}`);
   expectSpawnExit(home.ran, 0, "jig install");
@@ -268,7 +300,7 @@ export async function openExecutionHost(
       ...(rollout ? { rollout: () => rollout(`sha256:${hostPackage}`) } : {}),
     }));
   const host = openHost(scratch, hub, "host", hostPackage);
-  const enrolled = await host.join({
+  const enrolled = await joinUntilAnswered(host, {
     ...request,
     ...(totalSlots !== undefined
       ? { scope: { repositories: [repo], queues: ["default"] } }

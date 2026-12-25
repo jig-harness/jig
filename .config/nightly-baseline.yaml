@@ -354,7 +354,7 @@ groups:
       tools/packages/harness/audit/config-fit-link-paths.test.ts:
         - "a command spelled with final sigma reaches the sigma entry"
         - "a hard link does not hide the sigma entry a final sigma reaches"
-      tools/packages/harness/audit/config-fit.test.ts:
+      tools/packages/harness/audit/config-fit-gate-suggestion.test.ts:
         - "the configuration file > a gate script CI only mentions, or runs with arguments that cannot be kept, is suggested as such"
         - "the configuration file > a gate script CI runs is the suggested gate command, ahead of a package script"
         - "the configuration file > an environment the workflow, job or step sets leaves a CI-run gate script unsettled"
