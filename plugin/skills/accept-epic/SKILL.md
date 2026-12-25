@@ -6,19 +6,28 @@ argument-hint: "<epic-key>"
 allowed-tools: "Read Grep Glob Write Bash(bun *) Bash(git *)"
 ---
 
-# Accept an epic: a fresh-context verdict on its designed scope
+# Accept an epic: a fresh-context verdict on its main promise
 
 An epic closes only on an accepted verdict
 ([M9](https://github.com/jig-harness/jig/blob/main/modules/M9-tasks-memory/README.md#an-epic-closes-on-an-accepted-verdict)):
-a reviewer who did not deliver it checks that what merged meets what the epic
+a reviewer who did not deliver it checks what merged against what the epic
 was designed to deliver. This skill is that review. Its script reads the epic
 and computes every fact a verdict binds; this session judges the delivered
-work against the epic's acceptance criteria and records the verdict as one
-tracker comment. The human page is [README.md](README.md).
+work and records the verdict as one tracker comment. The human page is
+[README.md](README.md).
 
-It never closes the epic, moves a tail or files an issue. A person closes a
-clean `ACCEPT` through do-item's epic sweep (its `--close-accepted` mode) and
-settles an `ACCEPT-WITH-FOLLOWUPS` through its `--settle-followups` mode
+**The bar.** Reject an epic only when its
+[main promise](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#main-promise) does not
+work. A serious defect that leaves the main promise working becomes its own
+high-priority bug outside the epic. Smaller gaps, partly met criteria and
+missing proof become a few follow-up issues. Neither blocks acceptance, and
+the report still names each one plainly: the bar decides what closes, never
+what is said.
+
+It never closes the epic, moves a child or files an issue. A person closes
+the epic through do-item's epic sweep: a clean `ACCEPT` with its
+`--close-accepted` mode, an `ACCEPT-WITH-FOLLOWUPS` with its
+`--settle-followups` mode
 ([epic-sweep.md](../do-item/references/epic-sweep.md)).
 
 ### Paths and working directory
@@ -51,9 +60,9 @@ stop, report what was written before it, and do not send it another way.
 | --- | --- |
 | Reads the epic, every child (refusing a list it cannot read in full), the epic's relations and comments, through the tracker port | Reads the epic's goal and acceptance criteria and any approved scope moves ([ADR-0031](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)) |
 | Counts the children (completed, abandoned, open, person checks, extractable tails) and computes the child watermark, the description hash and the fetched integration commit | Checks each criterion against the code, tests and documents at that commit, citing paths, commits or pull requests |
-| Derives the epic's `design/plan.md` and `ROADMAP.md` entries and checks whether they are still on the integration branch | Tells missing designed scope (blocking) from follow-up polish, person checks and tails ([ADR-0025](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0025-deferred-findings-stay-outside-epic-scope.md)) |
+| Derives the epic's `design/plan.md` and `ROADMAP.md` entries and checks whether they are still on the integration branch | Decides whether the main promise works, and sorts everything else into serious defects and follow-ups ([ADR-0025](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0025-deferred-findings-stay-outside-epic-scope.md)) |
 | Checks the `manual-ops` label and the `Operator Checklist` | Chooses the verdict and writes the report |
-| Posts the report with the `epic-acceptance-meta` envelope and the last-line verdict marker, refusing a verdict its facts contradict or a snapshot that went stale | On `REJECT`, proposes gap sub-issues for a person to approve |
+| Posts the report with the `epic-acceptance-meta` envelope and the last-line verdict marker, refusing a verdict its facts contradict or a snapshot that went stale | Proposes the bugs and follow-ups, and on `REJECT` the gap sub-issues, for a person to approve |
 
 ## Fresh context
 
@@ -87,7 +96,10 @@ and pass `--scope <file>` to every command here.
 
 ### Step 2: Read the designed scope
 
-From the epic's description take its goal and each acceptance criterion. A
+From the epic's description take its goal and each acceptance criterion.
+Write the main promise as one sentence: the outcome the goal states, in the
+epic's own terms. Fix it before you look at the delivered work, and neither
+narrow it to fit what shipped nor widen it with a criterion. A
 child moved out of the epic by an approved scope move (a `related` relation
 and the move comment on the epic) is outside the designed scope: do not count
 it as missing. A criterion the epic never stated is not scope.
@@ -97,23 +109,44 @@ it as missing. A criterion the epic never stated is not scope.
 Read the delivered work at the snapshot's `baseHead`, never the working tree:
 git's `show`, `grep` and `log` each take that commit, so a file, a search and
 a file's history read as the integration branch held them. Match criteria to the completed
-children and the pull requests that closed them. For each criterion record
-one of: **met** (with the evidence: a path, a commit or a pull request),
-**unmet** (what is missing, with what you looked at), or **follow-up**
-(delivered, with polish, a person check, an operator step or review debt
-left).
+children and the pull requests that closed them.
+
+Judge the main promise first, following it from end to end: **works**,
+**unproven** (built and merged, with nothing found that breaks it, but no
+test, run or record shows it working) or **does not work** (unbuilt, unmerged
+or broken, with what shows it). Then record for each criterion one of:
+
+- **met**, with the evidence: a path, a commit or a pull request;
+- **partly met**, with what is missing;
+- **unproven**: built, without evidence that it works;
+- **unmet**, with what is missing and what you looked at.
+
+Never write "met" for something you could not verify. For each open ordinary
+child in the census (`children.open`), say whether the main promise works
+without it.
 
 ### Step 4: Choose the verdict
 
-- **`ACCEPT`** only when every criterion is met with evidence, no ordinary
-  child is open, `personTails` and `ordinaryTails` are empty, no status-page
-  entry is `present`, `statusSource` is not `ambiguous` and `manualOps` is
-  false.
-- **`ACCEPT-WITH-FOLLOWUPS`** when the designed scope is delivered but tails,
-  operator steps, a status-page entry or non-blocking follow-ups remain. No
-  ordinary child may be open.
-- **`REJECT`** when any criterion is unmet, unmerged or contradicted by the
-  repository. An open ordinary child whose work a criterion needs is unmet.
+- **`REJECT`** only when the main promise does not work. An open child is a
+  reason only when it is the main promise unbuilt.
+- **`ACCEPT`** when the main promise and every criterion are met with
+  evidence and nothing is left: no serious defect, no open child,
+  `personTails` and `ordinaryTails` empty, no status-page entry `present`,
+  `statusSource` not `ambiguous` and `manualOps` false.
+- **`ACCEPT-WITH-FOLLOWUPS`** in every other case: the main promise works, or
+  is built and unproven, and something is left.
+
+Sort what is left:
+
+- **Serious defect** (data loss, a security hole, a wrong result, a part
+  people rely on that fails): one bug each, at high priority, `related` to
+  the epic and never its child. When it stops the main promise from working,
+  the verdict is `REJECT`.
+- **Everything else** (partly met or unmet criteria, missing proof, polish,
+  status-page entries): bundle into few issues, one per kind of work and not
+  one per remark.
+- **Open children**: they need no new issue. The sweep moves each one out of
+  the epic with a link back, and one already started keeps its state.
 
 ### Step 5: Write the report
 
@@ -124,19 +157,32 @@ Write the report to `.context/scratch/accept-epic-report.md`:
 
 **Verdict:** <VERDICT>
 
+**Main promise:** <one sentence>. <Works / Unproven / Does not work>: <evidence>.
+
 | Criterion | Result | Evidence |
 | --- | --- | --- |
-| <criterion> | met / unmet / follow-up | <path, commit or pull request> |
+| <criterion> | met / partly met / unproven / unmet | <path, commit or pull request, or what is missing> |
 
-### Follow-ups
-- <tail, operator step or status-page entry, and who settles it>
+### Unmet or unproven
+- <each one in plain words, and which proposed issue holds it>
+
+### Proposed bugs (high priority, outside the epic)
+1. **<title>**: <what fails, for whom>. Evidence: <what shows it>.
+
+### Proposed follow-ups (bundled)
+1. **<title>**: <the gaps it holds>.
+
+### Leaving the epic
+- <open child, tail, operator step or status-page entry, and who settles it>
 
 ### Proposed gap sub-issues
-1. **<title>**: <scope>. Unmet: <criterion>. Evidence: <what is missing>.
+1. **<title>**: <scope>. The main promise needs it because <reason>. Evidence: <what is missing>.
 ```
 
-Leave out the sections that do not apply. On `REJECT`, list each proposed gap
-sub-issue as a numbered option for a person to approve: this skill never
+Leave out the sections that do not apply, but never "Unmet or unproven" when
+a criterion or the main promise is. Gap sub-issues belong to `REJECT` and
+hold only what the main promise needs; the other gaps stay proposed bugs and
+follow-ups. Each proposal is a numbered option for a person to approve: this skill never
 files one ([ADR-0031](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
 Do not write a verdict marker or any of Jig's own markers
 (`epic-acceptance-verdict`, `jig-epic-acceptance`, `jig:epic-…`) into the
@@ -178,13 +224,16 @@ Report the verdict, its link and the next step:
   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item epic-sweep --close-accepted --epic "<KEY>" --input "<scope.json>"
   ```
 
-- **`ACCEPT-WITH-FOLLOWUPS`**: a pull request removes the status-page
-  entries; a person settles the tails and operator steps through
-  `--settle-followups` the same way; then this skill runs again, and only its
-  clean `ACCEPT` closes the epic.
+- **`ACCEPT-WITH-FOLLOWUPS`**: a person approves the proposed bugs and
+  follow-ups, filed through `/jig:file-issue` outside the epic and `related`
+  to it, and names them in the scope input's `remainder`. They then run the
+  same command with `--settle-followups` in place of `--close-accepted`: one
+  confirmation moves the open children and operator steps out and closes the
+  epic, with no second review. A status-page entry still present does not
+  hold the epic open; a pull request removes it.
 - **`REJECT`**: a person approves the proposed gap sub-issues (filed through
   `/jig:file-issue`, ordered through `/jig:plan-epic`) or revises the
-  epic's acceptance criteria.
+  epic's goal.
 
 In a headless pass nobody answers: post the verdict and end with the next
-step; the proposed gap sub-issues wait in the report for a person.
+step; the proposed issues wait in the report for a person.

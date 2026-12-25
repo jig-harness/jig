@@ -404,17 +404,20 @@ const RESERVED_MARKERS = [
   "jig-epic-accept-request",
 ];
 
-const leftovers = (snapshot: AcceptanceSnapshot) =>
+/** The status-page entries the epic still has on the integration branch. */
+export const statusLeftovers = (snapshot: AcceptanceSnapshot) =>
   [snapshot.statusEntries.plan, snapshot.statusEntries.roadmap].filter(
     (entry) => entry?.present === true,
   ) as CheckedEntry[];
 
 /**
- * Why the deterministic facts contradict the verdict, or an empty list. A
- * clean `ACCEPT` needs finished children with no tail, no status-page
- * leftover, a derivable status page and no operator check; an
- * `ACCEPT-WITH-FOLLOWUPS` needs no ordinary child left open. `REJECT` is
- * always consistent.
+ * Why the deterministic facts contradict the verdict, or an empty list. An
+ * accepting verdict needs an epic with children. A clean `ACCEPT` also needs
+ * every child finished, no status-page leftover, a derivable status page and
+ * no operator check; an `ACCEPT-WITH-FOLLOWUPS` records whatever of those is
+ * left. Whether an open child is the epic's main promise unbuilt is the
+ * reviewer's judgment, so it never forces `REJECT`, which is always
+ * consistent.
  */
 export function verdictConflicts(
   snapshot: AcceptanceSnapshot,
@@ -423,19 +426,19 @@ export function verdictConflicts(
   if (verdict === "REJECT") return [];
   const conflicts: string[] = [];
   const { children } = snapshot;
-  if (children.open.length > 0)
-    conflicts.push(
-      `ordinary children are still open (${children.open.join(", ")}): finish or abandon them, or record REJECT`,
-    );
-  if (verdict === "ACCEPT-WITH-FOLLOWUPS") return conflicts;
   if (snapshot.childDetail.length === 0)
     conflicts.push("the epic has no children to accept");
+  if (verdict === "ACCEPT-WITH-FOLLOWUPS") return conflicts;
+  if (children.open.length > 0)
+    conflicts.push(
+      `ordinary children are still open (${children.open.join(", ")}): record ACCEPT-WITH-FOLLOWUPS when the main promise works without them, REJECT when it does not`,
+    );
   const tails = [...children.personTails, ...children.ordinaryTails];
   if (tails.length > 0)
     conflicts.push(
       `extractable tails remain (${tails.join(", ")}): record ACCEPT-WITH-FOLLOWUPS`,
     );
-  for (const entry of leftovers(snapshot))
+  for (const entry of statusLeftovers(snapshot))
     conflicts.push(
       `${entry.path} still carries "${entry.heading}" on the integration branch: record ACCEPT-WITH-FOLLOWUPS`,
     );
@@ -530,6 +533,8 @@ export interface ClosureBinding {
   scopeDigest: string;
   personTails: string[];
   ordinaryTails: string[];
+  /** Open ordinary children an accepting verdict moves out of the epic. */
+  openChildren: string[];
   operatorSteps: string[];
 }
 
@@ -558,6 +563,7 @@ function bindingDigest(binding: ClosureBinding): string {
       scopeDigest: binding.scopeDigest,
       personTails: binding.personTails,
       ordinaryTails: binding.ordinaryTails,
+      openChildren: binding.openChildren,
       operatorSteps: binding.operatorSteps,
     }),
   );

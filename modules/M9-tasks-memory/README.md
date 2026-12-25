@@ -40,9 +40,9 @@ honest.
 > whose **required phases must be recorded before the item may close** (staging
 > verification before production, say).
 >
-> Work items follow these rules. An **epic closes on an accepted verdict** that
-> its designed scope is delivered, or on a recorded human waiver, never on its
-> count of open children. Deferred findings enter the backlog in batches
+> Work items follow these rules. An **epic closes on an accepted verdict**,
+> which rejects only a main promise that does not work, or on a recorded human
+> waiver, never on its count of open children. Deferred findings enter the backlog in batches
 > linked to their origin, never as children that enlarge its scope. A **flag that fires a gate goes on the item that
 > ships the change**, never on its container. **Labels carry durable
 > classification only**, never mutable operational state. Every issue is
@@ -113,14 +113,24 @@ The rules below govern how items are filed, labelled and closed.
 ### An epic closes on an accepted verdict
 
 An [epic](../../GLOSSARY.md) closes when its newest
-[acceptance verdict](../../GLOSSARY.md) says its *designed scope* is delivered,
-or when a person records a [waiver](../../GLOSSARY.md) on the epic. "Designed
-scope is delivered" is a judgment, not a countable fact, so the count of open
+[acceptance verdict](../../GLOSSARY.md) accepts it, or when a person records a
+[waiver](../../GLOSSARY.md) on the epic. The verdict reads the delivered work
+against the *designed scope* (the goal and its acceptance criteria) and
+rejects only when the epic's [main promise](../../GLOSSARY.md#main-promise)
+does not work. That is a judgment, not a countable fact, so the count of open
 children never decides closure. That count fails both ways: review follow-ups
 keep arriving as children, so an epic that waits for zero open children never
 closes; and sub-issues marked done whose code never landed would let an epic
 close on a count that looks complete.
 
+- Everything short of a broken main promise closes with the epic and is
+  tracked outside it. A serious defect that leaves the main promise working
+  is its own high-priority bug. Smaller gaps, partly met criteria and missing
+  proof are bundled into a few follow-up issues, not one per remark. An epic
+  held open for each of them never closes, and its gaps are never ranked
+  against other work.
+- The verdict still says plainly what is unmet or unproven. A lower bar for
+  closing changes what blocks, not what is reported.
 - A waiver answers "nobody ran the review", never "the review said no": it
   cannot override a rejecting verdict. An accepting verdict that a later
   rejection superseded does not count either.
@@ -153,8 +163,11 @@ close on a count that looks complete.
   the standing destination for its kind. The flag it carries, the link and
   the comment are what make the unparenting safe: the item still shows where
   it came from.
-- An open child that is ordinary scope means the designed scope is not
-  delivered, and the epic stays open.
+- An open child that is ordinary scope keeps the epic open only when it is
+  the main promise unbuilt. Otherwise the accepting verdict names it, and at
+  closure, on the person's confirmation, it moves out like a tail, linked
+  back; one already started keeps its state. Without a verdict nobody has
+  judged that, so a waiver does not close over an open ordinary child.
 - Person-only checks move to one standing [person-checks list](../../GLOSSARY.md).
   An epic that itself owes an operator step files the step on that list and
   closes; the step remains owed there. The destination is named by
@@ -385,9 +398,6 @@ which rejects a repeated key.
   [mappings.md](mappings.md).
 
 ### Future
-
-- **The epic acceptance review.** The review that writes an acceptance verdict
-  is planned. The on-demand sweep records human waivers.
 
 The prioritization ranker runs in the dispatcher over a tracker snapshot,
 the repository's priorities record and the host's weights file, and reports

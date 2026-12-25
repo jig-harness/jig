@@ -240,15 +240,27 @@ describe("posting a verdict", () => {
       expect(w.actions).toEqual([]);
   });
 
-  test("an open ordinary child allows only REJECT", async () => {
-    const w = finished();
-    w.addChild("#5", "in_progress");
-    await expect(post(w, "ACCEPT-WITH-FOLLOWUPS")).rejects.toThrow(
-      "ordinary children",
-    );
-    await post(w, "REJECT", "## Gaps\n\n- Criterion 2 is unmet: no tests.");
-    expect(newestEpicVerdict(w.comments.get("#1") ?? [], "#1")).toBe("REJECT");
-    expect(w.actions).toEqual(["comment #1"]);
+  test("an open ordinary child refuses a clean ACCEPT and leaves the rest to the reviewer", async () => {
+    for (const verdict of ["ACCEPT-WITH-FOLLOWUPS", "REJECT"] as const) {
+      const w = finished();
+      w.addChild("#5", "in_progress");
+      await expect(post(w, "ACCEPT")).rejects.toThrow("ordinary children");
+      await post(w, verdict, "## Gaps\n\n- Criterion 2 is unmet: no tests.");
+      const reading = newestEpicAcceptance(w.comments.get("#1") ?? [], "#1");
+      expect(reading.status === "valid" && reading.meta).toMatchObject({
+        verdict,
+        children: { open: ["#5"] },
+      });
+      expect(w.actions).toEqual(["comment #1"]);
+    }
+  });
+
+  test("an epic without children takes no accepting verdict", async () => {
+    for (const verdict of ["ACCEPT", "ACCEPT-WITH-FOLLOWUPS"] as const) {
+      const w = world();
+      await expect(post(w, verdict)).rejects.toThrow("no children to accept");
+      expect(w.actions).toEqual([]);
+    }
   });
 
   test("refuses a stale snapshot, a malformed one and a report carrying a marker", async () => {

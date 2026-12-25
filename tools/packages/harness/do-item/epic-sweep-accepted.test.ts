@@ -255,7 +255,7 @@ function withFollowups(): World {
 }
 
 describe("--settle-followups", () => {
-  test("extracts the bound tails and records the operator steps without closing", async () => {
+  test("extracts the bound tails, records the operator steps and closes on one confirmation", async () => {
     const w = withFollowups();
     await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
     const dry = await settleFollowups(context(w), "#1", undefined);
@@ -263,12 +263,14 @@ describe("--settle-followups", () => {
       binding: {
         personTails: ["#5"],
         ordinaryTails: ["#6"],
+        openChildren: [],
         operatorSteps: ["Rotate the key"],
       },
+      closed: false,
     });
     expect(w.actions).toEqual([]);
     const result = await confirmed(w, settleFollowups);
-    expect(result).toMatchObject({ closed: false });
+    expect(result).toMatchObject({ closed: true, statusLeftovers: [] });
     expect(w.actions).toEqual([
       "comment #9",
       "link #5 #1",
@@ -278,14 +280,113 @@ describe("--settle-followups", () => {
       "comment #6",
       "parent #6 null",
       "state #6 backlog",
+      "comment #1",
+      "state #1 done",
     ]);
-    expect(w.epic.state.type).toBe("started");
+    expect(w.epic.state.type).toBe("completed");
     expect(w.issues.get("#6")?.parent).toBeNull();
     expect(w.relations.get("#6")).toEqual([{ type: "related", issue: "#1" }]);
-    // Extraction moved the watermark, so the same verdict no longer settles anything.
-    await expect(settleFollowups(context(w), "#1", undefined)).rejects.toThrow(
-      "children changed",
+    expect(await settleFollowups(context(w), "#1", undefined)).toMatchObject({
+      alreadyClosed: true,
+    });
+  });
+
+  test("moves open ordinary children out with a link, keeping work under way in its state", async () => {
+    const w = finished();
+    w.addChild("#5", "in_progress");
+    w.addChild("#6", "todo");
+    await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
+    const dry = await settleFollowups(context(w), "#1", undefined);
+    expect(dry).toMatchObject({
+      binding: { ordinaryTails: [], openChildren: ["#5", "#6"] },
+    });
+    expect(w.actions).toEqual([]);
+    expect(await confirmed(w, settleFollowups)).toMatchObject({ closed: true });
+    expect(w.actions).toEqual([
+      "link #5 #1",
+      "comment #5",
+      "parent #5 null",
+      "link #6 #1",
+      "comment #6",
+      "parent #6 null",
+      "state #6 backlog",
+      "comment #1",
+      "state #1 done",
+    ]);
+    expect(w.issues.get("#5")?.state.type).toBe("started");
+    expect(w.epic.state.type).toBe("completed");
+  });
+
+  test("closes with nothing to move, naming the status-page entries left", async () => {
+    const w = finished();
+    w.present.add("ROADMAP.md");
+    await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
+    const dry = await settleFollowups(context(w), "#1", undefined);
+    expect(dry).toMatchObject({ statusLeftovers: ['ROADMAP.md "61."'] });
+    expect(await confirmed(w, settleFollowups)).toMatchObject({ closed: true });
+    expect(w.comments.get("#1")?.at(-1)?.body).toContain(
+      'Status-page entries still to remove: ROADMAP.md "61.".',
     );
+  });
+
+  test("names the filed follow-ups, a started bug among them, and refuses an abandoned or unlinked one", async () => {
+    const w = finished();
+    w.issues.set(
+      "#20",
+      issue("#20", {
+        title: "Export drops the last row",
+        state: { name: "In Progress", type: "started" },
+      }),
+    );
+    const scope = w.scope({
+      remainder: [{ title: "Export drops the last row", issue: "#20" }],
+    });
+    await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
+    await expect(
+      settleFollowups(context(w, scope), "#1", undefined),
+    ).rejects.toThrow("must be related to #1");
+    w.relations.set("#20", [{ type: "related", issue: "#1" }]);
+    expect(
+      await settleFollowups(context(w, scope), "#1", undefined),
+    ).toMatchObject({
+      followUps: [{ title: "Export drops the last row", issue: "#20" }],
+    });
+    await w.tracker.transition("#20", "canceled");
+    await expect(
+      settleFollowups(context(w, scope), "#1", undefined),
+    ).rejects.toThrow("not canceled");
+  });
+
+  test("moves what was confirmed but does not close when a child joins meanwhile", async () => {
+    const w = withFollowups();
+    await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
+    const dry = await settleFollowups(context(w), "#1", undefined);
+    const reply = w.reply("#1", String(dry.confirmation));
+    const updateIssue = w.tracker.updateIssue;
+    w.tracker.updateIssue = async (key, patch) => {
+      await updateIssue(key, patch);
+      if (key === "#6") w.addChild("#8", "done");
+    };
+    await expect(settleFollowups(context(w), "#1", reply)).rejects.toThrow(
+      "children changed while its follow-ups were moved",
+    );
+    expect(w.epic.state.type).toBe("started");
+  });
+
+  test("does not close when a newer verdict lands while the children move", async () => {
+    const w = withFollowups();
+    await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
+    const dry = await settleFollowups(context(w), "#1", undefined);
+    const reply = w.reply("#1", String(dry.confirmation));
+    const updateIssue = w.tracker.updateIssue;
+    w.tracker.updateIssue = async (key, patch) => {
+      await updateIssue(key, patch);
+      if (key === "#6") await recordVerdict(w, "REJECT");
+    };
+    await expect(settleFollowups(context(w), "#1", reply)).rejects.toThrow(
+      "verdict changed since the confirmation",
+    );
+    expect(w.epic.state.type).toBe("started");
   });
 
   test("records the operator steps once when a settlement is repeated", async () => {

@@ -91,9 +91,10 @@ export interface ReconcileInput {
   children: ReconcileChildInput[];
   /**
    * The parent epic's acceptance, read from its write-verified comments.
-   * An epic whose sub-issues are all finished closes only on a clean
-   * `ACCEPT`, or on a waiver where no review judged it. Absent reads as
-   * unknown, and the epic stays open.
+   * An epic whose sub-issues are all finished is proposed as done only on a
+   * clean `ACCEPT`, or on a waiver where no review judged it; an
+   * `ACCEPT-WITH-FOLLOWUPS` closes through the sweep, which records what is
+   * left. Absent reads as unknown, and the epic stays open.
    */
   acceptance?: EpicAcceptanceFact;
 }

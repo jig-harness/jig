@@ -22,8 +22,8 @@ move children and close epics in the configured repository for acceptance.
 
 ## Close on an acceptance verdict
 
-When `/jig:accept-epic` recorded a verdict, close or settle on it without a
-proposal. Both modes take the epic's scope input (one entry for the epic, in
+When `/jig:accept-epic` recorded an accepting verdict, close the epic on it
+without a proposal. Both modes take the epic's scope input (one entry for the epic, in
 the shape of [Prepare and propose](#prepare-and-propose); `plan` and
 `roadmap` may be `null` when the epic's title names its plan item as
 `Item <N>:`)
@@ -38,7 +38,7 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
 Without `--reply`, each prints what it would do and the confirmation line a
 person posts on the epic: `Confirm <mode> <KEY> sha256:<digest>`, where the
 digest binds the mode, the epic, the verdict comment's link, the scope
-input, and the tails and operator steps the mode moves. A person with
+input, and the children and operator steps the mode moves. A person with
 tracker write authority posts a reply on the epic whose last line is that
 line, after the verdict. Run the command again with `--reply "<the reply's
 URL>"`; an edited reply, one on another issue, one posted before the verdict
@@ -54,18 +54,25 @@ or one naming another digest is refused.
   closure was confirmed and moves the epic to done. A `REJECT`, an
   `ACCEPT-WITH-FOLLOWUPS` or an invalid newest verdict is refused, even when
   an older `ACCEPT` stands behind it.
-- **`--settle-followups`** acts only on an `ACCEPT-WITH-FOLLOWUPS` that still
-  matches the epic. It moves each person check to the standing
-  `issue_tracker.person_checks` list and each ordinary tail to the backlog,
-  linked to the epic by a `related` relation and never as its child, and
-  records the epic's operator steps on the standing list once. It never
-  closes the epic: moving the tails changes the child watermark, so the
-  epic needs a fresh review. Remove the epic's `manual-ops` label once its
-  operator steps are on the standing list. The pull request that removes
-  its status-page entries merges before the tails are settled, so the
-  acceptance pass that settling triggers finds no status-page leftover:
-  run `/jig:accept-epic` again, and close its clean `ACCEPT` with
-  `--close-accepted`.
+- **`--settle-followups`** closes only an `ACCEPT-WITH-FOLLOWUPS` that still
+  matches the epic, on one confirmation and with no second review. File the
+  bugs and follow-ups the person approved first, `related` to the epic and
+  outside it, and name them in the scope input's `remainder`: the command
+  checks and prints them. Unlike a waiver's remainder, one may already be
+  started or done. The command then:
+  1. moves each person check to the standing `issue_tracker.person_checks`
+     list, and each ordinary tail and open ordinary child out of the epic,
+     linked to it by a `related` relation. A child that has not started goes
+     to the backlog; an open ordinary child under way keeps its state;
+  2. records the epic's operator steps on the standing list once, and refuses
+     a checklist it cannot read;
+  3. reads the epic again and closes it when the verdict still stands and no
+     child was added, reopened or finished meanwhile. Otherwise the epic
+     stays open and needs a fresh `/jig:accept-epic`.
+
+  A status-page entry still on the integration branch does not block: the
+  output (`statusLeftovers`) and the closing comment name it, for a pull
+  request to remove.
 
 On a host where an unattended pass shares the person's tracker login, the
 confirmation reply is process evidence, not proof that a person wrote it; a

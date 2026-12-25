@@ -1,13 +1,14 @@
 /**
  * The verdict-backed closure modes of the epic sweep: `--close-accepted`
  * closes an epic on a confirmed clean `ACCEPT`, and `--settle-followups`
- * extracts the tails and records the operator steps of a confirmed
- * `ACCEPT-WITH-FOLLOWUPS` without closing it. Neither needs a sweep
+ * moves out the open children, records the operator steps and closes the epic
+ * on a confirmed `ACCEPT-WITH-FOLLOWUPS`. Neither needs a sweep
  * proposal: the acceptance verdict and its metadata are what a person
  * confirms, through a reply whose last line binds the scope input, the
  * verdict and what the mode moves.
  */
 import {
+  childWatermark,
   newestEpicAcceptance,
   type EpicAcceptanceMetaPayload,
   type EpicVerdict,
@@ -27,6 +28,7 @@ import {
   type IntegrationReader,
   readAcceptance,
   scopeDigest,
+  statusLeftovers as presentEntries,
   verdictConflicts,
 } from "../../../shared/pickup/epic-acceptance.ts";
 import {
@@ -74,8 +76,9 @@ interface VerifiedVerdict {
 
 const NEXT_FOR: Record<EpicVerdict, string> = {
   ACCEPT: "close it with --close-accepted",
-  "ACCEPT-WITH-FOLLOWUPS": "settle its follow-ups with --settle-followups",
-  REJECT: "address the unmet criteria and run /jig:accept-epic again",
+  "ACCEPT-WITH-FOLLOWUPS":
+    "settle its follow-ups and close it with --settle-followups",
+  REJECT: "make its main promise work and run /jig:accept-epic again",
 };
 
 /** The newest verdict, when it is a valid write-verified `want`; else a refusal naming the next step. */
@@ -184,7 +187,7 @@ function binding(
   scope: ScopeAssessment,
   moves: Pick<
     ClosureBinding,
-    "personTails" | "ordinaryTails" | "operatorSteps"
+    "personTails" | "ordinaryTails" | "openChildren" | "operatorSteps"
   >,
 ): ClosureBinding {
   return {
@@ -194,6 +197,7 @@ function binding(
     scopeDigest: scopeDigest(scope),
     personTails: [...moves.personTails].sort((a, b) => a.localeCompare(b)),
     ordinaryTails: [...moves.ordinaryTails].sort((a, b) => a.localeCompare(b)),
+    openChildren: [...moves.openChildren].sort((a, b) => a.localeCompare(b)),
     operatorSteps: moves.operatorSteps,
   };
 }
@@ -274,6 +278,7 @@ export async function closeAccepted(
   const bound = binding(mode, epic, verdict, scope, {
     personTails: [],
     ordinaryTails: [],
+    openChildren: [],
     operatorSteps: [],
   });
   const confirmation = confirmationLine(bound);
@@ -311,14 +316,76 @@ export async function closeAccepted(
   return { mode, epic, verdict: verdictOut, closed: true };
 }
 
+/** The status-page entries still present, as a reader finds them. */
+const leftoverNames = (snapshot: AcceptanceSnapshot) =>
+  presentEntries(snapshot).map(({ path, heading }) => `${path} "${heading}"`);
+
 const sorted = (keys: readonly string[]) =>
   JSON.stringify([...keys].sort((a, b) => a.localeCompare(b)));
 
 /**
+ * What changed under the epic while its follow-ups were moved out: the
+ * children left must be exactly the reviewed ones that were not moved, so a
+ * child added, reopened or finished meanwhile sends the epic back to review.
+ */
+function settledProblems(
+  before: AcceptanceSnapshot,
+  after: AcceptanceSnapshot,
+  moved: ReadonlySet<string>,
+  terminalTimestampsAvailable: boolean,
+): string[] {
+  const problems: string[] = [];
+  const expected = childWatermark(
+    before.childDetail.filter((child) => !moved.has(child.key)),
+    { terminalTimestampsAvailable },
+  );
+  if (!expected.ok) throw new EpicSweepError(expected.failure.reason);
+  if (after.epicDescHash !== before.epicDescHash)
+    problems.push("the epic's description changed since the verdict");
+  if (after.childWatermark !== expected.value)
+    problems.push(
+      "the epic's children changed while its follow-ups were moved: run /jig:accept-epic again",
+    );
+  if (after.manualOps !== before.manualOps)
+    problems.push("the epic's operator check changed since the verdict");
+  return problems;
+}
+
+/** Every reason an `ACCEPT-WITH-FOLLOWUPS` cannot settle and close the epic as read now. */
+function settleProblems(
+  tracker: AcceptedTracker,
+  read: AcceptanceRead,
+  verdict: VerifiedVerdict,
+): string[] {
+  const { snapshot, epic } = read;
+  const problems = [
+    ...staleProblems(verdict.meta, snapshot),
+    ...verdictConflicts(snapshot, "ACCEPT-WITH-FOLLOWUPS"),
+  ];
+  const recorded = verdict.meta.children;
+  if (
+    (["personTails", "ordinaryTails", "open"] as const).some(
+      (bucket) =>
+        sorted(recorded[bucket]) !== sorted(snapshot.children[bucket]),
+    )
+  )
+    problems.push(
+      "the open children differ from the ones the verdict recorded",
+    );
+  if (snapshot.operatorChecklist === "unparsed")
+    problems.push(
+      "the epic owes an operator check its Operator Checklist cannot name",
+    );
+  if (tracker.stateName("done", epic.nativeType) === null)
+    problems.push("it has no configured done state");
+  return problems;
+}
+
+/**
  * `--settle-followups`: without `replyUrl`, verify and print the confirmation
- * a person posts; with it, extract the bound tails and record the bound
- * operator steps. The epic stays open: extraction moves its watermark, so a
- * fresh acceptance pass decides whether it closes.
+ * a person posts; with it, move out the bound children, record the bound
+ * operator steps and close the epic. The one confirmation covers both, since
+ * the verdict already says the main promise works without what moves.
  */
 export async function settleFollowups(
   context: AcceptedContext,
@@ -327,65 +394,37 @@ export async function settleFollowups(
 ): Promise<Record<string, unknown>> {
   const { tracker, scope, vocabulary } = context;
   const mode: ClosureMode = "settle-followups";
+  const want: EpicVerdict = "ACCEPT-WITH-FOLLOWUPS";
   const read = await readFor(context, key);
   const epic = read.epic.identifier;
   if (alreadyDone(read))
-    return { mode, epic, settled: false, alreadyClosed: true };
+    return { mode, epic, closed: false, alreadyClosed: true };
   scopeMatches(context, read);
-  const verdict = requireVerdict(read, "ACCEPT-WITH-FOLLOWUPS");
+  const verdict = requireVerdict(read, want);
   const { snapshot } = read;
-  const { children } = snapshot;
-  const problems = [
-    ...staleProblems(verdict.meta, snapshot),
-    ...verdictConflicts(snapshot, "ACCEPT-WITH-FOLLOWUPS"),
-  ];
-  if (
-    sorted(verdict.meta.children.personTails) !==
-      sorted(children.personTails) ||
-    sorted(verdict.meta.children.ordinaryTails) !==
-      sorted(children.ordinaryTails)
-  )
-    problems.push("the tails differ from the ones the verdict recorded");
-  if (snapshot.operatorChecklist === "unparsed")
-    problems.push(
-      "the epic owes an operator check its Operator Checklist cannot name",
-    );
-  refuseWith(epic, "settle its follow-ups", problems);
-  await validateSweepRemainder(tracker, read.epic, remainderOf(scope));
+  refuseWith(epic, "close", settleProblems(tracker, read, verdict));
+  const followUps = remainderOf(scope);
+  await validateSweepRemainder(tracker, read.epic, followUps, {
+    anyState: true,
+  });
   const moves = {
-    personTails: children.personTails,
-    ordinaryTails: children.ordinaryTails,
+    personTails: snapshot.children.personTails,
+    ordinaryTails: snapshot.children.ordinaryTails,
+    openChildren: snapshot.children.open,
     operatorSteps: snapshot.operatorSteps,
   };
-  const next =
-    "clean up the status pages, then run /jig:accept-epic again; only its clean ACCEPT closes the epic, through --close-accepted";
-  const verdictOut = { verdict: verdict.verdict, url: verdict.url };
-  if (
-    moves.personTails.length +
-      moves.ordinaryTails.length +
-      moves.operatorSteps.length ===
-    0
-  )
-    return {
-      mode,
-      epic,
-      verdict: verdictOut,
-      settled: false,
-      nothingToSettle: true,
-      next,
-    };
   const bound = binding(mode, epic, verdict, scope, moves);
   const confirmation = confirmationLine(bound);
+  const report = {
+    mode,
+    epic,
+    verdict: { verdict: verdict.verdict, url: verdict.url },
+    followUps,
+    statusSource: snapshot.statusSource,
+    statusLeftovers: leftoverNames(snapshot),
+  };
   if (replyUrl === undefined)
-    return {
-      mode,
-      epic,
-      verdict: verdictOut,
-      binding: bound,
-      confirmation,
-      settled: false,
-      next,
-    };
+    return { ...report, binding: bound, confirmation, closed: false };
   await readClosureConfirmation(tracker, replyUrl, {
     epic,
     verdict: verdict.comment,
@@ -399,21 +438,41 @@ export async function settleFollowups(
     ...moves,
     replyUrl,
     close: false,
-    authorize: sameVerdict(epic, "ACCEPT-WITH-FOLLOWUPS", verdict.url),
+    authorize: sameVerdict(epic, want, verdict.url),
     classifyTail(child) {
       const kind = epicChildDisposition(child, vocabulary);
       if (kind === "person-check") return "person";
       if (kind === "extractable-tail") return "ordinary";
-      return null;
+      return kind === "incomplete" ? "open" : null;
     },
   });
   await apply();
-  return {
-    mode,
+  // Read everything again immediately before the close, as `closeAccepted` does.
+  const again = await readFor(context, key);
+  if (alreadyDone(again))
+    return { ...report, settled: moves, closed: false, alreadyClosed: true };
+  sameVerdict(epic, want, verdict.url)(again.comments);
+  const moved = new Set([
+    ...moves.personTails,
+    ...moves.ordinaryTails,
+    ...moves.openChildren,
+  ]);
+  refuseWith(
     epic,
-    verdict: verdictOut,
-    settled: moves,
-    closed: false,
-    next,
-  };
+    "close",
+    settledProblems(
+      snapshot,
+      again.snapshot,
+      moved,
+      tracker.terminalTimestamps === true,
+    ),
+  );
+  const statusLeftovers = leftoverNames(again.snapshot);
+  await closeAcceptedEpic(tracker, {
+    key: epic,
+    verdictUrl: verdict.url,
+    replyUrl,
+    statusLeftovers,
+  });
+  return { ...report, statusLeftovers, settled: moves, closed: true };
 }

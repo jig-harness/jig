@@ -22,6 +22,10 @@ function isClosed(state: Issue["state"]): boolean {
   return CLOSED_STATE_TYPES.some((kind) => kind === state.type);
 }
 
+function isAbandoned(state: Issue["state"]): boolean {
+  return isClosed(state) && state.type !== "completed";
+}
+
 export async function listSweepEpics(
   tracker: Pick<Tracker, "labelledIssues">,
   epicLabel: string,
@@ -223,13 +227,22 @@ type RemainderTracker = Pick<
   "adapter" | "team" | "getIssue" | "stateName" | "listRelations"
 >;
 
-/** The sweep checks work the coordinator already refiled. */
+/**
+ * The sweep checks work the coordinator already refiled. A waiver's remainder
+ * must wait in the backlog. An accepting verdict's follow-ups (`anyState`) may
+ * be a serious bug someone already started or fixed, so only an abandoned one
+ * is refused.
+ */
 export async function validateSweepRemainder(
   tracker: RemainderTracker,
   epic: Issue,
   remainder: readonly { title: string; issue: string }[],
+  { anyState = false }: { anyState?: boolean } = {},
 ): Promise<void> {
   const seen = new Set<string>();
+  const usable = (issue: Issue) =>
+    anyState ? !isAbandoned(issue.state) : isInBacklog(tracker, issue);
+  const wanted = anyState ? "an issue that was not canceled" : "in backlog";
   for (const { title, issue: raw } of remainder) {
     const key = localKey(tracker, raw);
     if (key === null || key === epic.identifier || seen.has(key))
@@ -239,18 +252,15 @@ export async function validateSweepRemainder(
       );
     seen.add(key);
     const issue = await tracker.getIssue(key);
-    const backlog = tracker.stateName("backlog", issue?.nativeType ?? null);
     if (
       issue === null ||
-      isClosed(issue.state) ||
       issue.isEpic ||
       issue.parent?.identifier === epic.identifier ||
-      backlog === null ||
-      fold(issue.state.name) !== fold(backlog)
+      !usable(issue)
     )
       throw new TrackerRequestError(
         "invalid",
-        `${key} must be in backlog outside ${epic.identifier}`,
+        `${key} must be ${wanted} outside ${epic.identifier}`,
       );
     if (issue.title.trim() !== title.trim())
       throw new TrackerRequestError(
@@ -275,17 +285,23 @@ async function isRelated(
   );
 }
 
+/** Why an open child leaves the epic, which decides where it goes. */
+type TailKind = "person" | "ordinary" | "open";
+
 interface SweepTrackerInput {
   epic: Issue;
   personChecks?: string;
   personTails: readonly string[];
   ordinaryTails: readonly string[];
+  /** Open ordinary children an accepting verdict moves out. */
+  openChildren?: readonly string[];
   operatorSteps: readonly string[];
   replyUrl: string;
-  classifyTail?: (child: Issue) => "person" | "ordinary" | null;
+  classifyTail?: (child: Issue) => TailKind | null;
   /**
-   * False settles the tails and operator steps and leaves the epic open
-   * (`--settle-followups`); the default closes it under a waiver.
+   * False moves the children and operator steps and leaves the closing to the
+   * caller, which closes on its verdict (`--settle-followups`); the default
+   * closes the epic under a waiver.
    */
   close?: boolean;
   /** A further check of the epic's comments before each write phase; throws to refuse. */
@@ -310,7 +326,7 @@ function epicRef(epic: Issue): string {
   return epic.url === null ? epic.identifier : `<${epic.url}>`;
 }
 
-/** `closing` is false only where the sweep settles and leaves the epic open. */
+/** `closing` is true only where the sweep itself closes, under a waiver. */
 async function assertAuthorized(
   tracker: SweepTracker,
   key: string,
@@ -335,7 +351,7 @@ async function assertAuthorized(
     const next =
       verdict === "ACCEPT"
         ? "close it with --close-accepted"
-        : "settle it with --settle-followups";
+        : "settle and close it with --settle-followups";
     throw new TrackerRequestError(
       "invalid",
       `${key} has an ${verdict} verdict; ${next}`,
@@ -348,21 +364,36 @@ async function assertAuthorized(
 function assertTailKind(
   input: SweepTrackerInput,
   issue: Issue,
-  person: boolean,
+  kind: TailKind,
 ) {
-  if (
-    input.classifyTail !== undefined &&
-    input.classifyTail(issue) !== (person ? "person" : "ordinary")
-  )
+  if (input.classifyTail !== undefined && input.classifyTail(issue) !== kind)
     throw new TrackerRequestError(
       "invalid",
       `approved tail ${issue.identifier} changed kind`,
     );
 }
 
-function isInBacklog(tracker: SweepTracker, issue: Issue): boolean {
+function isInBacklog(
+  tracker: Pick<Tracker, "stateName">,
+  issue: Issue,
+): boolean {
   const backlog = tracker.stateName("backlog", issue.nativeType);
   return backlog !== null && fold(issue.state.name) === fold(backlog);
+}
+
+/**
+ * Whether a child moved out still has to enter the backlog. A person check
+ * keeps its state under the standing list, and an ordinary child someone
+ * already started keeps its state so the work under way is not reset.
+ */
+function owesBacklog(
+  tracker: SweepTracker,
+  issue: Issue,
+  kind: TailKind,
+): boolean {
+  if (kind === "person") return false;
+  if (kind === "open" && issue.state.type === "started") return false;
+  return !isInBacklog(tracker, issue);
 }
 
 /** The scope and already settled children still match the preflight read. */
@@ -392,6 +423,7 @@ function sameEpicScope(before: Issue, current: Issue): boolean {
 
 interface Move {
   child: string;
+  kind: TailKind;
   parent: string | null;
 }
 
@@ -399,7 +431,7 @@ interface SweepPlan {
   tracker: SweepTracker;
   input: SweepTrackerInput;
   key: string;
-  tails: Map<string, boolean>;
+  tails: Map<string, TailKind>;
   destination: Issue | null;
   moves: Move[];
 }
@@ -408,13 +440,15 @@ function refuse(message: string): TrackerRequestError {
   return new TrackerRequestError("invalid", message);
 }
 
-/** The tails the person approved, each marked as a person check or not. */
-function approvedTails(input: SweepTrackerInput): Map<string, boolean> {
-  const tails = new Map([
-    ...input.personTails.map((child) => [child, true] as const),
-    ...input.ordinaryTails.map((child) => [child, false] as const),
-  ]);
-  if (tails.size !== input.personTails.length + input.ordinaryTails.length)
+/** The children the person approved moving out, each with its kind. */
+function approvedTails(input: SweepTrackerInput): Map<string, TailKind> {
+  const approved = [
+    ...input.personTails.map((child) => [child, "person"] as const),
+    ...input.ordinaryTails.map((child) => [child, "ordinary"] as const),
+    ...(input.openChildren ?? []).map((child) => [child, "open"] as const),
+  ];
+  const tails = new Map<string, TailKind>(approved);
+  if (tails.size !== approved.length)
     throw refuse(`${input.epic.identifier} has duplicate approved tails`);
   return tails;
 }
@@ -423,7 +457,7 @@ function approvedTails(input: SweepTrackerInput): Map<string, boolean> {
 async function readDestination(
   tracker: SweepTracker,
   input: SweepTrackerInput,
-  tails: Map<string, boolean>,
+  tails: Map<string, TailKind>,
 ): Promise<Issue | null> {
   if (input.personTails.length === 0 && input.operatorSteps.length === 0)
     return null;
@@ -468,23 +502,20 @@ async function assertTailPlace(
 async function planMoves(
   tracker: SweepTracker,
   input: SweepTrackerInput,
-  tails: Map<string, boolean>,
+  tails: Map<string, TailKind>,
   destination: Issue | null,
 ): Promise<Move[]> {
   const key = input.epic.identifier;
   const moves: Move[] = [];
-  for (const [child, person] of tails) {
+  for (const [child, kind] of tails) {
     const issue = await tracker.getIssue(child);
     if (issue === null) throw refuse(`approved tail ${child} is unreadable`);
-    const parent = person ? (destination?.identifier ?? null) : null;
+    const parent = kind === "person" ? (destination?.identifier ?? null) : null;
     await assertTailPlace(tracker, issue, key, parent);
     if (isClosed(issue.state)) continue;
-    assertTailKind(input, issue, person);
-    if (
-      issue.parent?.identifier === key ||
-      (!person && !isInBacklog(tracker, issue))
-    )
-      moves.push({ child, parent });
+    assertTailKind(input, issue, kind);
+    if (issue.parent?.identifier === key || owesBacklog(tracker, issue, kind))
+      moves.push({ child, kind, parent });
   }
   return moves;
 }
@@ -536,13 +567,13 @@ async function postOperatorSteps(plan: SweepPlan) {
   );
 }
 
-async function applyMove(plan: SweepPlan, { child, parent }: Move) {
+async function applyMove(plan: SweepPlan, { child, kind, parent }: Move) {
   const { tracker, input, key, destination } = plan;
   const issue = await tracker.getIssue(child);
   if (issue === null)
     throw refuse(`approved tail ${child} changed parent during the sweep`);
   if (isClosed(issue.state)) return;
-  assertTailKind(input, issue, parent !== null);
+  assertTailKind(input, issue, kind);
   const underEpic = issue.parent?.identifier === key;
   if (underEpic && !(await isRelated(tracker, child, key)))
     await tracker.relate(child, "related", key);
@@ -560,7 +591,7 @@ async function applyMove(plan: SweepPlan, { child, parent }: Move) {
   } else if ((issue.parent?.identifier ?? null) !== parent) {
     throw refuse(`approved tail ${child} changed parent during the sweep`);
   }
-  if (parent === null && !isInBacklog(tracker, issue))
+  if (owesBacklog(tracker, issue, kind))
     await tracker.transition(child, "backlog");
 }
 
@@ -623,18 +654,30 @@ export async function prepareSweepTracker(
 }
 
 /**
- * Close an epic on a confirmed clean `ACCEPT`: record where it was confirmed,
- * move it to done and read the state back. The caller re-reads every
- * closure prerequisite immediately before.
+ * Close an epic on a confirmed accepting verdict: record where it was
+ * confirmed and any status-page entry still to remove, move it to done and
+ * read the state back. The caller re-reads every closure prerequisite
+ * immediately before.
  */
 export async function closeAcceptedEpic(
   tracker: Pick<
     Tracker,
     "issueComments" | "postComment" | "transition" | "getIssue"
   >,
-  input: { key: string; verdictUrl: string; replyUrl: string },
+  input: {
+    key: string;
+    verdictUrl: string;
+    replyUrl: string;
+    statusLeftovers?: readonly string[];
+  },
 ): Promise<void> {
-  const note = `Epic closed on the accepted verdict <${input.verdictUrl}>, confirmed in <${input.replyUrl}>.`;
+  const leftovers = input.statusLeftovers ?? [];
+  const note = [
+    `Epic closed on the accepted verdict <${input.verdictUrl}>, confirmed in <${input.replyUrl}>.`,
+    ...(leftovers.length === 0
+      ? []
+      : [`Status-page entries still to remove: ${leftovers.join(", ")}.`]),
+  ].join("\n\n");
   const { comments } = await tracker.issueComments(input.key);
   if (
     !comments.some((comment) => comment.trusted && comment.body.trim() === note)

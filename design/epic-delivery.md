@@ -87,7 +87,7 @@ where no dispatcher runs:
 | Child execution | `jig dispatch` admits ready children in parallel (`tracker.ts start <epic>` or served assignment), batches eligible small items, monitors drives, and launches follow-ups | `/jig:do-epic` reads ready children through `select_execution_issue.ts` and batch candidates through `packages/harness/src/skills/work-batch/candidates.ts "<EPIC>"`, guides local single-child `/jig:do-item` or `/jig:work-batch` runs, hands merges to the person, runs `/jig:followup`, and points to `jig dispatch` for parallel unattended execution |
 | Epic state view | `jig ask --epic <KEY>` joins live tracker state with the local `LineSnapshot` (sessions, queue, needs, ready-to-merge, idle slots) | `jig ask --epic <KEY>` returns the live tracker, execution-plan, and acceptance-verdict state with `dispatcher: { available: false, reason }` and an explicit `unread` note explaining that no local line snapshot exists |
 | Acceptance trigger | The owner host's dispatcher tick detects finished-but-open and tail-only epics and launches a fresh headless `/jig:accept-epic` pass (or raises a need if the stage is off) | `reconcile_parent_status.ts` and `/jig:followup` direct the person (or `/jig:do-epic`) to run `/jig:accept-epic <KEY>` once children settle |
-| Closure | Wave 1: a framed need — a dispatcher wait card carrying structured options a person answers in one command or click — hands closure of a clean `ACCEPT` to a person via `/jig:do-epic` or `epic-sweep.ts --close-accepted`; an `ACCEPT-WITH-FOLLOWUPS` first needs its tails and status-page cleanup settled and a fresh clean `ACCEPT`. Post-credential-isolation opt-in: deterministic tick auto-close on clean `ACCEPT` once pass credentials are isolated or closure reads an attested human confirmation a pass cannot create | Person settles any follow-ups, then confirms closure of a clean `ACCEPT` via `/jig:do-epic` or `epic-sweep.ts --close-accepted` |
+| Closure | Wave 1: a framed need — a dispatcher wait card carrying structured options a person answers in one command or click — hands closure of an accepting verdict to a person via `/jig:do-epic` or `epic-sweep.ts` (`--close-accepted` for a clean `ACCEPT`, `--settle-followups` for an `ACCEPT-WITH-FOLLOWUPS`). Post-credential-isolation opt-in: deterministic tick auto-close on clean `ACCEPT` once pass credentials are isolated or closure reads an attested human confirmation a pass cannot create | Person confirms closure of an accepting verdict via `/jig:do-epic` or `epic-sweep.ts` |
 
 ### Trust, watermarks, and tamper-evident comment reads
 
@@ -258,15 +258,20 @@ staleness or closure verification read the paired `epic-acceptance-meta`
 envelope from the same write-verified comment and fail closed when it is absent,
 edited, or malformed.
 
+The bar is the epic's [main promise](../GLOSSARY.md#main-promise)
+([ADR-0031's amendment](../docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md#2026-12-25--acceptance-rejects-only-a-broken-main-promise-v11)):
+
 - **`ACCEPT`**: every designed-scope criterion is met with evidence on the
   integration branch, no ordinary child remains open, no extractable tail or
   follow-up remains, and plan/roadmap removal is verified (or not applicable).
-- **`ACCEPT-WITH-FOLLOWUPS`**: designed scope is delivered, but extractable
-  tails (person checks, operator steps, review debt), remaining plan/roadmap
-  cleanup, or non-blocking backlog follow-ups remain.
-- **`REJECT`**: one or more designed-scope criteria are unmet, unmerged, or
-  contradicted by repository state. The report cites each unmet criterion with
-  evidence and lists proposed gap sub-issues.
+- **`ACCEPT-WITH-FOLLOWUPS`**: the main promise works, or is built and not yet
+  proven, and anything else remains: a serious defect (its own high-priority
+  bug outside the epic), smaller gaps and missing proof (bundled follow-ups),
+  open children, tails or plan/roadmap cleanup.
+- **`REJECT`**: the main promise is unbuilt, unmerged or broken. The report
+  cites the evidence and lists proposed gap sub-issues.
+
+Every report names each unmet or unproven criterion, whatever the verdict.
 
 ### Closure authority, trust boundary, and rejection flow
 
@@ -281,18 +286,16 @@ script reading a tracker comment can mechanically separate a headless
 
 Because of that boundary:
 
-- **`/jig:accept-epic` never closes the epic**, never moves tails, and never
-  files gap sub-issues.
-- **Wave 1 ships operator-mediated closure only, and only a clean `ACCEPT`
-  closes.** On every host in Wave 1, a verified `ACCEPT` verdict surfaces one
+- **`/jig:accept-epic` never closes the epic**, never moves a child, and never
+  files an issue.
+- **Wave 1 ships operator-mediated closure only, on an accepting verdict.** On every host in Wave 1, a verified `ACCEPT` verdict surfaces one
   framed need (`cause: "epic-acceptance-ready"`) naming the verdict, its report
   link, and deterministic plan/roadmap status; a person initiates closure
   through `/jig:do-epic` or `epic-sweep.ts --close-accepted`. A verified
-  `ACCEPT-WITH-FOLLOWUPS` never closes the epic: it surfaces one framed need
-  (`cause: "epic-acceptance-followups"`) naming the tails to extract and the
-  plan/roadmap entries still present, and the epic closes only after the
-  [follow-up settlement](#closing-an-accept-with-followups-epic) and a fresh,
-  clean `ACCEPT`. This is a process control,
+  `ACCEPT-WITH-FOLLOWUPS` surfaces one framed need
+  (`cause: "epic-acceptance-followups"`) naming the children to move out and the
+  plan/roadmap entries still present, and one confirmation
+  [settles and closes it](#closing-an-accept-with-followups-epic). This is a process control,
   not a cryptographic human boundary: under a shared login a headless pass can
   forge the same comment, so no Wave 1 script may treat that comment as proof
   of personhood or trigger automatic closure from it.
@@ -328,9 +331,9 @@ Because of that boundary:
     `childWatermark`;
   - no active person hold on the epic (`pickup_holds` or `hold` label).
 
-  Even with credential isolation or attested confirmation, only a clean `ACCEPT` closes an epic: any tail or
-  plan/roadmap leftover first goes through the human-confirmed
-  [follow-up settlement](#closing-an-accept-with-followups-epic).
+  Even with credential isolation or attested confirmation, the tick closes only a clean `ACCEPT`: an
+  `ACCEPT-WITH-FOLLOWUPS` always goes through the human-confirmed
+  [settlement](#closing-an-accept-with-followups-epic).
 
 #### Verdict-backed closure contract (`epic-sweep.ts --close-accepted`)
 
@@ -367,30 +370,28 @@ bun epic-sweep.ts --close-accepted --epic "<KEY>" --input "<scope.json>" --reply
 
 #### Closing an `ACCEPT-WITH-FOLLOWUPS` epic
 
-An `ACCEPT-WITH-FOLLOWUPS` verdict closes nothing. The epic closes in three
-steps, each re-checked from fresh reads:
+An `ACCEPT-WITH-FOLLOWUPS` epic closes in three steps on one confirmation,
+each re-checked from fresh reads:
 
-1. **Clean up the status pages.** A pull request removes the epic's
-   `design/plan.md` and `ROADMAP.md` entries from the integration branch.
-   It merges before the tails are settled, so the acceptance pass that
-   settling triggers finds no status-page leftover.
-2. **Settle the tails.** `epic-sweep.ts --settle-followups --epic "<KEY>"
+1. **File what the person approved.** The proposed bugs and bundled
+   follow-ups are filed outside the epic, `related` to it, and named in the
+   scope input's `remainder`.
+2. **Settle.** `epic-sweep.ts --settle-followups --epic "<KEY>"
    --input "<scope.json>" --reply "<comment-url>"` requires the newest verdict
    to be a valid `ACCEPT-WITH-FOLLOWUPS` matching the current `epicDescHash`
    and `childWatermark`, and `<comment-url>` to be an operator confirmation
-   bound to the scope-input digest, epic, verdict comment URL, extracted-tail
-   list, and operator-step list. It then extracts those bound tails (person
-   checks to the standing `issue_tracker.person_checks` list, ordinary tails
-   to backlog issues linked to the epic by a `related` relation, never as
-   children) and records the bound operator steps idempotently, the way the
-   existing `--accept` sweep does. Extraction removes the settled tail from
-   the child census, changing `childWatermark`; it never closes the epic.
-3. **Run a fresh acceptance pass.** Extracting tails changes
-   `childWatermark`, so the dispatcher re-runs `/jig:accept-epic` on its own;
-   when only status-page cleanup remained (no tails to settle), the person
-   (or `/jig:do-epic`) requests the re-run with
-   `jig send pickup@<owner>/<name> <EPIC> accept`.
-   Only that pass's clean `ACCEPT` is closed, through `--close-accepted`.
+   bound to the scope-input digest, epic, verdict comment URL, the lists of
+   tails and open children to move, and operator-step list. It then moves
+   those children (person checks to the standing
+   `issue_tracker.person_checks` list; ordinary tails and open ordinary
+   children out of the epic, linked to it by a `related` relation, with work
+   already started keeping its state) and records the bound operator steps
+   idempotently, the way the existing `--accept` sweep does.
+3. **Close.** The same run reads the epic again and closes it when the verdict
+   still stands and the children left are exactly the reviewed ones that did
+   not move. Any other change leaves the epic open for a fresh acceptance
+   pass. A plan/roadmap entry still present does not block: the closing
+   comment names it for a pull request to remove.
 
 #### Rejection flow and explicit re-run requests
 
@@ -445,11 +446,10 @@ closure invariant consistently for epics:
     `set_status` via `allDoneOutcome(...)`
     (still respecting `parentHasManualOps` and `do_item.post_merge_state`).
   - **`ACCEPT-WITH-FOLLOWUPS` never returns `set_status: done`.** Because
-    follow-ups, tails, or plan/roadmap cleanup remain, it returns
+    what is left must be recorded first, it returns
     `"followups_required"` directing the caller to
-    [settle the follow-ups](#closing-an-accept-with-followups-epic) and run a
-    fresh acceptance pass, whose clean `ACCEPT` closes via
-    `epic-sweep.ts --close-accepted`.
+    [settle and close](#closing-an-accept-with-followups-epic) through
+    `epic-sweep.ts --settle-followups`.
   - When `acceptance` is absent, `verdict === null && !waived`,
     `verdict === "invalid"` (waived or not, since the invalid comment may hide
     a `REJECT`), or `verdict === "REJECT"`, it returns
@@ -598,9 +598,9 @@ In `plugin/dispatch/lib/sources/served.ts`,
   - **Fresh, verified `ACCEPT-WITH-FOLLOWUPS` matching current watermark (and
     no newer unconsumed `epic-accept-request`):** raise one framed need
     `epic-acceptance-followups` (`Authorize`) linking the report and naming
-    the tails to extract and the plan/roadmap entries still present, settled
-    as [Closing an `ACCEPT-WITH-FOLLOWUPS` epic](#closing-an-accept-with-followups-epic)
-    describes; it never closes the epic.
+    the children to move out and the plan/roadmap entries still present, settled
+    and closed as [Closing an `ACCEPT-WITH-FOLLOWUPS` epic](#closing-an-accept-with-followups-epic)
+    describes.
   - **Fresh, verified `REJECT` matching current watermark (and no newer
     unconsumed `epic-accept-request`):** raise one framed need
     `epic-acceptance-rejected` (`Decide`, class `reopen-or-waive`); launch
@@ -751,14 +751,12 @@ grant as `/jig:orchestrate`:
      removal status for operator-mediated closure; on confirmation, run
      `epic-sweep.ts --close-accepted` with its content-bound scope input to
      close the epic.
-   - On `ACCEPT-WITH-FOLLOWUPS`: present the tails and plan/roadmap leftovers;
-     on confirmation, hand the status-page cleanup to a pull request and merge
-     it before the tails are settled, run `epic-sweep.ts --settle-followups`,
-     and ensure a fresh acceptance pass runs (`jig send ... accept` when the
-     watermark did not move), as
+   - On `ACCEPT-WITH-FOLLOWUPS`: present the proposed bugs and follow-ups, the
+     children to move out and plan/roadmap leftovers; file what the person
+     approves, and on confirmation run `epic-sweep.ts --settle-followups`, as
      [Closing an `ACCEPT-WITH-FOLLOWUPS` epic](#closing-an-accept-with-followups-epic)
-     describes; only that pass's clean `ACCEPT` is closed.
-   - On `REJECT`: present each unmet criterion and proposed gap sub-issues for
+     describes. Hand the status-page cleanup to a pull request.
+   - On `REJECT`: present what keeps the main promise from working and the proposed gap sub-issues for
      the person's scope approval ([ADR-0031](../docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)),
      file approved gaps via `/jig:file-issue`, re-plan via `/jig:plan-epic`,
      or send `jig send pickup@<owner>/<name> <KEY> accept` if the person
@@ -821,12 +819,11 @@ tests, documentation, and the audit where applicable. Steps 1–3 are built on
    unapproved gap issues. Add `--settle-followups` and `--close-accepted` to
    `packages/harness/src/skills/do-item/epic-sweep.ts` and
    `packages/harness/src/skills/do-item/lib/epic-sweep-tracker.ts`, both without a
-   synthetic sweep proposal: `--settle-followups` extracts the bound tails and
+   synthetic sweep proposal: `--settle-followups` moves out the bound children,
    records the bound operator steps of a verified `ACCEPT-WITH-FOLLOWUPS`
-   under a person's confirmation and never closes, and `--close-accepted`
+   and closes the epic under a person's confirmation, and `--close-accepted`
    closes only a verified, clean `ACCEPT` (no tails, plan/roadmap removal
-   verified) under a person's confirmation, so an `ACCEPT-WITH-FOLLOWUPS` epic
-   closes only after tail and status-page cleanup and a fresh clean `ACCEPT`.
+   verified) under a person's confirmation.
    Update `docs/LIFECYCLE.md` and `plugin/MECHANISMS.md`.
 3. **Tighten `reconcile_parent_status.ts` and `/jig:do-item` Step 5a now that
    `/jig:accept-epic` exists.** Update `/epic-acceptance-review` →
@@ -909,7 +906,7 @@ tests, documentation, and the audit where applicable. Steps 1–3 are built on
   `/jig:accept-epic` always wait for human approval
   ([ADR-0031](../docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
 - **Automatic closure on `ACCEPT-WITH-FOLLOWUPS` or with remaining tails.**
-  Extracting tails, moving person checks, and finishing plan/roadmap edits stay
+  Moving children out, moving person checks, and finishing plan/roadmap edits stay
   human-confirmed through `epic-sweep.ts` or `/jig:do-epic`.
 - **Automatic epic planning by the dispatcher.** Stale or missing execution
   plans continue to raise `epic-plan` needs for a person or `/jig:do-epic` to

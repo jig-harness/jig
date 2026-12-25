@@ -88,20 +88,21 @@ criteria:
     level: standard
     requires: convention
     statement: >-
-      An epic closes when its newest verdict accepts that its designed scope
-      is delivered, or on a recorded human waiver that cannot override a
+      An epic closes when its newest verdict accepts it, rejecting only when
+      its main promise does not work, or on a recorded human waiver that cannot override a
       rejection, never on its count of open children; tails it was never
       scoped to finish are linked back and given a comment naming the epic
       before they are extracted and it closes.
     observe:
       - "the instructions or the closing tool name the verdict or waiver an epic needs to close, that only the newest verdict counts, and that a waiver does not override a rejecting verdict"
+      - "the rejecting bar is the epic's main promise: a serious defect that leaves it working is filed as its own high-priority bug outside the epic, smaller gaps and missing proof are bundled as follow-ups, and the verdict still names each unmet or unproven point"
       - "open children the epic was never scoped to finish (sign-offs, operator steps, review debt) are linked back, given a comment naming the epic, then unparented and moved to a standing destination before closure"
       - "new deferred findings enter the backlog with related links to their originating issue and epic, never as their children; existing parented follow-ups leave as tails at closure"
       - "person-only checks, including plain hitl and ops-pending, move to one standing person-checks list at closure; an epic's own operator step is filed there rather than keeping delivered scope open"
       - "work found while an epic is under way joins it only through an act a person sees, and a child the epic's designed scope does not need moves, once a person approves, to a follow-up epic linked by a related relation with the move recorded on the original epic (see epic-scope-kept)"
       - "the pull request finishing an epic's designed scope removes its active-plan and roadmap entries where listed"
       - "an on-demand sweep counts as mechanical when it proposes closure without writes, verifies scope and tail prerequisites, and records the person's accepting reply as the waiver before closing"
-      - "with Jig's plugin: `/jig:accept-epic` records the verdict bound to the epic's child watermark and description hash and never closes; `do-item epic-sweep --close-accepted` closes only on a newest, unedited, write-verified clean `ACCEPT` that still matches the epic, under a person's bound confirmation, and `--settle-followups` extracts an `ACCEPT-WITH-FOLLOWUPS` verdict's tails without closing"
+      - "with Jig's plugin: `/jig:accept-epic` records the verdict bound to the epic's child watermark and description hash and never closes; `do-item epic-sweep --close-accepted` closes only on a newest, unedited, write-verified clean `ACCEPT` that still matches the epic, under a person's bound confirmation, and `--settle-followups` closes on an `ACCEPT-WITH-FOLLOWUPS` under the same kind of confirmation, after moving the open children and operator steps out"
     since: 0.19.0
 
   - id: epic-scope-kept
@@ -110,12 +111,12 @@ criteria:
     since: 0.396.0
     statement: >-
       An epic keeps only the work its designed scope needs: scope does not
-      grow silently, only work that has not started is ever moved out, a
-      person approves each move, and each move is recorded on the epic it
+      grow silently, only work that has not started is moved out while the
+      epic is under way, a person approves each move, and each move is recorded on the epic it
       left.
     observe:
       - "scope does not grow silently: a child joins an epic under way only through an act a person sees (an explicit filing under the epic, a split by a planning session, or an approved plan change), and a review deferral never becomes a child"
-      - "only work not yet started is proposed for a move: a child counts as not started only when its tracker state is a not-started one, it has no open pull request and no live claim; the check is made again before the move is written, and a stale approval for a child that has since started moves nothing"
+      - "while the epic is under way, only work not yet started is proposed for a move (at closure an accepting verdict may move a started child, which keeps its state): a child counts as not started only when its tracker state is a not-started one, it has no open pull request and no live claim; the check is made again before the move is written, and a stale approval for a child that has since started moves nothing"
       - "a person approves every move, in every setting: no configuration turns the approval off, and a rule alone never moves a child"
       - "a move is recorded on the epic it left (a comment naming the child, the reason and the destination, written before the child is reparented), and the destination is a follow-up epic linked with a related relation and never the original epic's child, or the backlog with no parent"
       - "with Jig's plugin: `/jig:plan-epic` proposes each move as an approval row and applies it only under the approved digest; `plan_epic.scope` sets how strictly it proposes (what it does with a candidate, where a child goes, which signs make a candidate, the type of a follow-up epic) and never the approval"

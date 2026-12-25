@@ -431,8 +431,8 @@ needs its acceptance: on the script transport read its comments with
 `do-item list_comments` with `--verified` into `answers.comments`; on the native
 transport leave them out, and the epic stays open. `acceptance_required` and
 `followups_required` leave the epic open and name the next step. An epic closes
-only through the sweep's `--close-accepted` on a clean `ACCEPT` and a
-person's confirmation (a recorded waiver goes through the sweep's `--accept`),
+only through the sweep, on a person's confirmation: `--close-accepted` for a
+clean `ACCEPT`, `--settle-followups` for an `ACCEPT-WITH-FOLLOWUPS`, `--accept` for a waiver,
 never `do-item tracker` `transition` to `done`; a target capped at `ops_pending` or
 `in_review` still uses the tracker transition. For epics ready to close or
 transfer tails, use the [on-demand epic sweep procedure](references/epic-sweep.md).
