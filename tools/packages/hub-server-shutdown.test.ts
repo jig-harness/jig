@@ -262,6 +262,9 @@ http.Server.prototype.emit = function(event, req) {
   });
 }, 30_000);
 
+/** The limit leaves a fifth of itself, 2 s, for closing after the listeners.
+ * Closing the storage flushes several times, so a smaller limit is red on a
+ * runner with a slow disk. */
 async function serveWithPartialWebhook(options: {
   readonly shutdownMs: number;
   readonly adminDelayMs: number;
@@ -336,14 +339,14 @@ net.Server.prototype.emit = function(event, socket) {
 }
 
 test("installed Hub bounds listener draining by the remaining shutdown budget after earlier disposals", async () => {
-  await serveWithPartialWebhook({ shutdownMs: 2_000, adminDelayMs: 800 });
+  await serveWithPartialWebhook({ shutdownMs: 10_000, adminDelayMs: 4_000 });
 }, 30_000);
 
 test("installed Hub preserves the full post-listener reserve for storage close after slow earlier disposals", async () => {
   await serveWithPartialWebhook({
-    shutdownMs: 3_000,
-    adminDelayMs: 2_400,
-    dbCloseDelayMs: 200,
+    shutdownMs: 10_000,
+    adminDelayMs: 8_000,
+    dbCloseDelayMs: 650,
   });
 }, 30_000);
 
