@@ -279,13 +279,17 @@ function withSharedCards(entries: readonly RankedItem[]): RankedItem[] {
   return [
     ...alone,
     ...[...byCard.values()].flatMap((cards) => {
-      const [oldest] = cards.toSorted(
+      // A pull request can wait for several runs of the check.
+      const pulls = [
+        ...new Map(cards.map((card) => [card.item.workId, card])).values(),
+      ];
+      const [oldest] = pulls.toSorted(
         (a, b) => (a.shared?.prNumber ?? 0) - (b.shared?.prNumber ?? 0),
       );
-      if (!oldest?.shared || cards.length === 1) return cards;
+      if (!oldest?.shared || pulls.length === 1) return pulls;
       const { lead, prNumber } = oldest.shared;
       const summary = clipSummary(
-        `${lead}: ${cards.length} pull requests wait, the oldest is PR #${prNumber}`,
+        `${lead}: ${pulls.length} pull requests wait, the oldest is PR #${prNumber}`,
       );
       return [{ ...oldest, item: { ...oldest.item, summary } }];
     }),

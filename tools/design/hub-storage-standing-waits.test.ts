@@ -264,6 +264,32 @@ test("two checks that are red on the base get a card each", async () => {
   ]);
 });
 
+test("two runs of one check on a pull request count as one pull request", async () => {
+  using f = recoveryFixture();
+  using on = await openPulls(f);
+  // Without a start time neither run replaces the other.
+  const checks = ["gates-1", "gates-2"].map((id) => ({
+    ...run("gates", "failed", id),
+    startedAtMs: null,
+  }));
+  await on.read(7, { checks });
+  on.pass(60);
+  await on.read(7, { checks });
+  expect(on.cards()).toEqual([
+    expect.objectContaining({
+      summary: expect.stringMatching(/“gates” also fails on main .*PR #7/),
+    }),
+  ]);
+  expect(on.cards()[0]?.summary).not.toContain("pull requests wait");
+  await on.read(8);
+  on.pass(60);
+  await on.read(7, { checks });
+  await on.read(8);
+  expect(on.cards().map(({ summary }) => summary)).toEqual([
+    expect.stringContaining("2 pull requests wait, the oldest is PR #7"),
+  ]);
+});
+
 test.each<[string, Found]>([
   ["a new head", { head: sha("d") }],
   ["another base commit", { base: sha("e") }],
