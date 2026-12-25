@@ -374,8 +374,9 @@ async function work(
         ({ cursor } = await timed(() => host.feed(hostUrl, from, 0)));
         for (const lease of leases) {
           const answer = await timed(() => host.renew(hostUrl, lease));
-          answered(lease.leaseId);
           const outcome = renewalOf(answer, lease.leaseId, reported);
+          // A late answer says nothing of the lease: the reports wait on.
+          if (outcome !== "late") answered(lease.leaseId);
           if (outcome === "renewed") renewed.add(lease.leaseId);
           else if (outcome === "late") late += 1;
           else if (outcome === "refused") refusals.push(answer);

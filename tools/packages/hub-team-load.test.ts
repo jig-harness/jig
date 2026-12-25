@@ -234,6 +234,29 @@ test("a stalled Hub's late renewal does not fail the small run", async () => {
   expect(measured.costs.lateRenewals).toBeGreaterThan(0);
 }, 90_000);
 
+test("a late first renewal still holds the usage reports back", async () => {
+  // The held host's first renewal is the last one the reports wait for: a
+  // late answer to it must not let them close its attempt before it renews.
+  using dir = faultDir();
+  const pidFile = join(dir.path, "pid");
+  const [measured] = await Promise.all([
+    runLoad(SMALL, {
+      holdFirstRenewalMs: (SMALL.burstSeconds * 1_000) / 2,
+      hub: {
+        preloads: [FAULT_PRELOAD],
+        env: {
+          JIG_TEST_HUB_FAULT: "stall",
+          JIG_TEST_HUB_FAULT_HOSTS: String(SMALL.hosts),
+          JIG_TEST_HUB_PID: pidFile,
+        },
+      },
+    }),
+    resumeAfterStall(pidFile),
+  ]);
+  expect(countProblems(measured.counts)).toEqual([]);
+  expect(measured.costs.lateRenewals).toBeGreaterThan(0);
+}, 90_000);
+
 test("a reset host connection is tried again before the run ends", async () => {
   using dir = faultDir();
   const pidFile = join(dir.path, "pid");
