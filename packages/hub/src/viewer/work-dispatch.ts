@@ -145,7 +145,9 @@ const routeRefused = (refusal: RouteRefusal) =>
   );
 
 /** The target by the labels that the issue has now. Labels that changed since
- * the last read may name another repository, so it is read again first. */
+ * the last read may name another repository, so it is read again first.
+ * `requireVisible` refuses a repository that the reader may not see, before
+ * anything is said of the labels that lead there. */
 export async function routedTarget(
   hub: Pick<
     RecoveredHubStorage,
@@ -155,6 +157,7 @@ export async function routedTarget(
   target: DispatchTarget,
   reader: RefusalReader,
   signal: AbortSignal,
+  requireVisible: (repo: string) => void,
 ): Promise<DispatchTarget> {
   if (!target.linear?.isRouted) return target;
   const { work, source: read } = target.issue;
@@ -164,6 +167,7 @@ export async function routedTarget(
   await ensureFresh(hub, source, read, signal);
   const routed = dispatchTarget(work.workId, source, hub);
   if (!routed) throw new RequestRefusal("not-found");
+  requireVisible(repoName(routed.repository));
   if (routed.refusal) throw routeRefused(routed.refusal);
   return routed;
 }
@@ -450,7 +454,14 @@ export function workDispatchActions(
           access,
           viewers.verifyAccess,
         );
-        const target = await routedTarget(hub, source, known, reader, signal);
+        const target = await routedTarget(
+          hub,
+          source,
+          known,
+          reader,
+          signal,
+          requireVisible,
+        );
         const { repository, number, issue, label } = target;
         const repo = repoName(repository);
         requireVisible(repo);
