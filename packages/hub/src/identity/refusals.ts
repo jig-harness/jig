@@ -49,6 +49,7 @@ export function viewerRefusal({
     undefined,
     code === "budget-exhausted" ||
       code === "work-stopped" ||
+      code === "hub-busy" ||
       code === "payload-too-large" ||
       choices
       ? reason

@@ -5,6 +5,11 @@
 import { randomInt } from "node:crypto";
 import { type HeldAccess, holdsOn } from "../core/viewer/access.ts";
 import type { SourceRefresher } from "../intake/index.ts";
+import {
+  CARRY_OVER_LATE,
+  carryClosedPulls,
+  type ClosedPullHub,
+} from "./closed-pulls.ts";
 import { type IssueSource, repoName } from "../program/issue-offers.ts";
 import type {
   LinkedPull,
@@ -182,6 +187,10 @@ const pullOpenNow = (hub: Hub, reader: Words, workId: string): Obstacle => ({
   ),
 });
 
+export type OfferHub = Hub &
+  ClosedPullHub &
+  Pick<RecoveredHubStorage, "offerObstacle">;
+
 /** A storage refusal as a person reads it: `pull-open` names the pull requests
  * that the reader may see. */
 export const obstacleOf = (
@@ -192,17 +201,25 @@ export const obstacleOf = (
 ): Obstacle =>
   code === "pull-open" ? pullOpenNow(hub, reader, workId) : { code };
 
-/** What `offerObstacle` refuses, after the pull requests in the way whose
- * state may be out of date were read again. Reading a pull request does not
- * end an offer on the issue, so this may come before the issue's own read. */
+/** What `offerObstacle` refuses, after a closed pull request was carried over
+ * and those in the way whose state may be out of date were read again. Reading
+ * a pull request does not end an offer on the issue, so this may come before
+ * the issue's own read. */
 export async function offerObstacleAfterReading(
-  hub: Hub & Pick<RecoveredHubStorage, "offerObstacle">,
+  hub: OfferHub,
   reader: RefusalReader,
   work: Pick<OfferTerms, "workId" | "target" | "targets">,
   signal: AbortSignal,
 ): Promise<Obstacle | undefined> {
-  const free = hub.offerObstacle(work);
+  let free = hub.offerObstacle(work);
   if (free.ok) return undefined;
+  if (free.code === "already-published" || free.code === "pull-open") {
+    const { workId } = work;
+    if (!(await carryClosedPulls(hub, workId, "dispatch", signal)))
+      return { code: "busy", reason: CARRY_OVER_LATE };
+    free = hub.offerObstacle(work);
+    if (free.ok) return undefined;
+  }
   if (free.code !== "pull-open") return { code: free.code };
   const inTheWay = await pullsAfterReading(hub, reader, work.workId, signal);
   if (inTheWay.pulls.length > 0)

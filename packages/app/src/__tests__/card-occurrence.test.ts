@@ -691,6 +691,7 @@ test.each([
     "In Work, use Release a hold or stop, or release a related or wider control at its source (or ask whoever runs the hub). If a label holds the issue, remove it in the tracker, or ask the repository administrator to fix an invalid hold-label policy. Only a person can release a stop. Then choose Evaluate again or retry from Inbox.",
   ],
   ["Retry", spent, "budget-exhausted", "Look at it again in Work"],
+  ["Retry", spent, "hub-busy", "Press again in a moment"],
   ["Retry", spent, "stale-revision", "changed since"],
   ["Publish", publication, "work-stopped", "Release it in Work"],
 ] as const)(

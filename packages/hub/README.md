@@ -2385,9 +2385,14 @@ repository has two answers there, and a service has none:
   ends the request, and the card is back. Releases because GitHub showed the pull
   request held or closed are counted apart, and those for an account without
   budget not at all. A request that started no round ends after 28 days.
-  Until then an offer that no machine claims in time is made again. The card has
-  no such button while no round could start, for instance while checks of the
-  head still run.
+  Until then an offer that no machine claims in time is made again. A card of an
+  expired wait on reads has the button, although the checks of the head may
+  still run: the checks did not finish in time, the reviewer did not report in
+  time, or Jig could not read enough of the pull request. There the press starts
+  the wait anew, and the card is back after an hour. A card of a wait that only
+  a change from outside ends has no button: the failed check also fails on the
+  base branch, it is outside the change, or a machine refused the head and base
+  as moved. Any other card has it only while one more round could start.
 - **Stop here** stops the pull request. The Hub starts no more work on it and
   does not merge it. Work shows the stop, and a person releases it there. The
   release alone starts no round beyond the limits, also when somebody had asked
@@ -2478,6 +2483,9 @@ down, and records once how it ended:
   request that was handed over, a person dispatches the issue.
 - **Closed without a merge.** Nothing more happens by itself. A person may grant
   another attempt with `jig hub work retry`, and then dispatch the issue again.
+  A retry pressed while the Hub still records the close waits for that, for up
+  to three seconds. After that it answers `hub-busy`, and the same press works
+  a moment later. A dispatch after a granted retry waits the same way.
 
 The issue and the pull request say so in Work and Merge, and where the follow-up
 stands.
