@@ -1,8 +1,8 @@
 // Scope: Inbox items derived from recorded Hub state, ordered by urgency for a
 // person: escalated writes, publications waiting for approval, rounds and
 // follow-ups handed to a person beside results whose machine stays away,
-// merge-ready pull requests, then remaining exhausted work. Every item stays strictly within the viewer's repositories
-// and visible hosts.
+// merge-ready pull requests, then remaining exhausted work. Every item stays
+// strictly within the viewer's repositories and visible hosts.
 import { fleetScopeOn, hostsOn } from "../../core/viewer/access.ts";
 import { createHash } from "node:crypto";
 import type { EffectTarget, ViewerInboxItem } from "@jig/protocol/contract";

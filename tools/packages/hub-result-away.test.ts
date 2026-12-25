@@ -296,7 +296,8 @@ function stayAway(on: Line) {
   on.scratch.advance(1);
   const [card, ...more] = cardsOf(on);
   expect(more).toEqual([]);
-  expect(card).toMatchObject({ inboxId: `away:${on.workId}:1` });
+  assert(card);
+  expect(card.inboxId).toBe(`away:${on.workId}:1`);
   return card;
 }
 
@@ -318,7 +319,7 @@ test.each(Object.entries(LINES))(
     scratch.advance(24 * 60 * MINUTE);
     expect(await hub.hub.lapseAttempts()).toMatchObject({ value: [] });
     expect(await on.next()).toBeUndefined();
-    expect(cardsOf(on)).toEqual(first ? [first] : []);
+    expect(cardsOf(on)).toEqual([first]);
 
     const renewed = await hub.hub.renewLeases({
       hostId: host.hostId,
@@ -332,7 +333,7 @@ test.each(Object.entries(LINES))(
     expect(cardsOf(on)).toEqual([]);
 
     // A second absence is a new occurrence of the same card.
-    expect(stayAway(on)?.occurrenceId).not.toBe(first?.occurrenceId);
+    expect(stayAway(on).occurrenceId).not.toBe(first.occurrenceId);
 
     expect(
       await hub.hub.recordWorkControl({
@@ -357,6 +358,6 @@ test("the card leaves when the host publishes the result", async () => {
   const card = stayAway(on);
   expect(await on.complete(lease)).toMatchObject({ ok: true });
   expect(cardsOf(on).map(({ inboxId }) => inboxId)).not.toContain(
-    card?.inboxId,
+    card.inboxId,
   );
 });
