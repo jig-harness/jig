@@ -156,6 +156,12 @@ function askText(
 const isSpent = (row: ViewerRowUpdate): boolean =>
   row.state === "blocked" && row.prNumber === undefined && noAttemptsLeft(row);
 
+/** An issue that stays open after its pull request was merged, where nothing
+ * holds it and no attempt is left. */
+const isRestOpen = (row: ViewerRowUpdate): boolean =>
+  row.prNumber === undefined &&
+  /\bThe rest of the issue is still open\./.test(row.reason ?? "");
+
 /** What one press can ask for where the work stands now. The Hub takes a stop
  * and a release from a person alone. */
 function quickChoices(row: ViewerRowUpdate, human: boolean): readonly Choice[] {
@@ -163,6 +169,7 @@ function quickChoices(row: ViewerRowUpdate, human: boolean): readonly Choice[] {
     return [...(human ? onAttempt("stop", row) : []), { verb: "hold" }];
   if (blocked(row)) return human ? releasesOf(row) : [];
   return isSpent(row) ||
+    (human && isRestOpen(row)) ||
     (row.state === "merged" &&
       /\bFollow-up attempt \d+ failed\./.test(row.reason ?? ""))
     ? onAttempt("retry", row)
@@ -248,6 +255,12 @@ function refusedText(error: unknown, verb: Verb | undefined): string {
 
 /** `round` is what the button of a stopped pull request's card said. */
 type Recorded = (workId: string, verb: Verb, round?: string) => void;
+
+const RETRY_PRESS = { open: "Retry", ask: "Ask Jig for another attempt?" };
+const REST_PRESS = {
+  open: "Resume the rest",
+  ask: "Ask Jig for another attempt at the rest of this issue? It starts when you dispatch it, or by the pickup label.",
+};
 
 export class HubActions {
   readonly root = h("div", "hub-actions");
@@ -657,21 +670,27 @@ export class HubActions {
       : undefined;
   }
 
+  /** The words of a retry: another attempt, or the rest after a merge. */
+  #retryPress() {
+    const row = this.#row;
+    if (this.#settles)
+      return this.#settles.inboxId.startsWith("exhausted:")
+        ? RETRY_PRESS
+        : undefined;
+    if (row && isRestOpen(row)) return REST_PRESS;
+    return row && isSpent(row) ? RETRY_PRESS : undefined;
+  }
+
   /** The buttons, or the question one of them asks before it sends. */
   #paintQuick(ready: boolean, early = false): void {
     const settles = this.#settles;
     const choices = this.#choices(early);
     const row = this.#row;
-    const issueRetry = settles
-      ? settles.inboxId.startsWith("exhausted:")
-      : !!row && isSpent(row);
+    const retry = this.#retryPress();
+    const press = (verb: Verb) =>
+      this.#roundPress(verb) ?? (verb === "retry" ? retry : undefined);
     const question = (choice: Choice): string =>
-      this.#roundPress(choice.verb)?.ask ??
-      (choice.verb === "retry" && issueRetry
-        ? "Ask Jig for another attempt?"
-        : row
-          ? askText(choice, row)
-          : "");
+      press(choice.verb)?.ask ?? (row ? askText(choice, row) : "");
     // A question about a hold that is gone is not asked about another.
     this.#asking = choices.find((one) => same(one, this.#asking));
     const asking = this.#asking;
@@ -684,7 +703,7 @@ export class HubActions {
       asking && question(asking),
       asking,
       ready,
-      issueRetry,
+      retry?.open,
       revision,
       settles?.inboxId,
       elsewhere && [this.#row?.workId, !!this.#row?.holds],
@@ -720,10 +739,7 @@ export class HubActions {
         this.#quick,
         ...choices.map((one) =>
           act(
-            this.#roundPress(one.verb)?.open ??
-              (one.verb === "retry" && issueRetry
-                ? "Retry"
-                : openText(one, choices.length > 1)),
+            press(one.verb)?.open ?? openText(one, choices.length > 1),
             "button",
             () => {
               if (moved()) return;

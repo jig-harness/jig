@@ -271,6 +271,7 @@ test("the package runner clears a failed unit its suite left behind", async () =
 }, 15_000);
 
 test("the package runner awaits both halves and rejects failure, omission and timeout", async () => {
+  // A shard of one file, so each half runs only its own cases of it.
   await withFixture(async (root) => {
     const halves = [
       caseOfHalf("first-run", 0),
@@ -301,7 +302,7 @@ test("the package runner awaits both halves and rejects failure, omission and ti
     const hung = runFixture(root, "first-run", { PROBE_HANG: halves[1][1] });
     expectSpawnExit(hung, 1);
     expect(hung.stderr).toMatch(
-      /first-run half 2 .*exceeded its deadline and was terminated/,
+      /repair-rounds half 2 .*exceeded its deadline and was terminated/,
     );
     if (process.platform === "linux") {
       await checkStopped(root, "child.pid");

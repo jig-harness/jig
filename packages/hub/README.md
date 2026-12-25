@@ -107,7 +107,9 @@ the whole start's milliseconds once the listeners are reported; a step is
 logged whether or not it crossed the loop-stall threshold. Each start verifies
 every entry and payload of the log, and keeps only those after the local
 checkpoint in memory. The rehearsal and the recovery after fencing each
-verify the retained chain. A lost or changed entry or payload on either side
+verify the retained chain. For a log in a file, each of the two reads every
+payload once, in the order in which the file stores them, and then the entries
+of each partition. A lost or changed entry or payload on either side
 of the checkpoint refuses the start. A pause or a stopped recovery logs
 `hub.recovery-failure` once, with a closed code, the kind of partition and
 the entry it concerns. The event excludes messages and connection strings. For
@@ -730,7 +732,7 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | `hosts-busy` | With several hosts, each host that may serve the repository has no free room for the work's stage; or each one reported that none of its runners can start an agent. |
 | `not-found`, `closed`, `held`, `work-held` | The issue does not exist or is not open, has the label `jig:hold`, or was held or stopped in the Hub. |
 | `already-offered`, `already-claimed` | A host can still claim an earlier offer, or works on the issue. |
-| `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget. |
+| `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget. After a merge, a person may [resume the rest](#after-the-merge). |
 | `pull-open` | A pull request that GitHub says closes the issue is open or a draft, or changed since the Hub read it. The Hub reads up to four changed ones again first, so the rest, and any that could not be read, still hold the issue back. The refusal names them, as many as fit, and counts the others. |
 | `source-unread`, `stale-evidence` | GitHub gave no usable answer, or the issue changed during each of three reads. |
 
@@ -1916,14 +1918,18 @@ sources of one kind refuses to start while it is off.
 Set `"agentQuestions": true` in the Hub configuration and restart it to let
 agents on verified hosts ask a person. A question already waiting can still
 be answered with the switch off while the isolation proof holds. An agent that
-works on an issue can then end its attempt with a question. The Hub gives the try back,
-holds the issue and takes the answer from a person who may operate work in that
-repository; the next attempt gets the answer as data. After two questions in a
-row, or when the issue closes or its title or blockers change, no answer is
-awaited. An edited description leaves the question open. While any active
-dispatcher is missing from the list, no host is told that its agents may ask,
-and a question that arrives anyway counts as a failed attempt with its words
-kept. The list does not expire: remove a dispatcher whose isolation you no
+works on an issue, or follows up on a merge, can then end its attempt with a
+question. The Hub gives the try back, holds the work and takes the answer from a
+person who may operate work in that repository; the next attempt gets the answer
+as data. An issue's question no longer waits after two questions in a row, or
+when the issue closes or its title or blockers change. An edited description
+leaves it open. A follow-up asks twice at most in all, and nothing that happens
+to its issue ends its question. After an answer that waits or leaves the next
+step to a person, no follow-up starts until someone releases the hold, and Work
+says why. Work also says so when no connected machine can read the answer. While
+any active dispatcher is missing from the list, no host is told that its agents
+may ask, and a question that arrives anyway counts as a failed attempt with its
+words kept. The list does not expire: remove a dispatcher whose isolation you no
 longer trust. A dispatcher and a dashboard of an earlier release neither send
 nor show questions.
 
@@ -1935,7 +1941,7 @@ active dispatcher to the list and restart the Hub. The same entry allows
 **Publish** from Relay, so there is no list for questions alone. To stop
 questions, take the list out and restart the Hub: agents are no longer told that
 they may ask, and a question that waits cannot be answered until the list is
-back. **Release** in Work frees such an issue without an answer.
+back. **Release** in Work frees such work without an answer.
 
 You can publish a result that changes protected paths from Work on a phone or
 computer. The paths appear above **Publish result that changes protected
@@ -2410,8 +2416,14 @@ Jig never merges. The Hub reads each pull request that one of its attempts
 opened or that was [handed over](#take-over-a-pull-request), also after it was
 down, and records once how it ended:
 
-- **Merged.** The issue is settled with the merge commit and is never offered
-  again for that work. A later revert does not change that.
+- **Merged.** The issue is settled with the merge commit, and nothing offers it
+  again by itself. A later revert does not change that. If the issue is still
+  open once the follow-up below is done or was left to a person,
+  Work says that the rest is still open and keeps the issue on the dashboard. A
+  person may then grant one more attempt with **Resume the rest** in Work or
+  `jig hub work retry`. It starts by a dispatch, or by itself if the issue has
+  the pickup label. A service token cannot grant it. After the merge of a pull
+  request that was handed over, a person dispatches the issue.
 - **Closed without a merge.** Nothing more happens by itself. A person may grant
   another attempt with `jig hub work retry`, and then dispatch the issue again.
 
@@ -2570,7 +2582,7 @@ These came after its launch was recorded:
 | `failed` | The agent or the publisher failed | a person | 2 tries, then a person | 3 tries, then a person |
 | `aborted` | The attempt was broken off | a person | 2 tries, then a person | 3 tries, then a person |
 | `refused` | The machine refused to publish the result | a person | a person | a person |
-| `asked` | The agent asked a question; only one on an issue can | a person | 2 tries, then a person | 3 tries, then a person |
+| `asked` | The agent asked a question; one on a repair round cannot | a person | 2 tries, then a person | a person |
 | `released:host-shutdown` | Its machine shut down | 2 tries, then a person | 2 tries, then a person | 3 tries, then a person |
 | `released:lease-lapsed` | Its machine went away | 2 tries, then a person | 2 tries, then a person | 3 tries, then a person |
 | `released:runner-budget-exhausted` | The runner found no budget on its account | goes on | 2 tries, then a person | 3 tries, then a person |
@@ -4787,8 +4799,34 @@ incarnations and its runtime handle contains the launch's invocation id.
 ### Decide an effect that nothing settles
 
 When the network or the host failed before a write, nothing at the destination
-proves that the write can no longer arrive. The effect then waits for the
-owner, who decides it on the server:
+proves that the write can no longer arrive. Before the Hub asks anyone, it
+looks at GitHub again. A push, a pull request or a review reply that GitHub
+plainly shows as this very write, or a thread that is resolved, is recorded as made, by
+`jig:hub`, and logged as `hub.unknown-write-found` when a later look found it.
+It looks again two minutes later and then ever more seldom, up to once an hour.
+It never concludes by itself that a write is missing.
+
+What GitHub does not show plainly waits in the Inbox. Its card shows what was
+sent, when, and what GitHub shows now, with a link, and takes one of two
+answers:
+
+- **It arrived** is possible only while GitHub shows something that can be the
+  write.
+- **It did not arrive** is possible from ten minutes after the write was handed
+  over, which is longer than a host waits for any request, or at once if the
+  Hub never let the host begin it. The same attempt may then make the write
+  again, after it has looked for the first one. Git can go on with a push after
+  the host gave up. It moves the branch only from where it was before, so a push
+  that lands late is not made twice.
+
+Only a person whose grant has `work.operate` for the repository, and who may
+see the host, can look and answer, and the Hub records who did. It reads GitHub
+once more before it records an answer, and refuses one that was given on
+anything else than what GitHub shows then.
+
+The Hub does not read a tracker's comments and issues here, so the card of such
+a write names this command instead. The owner can decide any effect on the
+server:
 
 ```sh
 bun --no-env-file --no-install main.js resolve-effect hub.json
@@ -5016,10 +5054,11 @@ A hold or stop blocks new claims and offers for the work and invalidates its
 pending offers. A hold with `holdUntilAtMs` stops blocking once the Hub clock
 reaches that time, and `request.show` then answers `expired`. A stop blocks
 the whole work until a person releases it, whether its scope is an attempt, a
-drive or a stage. It does not yet follow the work to a replacement work ID, so
-an offer under another ID is not blocked. The host hears of either when it
-renews the lease of a running attempt, once a minute: the Hub does not send the
-`work.stopped` signal yet. A stop then ends the agent or the waiting
+drive or a stage. Another work ID does not clear it: a hold or stop of an issue
+also blocks the repair rounds and the follow-up of a pull request that the Hub
+opened for the issue or that was handed over for it. The host hears of either
+when it renews the lease of a running attempt, once a minute: the Hub does not
+send the `work.stopped` signal yet. A stop then ends the agent or the waiting
 publication. A hold keeps the lease: the agent finishes, and the publisher
 waits and goes on after the release. A release clears the holds and stops
 recorded for that work.

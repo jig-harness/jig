@@ -28,6 +28,7 @@ import {
   storedSettlementBody,
 } from "./pull-settlement.ts";
 import { TAKEOVER_FAMILY as TAKEOVER, takeoverOf } from "./pull-takeover.ts";
+import { ASKED } from "./question-record.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import {
   pullRepositoryId,
@@ -35,7 +36,7 @@ import {
   repoHoldLabels,
   sourceIneligibleUntil,
 } from "./repo-hold-labels.ts";
-import { hasRetrySlot } from "./retry.ts";
+import { hasRetrySlot } from "./retry-slot.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { eventBody } from "./source-events.ts";
 import { readsClosed } from "./source-facts.ts";
@@ -126,8 +127,9 @@ export function followupOfAttempt(
   return found ? (parseStoredJson(found) as Followup) : undefined;
 }
 
-/** Whether this pull's work is still running or already finished, and how
- * many follow-up tries counted. */
+/** Whether this pull's work is still running or already finished, how many
+ * follow-up tries counted, and whether the newest one that did any work asked a
+ * person: that gave its try back, also one that a person had granted. */
 function attemptsOn(tx: Queries, workId: string) {
   const rows = tx.all<{
     terminal: string | null;
@@ -152,12 +154,13 @@ function attemptsOn(tx: Queries, workId: string) {
     : ends.some(({ terminal }) => terminal === "completed")
       ? ("done" as const)
       : undefined;
-  const tries = ends.filter(
+  const worked = ends.filter(
     ({ terminal, launched, waited }) =>
       waited !== 1n &&
       terminal !== THROTTLED &&
       !(launched !== 1n && (terminal === INELIGIBLE || terminal === UNFUNDED)),
-  ).length;
+  );
+  const tries = worked.filter(({ terminal }) => terminal !== ASKED).length;
   const refusedAtMs = ends
     .slice(ends.findLastIndex(({ launched }) => launched === 1n) + 1)
     .filter(({ terminal }) => terminal === INELIGIBLE)
@@ -165,6 +168,7 @@ function attemptsOn(tx: Queries, workId: string) {
   return {
     prior,
     tries,
+    asked: worked.at(-1)?.terminal === ASKED,
     /** When the first of the latest refusals at the source was tried, once
      * there are enough of them. */
     refusedSinceMs:
@@ -244,9 +248,9 @@ function followupHandover(
   tx: Queries,
   workId: string,
   followup: Followup,
-  { tries, refusedSinceMs }: ReturnType<typeof attemptsOn>,
+  { tries, asked, refusedSinceMs }: ReturnType<typeof attemptsOn>,
 ): Extract<FollowupState, { kind: "person" }> | undefined {
-  const isSpent = tries >= FOLLOWUP_TRIES;
+  const isSpent = tries >= FOLLOWUP_TRIES && !asked;
   if (!isSpent && refusedSinceMs === undefined) return undefined;
   if (hasRetrySlot(tx, workId)) return undefined;
   if (isSpent) return { kind: "person" };

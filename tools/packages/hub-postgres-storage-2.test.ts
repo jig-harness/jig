@@ -1,4 +1,9 @@
 // Scope: part 2 of the storage tests on PostgreSQL, from `hub-postgres-storage-parts.ts`.
-import { storagePartCases } from "./hub-postgres-storage-parts.ts";
+import { test } from "bun:test";
+import { isSkipped, LIMIT_MS, runPart } from "./hub-postgres-storage-parts.ts";
 
-storagePartCases(import.meta.path);
+test.skipIf(isSkipped)(
+  "every storage test of part 2 passes on PostgreSQL",
+  () => runPart(import.meta.path),
+  LIMIT_MS,
+);

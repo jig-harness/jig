@@ -3,7 +3,7 @@
 // shown as it came, so an older or newer Hub is still readable.
 import type { ViewerInboxItem } from "@jig/protocol/contract";
 import { words } from "./dom.ts";
-import { asksHub, issueOf } from "./hub-question.ts";
+import { asksHub, workOf } from "./hub-question.ts";
 import { isUnread, roundNext, roundsStopped } from "./round-card.ts";
 
 /** Each kind of item, told apart by its category, its ID and its summary. */
@@ -90,8 +90,8 @@ const texts: Readonly<
   "unknown-write": {
     label: "Unknown write",
     ask: (name, lead) => `Did the ${lowerFirst(lead)} for ${name} arrive?`,
-    why: "Jig could not confirm whether this write succeeded.",
-    next: "Check the destination on GitHub or your tracker before resolving it on the hub with resolve-effect.",
+    why: "The connection ended before Jig heard whether this write succeeded. Until that is settled, Jig holds this work and sends nothing twice.",
+    next: "Jig looks at the destination again and shows you what is there. Your answer is recorded with your name. If it did not arrive, Jig may offer the same write to a machine once more.",
   },
   publication: {
     label: "Needs approval",
@@ -236,9 +236,10 @@ export function labelOf(item: ViewerInboxItem): string {
  * number of its work. */
 export function refOf(item: ViewerInboxItem): string | undefined {
   if (item.category !== "needs-decision") return parts(item.summary)?.ref;
-  // The Hub names a question after its attempt; a person knows the issue.
+  // The Hub names a question after its attempt; a person knows the issue
+  // or the pull request.
   return item.decision && asksHub(item)
-    ? issueOf(item.decision)
+    ? workOf(item.decision)
     : item.decision?.key;
 }
 

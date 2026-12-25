@@ -653,6 +653,34 @@ test.each([
   },
 );
 
+test("a reply that arrives after a person found it missing is not made twice", async () => {
+  await using host = publisherScratch();
+  const request = roundRequest(host, {
+    ...openPull(host, protecting("")),
+    reply: true,
+  });
+  const reply = "forge.write:reply-thread";
+  host.effects.killAfter = reply;
+  await expect(host.start().publish(request)).rejects.toThrow(Killed);
+  host.effects.killAfter = undefined;
+  // GitHub has taken the request and does not show the reply yet.
+  const late = host.forge.threadReplies.splice(0);
+  expect(late).toHaveLength(1);
+  host.onWait(() => {
+    const { waiting } = JSON.parse(host.cli("proposals").stdout);
+    if (waiting?.for !== "decision") return;
+    host.effects.decideAbsent(reply);
+    host.effects.beforeHandOver = () => {
+      host.effects.beforeHandOver = undefined;
+      host.forge.threadReplies.push(...late.splice(0));
+    };
+  });
+  expect(await host.start().publish(request)).toEqual(published);
+  expect(late).toEqual([]);
+  expect(host.effects.slots).toHaveLength(2);
+  expect(host.forge.threadReplies).toHaveLength(1);
+});
+
 test("the author's branch is not pushed to once it is the default branch", async () => {
   await using host = publisherScratch();
   const { headSha, baseSha } = openPull(host, protecting(""), {

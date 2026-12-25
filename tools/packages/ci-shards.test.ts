@@ -634,16 +634,12 @@ const DYNAMIC_CASE_PATTERNS: ReadonlyArray<[RegExp, string]> = [
     /^recover an approved attempt after SIGKILL /,
     '"recover an approved attempt after SIGKILL %s"',
   ],
-  [
-    /^every storage test of part \d passes on PostgreSQL$/,
-    "`every storage test of part $" + "{part + 1} passes on PostgreSQL`",
-  ],
 ];
 
 /** A test file, with the modules beside it that hold its cases. */
 function caseSource(file: string): string {
   const source = readFileSync(join(ROOT, file), "utf8");
-  const modules = source.matchAll(/ from "\.\/([\w-]+-(?:cases|parts)\.ts)"/g);
+  const modules = source.matchAll(/ from "\.\/([\w-]+-cases\.ts)"/g);
   return [
     source,
     ...[...modules].map(([, name]) =>

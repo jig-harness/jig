@@ -29,7 +29,7 @@ import {
   type RecoveryPurgeMarker,
   type RecoveryResult,
 } from "./port.ts";
-import { storedEntries } from "./sqlite-entries.ts";
+import { checkedEntries, storedEntries } from "./sqlite-entries.ts";
 import {
   openLogFile,
   readFence,
@@ -37,6 +37,7 @@ import {
   type SqliteLogFile,
   type SqliteLogOptions,
 } from "./sqlite-file.ts";
+import { checkPayloads } from "./sqlite-payloads.ts";
 
 export {
   adoptRehearsalCopy,
@@ -177,14 +178,15 @@ function storeEntry(
   return success({ seq, digest });
 }
 
-/** Verify every entry and payload from the first one on. Only those after the
- * caller's checkpoint stay in memory, and count towards `maxTailBytes`. */
+/** Verify every entry and payload from the first one on. A payload that this
+ * pass has checked before is not read again. Only those after the caller's
+ * checkpoint stay in memory, and count towards `maxTailBytes`. */
 function verifiedTail(
   db: Statements,
   request: ReadRecoveryTail,
   maxTailBytes: number,
 ) {
-  const { instanceId, partition, localHead } = request;
+  const { instanceId, partition, localHead, checked: known } = request;
   const head = readHead(db, instanceId, partition);
   if (!head.ok) return head;
   if (localHead.seq > head.value.seq)
@@ -192,12 +194,15 @@ function verifiedTail(
   const verifier = tailVerifier(request, head.value);
   let tailBytes = 0;
   return measureLoopWork(() => {
-    for (const row of storedEntries(db, instanceId, partition)) {
+    const rows = known
+      ? checkedEntries(db, instanceId, partition, localHead.seq, known)
+      : storedEntries(db, instanceId, partition);
+    for (const row of rows) {
       countLoopRead(1, row.bytes?.byteLength ?? 0);
       const checked = verifier.add(row);
       if (!checked.ok) return checked;
       const { seq, payload } = checked.value;
-      if (seq > localHead.seq) tailBytes += payload.byteLength;
+      if (seq > localHead.seq) tailBytes += payload?.byteLength ?? 0;
       if (tailBytes > maxTailBytes) return failure("tail-limit-exceeded", seq);
     }
     return verifier.finish();
@@ -231,6 +236,7 @@ export function openSqliteRecoveryLog(
         ? file.read(() => verifiedTail(db, request, maxTailBytes), request)
         : failure("invalid-input");
     },
+    checkPayloads: () => checkPayloads(db),
     async readPartitions(expected) {
       return file.read(() => {
         const partitions = db
@@ -272,8 +278,11 @@ export function openSqliteRecoveryLog(
         return success(undefined);
       });
     },
-    async withCurrentFence(expected, emit) {
-      return file.hold(expected, () => synchronousValue(emit));
+    async withCurrentFence(expected, emit, purpose) {
+      const run = () => synchronousValue(emit);
+      return purpose === "check"
+        ? file.check(expected, run)
+        : file.hold(expected, run);
     },
     async readEvidence(expected, key) {
       if (!validEvidenceKey(key)) return failure("invalid-input");
@@ -343,7 +352,7 @@ export function openSqliteRecoveryCoordinator(
       )
       .get(instanceId)?.latest ?? undefined;
   /** Read what the log holds of an instance that it knows. */
-  const known = <T>(instanceId: string, read: () => T): RecoveryResult<T> =>
+  const known = <T>(instanceId: string, read: () => T) =>
     validText(instanceId)
       ? file.read(() => {
           const fence = readFence(db, instanceId);

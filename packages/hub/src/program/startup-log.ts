@@ -33,6 +33,7 @@ export const STARTUP_STEPS = [
   "startup.rounds",
   "startup.followups",
   "startup.lapses",
+  "startup.unknown-writes",
   "startup.inbox-upkeep",
   "startup.run-out-watch",
   "startup.measurement-upkeep",

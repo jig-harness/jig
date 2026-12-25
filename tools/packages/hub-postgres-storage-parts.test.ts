@@ -90,3 +90,26 @@ test.skip("left out", () => {});
     rmSync(dir, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("a file that cannot be started fails by itself, and the files beside it end first", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-storage-parts-"));
+  try {
+    const slow = join(dir, "slow.test.ts");
+    writeFileSync(
+      slow,
+      `import { test } from "bun:test";
+test("made up", () => Bun.sleep(300));
+`,
+    );
+    const { times, problems } = await runFiles(
+      ["no\0such.test.ts", slow],
+      new AbortController().signal,
+      2,
+    );
+    expect(problems).toMatch(/^1 file failed:/);
+    expect(times).toContain(`${slow} (1 pass)`);
+    expect(times).toContain("such.test.ts (failed)");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);

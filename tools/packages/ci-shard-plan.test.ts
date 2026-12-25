@@ -90,13 +90,22 @@ test("no file of a PostgreSQL shard takes longer than one test file may", () => 
   expect(slow).toEqual([]);
 });
 
-test("no two parts of the storage tests share a shard", () => {
-  const parts = planned.flatMap(({ name, phases }) =>
+test("each part of the storage tests has a shard to itself, and the longest shard has none", () => {
+  const parts = withDiscoveredPackageTests(
+    PACKAGE_SHARDS,
+    discoverPostgresPackageTests(ROOT),
+  ).flatMap(({ name, phases }) =>
     phases
       .flatMap((phase) => phase.files)
       .filter((file) => /\/hub-postgres-storage-\d+\.test\.ts$/.test(file))
-      .map(() => name),
+      .map((file) => [name, file]),
   );
-  expect(parts.length).toBeGreaterThan(1);
-  expect(new Set(parts).size).toBe(parts.length);
+  expect(parts).toEqual(
+    ["first-run", "repair-base", "after-merge", "program", "hub-postgres"].map(
+      (name, n) => [
+        name,
+        `tools/packages/hub-postgres-storage-${n + 1}.test.ts`,
+      ],
+    ),
+  );
 });

@@ -59,7 +59,7 @@ transfer. Use UTF-8 byte order for identifiers and encoded sort keys.
 
 | Adapter | Physical choices | Transaction boundary |
 | --- | --- | --- |
-| SQLite | Local file, integer affinity for `BIGINT`, `BINARY` comparison, foreign keys on for each connection, write-ahead logging and full synchronization | One gated writer, `BEGIN IMMEDIATE` before deciding. Keep read transactions short and checkpoint outside decisions. |
+| SQLite | Local file, integer affinity for `BIGINT`, `BINARY` comparison, foreign keys on for each connection, write-ahead logging, and each commit on the disk before it is acknowledged | One gated writer, `BEGIN IMMEDIATE` before deciding. Keep read transactions short and checkpoint outside decisions. |
 | PostgreSQL | Dedicated UTF-8 database with C collation, `BIGINT`, synchronous commit, logged tables, partial and composite B-tree indexes as shown | Read committed, with a transaction-level advisory lock before reading decision inputs, so one decision at a time in the whole database. Use fresh statements after locking. Use repeatable read for snapshot construction. |
 
 Define the storage interface around complete operations. Both engines run the
@@ -122,11 +122,11 @@ text comes back as it was. Such a text sorts elsewhere than in SQLite, which no
 statement of the Hub relies on.
 
 The numbered `tools/packages/hub-postgres-storage-*.test.ts` run the storage
-tests of the SQLite file once more on PostgreSQL, each a part of them. A test that is about the file itself,
-SQLite's driver or its query plan is left out there. Like every
-`hub-postgres-*.test.ts`, it needs a server made for tests, with its address in
-`JIG_HUB_POSTGRES_TEST_URL`; without the address it is skipped, and the run
-still passes.
+tests of the SQLite file once more on PostgreSQL, each a part of them. A test
+that is about the file itself, SQLite's driver or its query plan is left out
+there. Like every `hub-postgres-*.test.ts`, they need a server made for tests,
+with its address in `JIG_HUB_POSTGRES_TEST_URL`; without the address they are
+skipped, and the run still passes.
 
 - **A recovery is tried first.** What the log holds beyond the database is
   written in one transaction and undone, and only then the log's fence moves. A
@@ -945,8 +945,12 @@ enforces its rules then, so the
 - Each write checks the fence inside its transaction. A signature holds the
   write lock. The handle of the running Hub has no operation that moves the
   fence.
-- Payload, evidence, entry and head commit together, with write-ahead logging
-  and full synchronization. Both settings are read back when the log is opened.
+- Payload, evidence, entry and head commit together, with write-ahead logging.
+  An append of the serving Hub commits with `synchronous=NORMAL`. The Hub then
+  flushes the write-ahead log itself, beside its loop, and answers only after
+  that. A flush that fails stops the Hub, and is never repeated. Everything
+  else commits with full synchronization. Both settings are read back when the
+  log is opened. The serving database commits in the same way.
 - Only provisioning creates a log. A start without one is refused. So is
   provisioning beside the files that a lost log left.
 - The log records its path, inode and creation time. A note beside it records
@@ -974,7 +978,9 @@ states:
   identity of each. Nothing detects that, so never start a Hub from one.
 - The Hub's account can rewrite the log. Agents must run where they cannot open
   it.
-- A disk that hangs also hangs the Hub.
+- While a disk hangs, no decision ends, and neither does what asks for one or
+  copies a long page. Other reads go on. A long wait is logged as
+  `hub.storage-wait`.
 
 ## Other engines
 

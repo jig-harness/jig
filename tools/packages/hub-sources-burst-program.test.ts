@@ -7,11 +7,17 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appDeliveryLog } from "./hub-delivery-log-fixture.ts";
 import { type Delivery, written } from "./hub-intake-fixture.ts";
-import { provisionAnchor, withProgram } from "./hub-program-install.ts";
+import {
+  BURST,
+  provisionAnchor,
+  sendBurst,
+  withProgram,
+} from "./hub-program-install.ts";
 import { sendRequest } from "./hub-server-wire.ts";
 import {
   issueDelivery,
   ISSUE_PARTITION,
+  longIssueDeliveries,
   openSources,
   readHub,
   sourcesConfig,
@@ -79,26 +85,19 @@ test.skipIf(!postgres)(
             gitHub.pages.length > 0 && (through() ?? 0) > clock.now() - 40_000,
         );
         originalThrough = through() ?? 0;
-        const deliveries = [
-          replay,
-          ...Array.from({ length: 49 }, (_, n) =>
-            issueDelivery(
-              Temporal.Instant.fromEpochMilliseconds(
-                1_800_000_000_000 + n * 1000,
-              ).toString(),
-            ),
-          ),
-        ];
-        const replies = await Promise.all(
-          deliveries.map((delivery) => send(webhooks, delivery)),
+        const deliveries = [replay, ...longIssueDeliveries(BURST - 1)];
+        const replies = await sendBurst(anchor.owner, deliveries, (delivery) =>
+          send(webhooks, delivery),
         );
-        refused = replies.filter((status) => status === 503).length;
+        refused = replies.filter((status) => status !== 202).length;
+        // Busy, or an upload that a newer one cut off: nothing else is expected.
+        expect(new Set([202, 503, 504, ...replies]).size).toBe(3);
         expect(refused).toBeGreaterThan(0);
         for (const [index, delivery] of deliveries.entries())
           gitHub.add(delivery, replies[index] ?? 500);
         gitHub.add(replay, 503, undefined, null);
         gitHub.add(replay, 503, undefined, 9999);
-        expect(count()).toBe(50 - refused);
+        expect(count()).toBe(BURST - refused);
 
         const viewer = "front:alice@example.com";
         const { administer } = enrollment(host);
@@ -177,11 +176,11 @@ test.skipIf(!postgres)(
       };
       await serve(async ({ webhooks }) => {
         const end = performance.now() + 25_000;
-        while (count() < 51 && performance.now() < end) {
+        while (count() < BURST + 1 && performance.now() < end) {
           await gitHub.sendQueued((delivery) => send(webhooks, delivery));
           await Bun.sleep(50);
         }
-        expect(count()).toBe(51);
+        expect(count()).toBe(BURST + 1);
         expect(gitHub.posts.length).toBe(refused + 1 + sentBeforeKill);
         expect(gitHub.pages.some((query) => query.includes("cursor"))).toBe(
           true,

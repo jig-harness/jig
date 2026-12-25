@@ -134,6 +134,8 @@ export class LogProcess {
     const calls = {
       append: remote("append"),
       readTail: remote("readTail"),
+      // Its answer is a function, which cannot cross the process boundary.
+      checkPayloads: async () => undefined,
       readPartitions: remote("readPartitions"),
       addPartition: remote("addPartition"),
       readEvidence: remote("readEvidence"),
