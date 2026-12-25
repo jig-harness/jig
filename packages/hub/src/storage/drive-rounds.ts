@@ -122,11 +122,37 @@ function refusedAtSource(
   rounds: readonly EarlierRound[],
   headSha: string,
 ): boolean {
-  const refusals = rounds
-    .slice(rounds.findLastIndex((round) => !round.releasedBeforeStart) + 1)
-    .filter(({ ineligible, round }) => ineligible && round.headSha === headSha);
-  const earliest = refusals.at(-MAX_SOURCE_REFUSALS);
+  const earliest = firstOfRefusals(rounds, headSha);
   return !!earliest && !wasSeenStoppedSince(db, ref, earliest.grantedAtMs);
+}
+
+/** The first of the newest refusals that reach the limit, if they do. */
+const firstOfRefusals = (rounds: readonly EarlierRound[], headSha: string) =>
+  rounds
+    .slice(rounds.findLastIndex((round) => !round.releasedBeforeStart) + 1)
+    .filter(({ ineligible, round }) => ineligible && round.headSha === headSha)
+    .at(-MAX_SOURCE_REFUSALS);
+
+/** The attempts whose number a request for one more round may name and still
+ * stand: the newest, and each one after which every round was released before
+ * its agent started. Such releases end the request where they would count as
+ * rounds, or where hosts refused this head too often. */
+function attemptsAskedAfter(
+  rounds: readonly EarlierRound[],
+  headSha: string,
+): readonly number[] {
+  const refused = firstOfRefusals(rounds, headSha) !== undefined;
+  const attempts = [newestAttemptOf(rounds)];
+  for (let from = rounds.length - 1; from >= 0; from -= 1) {
+    const since = rounds.slice(from);
+    if (
+      countedRounds(since).length ||
+      (refused && since.some(({ ineligible }) => ineligible))
+    )
+      break;
+    attempts.push(newestAttemptOf(rounds.slice(0, from)));
+  }
+  return attempts;
 }
 
 interface EarlierRound {
@@ -415,7 +441,9 @@ function decideWithRequest(
     ref,
     workId,
     headSha,
-    oneMoreRound,
+    attemptsAskedAfter(rounds, headSha).map((attempt) =>
+      oneMoreRoundId(workId, headSha, attempt),
+    ),
     nowMs,
   );
   const readByMs =
