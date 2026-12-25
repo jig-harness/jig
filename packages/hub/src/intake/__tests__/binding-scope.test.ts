@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { VerifiedBinding } from "../../core/source-bindings/binding.ts";
+import type {
+  UnmanagedProof,
+  VerifiedBinding,
+} from "../../core/source-bindings/binding.ts";
 import {
   authorityUnverified,
   type Refusal,
@@ -44,10 +47,11 @@ const managed = (
 const unmanaged = (
   generation = 2,
   verifiedAtMs = START_MS,
+  proof: UnmanagedProof = "explicit-record",
 ): VerifiedBinding => ({
   subject: REPO,
   mode: "unmanaged",
-  proof: "explicit-record",
+  proof,
   authorityGeneration: generation,
   head: "b".repeat(40),
   verifiedAtMs,
@@ -423,5 +427,36 @@ describe("createBindingScope validity on slow passes and refusals", () => {
       bindings: "registry",
     });
     expect(priorityCalls).toBe(3);
+  });
+});
+
+describe("createBindingScope acceptance of a newly bound source", () => {
+  test("a source bound a moment after a check found it outside is served by a check just over 5 s later", async () => {
+    let nowMs = START_MS;
+    let bound = false;
+    let asked = 0;
+    const registry = async (): Promise<VerifiedBinding | Refusal> => {
+      asked += 1;
+      return bound
+        ? managed(1, nowMs)
+        : unmanaged(1, nowMs, "verified-absence");
+    };
+    const scope = scopeWith(registry, registry, () => nowMs);
+
+    expect(await scope.check(REPO)).toEqual({
+      kind: "outside",
+      bindings: "registry",
+    });
+
+    // The registry binds the source to this Hub right after that answer.
+    bound = true;
+    // The README promises an outside answer is reused for five seconds only.
+    nowMs += 5_001;
+    expect(await scope.check(REPO)).toEqual({
+      kind: "served",
+      authorityGeneration: 1,
+      bindings: "registry",
+    });
+    expect(asked).toBe(2);
   });
 });
