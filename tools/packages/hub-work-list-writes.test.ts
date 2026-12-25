@@ -24,8 +24,9 @@ import {
 
 const CHANGES_PER_SECOND = 20;
 const CHANGES = 100;
-/** A writer that lags further behind does not make the load of the profile. */
-const LEAST_CHANGES_PER_SECOND = 15;
+/** Of the changes, this many have to begin while a page is being answered.
+ * A slow machine takes longer over them; it does not get fewer. */
+const LEAST_CHANGES_DURING_PAGES = CHANGES / 2;
 const LIMIT = 50;
 
 interface Item {
@@ -36,7 +37,8 @@ interface Item {
   readonly open: boolean;
   readonly priority: number | null;
   readonly title: string;
-  /** Which decision of its source partition last told of it. */
+  /** Which decision of its source partition last told of it, as the Hub reads
+   * the item alone. */
   readonly revision: number;
   readonly updatedAtMs: number;
 }
@@ -87,9 +89,6 @@ test("each page of work.list is one state of the sources while they change 20 ti
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
   const state = new Map<string, Item>();
-  /** Decisions of each source partition so far: the tracker's two issues and
-   * the pull request that the fixture begins with. All issues share one. */
-  const decided = { issue: 2, pull: 1, hidden: 0 };
   /** The state after each write, and the writes that had begun. */
   const states: State[] = [];
   let begun = 0;
@@ -100,17 +99,13 @@ test("each page of work.list is one state of the sources while they change 20 ti
   ) {
     scratch.advance(1);
     const prior = state.get(item.workId);
-    const partition =
-      item.kind === "issue" ? "issue" : item.visible ? "pull" : "hidden";
-    decided[partition] += 1;
-    const next: Item = {
+    const next = {
       open: true,
       priority: null,
       title: `Work ${item.number}`,
       ...prior,
       ...item,
       ...change,
-      revision: decided[partition],
       updatedAtMs: scratch.clock.now(),
     };
     const { title, open, updatedAtMs, number } = next;
@@ -127,7 +122,16 @@ test("each page of work.list is one state of the sources while they change 20 ti
         repository: item.visible ? WIDGETS : SECRETS,
         facts: { prNumber: number, title, state: open ? "open" : "closed" },
       });
-    state.set(item.workId, next);
+    // Not counted here: a Hub that has run half a minute settles what the
+    // writes left behind, and those are decisions of the same partition.
+    const stored = hub.hub.workItem(item.workId, [
+      WIDGETS.repositoryId,
+      SECRETS.repositoryId,
+    ]);
+    assert(stored);
+    const revision = stored.item.evidenceRevision;
+    assert(revision > (prior?.revision ?? 0));
+    state.set(item.workId, { ...next, revision });
     states.push(new Map(state));
   }
 
@@ -233,7 +237,7 @@ test("each page of work.list is one state of the sources while they change 20 ti
   }
 
   let walks = 0;
-  let pagesBesideWrites = 0;
+  let changesDuringPages = 0;
   let rate = 0;
   try {
     while (writing) {
@@ -246,7 +250,7 @@ test("each page of work.list is one state of the sources while they change 20 ti
       do {
         const from = begun;
         const { page, ids, match } = await read(sort, last, cursor);
-        if (begun > from) pagesBesideWrites += 1;
+        changesDuringPages += begun - from;
         seen.push(...ids);
         watermarks.add(page.watermarkRevision);
         last = match.get(ids.at(-1) ?? "");
@@ -271,10 +275,9 @@ test("each page of work.list is one state of the sources while they change 20 ti
     writing = false;
     rate = await writer;
     console.log(
-      `${rate.toFixed(1)} changes a second, ${walks} walks, ${pagesBesideWrites} pages beside a write`,
+      `${rate.toFixed(1)} changes a second, ${walks} walks, ${changesDuringPages} changes during a page`,
     );
   }
   expect(walks).toBeGreaterThanOrEqual(SORTS.length);
-  expect(pagesBesideWrites).toBeGreaterThan(0);
-  expect(rate).toBeGreaterThanOrEqual(LEAST_CHANGES_PER_SECOND);
+  expect(changesDuringPages).toBeGreaterThanOrEqual(LEAST_CHANGES_DURING_PAGES);
 }, 120_000);
