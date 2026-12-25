@@ -43,6 +43,7 @@ import {
 import { SCOPE } from "./hub-offers-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { openSources, sourcesConfig } from "./hub-sources-fixture.ts";
+import { openTrace, type Trace } from "./hub-linear-e2e-trace.ts";
 import {
   LINEAR_WRITE_KEY_A,
   ORG_A,
@@ -173,7 +174,10 @@ export async function openE2eWorld(approval: boolean) {
   const secrets = readSourceSecrets(parsedSources);
 
   const scratch = enrollmentScratch({ realTime: true });
+  const stateDir = join(scratch.directory, "host");
+  const trace = openTrace(stateDir);
   const hub = await openHub(scratch, INSTANCE, {
+    watched: trace.watched,
     repositories: [{ repositoryId: REPO_ID, repoId: REPO }],
     pickupLabels: ["ready-for-hub"],
   });
@@ -208,7 +212,6 @@ export async function openE2eWorld(approval: boolean) {
   await hub.hub.addPartition(trackerPartition("github.com"));
   await hub.hub.addPartition(trackerPartition(ORG_A));
 
-  const stateDir = join(scratch.directory, "host");
   const ghTokenFile = join(stateDir, "gh.token");
   const linearTokenFile = join(stateDir, "linear-a.token");
   writeFileSync(ghTokenFile, `${GH_TOKEN}\n`, { mode: 0o600 });
@@ -407,6 +410,7 @@ export async function openE2eWorld(approval: boolean) {
     intake,
     hostConfigFile,
     stateDir,
+    trace,
     patchFile,
     pollLinear,
     recordMergedPr,
@@ -440,7 +444,7 @@ export async function openE2eWorld(approval: boolean) {
   };
 }
 
-function approveWaitingLine(line: string, approveIn: string) {
+function approveWaitingLine(line: string, approveIn: string, trace?: Trace) {
   try {
     const raw: unknown = JSON.parse(line);
     const parsed = isRecord(raw) ? raw : {};
@@ -455,8 +459,11 @@ function approveWaitingLine(line: string, approveIn: string) {
     const pubs = openPublications(join(approveIn, "publisher"));
     const target = pubs.waiting().find(({ prepared }) => prepared.id === id);
     target?.publication.approve(id, Temporal.Now.instant().epochMilliseconds);
-  } catch {
-    // Non-JSON line.
+    trace?.note(target ? "the test approved it" : "the test found it nowhere");
+  } catch (error) {
+    // Non-JSON line, or an approval that failed: the host waits on for it.
+    if (!(error instanceof SyntaxError))
+      trace?.note(`the test could not approve it: ${String(error)}`);
   }
 }
 
@@ -465,6 +472,7 @@ export async function runChildHost(
   options: {
     readonly onSpawn?: (child: Bun.Subprocess) => void;
     readonly approveIn?: string;
+    readonly trace?: Trace;
   } = {},
 ) {
   const inputFile = join(
@@ -478,6 +486,9 @@ export async function runChildHost(
     stderr: "pipe",
   });
   options.onSpawn?.(child);
+  const { trace } = options;
+  const name = `the host process ${child.pid} (${String(input.mode)})`;
+  trace?.enter(`${name} runs`);
   const stdoutLines: string[] = [];
   const reader = (async () => {
     const decoder = new TextDecoder();
@@ -489,14 +500,18 @@ export async function runChildHost(
         buf = buf.slice(nl + 1);
         if (!line) continue;
         stdoutLines.push(line);
-        if (options.approveIn) approveWaitingLine(line, options.approveIn);
+        trace?.host(line);
+        if (options.approveIn)
+          approveWaitingLine(line, options.approveIn, trace);
       }
     }
   })();
   const stderrPromise = new Response(child.stderr).text();
   const exitCode = await child.exited;
+  trace?.enter(`${name} ended with ${exitCode}, its output is read`);
   await reader;
   const stderr = await stderrPromise;
+  trace?.enter(`the test goes on after ${name}`);
   rmSync(join(inputFile, ".."), { recursive: true, force: true });
   return {
     exitCode,
