@@ -54,8 +54,9 @@ by the drive and harness
 `packages/harness/src/shared/outbound/provider-transport.ts`). The read of an
 OpenCode Go account's [usage windows](#usage-windows) before each launch is
 built in `packages/harness/src/shared/outbound/opencode-go-usage.ts`, called
-by `packages/harness/src/isolation.ts`, which refuses a launch when a window
-is rate-limited or the credential is refused.
+through `packages/harness/src/opencode.ts` by
+`packages/harness/src/isolation.ts`, which refuses a launch when a window is
+rate-limited or the credential is refused.
 
 What left with the standalone dispatcher (`plugin/dispatch/` in `v0.442.5`):
 its launch wrapper's admission against the local budget record
@@ -65,9 +66,12 @@ its launch wrapper's admission against the local budget record
 the account (`provider-launch.ts`, `usage-windows.ts`), and the per-pass
 usage row with the subagents' share by role (`pass-usage.ts`).
 `packages/harness/src/shared/outbound/provider-budget.ts` and
-`provider-cost.ts` keep the budget-record and ledger functions, and `jig
-budget` still reports the `provider_pass` rows and kept usage-window readings
-the retired dispatcher wrote, but no launch on `main` writes new ones.
+`provider-cost.ts` keep the budget-record and ledger functions. No agent
+launch on `main` writes to that record; a procedure replay still does: each
+attempt reserves its charge in `provider_pass` under the account's daily cap
+and settles it there (`tools/procedures/spend.ts`). `jig budget` reports
+those rows, the rows the retired dispatcher wrote, and the usage-window
+readings that dispatcher kept; nothing on `main` keeps new readings.
 The rest is not built yet: the allow list's reach over the measurement's replays
 and a minimum length beyond 8 characters are not enforced; the
 per-run ceiling is not handed to the harness as its own limit, and a pass

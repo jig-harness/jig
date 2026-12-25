@@ -2171,7 +2171,7 @@ is.
 | `dispatch.drive_rounds_flat` | positive integer | How many rounds without fewer unresolved threads make a drive drift (default `3`) |
 | `dispatch.pickup_within` | duration | How long a pickup may take to open a pull request (default `2h`) |
 | `dispatch.pickup_deadline` | duration | The deadline of a pickup's headless `do-item` pass (default `3h`) |
-| `dispatch.allowed_providers` | list of provider names | The model providers the repository's code and tracker text may go to; without a list, only Claude and OpenAI subscription accounts are admitted (a provider account needs the list to name its provider). The hosted Hub and host dispatcher apply it to launches, and the audit reads it |
+| `dispatch.allowed_providers` | list of provider names | The model providers the repository's code and tracker text may go to. The hosted Hub reads it from the managed base branch when it offers work, when a host claims it and before it admits the launch, and the host dispatcher applies it when it chooses a runner: an omitted or null list leaves routing unrestricted and an empty list permits no runner ([several agents at once](https://github.com/jig-harness/jig/blob/main/packages/hub/README.md#several-agents-at-once)). A procedure replay admits, without a list, only Claude and OpenAI subscription accounts (a provider account needs the list to name its provider). The audit reads it |
 | `dispatch.review_size` | map with positive integers `max_lines` and `max_files` | Review and repair work has no tier | Hosted dispatchers apply runner `tiers` to review responses and repairs when this setting is present on the repository's base branch. See [review and repair size](#review-and-repair-size) |
 | `dispatch.test_postgres.major` | PostgreSQL major version | A hosted Hub pickup needs a host that provides this major. Omit `dispatch.test_postgres` when pickups need no database. Set both fields to request a database |
 | `dispatch.test_postgres.url_env` | list of environment variable names | A hosted Hub pickup sets each variable to the same URL for its private PostgreSQL database. Give up to eight distinct names, each up to 64 characters, using `DATABASE_URL`, `DB_URL` or either with an uppercase prefix such as `TEST_DATABASE_URL` |
@@ -2216,10 +2216,12 @@ write; see the [pull-request labels chapter](protocol/pr-labels.md).
 What a machine dispatches, and on whose accounts, lives in
 `$JIG_HOME/dispatch.yaml` (default `~/.jig/dispatch.yaml`). The retired
 standalone dispatcher (`v0.442.5`) also applied host-local overrides from
-`dispatch.local.yaml` beside it; on `main`, the audit checks those overrides
-for worker roles. A repository cannot set it.
-On `main`, the harness reads the accounts and credential settings it uses,
-the people the host serves and the worker roles; `jig budget` reads the
+`dispatch.local.yaml` beside it; on `main`, nothing applies that file, and
+the audit only reports one that sets worker roles as unchecked. A repository
+cannot set it.
+On `main`, the harness reads the accounts and credential settings it uses
+and the people the host serves, and the machine-file reader validates the
+worker roles; `jig budget` reads the
 provider accounts, and the audit checks the keys below. The retired
 dispatcher's behaviour and full key list are in
 [the `v0.442.5` copy of this page](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#the-machines-dispatch-file).
@@ -2242,7 +2244,7 @@ skill or command reads the value for anything else.
 | `provider_profiles` | map from a new provider name to `{protocol, credential_env, allowed_hosts}` | none | validation of `base_url` | A provider that speaks another vendor's protocol: `protocol` is `anthropic-messages` or `openai-responses` |
 | `serve[]` | list of `{name, forge, tracker}` | empty | `do-item tracker start --to <identity>` | The people the host serves: `forge` is a list of logins, `tracker` a map from `github`, `linear` or `jira` to an identity |
 | `serve_defaults` | map from `linear:<team>` or `jira:<site>:<project>` (the site with its scheme, as in `jira:https://example.atlassian.net:ABC`) to a checkout path | empty | validated only | The repository that starts a served item no repository label places. The path must be listed under `repositories` |
-| `workers` | mapping, below | none | the audit, for brief profiles | The one-shot worker roles of the retired `jig worker` (`v0.442.5`) |
+| `workers` | mapping, below | none | the machine-file reader, which validates it, and the audit, for the brief profiles in the base file | The one-shot worker roles. No command on `main` starts a worker; the `jig worker` command of the `v0.442.5` release does |
 | other keys | any | none | nothing on `main` | The retired dispatcher's own settings (`interval`, `notify`, `steward`, `load`, `priorities` and the rest), which the machine-file reader neither checks nor refuses. [`v0.442.5`](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#the-machines-dispatch-file) lists them |
 
 <a id="provider-accounts"></a>Each entry of `accounts[]` is a subscription account or, with
@@ -3169,9 +3171,9 @@ priorities:
 
 | Field | Type | Default and behavior (`v0.442.5`) | Read by |
 | --- | --- | --- | --- |
-| `priorities.start_policy.unallocated` | `start`, `hold`, or a filter | `start`: admit unallocated pickups | dispatch (retired in `v0.442.5`; validated only by audit) |
-| `priorities.start_policy.hold_bug_other` | boolean | `false`: use the host's weighting for the repository's `bug-other` lane | dispatch (retired in `v0.442.5`; validated only by audit) |
-| `priorities.start_policy.objective_bugs` | boolean | `false`: keep assigned Medium, Low and unprioritized bugs in `bug-other` | dispatch (retired in `v0.442.5`; validated only by audit) |
+| `priorities.start_policy.unallocated` | `start`, `hold`, or a filter | `start`: admit unallocated pickups | dispatch (the `v0.442.5` dispatcher, retired after that release; validated only by audit) |
+| `priorities.start_policy.hold_bug_other` | boolean | `false`: use the host's weighting for the repository's `bug-other` lane | dispatch (the `v0.442.5` dispatcher, retired after that release; validated only by audit) |
+| `priorities.start_policy.objective_bugs` | boolean | `false`: keep assigned Medium, Low and unprioritized bugs in `bug-other` | dispatch (the `v0.442.5` dispatcher, retired after that release; validated only by audit) |
 
 A filter was a mapping such as `unallocated: {types: [bug], labels: [security],
 priority: high}`. A matching type or label admitted an item only when it also
