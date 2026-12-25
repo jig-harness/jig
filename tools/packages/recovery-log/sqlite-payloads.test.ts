@@ -8,6 +8,7 @@ import {
   observeLoopPass,
 } from "../../../packages/hub/src/adapters/loop-stalls.ts";
 import {
+  type CheckedPayloads,
   EMPTY_RECOVERY_CHECKPOINT,
   type RecoveryCheckpoint,
 } from "../../../packages/hub/src/recovery-log/port.ts";
@@ -57,46 +58,86 @@ async function filled() {
   return heads;
 }
 
-/** What one pass over all partitions answers, with or without the sweep. */
-async function pass(
+/** The tail of every partition after its head in `heads`. */
+async function readTails(
   log: Log,
   heads: ReadonlyMap<string, RecoveryCheckpoint>,
-  swept: boolean,
+  checked: CheckedPayloads | undefined,
 ) {
-  const checked = swept ? await log.checkPayloads() : undefined;
   const answers = [];
-  for (const partition of partitions)
+  for (const partition of partitions) {
+    const { seq, digest } = heads.get(partition) ?? EMPTY_RECOVERY_CHECKPOINT;
     answers.push(
       await log.readTail({
         ...initialFence,
         partition,
-        localHead: heads.get(partition) ?? EMPTY_RECOVERY_CHECKPOINT,
+        localHead: { seq, digest },
         includeLocalEntry: true,
         checked,
       }),
     );
+  }
   return answers;
 }
+
+/** What one pass over all partitions answers, with or without the sweep. */
+const pass = async (
+  log: Log,
+  heads: ReadonlyMap<string, RecoveryCheckpoint>,
+  swept: boolean,
+) => readTails(log, heads, swept ? await log.checkPayloads() : undefined);
 
 const payloadOf = (partition: string, seq: number) =>
   `(SELECT payload_digest FROM recovery_entry WHERE p='${partition}' AND seq=${seq})`;
 
-test("a pass reads every payload once, and none again with its entry", async () => {
-  const heads = await filled();
-  using log = openSqliteRecoveryLog(path);
+/** The payload bytes that `work` reads, and what it returns. */
+async function bytesReadBy<T>(work: () => Promise<T>) {
   const stalls: LoopStall[] = [];
   let time = 0;
-  {
-    using _monitor = enableLoopStalls({
-      emit: (stall) => stalls.push(stall),
-      limitMs: 0,
-      now: () => (time += 1),
-    });
-    await observeLoopPass("startup.recovery", () => pass(log, heads, true));
-    await new Promise(setImmediate);
-  }
-  const bytes = stalls.reduce((sum, stall) => sum + stall.bytes, 0);
-  expect(bytes).toBe(partitions.length * perPartition * payloadBytes);
+  using _monitor = enableLoopStalls({
+    emit: (stall) => stalls.push(stall),
+    limitMs: 0,
+    now: () => (time += 1),
+  });
+  const value = await observeLoopPass("startup.recovery", work);
+  await new Promise(setImmediate);
+  return { value, bytes: stalls.reduce((sum, { bytes }) => sum + bytes, 0) };
+}
+
+test("the sweep reads every payload once, and no entry reads its own again", async () => {
+  const heads = await filled();
+  using log = openSqliteRecoveryLog(path);
+  const all = partitions.length * perPartition * payloadBytes;
+  const sweep = await bytesReadBy(() => log.checkPayloads());
+  expect(sweep.bytes).toBe(all);
+  const tails = await bytesReadBy(() => readTails(log, heads, sweep.value));
+  expect(tails.bytes).toBe(0);
+  const alone = await bytesReadBy(() => readTails(log, heads, undefined));
+  expect(alone.bytes).toBe(all);
+  expect(tails.value).toEqual(alone.value);
+});
+
+test("a checkpoint in the middle of a log splits what is read again", async () => {
+  const heads = await filled();
+  using log = openSqliteRecoveryLog(path);
+  const first = await log.readTail({
+    ...initialFence,
+    partition: "work",
+    localHead: EMPTY_RECOVERY_CHECKPOINT,
+  });
+  const middle = first.ok ? first.value.entries[1] : undefined;
+  if (!middle) throw new TypeError("expected three entries");
+  const local = new Map([...heads, ["work", middle] as const]);
+  const checked = await log.checkPayloads();
+  const { value, bytes } = await bytesReadBy(() =>
+    readTails(log, local, checked),
+  );
+  expect(bytes).toBe(payloadBytes);
+  expect(value).toEqual(await readTails(log, local, undefined));
+  expect(value[1]).toMatchObject({
+    ok: true,
+    value: { entries: [{ seq: 3 }], localEntry: { opId: "work-2" } },
+  });
 });
 
 test("the sweep covers each payload at its own place only", async () => {
@@ -138,6 +179,11 @@ const damages: readonly [what: string, statement: string, answer: object][] = [
     "a changed first payload",
     `UPDATE recovery_payload SET bytes=X'00' WHERE digest=${payloadOf("work", 1)}`,
     { ok: false, code: "payload-digest-mismatch", seq: 1 },
+  ],
+  [
+    "a payload that is text of the same bytes",
+    `UPDATE recovery_payload SET bytes=CAST(bytes AS TEXT) WHERE digest=${payloadOf("work", 2)}`,
+    { ok: false, code: "payload-missing", seq: 2 },
   ],
   [
     "a lost payload",

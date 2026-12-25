@@ -1,7 +1,7 @@
 // Scope: check the payloads of a log in the order in which the file stores
 // them. Partitions share the file, so reading them one after another, each
 // through its own entries, makes the disk seek for almost every payload.
-import type { Database } from "bun:sqlite";
+import { type Database, SQLiteError } from "bun:sqlite";
 import { countLoopRead, measureLoopWork } from "../adapters/loop-stalls.ts";
 import { digestBytes } from "./integrity.ts";
 import type { CheckedPayloads } from "./port.ts";
@@ -17,13 +17,17 @@ interface PayloadRow {
 }
 
 /** The digests of the longest run of sound payloads from the first row on, in
- * 32 bytes each: a log holds a million of them. */
+ * 32 bytes each: a log holds a million of them. A log never deletes a payload,
+ * so its places are 1, 2, 3 and so on, and a gap means damage. Both the place
+ * of a digest here and the start of the next page below rest on that. */
 function soundRows() {
   let digests = Buffer.alloc(PAGE_ROWS * DIGEST_BYTES);
   let count = 0;
   return {
     /** Add the next row. False ends the run. */
     add({ place, digest, bytes }: PayloadRow): boolean {
+      // SQLite can hold text here, whose digest would be that of its bytes.
+      if (!(bytes instanceof Uint8Array)) return false;
       countLoopRead(1, bytes.byteLength);
       if (place !== count + 1 || digestBytes(bytes) !== digest) return false;
       const at = count * DIGEST_BYTES;
@@ -42,9 +46,9 @@ function soundRows() {
 }
 
 /** Read and hash every payload once. It judges nothing: at the first row that
- * it cannot read or that is damaged it stops. Whoever then reads an entry
+ * SQLite cannot read or that is damaged it stops. Whoever then reads an entry
  * whose payload it did not cover reads and hashes that payload itself, and
- * names what is wrong with it. */
+ * names and reports what is wrong with it. */
 export async function checkPayloads(db: Database): Promise<CheckedPayloads> {
   const sound = soundRows();
   try {
@@ -58,10 +62,11 @@ export async function checkPayloads(db: Database): Promise<CheckedPayloads> {
         return rows.length > 0 && rows.every((row) => sound.add(row));
       });
       if (!goesOn) return sound;
-      // A signal to stop is heard between two pages.
+      // The process handles its signals and timers between two pages.
       await new Promise(setImmediate);
     }
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SQLiteError)) throw error;
     return sound;
   }
 }
