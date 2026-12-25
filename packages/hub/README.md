@@ -109,7 +109,12 @@ every entry and payload of the log, and keeps only those after the local
 checkpoint in memory. The rehearsal and the recovery after fencing each
 verify the retained chain. For a log in a file, each of the two reads every
 payload once, in the order in which the file stores them, and then the entries
-of each partition. A lost or changed entry or payload on either side
+of each partition. With small payloads, allow the process 400 MiB plus 128 bytes
+for each payload in the log until these two checks end: 990 MiB for 4.8 million
+payloads of 200 bytes. The runtime frees memory when it chooses, so equal starts
+differ: 490 to 620 MiB were measured there, and 440 to 680 MiB for 3.6 million.
+Each payload is read whole, so large ones need more, and the entries after the
+local checkpoint come on top. A lost or changed entry or payload on either side
 of the checkpoint refuses the start. A pause or a stopped recovery logs
 `hub.recovery-failure` once, with a closed code, the kind of partition and
 the entry it concerns. The event excludes messages and connection strings. For
@@ -118,7 +123,14 @@ an entry that this release can't apply it also says
 cause that concerns no single entry, such as a fence that another start
 moved, names the last decision this Hub recorded.
 The two are left out when recovery stops before it can tell, as when the
-coordinator cannot be read. A new Hub's first start also records a six-minute
+coordinator cannot be read. Once it has started, the Hub also checks its stored
+rows about viewers: grants, profiles, the group mapping, tokens, sessions and
+work requests. It logs `hub.viewer-rows-damaged` with a code, the kind and the
+number of rows for each kind that has damaged ones, and nothing that a row
+holds. The check only logs: a row that is not JSON refuses the request that reads
+it, but a wrong field may be read as it is. A group mapping
+that the start itself cannot read refuses the start, which logs the same event
+first. A new Hub's first start also records a six-minute
 [quarantine](#opening-recovered-storage) from the Hub's clock, and a later
 start keeps that end time. `/ready` answers 503 once another start has fenced
 the log. A database that disagrees with the log is refused as
@@ -2368,7 +2380,11 @@ repository has two answers there, and a service has none:
   head, the newest attempt or the state has changed, while an attempt runs, and
   while nobody knows how an effect ended. The start of that round, another head,
   the end of the pull request or a stop ends the request for good, also when the
-  earlier head comes back. A request that started no round ends after 28 days.
+  earlier head comes back. A round that a machine gives back before its agent
+  starts is offered again for the same request. The third such release in a row
+  ends the request, and the card is back. Releases because GitHub showed the pull
+  request held or closed are counted apart, and those for an account without
+  budget not at all. A request that started no round ends after 28 days.
   Until then an offer that no machine claims in time is made again. A card of an
   expired wait on reads has the button, although the checks of the head may
   still run: the checks did not finish in time, the reviewer did not report in
@@ -2671,6 +2687,8 @@ For `base-red`, `unrelated-check` and `comparison-refused` the hour counts for
 one head, one base commit and one run of the check, and a change of any of them
 ends the wait and its card. A check that is red on a base branch gets one card,
 however many pull requests of the repository wait for it.
+The card says what waits and what ends the wait, and that nothing is wrong with
+the pull request itself as far as the Hub knows.
 
 A person is told only while Jig's last read still speaks for the pull request.
 While Jig cannot read it, the round stays with Jig and nobody is told. When its
