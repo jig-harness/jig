@@ -28,6 +28,16 @@ import {
   relayBuildName,
   webkitExecutable,
 } from "./dashboard-pwa-fixture.ts";
+import {
+  advanceReleaseTime,
+  cycleFeed,
+  dashboardLoads,
+  openCachedPage,
+  type TestPage,
+  waitForBuild,
+  waitForLooks,
+  waitForScheduledLook,
+} from "./dashboard-pwa-staggered-fixture.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import { within } from "./hub-server-inbox.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
@@ -67,36 +77,28 @@ afterAll(() => {
 });
 
 const CASE_TIMEOUT_MS = 90_000;
+const FIRST_CHECK_DELAY_MS = 3_000;
 
 async function waitForActiveWorker(page: Page): Promise<void> {
-  await waitForObservation(page, () =>
+  const observation = waitForObservation(page, () =>
     page.evaluate(async () => {
       const worker = (navigator as unknown as BrowserNavigator).serviceWorker;
-      return (
-        Boolean(worker.controller) &&
+      if (
+        worker.controller &&
         (await worker.ready).active?.state === "activated"
-      );
+      )
+        return true;
+      // A feed that turns Live before the first registration answers starts a
+      // release series, and the page leaves registering to its next look.
+      if ((await worker.getRegistrations()).length === 0)
+        (globalThis as typeof globalThis & TestPage).advanceToNextReleaseLook();
+      return false;
     }),
   );
-}
-
-async function waitForBuild(page: Page, expected: string): Promise<void> {
-  await page.waitForFunction(
-    (name) =>
-      document.documentElement.getAttribute("data-device-build") === name,
-    expected,
+  assert(
+    await within(observation, 30_000),
+    "Timed out waiting for the first worker to control the page",
   );
-  await page.waitForLoadState("domcontentloaded");
-}
-
-function dashboardLoads(page: Page, origin: string): () => number {
-  let loads = 0;
-  // The Work choice updates the address fragment without loading a document.
-  page.on("domcontentloaded", () => {
-    const { origin: loadedOrigin, pathname } = new URL(page.url());
-    if (loadedOrigin === origin && pathname === "/") loads += 1;
-  });
-  return () => loads;
 }
 
 async function waitForObservation(
@@ -137,21 +139,6 @@ async function waitForWorkerRemoved(page: Page): Promise<void> {
     }),
   );
   await page.waitForLoadState("domcontentloaded");
-}
-
-interface TestPage {
-  advanceReleaseTime(ms: number): number;
-  advanceToNextReleaseLook(): void;
-  readControllerBuild(): Promise<string | undefined>;
-  staggeredReleaseNow(): number;
-}
-
-async function advanceReleaseTime(page: Page, ms: number): Promise<number> {
-  return await page.evaluate(
-    (elapsed) =>
-      (globalThis as typeof globalThis & TestPage).advanceReleaseTime(elapsed),
-    ms,
-  );
 }
 
 // Keep navigation's native soft updates out of the measured app looks.
@@ -299,36 +286,27 @@ async function observeWorkerLooks(
   });
 }
 
-async function waitForLooks(page: Page, count: number): Promise<void> {
-  await page.waitForFunction(
-    (expected) =>
-      Number(document.documentElement.dataset.workerLooks ?? 0) >= expected,
-    count,
-  );
-}
-
-async function waitForScheduledLook(page: Page): Promise<void> {
-  await page.locator("html[data-release-timer]").waitFor({ state: "attached" });
-}
-
 async function waitForFrontAdoption(
   page: Page,
   expected: string,
   stage: "intermediate worker" | "dashboard reload",
 ): Promise<void> {
   const controllerOnly = stage === "intermediate worker";
-  const observation = waitForObservation(page, () =>
-    page.evaluate(
+  let seen = "nothing observed";
+  const observation = waitForObservation(page, async () => {
+    const sample = await page.evaluate(
       async ({ build, controllerOnly }) => {
         const root = document.documentElement;
         if (!controllerOnly && root.getAttribute("data-device-build") === build)
-          return true;
+          return { done: true, state: "page reloaded" };
         const hasRetry = root.hasAttribute("data-release-timer");
-        if (!controllerOnly && !hasRetry) return false;
+        const looks = root.dataset.workerLooks ?? "0";
+        if (!controllerOnly && !hasRetry)
+          return { done: false, state: `no scheduled look, ${looks} looks` };
         const worker = (navigator as unknown as BrowserNavigator).serviceWorker;
         const [registration] = (await worker.getRegistrations()) as readonly {
-          installing: object | null;
-          waiting: object | null;
+          installing: { state: string } | null;
+          waiting: { state: string } | null;
           active: object | null;
         }[];
         if (
@@ -337,48 +315,29 @@ async function waitForFrontAdoption(
           registration.waiting ||
           registration.active !== worker.controller
         )
-          return false;
+          return {
+            done: false,
+            state: `worker settling (installing ${registration?.installing?.state}, waiting ${registration?.waiting?.state}, ${looks} looks)`,
+          };
         const browser = globalThis as typeof globalThis & TestPage;
         const served = await browser.readControllerBuild();
         // Once installation settles, run the adopter's next scheduled update.
         if (served && served !== build) browser.advanceToNextReleaseLook();
-        return controllerOnly && served === build;
+        return {
+          done: controllerOnly && served === build,
+          state: `controller serves ${served}, scheduled look ${hasRetry}, ${looks} looks`,
+        };
       },
       { build: expected, controllerOnly },
-    ),
-  );
+    );
+    seen = sample.state;
+    return sample.done;
+  });
   assert(
     await within(observation, 30_000),
-    `Timed out waiting for ${stage} for build ${expected}`,
+    `Timed out waiting for ${stage} for build ${expected}; last seen: ${seen}`,
   );
   if (!controllerOnly) await page.waitForLoadState("domcontentloaded");
-}
-
-async function openCachedPage(
-  page: Page,
-  origin: string,
-  expectedBuild: string,
-): Promise<void> {
-  await page.goto("about:blank");
-  const response = await page.goto(`${origin}/`, {
-    waitUntil: "domcontentloaded",
-  });
-  assert(response?.fromServiceWorker());
-  await waitForBuild(page, expectedBuild);
-  await page.waitForLoadState("load");
-}
-
-async function cycleFeed(
-  page: Page,
-  proxy: Awaited<ReturnType<typeof openServeProxy>>,
-  setFeed: (socket: string) => void,
-  nextSocket: string,
-): Promise<void> {
-  setFeed("");
-  proxy.closeFeed();
-  await page.getByText("Live", { exact: true }).waitFor({ state: "hidden" });
-  setFeed(nextSocket);
-  await page.getByText("Live", { exact: true }).waitFor();
 }
 
 async function runHubAheadOfFront(
@@ -414,6 +373,17 @@ async function runHubAheadOfFront(
       ) {
         swScriptRequests += 1;
       }
+    },
+    {
+      // Without the intermediate worker, the feed turns Live before the
+      // page's first worker check answers, as on a slow device.
+      responseDelay: (path, headers) =>
+        !intermediate &&
+        !installed &&
+        path === "/sw.js" &&
+        headers["service-worker"] !== "script"
+          ? FIRST_CHECK_DELAY_MS
+          : 0,
     },
   );
   try {
@@ -933,12 +903,10 @@ async function runWorkerOffTwoSteps(browser: Browser): Promise<void> {
 }
 
 const cases = [
+  ["hub ahead of the front", (browser: Browser) => runHubAheadOfFront(browser)],
   [
-    "hub ahead of the front, including an intermediate worker",
-    async (browser: Browser) => {
-      await runHubAheadOfFront(browser);
-      await runHubAheadOfFront(browser, true);
-    },
+    "hub ahead of the front through an intermediate worker",
+    (browser: Browser) => runHubAheadOfFront(browser, true),
   ],
   ["front ahead of the hub and a headerless rollback", runFrontAheadOfHub],
   [
