@@ -85,6 +85,44 @@ export async function refuseAppends(ownerUrl: string) {
   }
 }
 
+/** A burst of deliveries with a long text each. The webhook lane has four
+ * places, and its line holds fewer than 32 such bodies. */
+export const BURST = 50;
+const SURELY_REFUSED = BURST - 4 - 32;
+
+/** Send a burst while no append of the running Hub gets through, until the Hub
+ * has refused what is too much. Gives the answers in the order sent. */
+export async function sendBurst<Message>(
+  ownerUrl: string,
+  messages: readonly Message[],
+  send: (message: Message) => Promise<number>,
+): Promise<number[]> {
+  const owner = new SQL(ownerUrl, { max: 1 });
+  const refused = Promise.withResolvers<void>();
+  let answered = 0;
+  let answers: Promise<number[]> | undefined;
+  try {
+    await owner.begin(async (tx) => {
+      await tx`SELECT 1 FROM public.coordinator FOR UPDATE`;
+      answers = Promise.all(
+        messages.map(async (message, index) => {
+          // The Hub takes four uploads at a time and cuts off older ones.
+          await Bun.sleep(index * 25);
+          const status = await send(message);
+          answered += 1;
+          if (answered >= SURELY_REFUSED) refused.resolve();
+          return status;
+        }),
+      );
+      // An append gives up after five seconds.
+      await Promise.race([refused.promise, answers, Bun.sleep(4_000)]);
+    });
+    return (await answers) ?? [];
+  } finally {
+    await owner.close();
+  }
+}
+
 /** The anchor's coordinator fence token, read through the owner's URL. */
 export async function readFenceToken(ownerUrl: string) {
   return (await readCoordinator(ownerUrl)).fence;
@@ -173,6 +211,8 @@ interface ServeOptions {
     child: Pick<Bun.Subprocess, "exited" | "signalCode">,
     stderr: Promise<string>,
   ) => Promise<void>;
+  /** How long the start may take, for a case whose start itself has to wait. */
+  readonly startMs?: number;
 }
 
 interface LogRow {
@@ -366,7 +406,7 @@ async function install(
         readProgramLine(child.stdout),
         errors,
         "Hub start before listeners",
-        10_000,
+        options.startMs ?? 10_000,
       );
       const { listeners, keyFingerprint } = JSON.parse(stdout);
       expect(keyFingerprint).toBe(hubKeyFingerprint);

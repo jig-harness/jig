@@ -27,7 +27,9 @@ import {
   awaitsApproval,
   isFollowup,
   isPublished,
+  isSettled,
   ROUND_WAIT_EXPIRED,
+  time,
 } from "./attempt-facts.ts";
 import {
   inConflict,
@@ -169,10 +171,10 @@ export function inboxStampOf(items: readonly ViewerInboxItem[]): string {
 type DescribedEffect = NonNullable<ReturnType<InboxStorage["describedEffect"]>>;
 
 /** Whether whoever sees these hosts beside the work sees this effect. */
-const effectVisible = (
+export const effectVisible = (
   access: ViewerAccess,
   repoId: string,
-  { hostId, hostRevoked }: DescribedEffect,
+  { hostId, hostRevoked }: Pick<DescribedEffect, "hostId" | "hostRevoked">,
 ): boolean =>
   hostsOn(access, repoId).includes(hostId) ||
   (hostRevoked && fleetScopeOn(access, repoId) === "all");
@@ -214,7 +216,8 @@ function publicationEntry(
 }
 
 function questionEntry(work: WorkItem, repoId: string): RankedItem | undefined {
-  const item = work.open ? questionItem(work, repoId) : undefined;
+  const item =
+    work.open || isFollowup(work) ? questionItem(work, repoId) : undefined;
   return (
     item && {
       rank: 1,
@@ -302,8 +305,12 @@ function withSharedCards(entries: readonly RankedItem[]): RankedItem[] {
 
 type ExpiredWait = Extract<RoundDecision, { readonly reason: "wait-expired" }>;
 
-/** Which wait ended without a change, and the checks it waited for. */
-function expiredText(expired: ExpiredWait): string {
+/** Which wait ended without a change, and the checks it waited for. A pull
+ * request that Jig could not read says nothing about its repairs, so its card
+ * says since when. */
+function expiredText({ repair }: WorkItem, expired: ExpiredWait): string {
+  if (expired.waitingFor === "evidence" && repair?.waitSinceMs !== undefined)
+    return `Jig could not read enough of it from GitHub since ${time(repair.waitSinceMs)} — needs a person`;
   const checks = "checks" in expired ? expired.checks : [];
   const names = checks.map(({ name }) => quoted(name)).join(", ");
   return `${ROUND_WAIT_EXPIRED[expired.waitingFor]}${names ? ` (${names})` : ""} — needs a person`;
@@ -314,7 +321,11 @@ const isBaseRed = (decision: RoundDecision): decision is SharedWait =>
   decision.waitingFor === "base-red" &&
   decision.checks.length > 0;
 
-function roundEntries(work: WorkItem, repoId: string): RankedItem[] {
+function roundEntries(
+  work: WorkItem,
+  repoId: string,
+  hostVisible: boolean,
+): RankedItem[] {
   const decision = work.repair?.decision;
   if (!work.open || decision?.kind !== "person") return [];
   if (isBaseRed(decision)) return baseRedEntries(work, repoId, decision);
@@ -330,7 +341,7 @@ function roundEntries(work: WorkItem, repoId: string): RankedItem[] {
   );
   const summary =
     decision.reason === "wait-expired"
-      ? expiredText(decision)
+      ? expiredText(work, decision)
       : ROUND_HANDOFFS[decision.reason];
   return [
     {
@@ -339,9 +350,12 @@ function roundEntries(work: WorkItem, repoId: string): RankedItem[] {
         inboxId,
         workId: work.workId,
         repoId,
-        occurrenceId: inboxId,
+        // A request for one more round names this, so without it the card asks
+        // for none.
+        occurrenceId: work.repair?.oneMoreRound ?? inboxId,
         category: "budget-exhausted",
         summary: clipSummary(`${summary}: ${itemName(work)}`),
+        ...attemptDeclineOf(work, hostVisible),
         createdAtMs: expired?.deadlineAtMs ?? Math.max(0, work.changedAtMs),
       },
     },
@@ -375,27 +389,43 @@ function followupEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   };
 }
 
-/** Whether the attempt still owes a result that only its host can publish. */
-const owesResult = ({ terminal, publication }: Attempt): boolean =>
-  terminal === null && !!publication && publication.state !== "opened";
+/** What an open attempt still owes that only its host can say or do. One that
+ * opened its pull request and owes nothing more is ended by the Hub. Of an
+ * unknown write only a viewer is told who may see the host. */
+function owedByHost(
+  attempt: Attempt,
+  hostVisible: boolean,
+): string | undefined {
+  const { terminal, publication, hasUnknownWrite } = attempt;
+  if (terminal !== null || !publication) return undefined;
+  if (publication.state !== "opened") return "an unpublished result";
+  return hasUnknownWrite && hostVisible
+    ? "a write of unknown outcome"
+    : undefined;
+}
 
 /** Whether a person still has to decide about the work. A merged pull request
- * counts while its follow-up is owed. */
-const isUndecided = ({ item, settled, controls }: WorkItem): boolean =>
-  !controls.includes("stop") && (!sourceEnd(item) || !!settled?.followup);
+ * counts while its follow-up is owed. An unknown write counts also after its
+ * issue was closed, because it keeps the open pull request waiting. */
+const isUndecided = ({ item, settled, controls, attempt }: WorkItem): boolean =>
+  !controls.includes("stop") &&
+  (!sourceEnd(item) || !!settled?.followup || !!attempt?.hasUnknownWrite);
 
-/** An unpublished result whose host stayed away. The Hub starts nothing in its
- * place, so a person waits for the host or stops the work. */
+/** An unpublished result, or a write of unknown outcome beside an open pull
+ * request, whose host stayed away. The Hub starts nothing in its place, so a
+ * person waits for the host, or stops the work of an unpublished result, or
+ * revokes the host of an unknown write. */
 function awayEntry(
   work: WorkItem,
   repoId: string,
+  hostVisible: boolean,
   nowMs: number,
 ): RankedItem | undefined {
   const { attempt } = work;
+  const owed = attempt && owedByHost(attempt, hostVisible);
   if (
-    !attempt ||
+    !owed ||
     nowMs < attempt.leaseExpiresAtMs + RESULT_AWAY_MS ||
-    !owesResult(attempt) ||
     !isUndecided(work)
   )
     return undefined;
@@ -411,9 +441,7 @@ function awayEntry(
         `${work.workId}:${attempt.number}:${attempt.leaseExpiresAtMs}`,
       ),
       category: "budget-exhausted",
-      summary: clipSummary(
-        `Machine away with an unpublished result: ${itemName(work)}`,
-      ),
+      summary: clipSummary(`Machine away with ${owed}: ${itemName(work)}`),
       createdAtMs: attempt.leaseExpiresAtMs,
     },
   };
@@ -427,7 +455,12 @@ const AUTO_OR_HELD_REASONS = new Set([
   "review",
   "jig-working",
 ]);
-const AUTO_REPAIR_REASONS = new Set(["check-failed", "conflict", "threads"]);
+const AUTO_REPAIR_REASONS = new Set([
+  "check-failed",
+  "conflict",
+  "threads",
+  "findings",
+]);
 const AUTO_CI_STATUS = new Set(["failed", "running", "queued"]);
 
 function mergeReadyEntry(
@@ -569,7 +602,7 @@ function exhaustedEntry(
     work.controls.length === 0 &&
     attempt !== undefined &&
     attempt.terminal !== null &&
-    work.settled === undefined &&
+    !isSettled(work) &&
     work.order?.remaining === 0 &&
     !(hostVisible && isPublished(work));
   if (!eligible) return undefined;
@@ -721,12 +754,12 @@ export function createInboxItems({
       publicationEntry(work, repoId, hostVisible, nowMs),
       refusalHoldEntry(work, repoId),
       questionEntry(work, repoId),
-      ...roundEntries(work, repoId),
+      ...roundEntries(work, repoId, hostVisible),
       followupEntry(work, repoId),
       // The card of a write with an unknown outcome comes first.
       escalatedWork.has(work.workId)
         ? undefined
-        : awayEntry(work, repoId, nowMs),
+        : awayEntry(work, repoId, hostVisible, nowMs),
       mergeReadyEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
       humanMergeBlockerEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
       exhaustedEntry(work, repoId, hostVisible),

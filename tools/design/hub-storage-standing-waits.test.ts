@@ -311,6 +311,26 @@ test.each<[string, Found]>([
   expect(on.cards()).toEqual([]);
 });
 
+test("a wait that no round can end reaches a person without the offer of one more", async () => {
+  using f = recoveryFixture();
+  using on = await openPulls(f);
+  await on.read();
+  on.pass(60);
+  await on.read();
+  // Also while an answer lacks evidence, which alone would offer one.
+  for (const mergeable of ["MERGEABLE", "UNKNOWN"] as const) {
+    await on.read(7, { mergeable });
+    const repair = on.work()?.repair;
+    expect(repair?.decision).toMatchObject({
+      kind: "person",
+      reason: "wait-expired",
+      waitingFor: "base-red",
+    });
+    expect(repair?.oneMoreRound).toBeUndefined();
+    expect(on.cards()).toHaveLength(1);
+  }
+});
+
 test("a review to answer or an unknown mergeability does not start the hour again", async () => {
   using f = recoveryFixture();
   using on = await openPulls(f);

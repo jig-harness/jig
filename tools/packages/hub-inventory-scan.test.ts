@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
+  createInventoryScanner,
+  createSourceRefresher,
+} from "../../packages/hub/src/intake/index.ts";
+import {
   issueTarget,
   pullTarget,
 } from "../../packages/hub/src/intake/targets.ts";
@@ -527,5 +531,353 @@ describe("a connector's whole scan", () => {
     await reads.scanner.confirmMissing(scan);
     expect(rows(reads)).toEqual({ 1: "current", 2: "stale-unverified" });
     expect(direct(reads)).toHaveLength(known);
+  });
+});
+
+describe("a scan that is interrupted goes on where it stopped", () => {
+  const HOUR_MS = 3_600_000;
+  const PAGES = [[1, 2], [3], [4], [5], [6]];
+  const listed = ({ requests }: Reads, operation = "JigPulls") =>
+    requests.flatMap((request) =>
+      request.operation === operation ? [request.variables.cursor] : [],
+    );
+
+  /** The source answers `answers` more pages, then its quota is spent. */
+  function pages(reads: Reads, answers: number, spent = refused("quota-wait")) {
+    let left = answers;
+    reads.answer("JigPulls", ({ variables }) => {
+      if (left === 0) return spent;
+      left -= 1;
+      const page = Number(variables.cursor ?? 0);
+      return pullsAnswer(
+        PAGES[page] ?? [],
+        page + 1 < PAGES.length ? String(page + 1) : undefined,
+      );
+    });
+  }
+
+  test("after every page, and asks for none twice", async () => {
+    using reads = await openReads();
+    await withPulls(reads, [1, 2, 3, 4, 5, 6, 7]);
+    reads.answer("JigPull", () => absentPull);
+    for (let part = 1; part < PAGES.length; part += 1) {
+      pages(reads, 1);
+      expect(await reads.scanner.scan(SCAN)).toMatchObject({
+        kind: "interrupted",
+        reason: "quota-wait",
+      });
+      expect(gap(reads, PULLS, REPO_PARTITION)).toBeDefined();
+      expect(rows(reads)[7]).toBe("current");
+    }
+    pages(reads, 1);
+    expect(await reads.scanner.scan(SCAN)).toMatchObject({
+      kind: "completed",
+      pages: PAGES.length,
+      deleted: [pullTarget(7)],
+      kept: [],
+    });
+    expect(gap(reads, PULLS, REPO_PARTITION)).toBe(undefined);
+    // Each part ended at a page that the next one asked for again.
+    expect(listed(reads)).toEqual([
+      null,
+      "1",
+      "1",
+      "2",
+      "2",
+      "3",
+      "3",
+      "4",
+      "4",
+    ]);
+    // The next scan is a new one.
+    pages(reads, 9);
+    expect(await reads.scanner.scan(SCAN)).toMatchObject({
+      kind: "completed",
+      deleted: [],
+    });
+    expect(listed(reads).slice(9)).toEqual([null, "1", "2", "3", "4"]);
+  });
+
+  test("after a page that took too long", async () => {
+    using reads = await openReads();
+    await withPulls(reads, [1, 7]);
+    reads.answer("JigPull", () => absentPull);
+    let slow = true;
+    reads.answer("JigPulls", async ({ variables }) => {
+      if (variables.cursor === null) return pullsAnswer([1], "1");
+      if (slow) await reads.clock.advance(10_001);
+      slow = false;
+      return pullsAnswer([2]);
+    });
+    expect(await reads.scanner.scan(SCAN)).toMatchObject({
+      kind: "interrupted",
+      reason: "deadline-passed",
+    });
+    expect(await reads.scanner.scan(SCAN)).toMatchObject({
+      kind: "completed",
+      deleted: [pullTarget(7)],
+    });
+    expect(listed(reads)).toEqual([null, "1", "1"]);
+  });
+
+  test("after a restart and the end of its boundary", async () => {
+    let nowMs = CLOCK_MS;
+    using reads = await openReads({ nowMs: () => nowMs });
+    await withPulls(reads, [1, 7]);
+    pages(reads, 3);
+    expect(await reads.scanner.scan(SCAN)).toMatchObject({
+      kind: "interrupted",
+    });
+    // Decided after the scan began, so it says nothing about this one.
+    reads.answer("JigPull", ({ variables }) =>
+      pullAnswer({ number: variables.number }),
+    );
+    await reads.refresher.refresh({
+      partition: REPO_PARTITION,
+      target: pullTarget(8),
+    });
+    const known = direct(reads).length;
+    nowMs += HOUR_MS;
+    using storage = reads.reopen();
+    const options = {
+      storage,
+      readers: [reads.github],
+      nowMs: () => nowMs,
+    };
+    const scanner = createInventoryScanner({
+      ...options,
+      scope: reads.scope,
+      refresher: createSourceRefresher(options),
+    });
+    reads.answer("JigPull", () => absentPull);
+    pages(reads, 2);
+    expect(await scanner.scan(SCAN)).toMatchObject({
+      kind: "completed",
+      pages: PAGES.length,
+      deleted: [pullTarget(7)],
+      kept: [],
+    });
+    expect(listed(reads)).toEqual([null, "1", "2", "3", "3", "4"]);
+    expect(direct(reads).slice(known)).toEqual([7]);
+    expect(rows(reads)).toEqual({ 1: "current", 8: "current" });
+  });
+
+  test.each([
+    ["a place the source refuses", refused("invalid-reply"), 0],
+    ["one that is a day old", refused("quota-wait"), 24 * HOUR_MS],
+  ] as const)("but starts over from %s", async (_, reply, laterMs) => {
+    let nowMs = CLOCK_MS;
+    using reads = await openReads({ nowMs: () => nowMs });
+    pages(reads, 2, reply);
+    expect(await reads.scanner.scan(SCAN)).toMatchObject({
+      kind: "interrupted",
+    });
+    nowMs += laterMs;
+    pages(reads, 9);
+    expect(await reads.scanner.scan(SCAN)).toMatchObject({
+      kind: "completed",
+    });
+    expect(listed(reads).slice(3)).toEqual([null, "1", "2", "3", "4"]);
+  });
+
+  test("but not for longer than a day at one place", async () => {
+    let nowMs = CLOCK_MS;
+    using reads = await openReads({ nowMs: () => nowMs });
+    // Each part gets a new boundary, and none gets the third page.
+    pages(reads, 2);
+    for (let part = 0; part < 4; part += 1) {
+      expect(await reads.scanner.scan(SCAN)).toMatchObject({
+        kind: "interrupted",
+      });
+      nowMs += 8 * HOUR_MS;
+    }
+    expect(listed(reads)).toEqual([null, "1", "2", "2", "2", null]);
+  });
+
+  test("while it asks about many rows, also when the Hub dies", async () => {
+    using reads = await openReads({ capacity: 5_000 });
+    const all = Array.from({ length: 103 }, (_, index) => index + 1);
+    await withPulls(reads, all);
+    const known = direct(reads).length;
+    reads.answer("JigPulls", () => pullsAnswer([]));
+    const asked = () => direct(reads).slice(known);
+    // A row that cannot be read stays missed, so only its place tells it.
+    reads.answer("JigPull", () =>
+      asked().length > 101
+        ? Promise.withResolvers<never>().promise
+        : forbiddenPull,
+    );
+    const dying = reads.scanner.scan(SCAN);
+    while (asked().length < 102) await Bun.sleep(1);
+    expect(Bun.peek.status(dying)).toBe("pending");
+    reads.answer("JigPull", ({ variables }) =>
+      pullAnswer({ number: variables.number }),
+    );
+    expect(await reads.scanner.scan(SCAN)).toMatchObject({
+      kind: "completed",
+    });
+    // The first hundred rows had their turn, and three were left.
+    expect(asked()).toHaveLength(102 + 3);
+    expect(new Set(asked()).size).toBe(103);
+  });
+
+  test("and says so when its place cannot be kept", async () => {
+    using reads = await openReads();
+    pages(reads, 2);
+    const scanner = createInventoryScanner({
+      storage: {
+        ...reads.storage,
+        recordInventoryRest: async () => ({ ok: false, code: "not-found" }),
+      },
+      readers: [reads.github],
+      scope: reads.scope,
+      refresher: reads.refresher,
+      nowMs: () => CLOCK_MS,
+      onDefect: (defect) => reads.defects.push(defect),
+    });
+    expect(await scanner.scan(SCAN)).toEqual({
+      kind: "interrupted",
+      reason: "quota-wait",
+    });
+    expect(gap(reads, PULLS, REPO_PARTITION)).toMatchObject({
+      reason: "quota-wait",
+    });
+    expect(reads.defects).toEqual([
+      {
+        stage: "read",
+        partition: REPO_PARTITION,
+        target: { kind: "pulls" },
+        cause: "not-found",
+      },
+    ]);
+  });
+
+  test("but starts over once the source came back under a new authority", async () => {
+    using reads = await openReads();
+    pages(reads, 2);
+    await reads.scanner.scan(SCAN);
+    const move = (from: string, to: string, expectedGeneration: number) =>
+      reads.bindings.transfer(repositorySubject(REPO_ID), {
+        fromInstanceId: from,
+        toInstanceId: to,
+        expectedGeneration,
+        unresolvedSends: 0,
+        drained: true,
+      });
+    await move("test-hub", "other-hub", 1);
+    await move("other-hub", "test-hub", 2);
+    pages(reads, 9);
+    expect(await reads.scanner.scan(SCAN)).toMatchObject({
+      kind: "completed",
+    });
+    expect(listed(reads).slice(3)).toEqual([null, "1", "2", "3", "4"]);
+  });
+
+  test("but not with the scan of a delivery repair", async () => {
+    using reads = await openReads();
+    let next: string | undefined = "open-2";
+    reads.answer("JigOpenPulls", ({ variables }) =>
+      variables.cursor === null ? pullsAnswer([], next) : refused("quota-wait"),
+    );
+    const repair = { ...SCAN, refreshOpen: new Set<string>() };
+    expect(await reads.scanner.scan(repair)).toMatchObject({
+      kind: "interrupted",
+    });
+    // The hourly scan lists closed ones too, so that place is not its own.
+    pages(reads, 9);
+    expect(await reads.scanner.scan(SCAN)).toMatchObject({
+      kind: "completed",
+    });
+    expect(listed(reads)).toEqual([null, "1", "2", "3", "4"]);
+    next = undefined;
+    expect(await reads.scanner.scan(repair)).toMatchObject({
+      kind: "completed",
+      pages: 1,
+    });
+  });
+
+  test("while it asks about the rows it missed", async () => {
+    using reads = await openReads();
+    await withPulls(reads, [1, 2, 3, 4]);
+    const known = direct(reads).length;
+    reads.answer("JigPulls", () => pullsAnswer([]));
+    // Nobody may see 1, so it stays and would be asked about every time.
+    for (const answers of [2, 1]) {
+      let left = answers;
+      reads.answer("JigPull", ({ variables }) => {
+        if (left === 0) return refused("quota-wait");
+        left -= 1;
+        return variables.number === 1 ? forbiddenPull : absentPull;
+      });
+      expect(await reads.scanner.scan(SCAN)).toMatchObject({
+        kind: "interrupted",
+        reason: "quota-wait",
+      });
+    }
+    reads.answer("JigPull", () => absentPull);
+    expect(await reads.scanner.scan(SCAN)).toMatchObject({
+      kind: "completed",
+      deleted: [pullTarget(4)],
+    });
+    expect(direct(reads).slice(known)).toEqual([1, 2, 3, 3, 4, 4]);
+    expect(listed(reads)).toEqual([null]);
+    expect(rows(reads)).toEqual({ 1: "stale-unverified" });
+  });
+
+  test("while it reads the open pull requests, also after a restart", async () => {
+    using reads = await openReads();
+    reads.answer("JigPulls", () => pullsAnswer([1, 2, 3, 4, 5]));
+    reads.answer("JigOpenPulls", ({ variables }) =>
+      variables.cursor === null
+        ? pullsAnswer([1, 2, 3], "open-2")
+        : pullsAnswer([4, 5]),
+    );
+    const scan = { ...SCAN, readOpen: true };
+    const spendAfter = (answers: number) => {
+      let left = answers;
+      reads.answer("JigPull", ({ variables }) => {
+        if (left === 0) return refused("quota-wait");
+        left -= 1;
+        return pullAnswer({ number: variables.number });
+      });
+    };
+    spendAfter(2);
+    expect(await reads.scanner.scan(scan)).toMatchObject({
+      kind: "interrupted",
+      reason: "quota-wait",
+    });
+    using storage = reads.reopen();
+    const options = {
+      storage,
+      readers: [reads.github],
+      nowMs: reads.clock.wallMs,
+    };
+    const scanner = createInventoryScanner({
+      ...options,
+      scope: reads.scope,
+      refresher: createSourceRefresher(options),
+    });
+    // The Hub dies while it reads 5, and never says how far it came.
+    reads.answer("JigPull", ({ variables }) =>
+      variables.number === 5
+        ? Promise.withResolvers<never>().promise
+        : pullAnswer({ number: variables.number }),
+    );
+    const dying = scanner.scan(scan);
+    while (direct(reads).at(-1) !== 5) await Bun.sleep(1);
+    expect(Bun.peek.status(dying)).toBe("pending");
+    spendAfter(9);
+    expect(gap(reads, PULLS, REPO_PARTITION)).toBeDefined();
+    expect(await reads.scanner.scan(scan)).toMatchObject({ kind: "completed" });
+    expect(gap(reads, PULLS, REPO_PARTITION)).toBe(undefined);
+    expect(direct(reads)).toEqual([1, 2, 3, 3, 4, 5, 4, 5]);
+    expect(listed(reads)).toEqual([null]);
+    expect(listed(reads, "JigOpenPulls")).toEqual([
+      null,
+      null,
+      "open-2",
+      "open-2",
+    ]);
+    expect(Object.keys(rows(reads))).toEqual(["1", "2", "3", "4", "5"]);
   });
 });

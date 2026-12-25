@@ -125,7 +125,8 @@ function splitBatch(
 }
 
 // Whole-file medians from eleven hosted runs of 2026-12-23 and 2026-12-24.
-// Unknown files start at 30 seconds.
+// Unknown files start at 30 seconds. The storage tests' parts have the times of
+// one run, of 2026-12-25.
 const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/first-run-owners.test.ts": 27,
   "tools/packages/host-outage.test.ts": 150,
@@ -140,7 +141,12 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/hub-retry.test.ts": 10,
   "tools/packages/hub-postgres-store.test.ts": 69,
   "tools/packages/hub-postgres-schema.test.ts": 26,
-  "tools/packages/hub-postgres-storage.test.ts": 231,
+  "tools/packages/hub-postgres-storage-1.test.ts": 75,
+  "tools/packages/hub-postgres-storage-2.test.ts": 49,
+  "tools/packages/hub-postgres-storage-3.test.ts": 62,
+  "tools/packages/hub-postgres-storage-4.test.ts": 61,
+  "tools/packages/hub-postgres-storage-5.test.ts": 36,
+  "tools/packages/hub-postgres-storage-parts.test.ts": 1,
   "tools/packages/hub-postgres-recovery.test.ts": 54,
   "tools/packages/hub-postgres-dialect.test.ts": 5,
   "tools/packages/hub-postgres-redo.test.ts": 5,

@@ -1,4 +1,4 @@
-import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
+import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import {
   checkPageEvidence,
   MAX_PULL_READ_REQUESTS,
@@ -577,9 +577,8 @@ function readyInspection(
   if (threads.some((item) => record(item).isResolved !== true))
     return waiting("threads-open");
   if (
-    labels.some((label) =>
-      DEFAULT_HOLD_LABELS.includes(String(record(label).name)),
-    )
+    matchedHoldLabel(labels.map((label) => String(record(label).name))) !==
+    undefined
   )
     return waiting("hold-label");
   if ("reason" in chosen) return waiting(chosen.code, chosen.reason);

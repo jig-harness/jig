@@ -9,6 +9,7 @@ import {
   COMPARE_OPERATION,
   TREE_OPERATION,
 } from "../../intake/github-changed-files.ts";
+import { THREAD_REPLAY_OPERATION } from "../../intake/github-pull-parts.ts";
 import { BLOB_OPERATION } from "../../intake/github-repo-icon.ts";
 import {
   GITHUB_LOGIN,
@@ -107,6 +108,7 @@ const PULL_FAULTS: ReadonlyMap<string, "split" | "isolate"> = new Map([
   ["JigPullBatch", "split"],
   ["JigPullReadiness", "isolate"],
   [PULL_CHECK_REPLAY_OPERATION, "isolate"],
+  [THREAD_REPLAY_OPERATION, "isolate"],
 ]);
 
 export function createGraphqlTransport(given: GraphqlTransportOptions): {
