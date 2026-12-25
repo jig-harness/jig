@@ -13,6 +13,7 @@ import type {
 } from "@jig/protocol/contract";
 import {
   burnAttestationBytes,
+  canonicalText,
   effectDigest,
 } from "@jig/protocol/effect-journal";
 import {
@@ -36,6 +37,9 @@ import { linuxRuntime, type Runtime } from "./runtime.ts";
 /** An effect that failed this often in one attempt waits for a person. */
 export const MAX_TRIES = 3;
 const MAX_PROOF_LINKS = 256;
+/** A reservation asked for again must last at least this long, so that the hub
+ * can still take it when it is consumed. */
+const RESERVATION_LEFT_MS = 15_000;
 /** The exit code of a worker that is proved gone, when nobody saw it exit. */
 const UNSEEN_EXIT = 255;
 
@@ -138,6 +142,10 @@ function hubCode(error: unknown): string {
 const refusedWith = (error: unknown, code: string) =>
   error instanceof HubRefusal && error.code === code;
 
+/** The hub says it also when it stored what was asked and only its answer came
+ * too late. */
+const LATE = "deadline-passed";
+
 /** Refusals and lost answers that say nothing of the effect. */
 const PASSING = new Set([
   "hub-unreachable",
@@ -146,7 +154,7 @@ const PASSING = new Set([
   "rate-limited",
   "recovery-paused",
   "quarantine-active",
-  "deadline-passed",
+  LATE,
   "withdrawn-before-handoff",
   "never-reserved",
   "stale-revision",
@@ -241,6 +249,34 @@ function outcome(effect: EffectTry): EffectOutcome {
       return { state: "uncertain", code: "crash-after-handoff", reported };
   }
   return { state: "not-started", code: code ?? step, reported };
+}
+
+const withoutKey = (request: Reserve) =>
+  canonicalText({ ...request, idempotencyKey: "" });
+
+/** The last try, when it is still this process's own open question for the same
+ * write: its key gets the reservation that the hub may have stored for it. */
+const openTry = (
+  tries: readonly EffectTry[],
+  slot: string,
+  incarnation: string,
+  request: Reserve,
+): EffectTry | undefined =>
+  tries
+    .slice(-1)
+    .find(
+      (last) =>
+        slot !== "launch" &&
+        last.step === "reserving" &&
+        last.incarnation === incarnation &&
+        withoutKey(last.request) === withoutKey(request),
+    );
+
+/** How far a try got at the hub. */
+interface Asked {
+  readonly effect: EffectTry;
+  readonly refusal?: HubRefusal;
+  readonly lapsed?: boolean;
 }
 
 /** The outcome with what the hub said of its refusal. The journal keeps only
@@ -629,28 +665,73 @@ export function effectLedger(options: LedgerOptions) {
     }
   }
 
+  /** Get the reservation of a try. Without `anchorSeq` there is none to consume.
+   * `lapsed` says that the one of an earlier request can no longer be. */
+  async function reserve(
+    begun: EffectTry,
+    isRepeat: boolean,
+    signal?: AbortSignal,
+  ): Promise<Asked & { readonly anchorSeq?: number | undefined }> {
+    let effect = begun;
+    try {
+      const { reservationId, expiresAtMs } = await hub.reserve(
+        begun.request,
+        signal,
+      );
+      effect = journal.move(effect, "reserved", { reservation: reservationId });
+      const { lastAnchoredJournalSeq, state, serverTimeMs } = await hub.status(
+        { reservationId },
+        signal,
+      );
+      if (
+        isRepeat &&
+        (state !== "reserved" ||
+          expiresAtMs - serverTimeMs < RESERVATION_LEFT_MS)
+      )
+        return {
+          effect: journal.move(effect, "not-started", { code: LATE }),
+          lapsed: true,
+        };
+      return { effect, anchorSeq: lastAnchoredJournalSeq };
+    } catch (error) {
+      return unreserved(effect, error, signal);
+    }
+  }
+
+  /** What a failed request for a reservation leaves of its try. */
+  function unreserved(
+    effect: EffectTry,
+    error: unknown,
+    signal?: AbortSignal,
+  ): Asked {
+    const code = hubCode(error);
+    if (!(error instanceof HubRefusal)) return { effect };
+    if (effect.step === "reserving" && code === LATE && !signal)
+      // The reservation may be stored. The try stays open until its key says.
+      return { effect: journal.move(effect, "reserving", { code }) };
+    return effect.step === "reserving" || signal || PASSING.has(code)
+      ? {
+          effect: journal.move(effect, "not-started", { code }),
+          refusal: error,
+        }
+      : { effect };
+  }
+
   /** Reserve and consume. Returns the try once it is admitted, or how far it
    * got. Nothing has been handed over either way. */
   async function admit(
     begun: EffectTry,
     digest: string,
     signal?: AbortSignal,
-  ): Promise<{
-    expiresAtMs?: number;
-    effect: EffectTry;
-    refusal?: HubRefusal;
-  }> {
-    let effect = begun;
+    isRepeat = false,
+  ): Promise<Asked & { readonly expiresAtMs?: number }> {
+    const { anchorSeq, ...held } = await reserve(begun, isRepeat, signal);
+    const { reservationId } = held.effect;
+    if (anchorSeq === undefined || !reservationId) return held;
+    const { request } = begun;
+    const invocationId = hex();
+    const effect = journal.pending(held.effect, invocationId, now());
     try {
-      const { request } = begun;
-      const { reservationId } = await hub.reserve(request, signal);
-      effect = journal.move(effect, "reserved", { reservation: reservationId });
-      const { lastAnchoredJournalSeq } = await hub.status(
-        { reservationId },
-        signal,
-      );
-      const invocationId = hex();
-      effect = journal.pending(effect, invocationId, now());
       const { incarnation } = effect;
       const tip = journal.tip(incarnation);
       const { target } = request;
@@ -664,7 +745,7 @@ export function effectLedger(options: LedgerOptions) {
         invocationId,
         journalTipSeq: tip.seq,
         journalTipDigest: tip.digest,
-        anchorExtension: journal.links(incarnation, lastAnchoredJournalSeq),
+        anchorExtension: journal.links(incarnation, anchorSeq),
         ...ownerProof(request),
         ...("patchDigest" in target ? { patchDigest: target.patchDigest } : {}),
       });
@@ -682,20 +763,39 @@ export function effectLedger(options: LedgerOptions) {
         ...(admitted ? { expiresAtMs: receipt.receiptExpiresAtMs } : {}),
       };
     } catch (error) {
-      const code = hubCode(error);
-      const { step } = effect;
-      if (
-        error instanceof HubRefusal &&
-        (step === "reserving" || (signal && step === "reserved"))
-      )
-        return {
-          effect: journal.move(effect, "not-started", { code }),
-          refusal: error,
-        };
-      if (step === "consuming")
-        return { effect: journal.burn(effect, now(), code) };
-      return { effect };
+      return { effect: journal.burn(effect, now(), hubCode(error)) };
     }
+  }
+
+  /** Ask the hub to admit a write, under the key of its open try when there is
+   * one. `ended` is the outcome when it is not admitted. */
+  async function ask(
+    slot: string,
+    request: Reserve,
+    open: EffectTry | undefined,
+    signal?: AbortSignal,
+  ): Promise<
+    | { readonly ended: EffectOutcome }
+    | { readonly effect: EffectTry; readonly expiresAtMs: number }
+  > {
+    const { incarnation } = options.identity();
+    const digest = request.effectDigest;
+    const begin = () => journal.begin(slot, incarnation, request);
+    let asked = await admit(open ?? begin(), digest, signal, !!open);
+    if (asked.lapsed) {
+      const closed = await close(asked.effect);
+      // Until the hub has given it up, the reservation holds its targets.
+      if (!closed.reported) return { ended: outcome(closed) };
+      asked = await admit(begin(), digest);
+    }
+    const { expiresAtMs, effect, refusal } = asked;
+    if (expiresAtMs !== undefined) return { effect, expiresAtMs };
+    // The same write asks again with the same key.
+    if (slot !== "launch" && effect.step === "reserving" && effect.code)
+      return { ended: outcome(effect) };
+    return {
+      ended: explained(outcome(await close(effect, signal)), refusal),
+    };
   }
 
   /** The end of an effect that was tried before, if it allows no new try. */
@@ -738,6 +838,14 @@ export function effectLedger(options: LedgerOptions) {
       : undefined;
   }
 
+  /** Where a launch is handed over. */
+  function placeOf({ slot, request }: EffectTry) {
+    const here = slot === "launch" ? runtime.here() : undefined;
+    return here && isIsolated(request, options.isolatedModels)
+      ? { ...here, isolated: true }
+      : here;
+  }
+
   async function run(
     lease: AttemptLease,
     asked: Effect,
@@ -748,15 +856,7 @@ export function effectLedger(options: LedgerOptions) {
     const { workId, attempt, reservationSignal } = lease;
     const slot = slotOf(asked);
     const digest = effectDigest({ ...asked, workId, attempt });
-    const before = await earlier(
-      journal.tries(workId, attempt, slot),
-      digest,
-      reservationSignal,
-    );
-    if (before) return before;
-    if (beforeReserve) await beforeReserve();
-    if (reservationSignal?.aborted)
-      return { state: "not-started", code: "deadline-passed", reported: true };
+    const { incarnation } = options.identity();
     const request = {
       ...asked,
       workId,
@@ -768,17 +868,18 @@ export function effectLedger(options: LedgerOptions) {
       ...ownerProof(lease),
       effectDigest: digest,
     } as Reserve;
-    const { incarnation } = options.identity();
-    const { expiresAtMs, effect, refusal } = await admit(
-      journal.begin(slot, incarnation, request),
-      digest,
-      reservationSignal,
-    );
-    if (expiresAtMs === undefined)
-      return explained(
-        outcome(await close(effect, reservationSignal)),
-        refusal,
-      );
+    const tries = journal.tries(workId, attempt, slot);
+    const open = reservationSignal
+      ? undefined
+      : openTry(tries, slot, incarnation, request);
+    const before = !open && (await earlier(tries, digest, reservationSignal));
+    if (before) return before;
+    if (beforeReserve) await beforeReserve();
+    if (reservationSignal?.aborted)
+      return { state: "not-started", code: LATE, reported: true };
+    const asking = await ask(slot, request, open, reservationSignal);
+    if ("ended" in asking) return asking.ended;
+    const { effect, expiresAtMs } = asking;
     try {
       if (beforeHandOver) await beforeHandOver();
     } catch (error) {
@@ -788,15 +889,8 @@ export function effectLedger(options: LedgerOptions) {
       throw error;
     }
     if (now() >= expiresAtMs)
-      return outcome(
-        await close(journal.burn(effect, now(), "deadline-passed")),
-      );
-    const here = slot === "launch" ? runtime.here() : undefined;
-    const place =
-      here && isIsolated(effect.request, options.isolatedModels)
-        ? { ...here, isolated: true }
-        : here;
-    const spent = journal.spend(effect, now(), place);
+      return outcome(await close(journal.burn(effect, now(), LATE)));
+    const spent = journal.spend(effect, now(), placeOf(effect));
     let ended: EffectTry;
     try {
       const result = await handOver(spent);
