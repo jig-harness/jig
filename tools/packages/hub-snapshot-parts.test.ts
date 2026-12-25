@@ -6,6 +6,8 @@ import { expect, test } from "bun:test";
 import { SnapshotAssembly } from "../../packages/app/src/viewer-state.ts";
 import { runWatch } from "../../packages/harness/src/hub/watch.ts";
 import { createRecoveredFeed } from "../../packages/hub/src/adapters/viewer/recovered-feed.ts";
+import { dashboardRosters } from "../../packages/hub/src/adapters/viewer/dashboard-roster.ts";
+import { createRecoveredWorkList } from "../../packages/hub/src/adapters/viewer/recovered-work-list.ts";
 import { snapshotPart } from "../../packages/hub/src/adapters/viewer/snapshot-parts.ts";
 import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
 import type {
@@ -34,6 +36,10 @@ import {
   storeWork,
   WIDGETS,
 } from "./hub-work-fixture.ts";
+import {
+  manageListedPulls,
+  seedWorkList,
+} from "./hub-work-list-scale-fixture.ts";
 
 type Snapshot = ViewerSnapshotReply["payload"];
 type Page = Pick<Snapshot, "cursor" | "page" | "rows" | "streamSeq">;
@@ -83,6 +89,34 @@ const run = (hub: TestHub, workId: string, nowMs: number) =>
     );
   });
 
+/** The tracker moves the fixture's issue to a repository out of the grant. */
+async function moveAway(hub: TestHub, atMs: number) {
+  const target = JSON.stringify(["1001", "12"]);
+  const moved = await hub.hub.recordTrustedRead({
+    captured: hub.hub.captureSourceTarget({
+      partition: `tracker:${FORGE}`,
+      target,
+    }),
+    sourceUpdatedAtMs: atMs,
+    coverage: "complete",
+    reads: [
+      {
+        kind: "tracker",
+        verifiedRepositoryId: SECRETS.repositoryId,
+        observation: {
+          sourceInstanceId: FORGE,
+          namespace: "1001",
+          itemId: "12",
+          observedAtMs: atMs,
+          state: "open",
+          title: "Now a secret",
+        },
+      },
+    ],
+  });
+  expect(moved.ok).toBe(true);
+}
+
 const reader = {
   repositories: [WIDGETS.repoId],
   capabilities: ["work.read"],
@@ -96,9 +130,16 @@ const reader = {
 } as unknown as ViewerAccess;
 
 /** A feed that reads this many rows at once. */
-function partedFeed(hub: TestHub, scratch: Scratch, partRows: number) {
+function partedFeed(
+  hub: TestHub,
+  scratch: Scratch,
+  partRows: number,
+  storage: Partial<TestHub["hub"]> = {},
+  options: Partial<Parameters<typeof createRecoveredFeed>[0]> = {},
+) {
   const feed = createRecoveredFeed({
-    storage: hub.hub,
+    ...options,
+    storage: { ...hub.hub, ...storage },
     repositories: [WIDGETS, SECRETS],
     cursorKey: new Uint8Array(32),
     recoveryEpoch: 0,
@@ -118,7 +159,7 @@ function partedFeed(hub: TestHub, scratch: Scratch, partRows: number) {
         access?: ViewerAccess;
         activeWork?: boolean;
         limit?: number;
-        views?: ("work" | "merge")[];
+        views?: ("work" | "merge" | "inbox" | "health")[];
       } = {},
     ) => {
       const query = {
@@ -217,11 +258,32 @@ test("a part without rows of its own is passed over", async () => {
     await keepPull(hub, now, undefined, {
       facts: { prNumber, mergeableState: "dirty" },
     });
-  const { pages, view } = await whole(partedFeed(hub, scratch, 1), {
-    views: ["merge"],
-  });
+  const parted = partedFeed(hub, scratch, 1);
+  const { pages, view } = await whole(parted, { views: ["merge", "inbox"] });
   expect([...view.rows.keys()]).toEqual([PULL]);
   expect(pages).toHaveLength(1);
+
+  // One of those passed over loses its conflict before the next part is read.
+  const reads = hub.hub.readViewer;
+  let read = 0;
+  const changing = partedFeed(hub, scratch, 1, {
+    readViewer: async (...args) => {
+      if (++read === 2)
+        await keepPull(hub, now + 1, undefined, {
+          facts: { prNumber: 1, mergeableState: "clean" },
+        });
+      return await reads(...args);
+    },
+  });
+  const later = await whole(changing, { views: ["merge", "inbox"] });
+  expect(read).toBeGreaterThan(2);
+  const batch = changing.feed.changes(
+    { cursor: later.view.cursor },
+    reader,
+    false,
+  );
+  assert(batch.ok);
+  expect(ids(batch.value.updates)).toEqual([`pull:${FORGE}:1001:1`]);
 });
 
 test("the feed tells what changed while the parts were read", async () => {
@@ -316,32 +378,121 @@ test("the next part is read only for the same viewer, grant and query", async ()
   );
   expect((await pageOf(parted, nextCursor)).rows).toHaveLength(2);
 
-  // An issue of a page already read moves to a repository out of the grant.
-  const target = JSON.stringify(["1001", "12"]);
-  const moved = await hub.hub.recordTrustedRead({
-    captured: hub.hub.captureSourceTarget({
-      partition: `tracker:${FORGE}`,
-      target,
-    }),
-    sourceUpdatedAtMs: now + 1,
-    coverage: "complete",
-    reads: [
-      {
-        kind: "tracker",
-        verifiedRepositoryId: SECRETS.repositoryId,
-        observation: {
-          sourceInstanceId: FORGE,
-          namespace: "1001",
-          itemId: "12",
-          observedAtMs: now + 1,
-          state: "open",
-          title: "Now a secret",
-        },
-      },
-    ],
-  });
-  expect(moved.ok).toBe(true);
+  // The next part can be asked for as long as the pages of this one.
+  scratch.advance(5 * MINUTE);
   expect(await parted.ask(nextCursor)).toMatchObject(invalid);
+  const fresh = (await pageOf(parted)).page.nextCursor;
+  // An issue of a page already read moves to a repository out of the grant.
+  await moveAway(hub, now + 1);
+  expect(await parted.ask(fresh)).toMatchObject(invalid);
+});
+
+test("an item that leaves while the next part is read ends the snapshot", async () => {
+  for (const [partRows, limit] of [
+    [2, 2],
+    [3, 1],
+  ] as const) {
+    using scratch = enrollmentScratch();
+    await using hub = await openWork(scratch);
+    const now = scratch.clock.now();
+    seed(hub, now, 100, 109);
+    const reads = hub.hub.readViewer;
+    let leaves = false;
+    const parted = partedFeed(hub, scratch, partRows, {
+      readViewer: async (...args) => {
+        if (leaves) await moveAway(hub, now + 1);
+        leaves = false;
+        return await reads(...args);
+      },
+    });
+    let { nextCursor } = (await pageOf(parted, null, { limit })).page;
+    while (nextCursor && !parted.feed.startsPart(nextCursor))
+      ({ nextCursor } = (await pageOf(parted, nextCursor, { limit })).page);
+    leaves = true;
+    expect(await parted.ask(nextCursor, { limit })).toMatchObject({
+      ok: false,
+      code: "cursor-invalid",
+    });
+    expect(leaves).toBe(false);
+  }
+});
+
+test("Health that changes between the parts is told by the feed", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  seed(hub, scratch.clock.now(), 100, 102);
+  let degradedSources: string[] = [];
+  const parted = partedFeed(hub, scratch, 2, {}, {
+    sourceHealth: () => ({ degradedSources }),
+  });
+  const options = {
+    access: {
+      ...reader,
+      capabilities: ["work.read", "health.read"],
+    } as ViewerAccess,
+    views: ["work", "health"] as ("work" | "health")[],
+  };
+  const { pages } = await whole(parted, options, async () => {
+    degradedSources = ["github.com"];
+  });
+  expect(pages.length).toBeGreaterThan(1);
+  for (const { cursor } of pages) {
+    const batch = parted.feed.changes({ cursor }, options.access, false);
+    assert(batch.ok);
+    expect(batch.value.healthDelta?.degradedSources).toEqual(["github.com"]);
+  }
+});
+
+test("a dashboard of any size keeps the members its next part needs", () => {
+  const rosters = dashboardRosters();
+  const members = Array.from({ length: 64_001 }, (_, n) => issueId(n));
+  rosters.remember(["other"]);
+  expect(rosters.get(rosters.remember(members))?.size).toBe(64_001);
+  const next = rosters.remember(["next"]);
+  expect(rosters.get(next)?.size).toBe(1);
+});
+
+test("the list goes on in the order of its first page", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const now = scratch.clock.now();
+  seedWorkList(hub, true);
+  manageListedPulls(hub, now);
+  const list = createRecoveredWorkList({
+    storage: hub.hub,
+    repositories: [WIDGETS],
+    cursorKey: new Uint8Array(32),
+    recoveryEpoch: 0,
+    now: scratch.clock.now,
+  });
+  const rows: ViewerRowUpdate[] = [];
+  for (let pageCursor: string | undefined, page = 0; page < 8; page++) {
+    const answer = list(
+      { limit: 200, ...(pageCursor ? { pageCursor } : {}) },
+      reader,
+    );
+    assert(answer.ok);
+    rows.push(...answer.value.items);
+    pageCursor = answer.value.page.nextCursor ?? undefined;
+  }
+  const times = rows.map(({ updatedAtMs }) => updatedAtMs);
+  expect(times).toEqual([...times].sort((a, b) => b - a));
+  expect(new Set(ids(rows)).size).toBe(rows.length);
+  // A pull request just read again is new although nothing about it changed.
+  const pulls = ids(rows).filter((workId) => workId.startsWith("pull:"));
+  expect(pulls.length).toBeGreaterThanOrEqual(999);
+});
+
+
+test("an attempt whose lease has ended does not come before running work", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const now = scratch.clock.now();
+  seed(hub, now, 100, 105);
+  run(hub, issueId(104), now - 61 * MINUTE);
+  run(hub, issueId(105), now);
+  const { rows } = await pageOf(partedFeed(hub, scratch, 1));
+  expect(rows).toMatchObject([{ workId: issueId(105), state: "running" }]);
 });
 
 test("a part takes each item once whatever starts or ends to run", () => {

@@ -2712,9 +2712,10 @@ work ID, with the order above within each part. No row comes twice.
 
 Each part is read at its own moment. The `cursor` names the moment of the
 first, so `viewer.changes` then tells everything that changed in between. A
-page cursor ends with `cursor-invalid`, and the reader starts again, when an
-item has left the repositories since the first part, or when the Hub started
-again and running work was shown ahead. `totalEstimate` counts the rows of the
+page cursor ends with `cursor-invalid`, and the reader starts again, five
+minutes after its part was read, when an item has left the repositories since
+the first part, or when the Hub started again and no longer knows which running
+work or which members of a dashboard came first. `totalEstimate` counts the rows of the
 parts read and the items still to come, all of them the viewer's to see.
 
 #### Which items a viewer sees

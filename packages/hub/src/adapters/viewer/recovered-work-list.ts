@@ -256,7 +256,7 @@ export function createRecoveredWorkList({
     const search = searchFilter(others, group !== undefined);
     const searchAll = group !== undefined && search !== undefined;
     const showTrackerState = outsideProgress && group === "outside";
-    const canSelect = whole && !searchAll && selectable(others, order);
+    const canSelect = !searchAll && selectable(others, order);
     // The Hub loads every row to know which ones the page has.
     const judged = Boolean(whole) && !canSelect;
     const tally = endedTally(ended, Boolean(canSelect), narrows(filter));

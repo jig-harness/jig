@@ -34,12 +34,15 @@ export interface PartCursor {
         readonly watermark: number;
         readonly position: FeedPosition;
         readonly inboxStamp?: string | undefined;
+        readonly healthStamp: string;
       }
     | undefined;
   /** Rows of the parts before this one. */
   readonly earlier: number;
   readonly remaining: number;
   readonly after: string;
+  /** Until when the next part may be asked for. */
+  readonly untilMs: number;
   /** The stamp of the kept set of running work that was shown first. */
   readonly ahead?: string | undefined;
 }
@@ -52,7 +55,9 @@ export interface PartBefore extends Omit<PartStart, "after"> {
 }
 
 /** Read the first part, or the one after `before`. A part without rows is
- * passed over, because it would look like the end of the list. */
+ * passed over, because it would look like the end of the list. The rows that
+ * follow then still have the position and the Inbox of the first read, or what
+ * changed since in the part passed over would be told nowhere. */
 export async function readPart<
   T extends {
     readonly rows: readonly unknown[];
@@ -60,13 +65,29 @@ export async function readPart<
     readonly rest?: PartRest;
   },
 >(read: (from?: PartStart) => Promise<T>, before: PartBefore | undefined) {
-  let built = await read(before && { ...before, after: before.part.after });
+  const first = await read(before && { ...before, after: before.part.after });
+  let built = first;
   const shown = before?.shown ?? new Set(built.rest?.ahead);
   const members = before?.members ?? (built.members && new Set(built.members));
   while (built.rest && !built.rows.length)
     built = await read({ after: built.rest.after, shown, members });
+  if (built !== first) {
+    const { rows, rest } = built;
+    const { rest: _passed, ...context } = first;
+    built = { ...context, rows, ...(rest ? { rest } : {}) } as T;
+  }
   return { built, shown };
 }
+
+/** Whom the feed of a dashboard compares with: all members when it is read in
+ * parts, or else those that have a row. */
+export const shownIds = ({
+  members,
+  rows,
+}: {
+  readonly members?: readonly string[];
+  readonly rows: readonly { readonly workId: string }[];
+}) => members ?? rows.map(({ workId }) => workId);
 
 /** What the pages of a part carry on, or undefined when it is all there is. */
 export function partCursor(
@@ -74,6 +95,7 @@ export function partCursor(
   before: PartBefore | undefined,
   rest: PartRest | undefined,
   shown: ReadonlySet<string>,
+  untilMs: number,
   remember: (ids: ReadonlySet<string>) => string,
 ): PartCursor | undefined {
   if (!before && !rest) return undefined;
@@ -83,6 +105,7 @@ export function partCursor(
     earlier: before?.part.earlier ?? 0,
     remaining: rest?.remaining ?? 0,
     after: rest?.after ?? "",
+    untilMs,
     ahead: before
       ? before.part.ahead
       : shown.size

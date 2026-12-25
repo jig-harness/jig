@@ -23,10 +23,11 @@ import {
   type ViewerAccess,
   type ViewerResult,
 } from "../../core/viewer/ports.ts";
-import type {
-  FeedPosition,
-  RecoveredHubStorage,
-  SnapshotRow,
+import {
+  type FeedPosition,
+  type RecoveredHubStorage,
+  SNAPSHOT_LIFETIME_MS,
+  type SnapshotRow,
 } from "../../storage/index.ts";
 import { dashboardRosters } from "./dashboard-roster.ts";
 import { dashboardState } from "./dashboard-state.ts";
@@ -74,6 +75,7 @@ import {
   type PartStart,
   partCursor,
   readPart,
+  shownIds,
 } from "./snapshot-parts.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
 import {
@@ -166,6 +168,8 @@ export function createRecoveredFeed({
   );
   const seenInbox = createSeenInbox();
   const rosters = dashboardRosters();
+  /** The running work that came first in each snapshot in parts. */
+  const fronts = dashboardRosters();
   const dashboard = dashboardState(repositories, pickupLabels, recoveryEpoch);
   const copySnapshot = queueWorkSnapshots();
   const firstHealth = createFirstHealth(now);
@@ -291,9 +295,13 @@ export function createRecoveredFeed({
       position: found.position,
     };
     const { inboxStamp } = resolved;
+    const summary =
+      initialHealth ?? health(access, query, found.inboxTruncated);
+    // A later part may be read when Health has changed since the first page.
+    const healthStamp = found.part?.root?.healthStamp ?? healthStampOf(summary);
     const part = found.part && {
       ...found.part,
-      root: { watermark: streamSeq, position, inboxStamp },
+      root: { watermark: streamSeq, position, inboxStamp, healthStamp },
     };
     const next = nextPage(
       { owner, watermark, roster: found.roster },
@@ -302,8 +310,6 @@ export function createRecoveredFeed({
       part,
       found.total,
     );
-    const summary =
-      initialHealth ?? health(access, query, found.inboxTruncated);
     const base = {
       page: {
         limit,
@@ -331,7 +337,7 @@ export function createRecoveredFeed({
         position,
         streamSeq,
         roster: found.roster,
-        healthStamp: healthStampOf(summary),
+        healthStamp,
         iconDigest: iconsDigest(cursorIcons),
         ...(inboxStamp !== undefined ? { inboxStamp } : {}),
       }),
@@ -423,6 +429,11 @@ export function createRecoveredFeed({
       : noPage();
   }
 
+  /** Whether a row read at this position may no longer be sent. */
+  const leftSince = (position: FeedPosition, access: ViewerAccess) =>
+    storage.feedPurgeChanged(position, visible(access)) ||
+    storage.workLeftSince(position.serial, scope(access));
+
   /** Where the part after this page starts. It goes on from the position of
    * the first page, so it ends like a kept page once something left since. */
   function nextPart(
@@ -436,16 +447,16 @@ export function createRecoveredFeed({
     if (!own.ok) return own;
     const { part, ended, roster } = own.value;
     const shown =
-      part?.ahead === undefined ? new Set<string>() : rosters.get(part.ahead);
+      part?.ahead === undefined ? new Set<string>() : fronts.get(part.ahead);
     const members = roster ? rosters.get(roster) : undefined;
     if (
       !ended ||
       !part?.root ||
       !shown ||
       (roster && !members) ||
+      part.untilMs <= now() ||
       part.query !== snapshotKey(access, query, includeRounds).queryDigest ||
-      storage.feedPurgeChanged(part.root.position, visible(access)) ||
-      storage.workLeftSince(part.root.position.serial, scope(access))
+      leftSince(part.root.position, access)
     )
       return noPage();
     return succeed({ part, root: part.root, roster, shown, members });
@@ -530,7 +541,7 @@ export function createRecoveredFeed({
         visible(access),
         partRows,
         () => {
-          sampled = health(access, query);
+          sampled ??= health(access, query);
           return now();
         },
         signal,
@@ -541,17 +552,17 @@ export function createRecoveredFeed({
       );
     const { built, shown } = await readPart(read, before);
     const roster = query.activeWork
-      ? (before?.roster ??
-        rosters.remember(
-          built.members ?? built.rows.map(({ workId }) => workId),
-        ))
+      ? (before?.roster ?? rosters.remember(shownIds(built)))
       : undefined;
+    const left = (reader: ViewerAccess) =>
+      before !== undefined && leftSince(before.root.position, reader);
     const part = partCursor(
       snapshotKey(access, query, workRounds).queryDigest,
       before,
       built.rest,
       shown,
-      rosters.remember.bind(rosters),
+      now() + SNAPSHOT_LIFETIME_MS,
+      fronts.remember.bind(fronts),
     );
     const initialHealth = sampled && {
       ...sampled,
@@ -569,6 +580,7 @@ export function createRecoveredFeed({
         );
       if (workSnapshotChanged(storage, built))
         return refuse("hub-busy", "The work changed while the Hub read it.");
+      if (left(reader)) return noPage();
       const snapshot = page(
         reader,
         query,
@@ -600,6 +612,8 @@ export function createRecoveredFeed({
     if (!kept.ok) return kept;
     firstHealth.remember(kept.value, initialHealth);
     const reader = await renew();
+    // An item of an earlier part may have left before this part was read.
+    if (left(reader)) return noPage();
     const firstOfPart = keptPage(
       reader,
       query,

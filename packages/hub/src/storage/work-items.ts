@@ -858,7 +858,7 @@ export function workItemOperations(
       );
     },
     /** The work IDs with an open attempt, for a reader to keep its own of. */
-    runningWork: () => readQuery(() => runningWork(db)),
+    runningWork: () => readQuery(() => runningWork(db, now())),
     /** One item as work, while it belongs to one of these repositories. */
     workItem(
       workId: string,

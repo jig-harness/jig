@@ -3,12 +3,13 @@
 import { sql } from "drizzle-orm/sql";
 import type { Queries } from "./connection.ts";
 
-/** The work IDs with an open attempt. */
-export const runningWork = (db: Queries): readonly string[] =>
+/** The work IDs with an open attempt whose lease is live. */
+export const runningWork = (db: Queries, nowMs: number): readonly string[] =>
   db
     .all<{ work_id: string }>(
       sql`SELECT DISTINCT work_id FROM attempt
-        WHERE p='work' AND terminal IS NULL ORDER BY work_id`,
+        WHERE p='work' AND terminal IS NULL AND expires_ms>${nowMs}
+        ORDER BY work_id`,
     )
     .map(({ work_id }) => work_id);
 
