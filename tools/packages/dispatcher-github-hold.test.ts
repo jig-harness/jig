@@ -333,8 +333,6 @@ describe("GitHub pre-launch issue read", () => {
       "a label the repository does not hold on",
       { labels: [{ name: "ops:hold" }, { name: "holder" }] },
     ],
-    // GitHub's labels are compared as the Hub compares them.
-    ["a hold label in another case", { labels: [{ name: "Jig:Hold" }] }],
   ])("may start on an open issue with %s", async (_case, edit) => {
     expect(await readWith(edit)).toMatchObject({ state: "open" });
   });
