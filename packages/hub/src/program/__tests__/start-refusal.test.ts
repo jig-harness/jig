@@ -57,19 +57,15 @@ test("a start that cannot read its storage names the step and the problem only",
   ).toBe(
     "storage-unavailable: startup.verify failed with SQLITE_BUSY_RECOVERY. Another program kept the database locked. End it, then start the Hub again",
   );
-  // A decision that met the same lock, on SQLite and on PostgreSQL.
-  for (const [cause, code] of [
-    [lockedDecision(), "SQLITE_BUSY"],
-    [{ ok: false, code: "busy" }, "busy"],
-  ] as const)
-    expect(
-      await printed(
-        "startup.sources",
-        new Refusal("storage-unavailable", cause),
-      ),
-    ).toBe(
-      `storage-unavailable: startup.sources failed with ${code}. Another program kept the database locked. End it, then start the Hub again`,
-    );
+  // A decision that met the same lock.
+  expect(
+    await printed(
+      "startup.sources",
+      new Refusal("storage-unavailable", lockedDecision()),
+    ),
+  ).toBe(
+    "storage-unavailable: startup.sources failed with SQLITE_BUSY. Another program kept the database locked. End it, then start the Hub again",
+  );
   for (const [cause, problem] of [
     [coded("SQLITE_CANTOPEN"), "SQLITE_CANTOPEN"],
     [coded("EACCES"), "EACCES"],
@@ -78,6 +74,8 @@ test("a start that cannot read its storage names the step and the problem only",
       "invalid-database",
     ],
     [{ ok: false, code: "recovery-paused" }, "recovery-paused"],
+    // PostgreSQL also answers this for a deadlock.
+    [{ ok: false, code: "busy" }, "busy"],
     [coded("/secret/path"), "an unknown problem"],
     [new Error("/secret/path"), "an unknown problem"],
     [undefined, "an unknown problem"],
