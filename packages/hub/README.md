@@ -107,7 +107,9 @@ the whole start's milliseconds once the listeners are reported; a step is
 logged whether or not it crossed the loop-stall threshold. Each start verifies
 every entry and payload of the log, and keeps only those after the local
 checkpoint in memory. The rehearsal and the recovery after fencing each
-verify the retained chain. A lost or changed entry or payload on either side
+verify the retained chain. For a log in a file, each of the two reads every
+payload once, in the order in which the file stores them, and then the entries
+of each partition. A lost or changed entry or payload on either side
 of the checkpoint refuses the start. A pause or a stopped recovery logs
 `hub.recovery-failure` once, with a closed code, the kind of partition and
 the entry it concerns. The event excludes messages and connection strings. For
@@ -5059,10 +5061,11 @@ A hold or stop blocks new claims and offers for the work and invalidates its
 pending offers. A hold with `holdUntilAtMs` stops blocking once the Hub clock
 reaches that time, and `request.show` then answers `expired`. A stop blocks
 the whole work until a person releases it, whether its scope is an attempt, a
-drive or a stage. It does not yet follow the work to a replacement work ID, so
-an offer under another ID is not blocked. The host hears of either when it
-renews the lease of a running attempt, once a minute: the Hub does not send the
-`work.stopped` signal yet. A stop then ends the agent or the waiting
+drive or a stage. Another work ID does not clear it: a hold or stop of an issue
+also blocks the repair rounds and the follow-up of a pull request that the Hub
+opened for the issue or that was handed over for it. The host hears of either
+when it renews the lease of a running attempt, once a minute: the Hub does not
+send the `work.stopped` signal yet. A stop then ends the agent or the waiting
 publication. A hold keeps the lease: the agent finishes, and the publisher
 waits and goes on after the release. A release clears the holds and stops
 recorded for that work.
