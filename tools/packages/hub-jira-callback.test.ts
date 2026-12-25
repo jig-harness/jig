@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { createFront } from "../../packages/front/src/front.ts";
 import {
@@ -260,6 +261,8 @@ test("a consent comes back through the front and the Hub, which cannot use or ke
               400,
               "Nothing waits",
             )(asked);
+            // The command looks once a second, and learns it from the Hub.
+            await Bun.sleep(3_000);
             return `${CALLBACK}?state=${asked}&code=${jira.agree("read")}`;
           },
         });
@@ -312,6 +315,49 @@ test("a Hub that is not there, or has another address, leaves the pasted way", a
         },
       },
     );
+  });
+}, 60_000);
+
+test("a look at the Hub that fails does not end the wait for the browser", async () => {
+  await withProgram(async ({ cwd, run, config }) => {
+    run("provision", settings(cwd));
+    const asked: string[] = [];
+    let code = "";
+    const directory = `${config.databasePath}.admin`;
+    mkdirSync(directory, { recursive: true });
+    // A Hub that hangs up at the first look, as one under load may.
+    const hub = createServer(async (request, reply) => {
+      const { command } = (await new Response(
+        Readable.toWeb(request) as ReadableStream,
+      ).json()) as { command: string };
+      asked.push(command);
+      if (asked.length === 2) return void request.socket.destroy();
+      const value = command.endsWith("register") ? { ticket: "t" } : { code };
+      reply.end(JSON.stringify({ ok: true, value }));
+    });
+    await new Promise<void>((resolve) =>
+      hub.listen(join(directory, "9"), () => resolve()),
+    );
+    try {
+      const read = jiraSignIn(cwd, jira, server.url.href);
+      const ran = await read.consent({
+        args: ["--hub", join(cwd, "config.json")],
+        paste: () => {
+          code = jira.agree("read");
+          return undefined;
+        },
+      });
+      expectSpawnExit(ran, 0);
+      expect(ran.stderr).toBe("");
+      expect(asked.slice(0, 3)).toEqual([
+        "jira-consent-register",
+        "jira-consent-collect",
+        "jira-consent-collect",
+      ]);
+    } finally {
+      hub.closeAllConnections();
+      hub.close();
+    }
   });
 }, 60_000);
 

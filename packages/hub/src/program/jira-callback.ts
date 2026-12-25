@@ -47,7 +47,7 @@ const PAGES = {
   taken: [
     200,
     "Go back to your terminal",
-    "The command there goes on by itself. You can close this page.",
+    "The command there goes on by itself. If it asks for the address instead, paste this page's whole address there.",
   ],
   refused: [
     400,

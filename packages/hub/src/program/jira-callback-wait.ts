@@ -20,17 +20,21 @@ export async function waitAtHub(
   const hub = readConfig(hubConfig, "provision");
   let isEnded = false;
 
-  /** What the Hub answers, or undefined and a line for the operator. */
+  /** What the Hub answers, or undefined and a line for the operator. Where
+   * `isPatient`, a Hub that does not answer just now has nothing yet. */
   async function ask(
     command: string,
     fields: object,
+    isPatient = false,
   ): Promise<Record<string, unknown> | undefined> {
     let reason: unknown;
     try {
       const answer = await askHub(hub, { command, ...fields });
       if (answer.ok) return Object(answer.value);
       ({ reason } = answer);
-    } catch {
+    } catch (error) {
+      void error;
+      if (isPatient) return {};
       reason = "it does not answer";
     }
     if (!isEnded)
@@ -48,7 +52,7 @@ export async function waitAtHub(
      * checked like a pasted one. Never settles when the Hub stops waiting. */
     async address(): Promise<string> {
       while (!isEnded) {
-        const answer = await ask("jira-consent-collect", { ticket });
+        const answer = await ask("jira-consent-collect", { ticket }, true);
         if (!answer) break;
         for (const name of ["code", "error"]) {
           const value = answer[name];
