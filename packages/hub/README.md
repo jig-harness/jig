@@ -3,7 +3,9 @@
 A webhook must never reach a host operation, even when a proxy forwards it
 to the wrong socket. The Hub binds a separate server for each audience and
 selects routes from the [protocol bindings](../protocol/src/bindings/).
-The existing plugin remains the production writer.
+The installed dispatcher's publisher (`packages/dispatcher`) pushes the
+branches and opens the pull requests ([publish what an attempt
+made](#publish-what-an-attempt-made)).
 
 ## Run the installed Hub
 

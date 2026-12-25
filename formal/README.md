@@ -4,9 +4,10 @@ Machine-checked [Lean 4](https://lean-lang.org/) specifications for Jig's
 highest-stakes state machines and safety boundaries. The drive-pr lease model
 carries executable conformance vectors replayed against the TypeScript
 implementation; the delegated-merge models (Lean and Quint) are models only,
-because the harness that replayed the dispatcher's merge code against them is
-deleted on the `hub-1.0` branch, where that code leaves the tree (`main` holds
-the code and the harness as released); the
+because the dispatcher merge code they model and the harness that replayed it
+left `main` with the hosted Hub's merge; the released
+[`v0.442.5`](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/dispatch/)
+plugin holds that merge code as released; the
 park-settlement models are design-level proofs of
 [design/plan.md §42](../design/plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line)
 with no runtime replay of their own. The hosted-hub admission model emits
@@ -37,8 +38,8 @@ the `jig` plugin ([ADR-0001](../docs/adr/ADR-0001-bun-typescript-toolchain.md)).
 
 | Model | Targets | Key proved invariants |
 |---|---|---|
-| [DelegatedMerge/Policy.lean](JigFormal/DelegatedMerge/Policy.lean) | [ADR-0030](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md), `merge-policy.ts` and `merge-policy-checks.ts` of the dispatcher in the released plugin on `main` | Admission requires unpaused host, certified pinned head, same-repo default branch, zero unresolved threads, no hold or HITL labels, readable tracker/files, no protected or workflow paths, trusted required checks, reviewer check pass, and fail-closed ambiguous app-check ordering |
-| [DelegatedMerge/Journal.lean](JigFormal/DelegatedMerge/Journal.lean) | `merge-journal.ts`, `merge-pause.ts` and `tick-merge.ts` of the dispatcher in the released plugin on `main` | No second arm while pending; sent or crashed targets are permanently fenced across restarts and operator stop-file removal; failed `merge.pause` writes keep the host blocked; attempts stay bounded at 3 in total (the first attempt plus two retries); `refused` and `mismatch` never coexist under the act lock; interlock releases only after an acknowledged stop |
+| [DelegatedMerge/Policy.lean](JigFormal/DelegatedMerge/Policy.lean) | [ADR-0030](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md), `merge-policy.ts` and `merge-policy-checks.ts` of the standalone dispatcher in the released [`v0.442.5`](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/dispatch/lib/merge-policy.ts) plugin | Admission requires unpaused host, certified pinned head, same-repo default branch, zero unresolved threads, no hold or HITL labels, readable tracker/files, no protected or workflow paths, trusted required checks, reviewer check pass, and fail-closed ambiguous app-check ordering |
+| [DelegatedMerge/Journal.lean](JigFormal/DelegatedMerge/Journal.lean) | `merge-journal.ts`, `merge-pause.ts` and `tick-merge.ts` of the standalone dispatcher in the released [`v0.442.5`](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/dispatch/lib/merge-journal.ts) plugin | No second arm while pending; sent or crashed targets are permanently fenced across restarts and operator stop-file removal; failed `merge.pause` writes keep the host blocked; attempts stay bounded at 3 in total (the first attempt plus two retries); `refused` and `mismatch` never coexist under the act lock; interlock releases only after an acknowledged stop |
 | [DrivePr/LeaseFencing.lean](JigFormal/DrivePr/LeaseFencing.lean) | [liveness.ts](../plugin/shared/liveness.ts), [lease-records.ts](../packages/harness/src/skills/drive-pr/lib/state/lease-records.ts), [lease-tree.ts](../packages/harness/src/skills/drive-pr/lib/state/lease-tree.ts), [lease-admission.ts](../packages/harness/src/skills/drive-pr/lib/state/lease-admission.ts), [lease-fence.ts](../packages/harness/src/skills/drive-pr/lib/state/lease-fence.ts), [stop-ownership.ts](../packages/harness/src/skills/drive-pr/lib/state/stop-ownership.ts) | Stored generation and revision values stay below the model's next counters (a bound, not strict monotonicity; production tree revisions are random equality tokens); superseded and regressed generations fail `sameAdmission`; dead verdicts are always stale while unexpired foreign/unreadable verdicts fail closed; live foreign trees block claims (atomic in the model only: production claims the tree first and compensates on refusal); `rollbackTreeLease` never clobbers a later sibling's revision; the named-PR `refuseLiveRivals` subset of `assertRemoteMutationAllowed` refuses any live rival (the all-PR scan, database-instance check and lock hold are not modeled) without trusting `isRecycledPid`; `isRecycledPid` requires strictly earlier valid ISO timestamps; operator stops, with the ledger enabled, require actor-matching published ownership (clone and takeover checks are assumed, and `DRIVE_PR_LEDGER=off` stops are outside the proof); claim transitions model write-producing claims by identified callers, with the no-write fast path and sessionless deferral outside the model, and `isRecycledPid` assumes its timestamps are parsed valid tokens |
 | [ParkSettlement/ExpiryFence.lean](JigFormal/ParkSettlement/ExpiryFence.lean) | [design/plan.md §42](../design/plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line) | Pending expiry activates only after the compatibility fence is on and in-flight legacy writers drain; at most one terminal outcome per occurrence; immutable atomic fence winner; occurrence-bound answer isolation; crash recovery preserves authoritative shared state |
 | [ParkSettlement/GrantRevocation.lean](JigFormal/ParkSettlement/GrantRevocation.lean) | [design/plan.md §42](../design/plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line) | Stale revision confirmations, superseded handshake generations, and retired authority instances are always rejected; expired laptop grants hide all rows (including offline); expired hub grants hide all hub-backed rows; every visible row satisfies live dual-authority scope and expiry |
@@ -338,7 +339,7 @@ unmodeled without one.
 bun tools/formal/check-hub-models.ts --index   # index only, no Java
 bun tools/formal/check-hub-models.ts           # index, then every model
 bun tools/formal/check-hub-models.ts --rule access --rule decisions
-bun tools/formal/check-hub-models.ts --base origin/hub-1.0   # affected rules only
+bun tools/formal/check-hub-models.ts --base origin/main   # affected rules only
 ```
 
 The full check needs Java 21 and fetches the pinned Quint and
