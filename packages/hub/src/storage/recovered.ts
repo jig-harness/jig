@@ -28,7 +28,7 @@ import {
   type ListenerStorageConfig,
   type Mutate,
   type Queries,
-  orderedPartitions,
+  lockedHead,
   readHead,
   refuse,
   readQuery,
@@ -316,13 +316,6 @@ function coordinatorWriter(
     }
   }
 
-  function lockedHead(partition: string, alsoLock: readonly string[]) {
-    for (const key of orderedPartitions([partition, ...alsoLock])) {
-      if (!readHead(db, key)) return undefined;
-    }
-    return readHead(db, partition);
-  }
-
   /** `discarded` counts the row changes that `decide` made and undid. */
   const decision = <Result extends Decision>(
     partition: string,
@@ -332,7 +325,7 @@ function coordinatorWriter(
     discarded: () => bigint,
   ) =>
     write(async (position, beginDurableWrite) => {
-      const local = lockedHead(partition, alsoLock);
+      const local = lockedHead(db, partition, alsoLock);
       if (!local) return refuse("missing-partition");
       const previous = checkpoint(local);
       const opId = randomUUID();

@@ -568,6 +568,18 @@ export function readHead(db: Queries, partition: string) {
   return readQuery(() => readHeadQuery(db, key));
 }
 
+/** The head of `partition`, once every partition it locks has one. */
+export function lockedHead(
+  db: Queries,
+  partition: string,
+  alsoLock: readonly string[],
+) {
+  for (const key of orderedPartitions([partition, ...alsoLock])) {
+    if (!readHead(db, key)) return undefined;
+  }
+  return readHead(db, partition);
+}
+
 class NoChange extends Error {
   readonly result: Decision;
 
