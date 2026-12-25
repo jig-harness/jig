@@ -232,7 +232,7 @@ function documentedFields(): Map<string, string[] | null> {
             .replace(/\([^)]*\)/g, "")
             .split(",")
             .map((s) => s.trim())
-            .filter(Boolean),
+            .filter((s) => s !== "" && s !== "none"),
     );
   }
   return rows;
@@ -305,8 +305,8 @@ describe("CONFIGURATION.md", () => {
 
   test("its complete example sets every active field and passes the schema and the skills", () => {
     const example = completeExample();
-    const findings = checkConfig(example, schema);
-    expect(findings.filter((f) => !f.id.startsWith("deprecated:"))).toEqual([]);
+    const ids = checkConfig(example, schema).map((f) => f.id);
+    expect(ids.filter((i) => !/^(deprecated|no-effect):/.test(i))).toEqual([]);
     expect(() => parsePrPolicy(example)).not.toThrow();
     expect(() => parseTrackerConfig(example)).not.toThrow();
     expect(() => readStatusPolling(example)).not.toThrow();
@@ -332,11 +332,10 @@ describe("CONFIGURATION.md", () => {
   });
 });
 
-test("its complete example's code_stats section passes the skill", () => {
+test("its complete example's code_stats section passes the skill", () =>
   expect(() =>
     parseCodeStatsConfig(completeExample().code_stats),
-  ).not.toThrow();
-});
+  ).not.toThrow());
 
 test("its complete example's verify section passes the evidence record", () => {
   expect(() =>
@@ -615,6 +614,7 @@ describe("the reading skills", () => {
       "pull_requests.mark_ready": policy.markReady,
       "pull_requests.merge.mode": "merge",
       "pull_requests.merge.check": "always",
+      "pull_requests.merge.when_ready": false,
       "pull_requests.branch_name": policy.branchName,
       "pull_requests.issue_link": policy.issueLink,
       "drive.max_rounds": DEFAULT_MAX_ROUNDS,

@@ -40,6 +40,7 @@ import { startLapses } from "./lapses.ts";
 import { startInboxUpkeep } from "./inbox-upkeep.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
 import { startPickups } from "./pickups.ts";
+import { createRetryTurns } from "./retry-turns.ts";
 import { startRounds } from "./rounds.ts";
 import { createRolloutCommands, rolloutOptions } from "./rollout-commands.ts";
 import {
@@ -651,12 +652,23 @@ async function serve(
     "shutdown.stop-connectors",
     await startup.step("startup.connector-sweep", () => connectors.start()),
   );
+  const retries = createRetryTurns({
+    storage: authority,
+    clock,
+    onLongWait: ({ workId, attempt, sinceMs }) =>
+      logger.log({
+        level: "warn",
+        event: "hub.retry-waiting",
+        fields: { workId, attempt, sinceMs },
+      }),
+  });
   const offering = (phase: "pickups" | "rounds" | "followups") => ({
     storage: authority,
     clock,
     random: randomBytes,
     source: issueSource,
     inTurn,
+    retries,
     onDefect: () =>
       logger.log({ level: "error", event: "hub.defect", fields: { phase } }),
   });
@@ -903,6 +915,11 @@ export async function run(command: "start" | "provision", args: string[]) {
           hostId: "identifier",
           attempt: "finite",
           try: { codes: ["given-back", "spent"] },
+        },
+        "hub.retry-waiting": {
+          workId: "work-id",
+          attempt: "finite",
+          sinceMs: "finite",
         },
         ...SOURCE_LOG_EVENTS,
         "hub.source-budget-exhausted": {

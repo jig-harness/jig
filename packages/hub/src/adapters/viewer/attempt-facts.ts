@@ -71,7 +71,10 @@ export function settledText({ settled }: WorkItem): string[] {
   ];
 }
 
-const ROUND_WAITS: Record<
+/** What Work says of each reason that a repair round does not start for. A
+ * reason that is new here also needs its recovery in "When work stops" of the
+ * Hub's README. */
+export const ROUND_WAITS: Record<
   Exclude<Extract<RoundDecision, { reason: string }>["reason"], "wait-expired">,
   string | undefined
 > = {

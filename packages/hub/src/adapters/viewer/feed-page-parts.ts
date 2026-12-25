@@ -11,11 +11,17 @@ import {
   type SnapshotRoundRow,
   snapshotRoundsStillVisible,
 } from "../../viewer/work-rounds.ts";
+import type { PageCursor } from "./feed-cursors.ts";
 import type { FeedQuery as Query } from "./feed-read-slices.ts";
-import { boundRepoIcons, iconHeadroom } from "./icon-budget.ts";
+import {
+  boundRepoIcons,
+  iconHeadroom,
+  MAX_REPO_ICONS_BYTES,
+} from "./icon-budget.ts";
 import { inboxStampOf } from "./inbox-items.ts";
 import type { createSeenInbox } from "./seen-inbox.ts";
-import { type BoundRepository, storedRow } from "./work-rows.ts";
+import type { PartCursor } from "./snapshot-parts.ts";
+import { type BoundRepository, storedRow, type workRows } from "./work-rows.ts";
 
 const watchesInbox = (views: readonly string[]) => views.includes("inbox");
 
@@ -25,6 +31,7 @@ export function resolvePageInbox(
   found: {
     readonly inboxStamp?: string;
     readonly inbox?: readonly ViewerInboxItem[];
+    readonly part?: PartCursor | undefined;
   },
   includeIcons: boolean,
 ):
@@ -35,6 +42,9 @@ export function resolvePageInbox(
   | undefined {
   if (!watchesInbox(query.views))
     return { inboxStamp: found.inboxStamp, inbox: [] };
+  // The first page of all the parts carried the Inbox.
+  if (found.part?.root)
+    return { inboxStamp: found.part.root.inboxStamp, inbox: [] };
   if (found.inbox !== undefined) {
     const stamp = found.inboxStamp ?? inboxStampOf(found.inbox);
     seenInbox.remember(stamp, found.inbox);
@@ -50,6 +60,39 @@ export function resolvePageInbox(
         inbox: includeIcons ? remembered : [],
       }
     : undefined;
+}
+
+/** The page after this one: in the same part, or the first of the next. */
+export function nextPage(
+  {
+    owner,
+    watermark,
+    roster,
+  }: Pick<PageCursor, "owner" | "watermark" | "roster">,
+  last: SnapshotRow | undefined,
+  moreInPart: boolean,
+  part: PartCursor | undefined,
+  total: number,
+): PageCursor | undefined {
+  const ended = !moreInPart && Boolean(part?.remaining);
+  if (!last || !(moreInPart || ended)) return undefined;
+  const { sort, workId } = last;
+  return {
+    owner,
+    watermark,
+    roster,
+    sort,
+    workId,
+    ...(part && !ended ? { part } : {}),
+    ...(part && ended
+      ? {
+          part: { ...part, earlier: part.earlier + total },
+          ended,
+          // An older Hub finds no kept page here, rather than the list's end.
+          watermark: 0,
+        }
+      : {}),
+  };
 }
 
 export function pageIcons(
@@ -107,3 +150,49 @@ export const snapshotKey = (
   audience: access.audience,
   queryDigest: JSON.stringify(workRounds ? { ...query, workRounds } : query),
 });
+
+const wantsIcons = (
+  access: ViewerAccess,
+  views: Query["views"],
+  allowIcons: boolean,
+) =>
+  allowIcons &&
+  access.audience === "browser" &&
+  (views.includes("work") ||
+    views.includes("merge") ||
+    views.includes("inbox"));
+
+/** The icons of the repositories that a viewer's query shows. */
+export function iconReader(
+  repositories: readonly BoundRepository[],
+  visible: ReturnType<typeof workRows>["visible"],
+  repoIcons:
+    | ((
+        repositories: readonly BoundRepository[],
+      ) => Readonly<Record<string, string>>)
+    | undefined,
+) {
+  return function iconsOf(
+    access: ViewerAccess,
+    query: Query,
+    allowIcons: boolean,
+  ): Readonly<Record<string, string>> | undefined {
+    if (!wantsIcons(access, query.views, allowIcons) || !repoIcons)
+      return undefined;
+    const { repoId } = query;
+    const allowed = new Set(
+      visible(access, repoId === null ? undefined : [repoId]),
+    );
+    const shown = repositories.filter(({ repositoryId }) =>
+      allowed.has(repositoryId),
+    );
+    const allowedRepos = new Set(shown.map(({ repoId }) => repoId));
+    const raw = repoIcons(shown);
+    const scoped: Record<string, string> = {};
+    for (const [repoId, uri] of Object.entries(raw)) {
+      if (allowedRepos.has(repoId)) scoped[repoId] = uri;
+    }
+    const bounded = boundRepoIcons(scoped, MAX_REPO_ICONS_BYTES);
+    return Object.keys(bounded).length > 0 ? bounded : undefined;
+  };
+}
