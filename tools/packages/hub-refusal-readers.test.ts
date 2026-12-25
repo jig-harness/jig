@@ -621,6 +621,20 @@ test("the row of a retry that an attempt's own pull request overtook says no mor
     "was overtaken: a pull request for the issue came first.",
   );
   expect(await on.one.reason()).toBe(waits);
+
+  // A merge that no trusted read confirms overtakes nothing.
+  const covering = () =>
+    on.env.hub.hub.workItem(WORK_ID, [String(REPO_ID)])?.askedRetry?.covering;
+  expect(covering()).toHaveLength(1);
+  storeWork(on.env.hub, (db) =>
+    db.run(
+      `UPDATE source_item SET
+        family_revision=json_set(family_revision,'$.state.trust','connector')
+        WHERE p=?`,
+      [ELSEWHERE.partition],
+    ),
+  );
+  expect(covering()).toEqual([]);
 });
 
 test("the row of a retry that a taken-over pull request overtook says no more than its reader may see", () => {

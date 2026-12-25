@@ -27,7 +27,8 @@ function placeOf(pullId: string): readonly PullPlace[] {
     : [];
 }
 
-/** The merged pull requests that the Hub looks after for this issue. */
+/** The merged pull requests that the Hub looks after for this issue. Only a
+ * trusted read proves a merge, as for the retry itself (`retry.ts`). */
 function mergedPulls(db: Queries, workId: string): readonly string[] {
   const issue = sourceItemOf(workId);
   return (issue ? managedPulls(db, issue) : [])
@@ -39,7 +40,8 @@ function mergedPulls(db: Queries, workId: string): readonly string[] {
         first(
           db,
           sql`SELECT 1 FROM source_item WHERE p=${ref.partition} AND item=${ref.item}
-            AND source_state='merged'`,
+            AND source_state='merged'
+            AND json_extract(family_revision,'$.state.trust')='trusted'`,
         )
       );
     });
