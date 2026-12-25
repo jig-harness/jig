@@ -10,7 +10,7 @@ import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 import { checkParkedDecision } from "../../../plugin/shared/decisions/park.ts";
-import { fingerprintOf } from "../../../packages/harness/src/skills/drive-pr/lib/finding-fingerprint.ts";
+import { fingerprintOf } from "../../../plugin/shared/review-summary/finding-fingerprint.ts";
 import { stateDirIdentityToken } from "../../../packages/harness/src/skills/drive-pr/lib/state/lease.ts";
 import {
   freshState,

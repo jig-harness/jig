@@ -4,7 +4,7 @@
 // nothing. Where the sign-in itself failed: what to do next, and never a word
 // the provider sent about it. It is plain HTML with no script, and every word
 // from the provider is text.
-import type { GroupProblem } from "../core/viewer/group-access.ts";
+import type { GroupLack } from "../core/viewer/group-access.ts";
 import type { ViewerProfile } from "../storage/viewers.ts";
 
 export interface RefusalPage {
@@ -33,7 +33,7 @@ const ENTITIES: Readonly<Record<string, string>> = {
 const escaped = (text: string) =>
   text.replace(/[&<>"']/g, (character) => ENTITIES[character] ?? "");
 
-const GROUPS: Readonly<Record<GroupProblem | "unmapped", string>> = {
+const GROUPS: Readonly<Record<GroupLack, string>> = {
   missing:
     "Your sign-in named no groups. The provider sends them only when it is set up to.",
   malformed: "Your sign-in named groups in a form this Hub does not read.",
@@ -45,7 +45,7 @@ const GROUPS: Readonly<Record<GroupProblem | "unmapped", string>> = {
 export function refusalPage(
   principalId: string,
   { displayName, email }: ViewerProfile,
-  groups: GroupProblem | "unmapped" | undefined,
+  groups: GroupLack | undefined,
 ): RefusalPage {
   const known = [
     ["Name", displayName],

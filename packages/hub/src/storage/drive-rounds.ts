@@ -63,6 +63,7 @@ import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { RELEASED_BEFORE_START } from "./unstarted.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
+import { askedOneMoreRoundAt, oneMoreRoundId } from "./one-more-round.ts";
 import {
   observedPlaceWait,
   recordPlaceWait,
@@ -126,6 +127,27 @@ function refusedAtSource(
     .filter(({ ineligible, round }) => ineligible && round.headSha === headSha);
   const earliest = refusals.at(-MAX_SOURCE_REFUSALS);
   return !!earliest && !wasSeenStoppedSince(db, ref, earliest.grantedAtMs);
+}
+
+/** The attempts that a request for one more round may name and still stand: the
+ * newest, and each one after which every round was released before its agent
+ * started. Such releases after the request end it at the bounds that hold for
+ * other rounds. What came before the request does not count against it. */
+function attemptsAskedAfter(
+  rounds: readonly EarlierRound[],
+): readonly number[] {
+  const attempts = [newestAttemptOf(rounds)];
+  let unstarted = 0;
+  let refused = 0;
+  for (const [index, round] of [...rounds.entries()].reverse()) {
+    if (!round.releasedBeforeStart) break;
+    if (round.ineligible) refused += 1;
+    else if (!round.unfunded) unstarted += 1;
+    if (unstarted >= FREE_UNSTARTED_ROUNDS || refused >= MAX_SOURCE_REFUSALS)
+      break;
+    attempts.push(rounds[index - 1]?.attempt ?? 0);
+  }
+  return attempts;
 }
 
 interface EarlierRound {
@@ -375,7 +397,7 @@ function decideRound(
       (round.baseBranch === undefined || round.baseBranch === pull.baseBranch),
   );
   if (refused) return { kind: "wait", reason: "comparison-refused" };
-  if (refusedAtSource(db, ref, rounds, pull.headSha))
+  if (!facts.oneMore && refusedAtSource(db, ref, rounds, pull.headSha))
     return { kind: "person", reason: "refused-at-source" };
   const reviewer = configuredReviewer(readiness?.policy);
   if (
@@ -386,6 +408,68 @@ function decideRound(
     return { kind: "wait", reason: "reviewer-silent" };
   return next;
 }
+
+type Standing = ReturnType<typeof roundWaitHandoff> & {
+  readonly oneMoreRound?: string;
+  readonly waitSinceMs?: number;
+};
+
+/** The decision, and what a request for one more round names where a person can
+ * ask for one: the rounds stopped, and one more could start. Such a request
+ * waits for a read of the pull request that began after it. While reads fail no
+ * card comes back for it, since a person cannot make up for them. A wait that
+ * expired starts again with the request, and its card is back an hour later. */
+function decideWithRequest(
+  db: Queries,
+  workId: string,
+  found: NonNullable<ReturnType<typeof roundOnFacts>>,
+  nowMs: number,
+): Standing {
+  const { ref, managed, facts, rounds, counted, decision: decided } = found;
+  const { headSha } = facts.pull;
+  const standing = roundWaitHandoff(db, ref, headSha, decided, nowMs);
+  const { decision, since } = standing;
+  if (decision.kind !== "person") return standing;
+  const oneMoreRound = oneMoreRoundId(workId, headSha, newestAttemptOf(rounds));
+  const askedAtMs = askedOneMoreRoundAt(
+    db,
+    ref,
+    workId,
+    headSha,
+    attemptsAskedAfter(rounds).map((attempt) =>
+      oneMoreRoundId(workId, headSha, attempt),
+    ),
+    nowMs,
+  );
+  const readByMs =
+    askedAtMs === undefined ? 0 : askedAtMs + REPAIR_READ_BOUND_MS;
+  if (decision.reason === "wait-expired")
+    return nowMs < readByMs
+      ? { ...standing, decision: decided }
+      : {
+          decision: {
+            ...decision,
+            deadlineAtMs: Math.max(decision.deadlineAtMs, readByMs),
+          },
+          oneMoreRound,
+          ...(since === undefined ? {} : { since, waitSinceMs: since }),
+        };
+  const beyond = { ...facts, oneMore: true };
+  const more = decideRound(db, ref, beyond, rounds, counted);
+  if (more.kind !== "round") return standing;
+  if (askedAtMs !== undefined) {
+    if (lastReadAtMs(db, managed.item) > askedAtMs) return { decision: more };
+    if (nowMs < readByMs)
+      return {
+        decision: { kind: "wait", reason: "evidence" },
+        since: askedAtMs,
+      };
+  }
+  return { ...standing, oneMoreRound };
+}
+
+const newestAttemptOf = (rounds: readonly EarlierRound[]): number =>
+  rounds.at(-1)?.attempt ?? 0;
 
 /** Whether any of these has such a row, or undefined when that isn't known of
  * each of them. */
@@ -523,10 +607,11 @@ export function roundState(
   const { ref, managed, rounds, counted, facts, read, bound } = found;
   const { pull } = managed;
   const expired = standingHandoff(db, ref, pull, found.decision, nowMs);
-  const waiting = expired
+  // A wait that only a change from outside ends takes no request for a round.
+  const waiting: Standing = expired
     ? { decision: expired }
-    : roundWaitHandoff(db, ref, pull.headSha, found.decision, nowMs);
-  const { decision, since } = waiting;
+    : decideWithRequest(db, workId, found, nowMs);
+  const { decision, since, ...asks } = waiting;
   const task = counted.at(-1)?.round.task;
   const newest = task && { task, number: roundsLike(task, bound) };
   const place =
@@ -550,6 +635,8 @@ export function roundState(
   return {
     ref,
     rounds: rounds.length,
+    newestAttempt: newestAttemptOf(rounds),
+    ...asks,
     ...reviewPermissionFields(read, facts.readiness, nowMs),
     decision,
     waitToRecord,
@@ -577,6 +664,10 @@ export interface RoundView {
   /** How many rounds were started. */
   readonly rounds: number;
   readonly decision: RoundDecision;
+  /** What a request for one more round names, where a person can ask for it. */
+  readonly oneMoreRound?: string;
+  /** Since when a wait that expired goes on. */
+  readonly waitSinceMs?: number;
   readonly reviewPermissionSkipped?: true;
   readonly reviewExpiresAtMs?: number;
   /** Why a taken-over pull request holds one of the bounded repair places. */
@@ -601,7 +692,12 @@ export function roundView(
 ): RoundView | undefined {
   const state = roundState(db, workId, nowMs, options);
   if (state) {
-    const { ref: _ref, waitToRecord: _waitToRecord, ...view } = state;
+    const {
+      ref: _ref,
+      waitToRecord: _waitToRecord,
+      newestAttempt: _newestAttempt,
+      ...view
+    } = state;
     return view;
   }
   return newest?.attempt.terminal === null && takeoverOfWork(db, workId)

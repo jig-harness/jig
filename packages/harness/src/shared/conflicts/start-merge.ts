@@ -586,56 +586,102 @@ function mergeWithBase(
       });
 }
 
-/** Merge `<remote>/<base>` into the checked-out branch, choosing the merge base. */
-export async function startMerge(
-  input: StartMergeInput,
-): Promise<StartMergeReport> {
+/**
+ * Run every read-only authorization and worktree-state check before any
+ * branch mutation (`convertBeforeMerge` or `git merge`): callers that commit
+ * pre-merge preparation call this first so a forge or pass-guard identity
+ * refusal leaves the branch untouched.
+ */
+export async function preflightStartMerge(input: StartMergeInput): Promise<
+  | { ok: false; report: StartMergeReport }
+  | {
+      ok: true;
+      verified: string | null;
+      head: string;
+      theirs: string;
+    }
+> {
   const { root, remote, base } = input;
   const { refusal, verified } = await refusedAuthorizedBase(input);
-  if (refusal !== null) return report({ outcome: "refused", reason: refusal });
+  if (refusal !== null)
+    return {
+      ok: false,
+      report: report({ outcome: "refused", reason: refusal }),
+    };
   const ref = `${remote}/${base}`;
   const open = openOperation(root);
   if (open !== null)
-    return report({
-      outcome: "refused",
-      reason: `a git operation is already open (${open}); finish or abort it first`,
-    });
+    return {
+      ok: false,
+      report: report({
+        outcome: "refused",
+        reason: `a git operation is already open (${open}); finish or abort it first`,
+      }),
+    };
   const head = resolveCommit(root, "HEAD");
   const theirs = resolveCommit(root, `refs/remotes/${ref}`);
   if (head === null || theirs === null)
-    return report({
-      outcome: "failed",
-      head,
-      theirs,
-      reason:
-        head === null
-          ? "HEAD does not name a commit"
-          : `${ref} does not name a commit; fetch it first`,
-    });
+    return {
+      ok: false,
+      report: report({
+        outcome: "failed",
+        head,
+        theirs,
+        reason:
+          head === null
+            ? "HEAD does not name a commit"
+            : `${ref} does not name a commit; fetch it first`,
+      }),
+    };
   if (verified !== null && verified !== theirs)
-    return report({
-      outcome: "refused",
-      head,
-      theirs,
-      reason: `the verified base head moved under ${ref} since the forge named it; fetch the verified base and run again`,
-    });
+    return {
+      ok: false,
+      report: report({
+        outcome: "refused",
+        head,
+        theirs,
+        reason: `the verified base head moved under ${ref} since the forge named it; fetch the verified base and run again`,
+      }),
+    };
+  return { ok: true, verified, head, theirs };
+}
+
+/** Merge the base, identifying failures from the read-only preflight for callers. */
+export async function startMerge(
+  input: StartMergeInput,
+): Promise<{ phase: "preflight" | "merge"; report: StartMergeReport }> {
+  const preflight = await preflightStartMerge(input);
+  if (!preflight.ok) return { phase: "preflight", report: preflight.report };
+  const { root, remote, base } = input;
+  const { verified, head, theirs } = preflight;
+  const ref = `${remote}/${base}`;
   // The merge carries the verified commit itself — never the name, which a
   // local branch named `<remote>/<base>` can shadow between verification
   // and use (verified inside a pass) or which the remote-tracking ref can
   // simply move past before git resolves it (unverified outside one).
   const mergeTarget = verified ?? theirs;
   const chosen = await chooseBase(input, head, mergeTarget);
-  return chosen.base === null
-    ? gitMerge(
-        root,
-        ref,
-        mergeTarget,
-        head,
-        theirs,
-        chosen.detection,
-        chosen.landing,
-      )
-    : mergeWithBase(root, ref, base, head, theirs, chosen.base, chosen.landing);
+  const result =
+    chosen.base === null
+      ? gitMerge(
+          root,
+          ref,
+          mergeTarget,
+          head,
+          theirs,
+          chosen.detection,
+          chosen.landing,
+        )
+      : mergeWithBase(
+          root,
+          ref,
+          base,
+          head,
+          theirs,
+          chosen.base,
+          chosen.landing,
+        );
+  return { phase: "merge", report: result };
 }
 
 function parseArgs(argv: string[]): {
@@ -696,7 +742,7 @@ export async function main(): Promise<number> {
   }
   const named = args.pr ?? process.env.DRIVE_PR_TARGET ?? "";
   const pr = await resolvePr(named, root);
-  const result = await startMerge({
+  const { report: result } = await startMerge({
     root,
     remote,
     base: args.base,

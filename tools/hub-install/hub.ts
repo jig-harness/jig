@@ -12,16 +12,12 @@ import {
   runCommand,
   writeWhole,
 } from "./commands.ts";
+import { readCompanySignIn, settleSettings } from "./company-sign-in.ts";
 import {
   choosePorts,
-  checkFrontConfig,
-  checkHubConfig,
   existingPorts,
-  frontConfigDocument,
-  hubConfigDocument,
   installDigests,
   readJson,
-  writeConfigFile,
   type ListenerPorts,
 } from "./config.ts";
 import { ensurePrivateDirectories, ensureSecrets } from "./files.ts";
@@ -36,6 +32,7 @@ import { readTailscale } from "./machine.ts";
 import {
   configureServe,
   reloadAndEnable,
+  restartUnit,
   startUnit,
   writeUnits,
 } from "./services.ts";
@@ -49,6 +46,8 @@ export interface SetupOptions {
   readonly waitMs?: number;
   readonly bun?: string;
   readonly dashboardLogin?: string;
+  /** The file with the company's sign-in settings, to turn it on. */
+  readonly oidcFile?: string;
 }
 
 export interface SetupResult {
@@ -233,31 +232,28 @@ export async function setupHub(options: SetupOptions): Promise<SetupResult> {
     } else {
       ports = existingPorts(existingHub) ?? (await choosePorts());
     }
-    const expectedHub = hubConfigDocument({
-      installed,
+    const settingsChanged = settleSettings({
       paths,
+      installed,
       digests,
       ports,
       dashboardOrigin,
+      signIn: options.oidcFile
+        ? readCompanySignIn(options.oidcFile, paths, dashboardOrigin)
+        : undefined,
+      hub: accounts.hub,
+      uid: 0,
     });
-    if (existingHub === undefined)
-      writeConfigFile(paths.hubConfig, expectedHub, 0);
-    else checkHubConfig(existingHub, expectedHub);
-
-    const existingFront = readJson(paths.frontConfig);
-    const expectedFront = frontConfigDocument({ paths, dashboardOrigin });
-    if (existingFront === undefined)
-      writeConfigFile(paths.frontConfig, expectedFront, 0);
-    else checkFrontConfig(existingFront, expectedFront);
 
     writeInstallMarker(layout, installed);
     writeUnits({ bun, installed, layout, paths });
     reloadAndEnable(runner);
     configureServe(runner, paths);
     provision(runner, bun, installed, paths, accounts, layout);
-    startUnit(runner, "jig-hub.service");
+    const start = settingsChanged ? restartUnit : startUnit;
+    start(runner, "jig-hub.service");
     await waitForHubReady(paths.feedSocket, waitMs);
-    startUnit(runner, "jig-front.service");
+    start(runner, "jig-front.service");
     await waitForFront(
       paths.frontSocket,
       dashboardOrigin,

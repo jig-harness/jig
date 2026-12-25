@@ -9,11 +9,12 @@ const OF_PULL =
   "pullRequest { number state labels(first: 64) { nodes { name } pageInfo { hasNextPage } } repository { nameWithOwner } }";
 const COMMENT = "author { login } body createdAt";
 
-/** The one GraphQL document the host sends: a round's review threads and
- * reviews by their node ids. The wrapper admits this document and no other. */
+/** The one GraphQL document the host sends: a round's review threads, reviews
+ * and summary comments by their node ids. The wrapper admits this document and no other. */
 export const ROUND_THREADS_QUERY = `query JigRound($ids: [ID!]!) { nodes(ids: $ids) { id
   ... on PullRequestReviewThread { ${OF_PULL} path line comments(first: 100) { nodes { ${COMMENT} } } }
-  ... on PullRequestReview { ${OF_PULL} ${COMMENT} } } }`;
+  ... on PullRequestReview { ${OF_PULL} ${COMMENT} }
+  ... on IssueComment { ${OF_PULL} ${COMMENT} } } }`;
 
 export const GH_CALLS = {
   /** An issue as the dispatcher sees it for a pickup or a takeover. */

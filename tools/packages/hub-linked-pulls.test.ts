@@ -7,16 +7,17 @@ import {
   forOperator,
   pullOpenReason,
   pullsAfterReading,
+  type RefusalReader,
 } from "../../packages/hub/src/viewer/linked-pulls.ts";
 
 /** The longest owner and repository names GitHub allows. */
 const LONG = `${"o".repeat(39)}/${"r".repeat(100)}`;
 
-const stale = (count: number): LinkedPull[] =>
+const stale = (count: number, repositoryId = "1001"): LinkedPull[] =>
   Array.from({ length: count }, (_, index) => ({
-    partition: "repo",
+    partition: `repo ${repositoryId}`,
     target: `["pull",${index + 1}]`,
-    repositoryId: "1001",
+    repositoryId,
     number: 100_000_000_000_000 + index,
     current: false,
   }));
@@ -47,9 +48,57 @@ test("pull requests that cannot be read do not keep the others from ever being r
   for (let round = 0; round < 30; round += 1)
     await pullsAfterReading(
       hub,
-      { refresher, nameOf: () => undefined },
+      forOperator({ refresher, nameOf: () => undefined }),
       "issue:forge:1001:12",
       AbortSignal.timeout(5_000),
     );
   expect(tried.size).toBe(pulls.length);
+});
+
+/** Reads for a person who may see repository 1001 and no other. */
+const readerOf = (refresher: RefusalReader["refresher"]): RefusalReader => ({
+  refresher,
+  nameOf: (repositoryId) => repositoryId,
+  mayRead: (repository) => repository === "1001",
+});
+
+test("what the reader may see is read first, however many others there are", async () => {
+  const seen = stale(2);
+  const pulls = [...stale(9, "1002"), ...seen];
+  for (let round = 0; round < 30; round += 1) {
+    const tried: string[] = [];
+    const { unread } = await pullsAfterReading(
+      { linkedPullsInTheWay: () => pulls },
+      readerOf({
+        async refresh({ partition }) {
+          tried.push(partition);
+          return { kind: "refused", code: "busy" };
+        },
+      }),
+      "issue:forge:1001:12",
+      AbortSignal.timeout(5_000),
+    );
+    expect(tried).toHaveLength(4);
+    expect(unread).toEqual(expect.arrayContaining(seen));
+  }
+});
+
+test("the reads of one request run side by side", async () => {
+  let running = 0;
+  let most = 0;
+  await pullsAfterReading(
+    { linkedPullsInTheWay: () => stale(4, "1002") },
+    readerOf({
+      async refresh() {
+        running += 1;
+        most = Math.max(most, running);
+        await Promise.resolve();
+        running -= 1;
+        return { kind: "refreshed" };
+      },
+    }),
+    "issue:forge:1001:12",
+    AbortSignal.timeout(5_000),
+  );
+  expect(most).toBe(4);
 });

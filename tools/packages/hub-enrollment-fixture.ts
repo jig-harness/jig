@@ -59,6 +59,7 @@ import {
 } from "../../packages/hub/src/program/issue-offers.ts";
 import { answerActions } from "../../packages/hub/src/viewer/answer-actions.ts";
 import { publicationActions } from "../../packages/hub/src/viewer/publication-actions.ts";
+import { writeActions } from "../../packages/hub/src/viewer/write-actions.ts";
 import { workDispatchActions } from "../../packages/hub/src/viewer/work-dispatch.ts";
 import {
   type FeedReadOptions,
@@ -154,7 +155,9 @@ export function enrollmentScratch({
   return {
     directory,
     clock,
-    elapsedMs: () => advancedMs,
+    /** Goes on with `clock`: a Hub trusts no wall time that stands still while
+     * more than a few seconds pass. */
+    elapsedMs: () => (realTime ? performance.now() : 0) + advancedMs,
     advance(ms: number) {
       nowMs += ms;
       if (ms > 0) advancedMs += ms;
@@ -264,6 +267,8 @@ export async function openHub(
     readonly githubParking?: HubIdentityOptions["githubParking"];
     readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
     readonly providerRefusal?: HubIdentityOptions["providerRefusal"];
+    /** A private Unix socket for the `auth` listener, as behind a front. */
+    readonly authSocket?: string;
     /** The address people open, when a test needs another than `ORIGIN`. */
     readonly dashboardOrigin?: string;
     readonly merge?: Omit<
@@ -342,6 +347,8 @@ export async function openHub(
     const { "work.decline": _, ...earlierHost } = handlers;
     return options.withoutDeclines ? earlierHost : handlers;
   }
+
+  const authListener = (path?: string) => (path ? { path } : listener);
 
   async function start(
     port = 0,
@@ -464,6 +471,7 @@ export async function openHub(
             verifiedHosts: options.dashboardApprovalHosts,
           })
         : {}),
+      ...writeActions({ ...views, repositoryOf, forge: options.forge }),
       ...answerActions({
         ...views,
         repositoryOf,
@@ -502,7 +510,7 @@ export async function openHub(
         host: { ...listener, port },
         webhooks: listener,
         feed: listener,
-        auth: listener,
+        auth: authListener(options.authSocket),
       },
       authMode: "both",
       dashboardOrigin,
@@ -529,11 +537,10 @@ export async function openHub(
     });
     assert(started.ok, JSON.stringify(started));
     const notices = connectors.start();
-    const sysClock = createSystemClock();
     const pushClock = {
-      ...sysClock,
+      ...createSystemClock(),
       wallMs: scratch.clock.now,
-      monotonicMs: () => sysClock.monotonicMs() + scratch.elapsedMs(),
+      monotonicMs: scratch.elapsedMs,
     };
     pushDelivery = startOptionalPushDelivery({
       instanceId,

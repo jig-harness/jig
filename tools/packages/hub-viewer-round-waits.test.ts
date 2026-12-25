@@ -117,7 +117,9 @@ test.each(["checks", "reviewer", "review-witness", "evidence"] as const)(
     expect(added.inboxUpdates).toEqual([
       expect.objectContaining({
         workId: PULL,
-        summary: expect.stringContaining(noticeReason),
+        summary: expect.stringContaining(
+          reason === "evidence" ? "could not read" : noticeReason,
+        ),
       }),
     ]);
     expect(added.updates).toContainEqual(
@@ -312,7 +314,7 @@ test("time without a read does not count toward an answer GitHub works out on de
   await readFor(1);
   const card = (await on.inbox())[0];
   assert(card);
-  expect(card.summary).toContain("evidence");
+  expect(card.summary).toContain("could not read");
   // A gap after the hour does not start another card.
   scratch.advance(3 * 60 * MINUTE);
   await on.read();

@@ -123,7 +123,12 @@ export function openingEffects(repo: string) {
   ] as const;
 }
 
-export async function pullOnHub(workId = ISSUE, isOpeningKnown = true) {
+/** `isEnded` false leaves the attempt that opened it without its last report. */
+export async function pullOnHub(
+  workId = ISSUE,
+  isOpeningKnown = true,
+  isEnded = true,
+) {
   const on = await attemptOnHub({
     repositories,
     workId,
@@ -158,7 +163,7 @@ export async function pullOnHub(workId = ISSUE, isOpeningKnown = true) {
       nowMs: scratch.clock.now(),
       id: `release-${ended.leaseId}`,
     });
-  expect(await end(lease)).toMatchObject({ ok: true });
+  if (isEnded) expect(await end(lease)).toMatchObject({ ok: true });
   expect(await store.addPartition(REPO_PARTITION)).toMatchObject({ ok: true });
   const reads = await openReads({ storage: store, nowMs: scratch.clock.now });
   const order = () => {

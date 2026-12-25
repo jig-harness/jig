@@ -93,6 +93,20 @@ test("Work offers Release and Stop to a person alone, and Retry once nothing hol
   expect(findButton(actions.root, "Release")).toBeUndefined();
   findButton(actions.root, "Retry")?.click();
   expect(actions.root.textContent).toContain("another attempt?");
+
+  // What a merged pull request left of its issue is a person's to resume.
+  const rest: ViewerRowUpdate = {
+    ...heldRow,
+    state: "waiting",
+    blockerKinds: [],
+    attempt: 1,
+    reason: "Pull request #7 was merged. The rest of the issue is still open.",
+  };
+  actions.update(as("service"), rest);
+  expect(findButton(actions.root, "Resume the rest")).toBeUndefined();
+  actions.update(as("human"), rest);
+  findButton(actions.root, "Resume the rest")?.click();
+  expect(actions.root.textContent).toContain("the rest of this issue?");
   actions.dispose();
 });
 

@@ -1,8 +1,9 @@
 // Scope: the attempts whose host went away. A lease that has run out by more
 // than the grace, of an attempt that proposed nothing, ends the attempt, so
 // another host may take the work. An attempt with a proposal ends this way only
-// once a person stopped its work. The host that held it finds the attempt
-// closed and can neither renew it nor reserve an effect for it.
+// once a person stopped its work, or an hour after its lease when its pull
+// request is open and no write of it is under way. The host that held it finds
+// the attempt closed and can neither renew it nor reserve an effect for it.
 import { sql } from "drizzle-orm/sql";
 import {
   changed,
@@ -14,13 +15,15 @@ import {
   unchanged,
 } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
+import { openedPullEffect } from "./publication.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 
 /** How long after its lease ran out an attempt is still its host's. A host
  * renews well before the end, so this is time for one that was slow. */
 export const LAPSE_GRACE_MS = 60_000;
-/** How long after its lease ran out an unpublished result waits for its host
- * before a person is told. A shorter absence is a restart or a lost network. */
+/** How long after its lease ran out a result waits for its host. Then a person
+ * is told of an unpublished one, and an attempt whose pull request is open
+ * ends. A shorter absence is a restart or a lost network. */
 export const RESULT_AWAY_MS = 60 * 60_000;
 /** When the hosts of unpublished results will have been away that long. */
 export const resultAwayDeadlinesAfter = (fromMs: number) =>
@@ -29,16 +32,20 @@ export const resultAwayDeadlinesAfter = (fromMs: number) =>
       AND expires_ms>${fromMs - RESULT_AWAY_MS}`;
 /** How an attempt ended that its host never gave back. */
 export const LAPSED = "released:lease-lapsed";
-export const SHUTDOWN_TRY_RETURNED = "shutdown-try-returned";
+/** How an attempt on an issue ended whose host opened its pull request and went
+ * away before it reported the end. */
+export const PUBLISHED = "published";
+const SHUTDOWN_TRY_RETURNED = "shutdown-try-returned";
 const UNSETTLED =
   "status IN ('possibly-started','running','possibly-sent','escalated')";
 /** An `effect` that keeps its work from going on: one that may still act, or
- * whose end only a person can say. The launch of a lapsed attempt does not:
- * its host may never settle it, and what it started can reach no forge. */
+ * whose end only a person can say. The launch of an attempt that ended because
+ * its host went away does not: that host may never settle it, and what it
+ * started can reach no forge. */
 export const holdsWork = sql.raw(`${UNSETTLED} AND NOT (effect_kind='launch'
   AND EXISTS (SELECT 1 FROM attempt AS lapsed WHERE lapsed.p=effect.p
     AND lapsed.work_id=effect.work_id AND lapsed.attempt_no=effect.attempt_no
-    AND lapsed.terminal='${LAPSED}'))`);
+    AND lapsed.terminal IN ('${LAPSED}','${PUBLISHED}')))`);
 /** How a stopped attempt ends, also when its host gives it back itself. */
 const STOPPED = "released:stopped";
 /** The most attempts ended in one decision. */
@@ -114,10 +121,26 @@ const stoppedResults = (tx: Queries, endedMs: number, nowMs: number) =>
     )
     .slice(0, BATCH);
 
+/** Attempts whose pull request is open and whose host stayed away. Nothing of
+ * them is left to publish. A write under way keeps its attempt open, so that
+ * its outcome is settled first. */
+const publishedResults = (tx: Queries, nowMs: number) =>
+  tx.all<Due>(
+    sql`SELECT a.work_id,a.attempt_no,a.host_id FROM attempt AS a
+      WHERE a.p='work' AND a.terminal IS NULL AND a.proposal IS NOT NULL
+        AND a.expires_ms<=${nowMs - RESULT_AWAY_MS}
+        AND EXISTS (SELECT 1 FROM effect AS e WHERE ${openedPullEffect}
+          AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no)
+        AND NOT EXISTS (SELECT 1 FROM effect AS e WHERE e.p='work'
+          AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
+          AND e.effect_kind<>'launch' AND e.${sql.raw(UNSETTLED)})
+      ORDER BY a.expires_ms,a.work_id LIMIT ${BATCH}`,
+  );
+
 function lapse(
   tx: Queries,
   row: Due,
-  terminal: typeof LAPSED | typeof STOPPED,
+  terminal: typeof LAPSED | typeof STOPPED | typeof PUBLISHED,
 ): LapsedAttempt {
   const workId = storedIdentifier(row.work_id);
   const attempt = storedInteger(row.attempt_no, "attempt.attempt_no", 1);
@@ -155,6 +178,9 @@ export function lapseOperations(mutate: RecoveryMutation, now: () => number) {
           ...due.map((row) => lapse(tx, row, LAPSED)),
           ...stoppedResults(tx, endedMs, nowMs).map((row) =>
             lapse(tx, row, STOPPED),
+          ),
+          ...publishedResults(tx, nowMs).map((row) =>
+            lapse(tx, row, PUBLISHED),
           ),
         ];
         return { ...(value.length ? changed : unchanged), value };

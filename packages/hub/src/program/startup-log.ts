@@ -4,6 +4,7 @@
 // repository content.
 import type { HubClock } from "../core/clock.ts";
 import type { LogEventRegistry, LogInput } from "../core/log-record.ts";
+import { VIEWER_ROW_LOG_EVENTS } from "./viewer-row-check.ts";
 
 /** The steps a start reports, in the order the program mostly runs them. */
 export const STARTUP_STEPS = [
@@ -33,6 +34,7 @@ export const STARTUP_STEPS = [
   "startup.rounds",
   "startup.followups",
   "startup.lapses",
+  "startup.unknown-writes",
   "startup.inbox-upkeep",
   "startup.run-out-watch",
   "startup.measurement-upkeep",
@@ -49,6 +51,8 @@ export const STARTUP_LOG_EVENTS = {
   "hub.started": {
     milliseconds: "finite",
   },
+  // What the start found once it was over.
+  ...VIEWER_ROW_LOG_EVENTS,
 } as const satisfies LogEventRegistry;
 
 export interface StartupLog {
@@ -66,11 +70,14 @@ export function createStartupLog({
   clock,
   log,
   sinceMs,
+  refused = (_name, error) => error,
 }: {
   readonly clock: Pick<HubClock, "monotonicMs">;
   readonly log: (input: LogInput) => void;
   /** The monotonic reading when the process began this start. */
   readonly sinceMs: number;
+  /** What a step throws in place of the error that ended it. */
+  readonly refused?: (name: StartupStep, error: unknown) => unknown;
 }): StartupLog {
   const elapsed = (startedAtMs: number) =>
     Math.max(0, Math.round(clock.monotonicMs() - startedAtMs));
@@ -86,6 +93,8 @@ export function createStartupLog({
       const startedAtMs = clock.monotonicMs();
       try {
         return await work();
+      } catch (error) {
+        throw refused(name, error);
       } finally {
         record(name, startedAtMs);
       }

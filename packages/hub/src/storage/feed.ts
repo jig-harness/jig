@@ -3,7 +3,9 @@
 // caller applies the viewer's scope to every row it builds from them.
 import type { ViewerInboxItem } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
+import { REPAIR_READ_BOUND_MS } from "../drives/round.ts";
 import { followupWaitDeadlinesAfter } from "./followup-waits.ts";
+import { askedRoundDeadlinesAfter } from "./one-more-round.ts";
 import {
   type Decision,
   first,
@@ -173,7 +175,8 @@ function lapsed(
       UNION ${expiredReviewPermissions(fromMs, toMs, repositoryIds)}
       UNION SELECT partition,item FROM (${readinessDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
       UNION SELECT partition,item FROM (${repairWaitDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
-      UNION SELECT partition,item FROM (${standingWaitDeadlinesAfter(fromMs)}) WHERE at<=${toMs}`,
+      UNION SELECT partition,item FROM (${standingWaitDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
+      UNION SELECT partition,item FROM (${askedRoundDeadlinesAfter(fromMs, REPAIR_READ_BOUND_MS)}) WHERE at<=${toMs}`,
   );
   const targets = db.all<{ id: string }>(
     sql`SELECT DISTINCT target AS id FROM control_request WHERE p='work'
@@ -842,15 +845,17 @@ export function feedOperations(
             .map(({ work_id }) => work_id),
           true,
         );
-        const asked = inRepos(
-          db
-            .all<{ work_id: string }>(
-              sql`SELECT target AS work_id FROM control_request
-                  WHERE p='work' AND actor='hub' AND request_id LIKE 'question:%' AND disposition IS NULL`,
-            )
-            .map(({ work_id }) => work_id),
-          true,
-        );
+        const questions = db
+          .all<{ work_id: string }>(
+            sql`SELECT target AS work_id FROM control_request
+                WHERE p='work' AND actor='hub' AND request_id LIKE 'question:%' AND disposition IS NULL`,
+          )
+          .map(({ work_id }) => work_id);
+        // The follow-up of a merge asks about work that is closed.
+        const asked = [
+          ...inRepos(questions, true),
+          ...inRepos(questions.filter((id) => id.startsWith("pull:"))),
+        ];
         const takenMerged = followupInbox
           ? []
           : db

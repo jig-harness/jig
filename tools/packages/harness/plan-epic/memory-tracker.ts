@@ -9,7 +9,7 @@
 
 import type {
   CanonicalState,
-  IssueComment,
+  IssueComments,
   IssueRelation,
   IssueSummary,
   PoolIssue,
@@ -92,7 +92,7 @@ export class MemoryTracker implements PlanTracker {
   duplicates: Array<[string, string]> = [];
   related: Array<[string, string]> = [];
   readonly comments = new Map<string, string[]>();
-  /** Comments another author wrote: no `self` flag and no association. */
+  /** Comments another author wrote, which the tracker reads as an untrusted non-writer. */
   readonly foreignComments = new Map<string, string[]>();
   /** Every write, in order, as `operation key …`. */
   readonly writes: string[] = [];
@@ -254,19 +254,24 @@ export class MemoryTracker implements PlanTracker {
     );
   }
 
-  async listComments(key: string): Promise<IssueComment[]> {
-    this.guard("listComments", key, false);
-    return [
-      ...this.commentsOn(key).map((body, i) => ({
-        body,
-        self: true,
-        createdAt: isoFromMs(COMMENT_EPOCH_MS + i * 1000),
-      })),
-      ...(this.foreignComments.get(key) ?? []).map((body, i) => ({
-        body,
-        createdAt: isoFromMs(COMMENT_EPOCH_MS + i * 1000),
-      })),
-    ];
+  async issueComments(key: string): Promise<IssueComments> {
+    this.guard("issueComments", key, false);
+    return {
+      uuid: key,
+      comments: [
+        ...this.commentsOn(key).map((body, i) => ({
+          body,
+          trusted: true,
+          self: true,
+          createdAt: isoFromMs(COMMENT_EPOCH_MS + i * 1000),
+        })),
+        ...(this.foreignComments.get(key) ?? []).map((body, i) => ({
+          body,
+          trusted: false,
+          createdAt: isoFromMs(COMMENT_EPOCH_MS + i * 1000),
+        })),
+      ],
+    };
   }
 
   async listRelations(key: string): Promise<IssueRelation[]> {
