@@ -1,6 +1,7 @@
-import { expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { Page } from "playwright-core";
 import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import type { AccountBudget } from "../../packages/protocol/src/contract/entry.ts";
 import { buildPackage } from "./build-package.ts";
@@ -15,6 +16,70 @@ import { frame, terms } from "./hub-viewer-requests.ts";
 import { ISSUE, openWork, storeWork } from "./hub-work-fixture.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
+// Limits from measured step times. On a machine whose test was held to 15%
+// of one CPU the setup took up to 13 s and the slowest case 10.6 s, of
+// which the Hub took 10 s to record a host's status report.
+/** Build, Hub, host and Health page, shared by every case below. */
+const SETUP_MS = 60_000;
+/** One case on the open page. */
+const CASE_MS = 30_000;
+/** Room left before a limit to stop the stalled step and name it. */
+const NAMING_MS = 2_000;
+const WIDTHS = [360, 390, 1280] as const;
+const THEMES = ["light", "dark"] as const;
+
+type Step = <T>(name: string, run: () => Promise<T>) => Promise<T>;
+
+/** Every step's measured time, printed once after the last case. */
+const times: string[] = [];
+
+/**
+ * Runs one case's steps and measures each. A failed step names itself; one
+ * still running shortly before the case's limit fails with its name and the
+ * times of the steps before it, so a slow run and a stuck one look different.
+ */
+async function timed(
+  limitMs: number,
+  body: (step: Step) => Promise<void>,
+): Promise<void> {
+  const started = performance.now();
+  const finished: string[] = [];
+  let current = "before the first step";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stall: Error | undefined;
+  const stalled = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      stall = new Error(
+        `stalled in "${current}" after ${Math.round(performance.now() - started)} ms; finished steps: ${finished.join(", ") || "none"}`,
+      );
+      // Printed at once too: closing the browser after the stall may itself
+      // run into the limit and hide the thrown message.
+      console.error(stall.message);
+      reject(stall);
+    }, limitMs - NAMING_MS);
+  });
+  stalled.catch(() => undefined);
+  const step: Step = async (name, run) => {
+    current = name;
+    const stepStarted = performance.now();
+    const took = () => Math.round(performance.now() - stepStarted);
+    try {
+      const result = await Promise.race([run(), stalled]);
+      const time = `${name} ${took()} ms`;
+      finished.push(time);
+      times.push(time);
+      return result;
+    } catch (cause) {
+      if (cause === stall) throw cause;
+      throw new Error(`${name} failed after ${took()} ms`, { cause });
+    }
+  };
+  try {
+    await Promise.race([body(step), stalled]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function budgets(nowMs: number, spentUntilMs: number): AccountBudget[] {
   const account = (
@@ -95,160 +160,251 @@ function budgets(nowMs: number, spentUntilMs: number): AccountBudget[] {
   ];
 }
 
-test("Jig Health puts accounts first at desktop and phone widths with a shared runway and keyboard disclosure", async () => {
-  using scratch = enrollmentScratch({ realTime: true });
-  const dir = join(scratch.directory, "relay");
-  const { digest } = await buildPackage(ROOT, "packages/app", dir);
-  await using hub = await openWork(scratch, {
-    relay: loadRelay(dir, digest),
-    dashboardOrigin: ORIGIN,
-  });
-  await hub.admin.allowViewer({
-    ...terms,
-    capabilities: ["work.read", "health.read"],
-    fleetScope: "all",
-  });
-  const host = await openHost(scratch, hub).join();
-  const nowMs = scratch.clock.now();
-  const untilMs = nowMs + 65 * 60_000;
-  storeWork(hub, (db) =>
-    db.run(
-      "INSERT INTO work_order(p,work_id,target,evidence_rev,evaluation,remaining,eligibility) VALUES ('work',?,?,1,1,1,?)",
-      [
-        ISSUE,
-        ISSUE,
-        JSON.stringify({
-          waitingForHost: true,
-          waiting: { status: "waiting", reasons: [{ code: "capacity-limit" }] },
-        }),
-      ],
-    ),
-  );
-  const tell = (hostSampleSeq: number, waiting: boolean) =>
-    signedBy(
-      host,
-      hub.pin,
-      scratch.clock,
-      "/v1/status",
-      frame("host.status", {
-        hostSampleSeq,
-        sampledAtMs: scratch.clock.now(),
-        totalSlots: 4,
-        availableSlots: 2,
-        activeAttempts: 0,
-        degraded: true,
-        accountBudgets: budgets(nowMs, untilMs),
-        quotaWaits: waiting ? [{ workId: ISSUE, untilMs }] : [],
-      }),
-    )();
-  expect((await tell(1, true)).status).toBe(200);
-  await using health = await openHealth(hub);
-  const { page } = health;
+const opened = new AsyncDisposableStack();
+let health:
+  | { page: Page; clearWait(): Promise<{ status: number }> }
+  | undefined;
+
+function openPage() {
+  if (!health) throw new Error("Health did not open: see the setup's error");
+  const { page, clearWait } = health;
   const list = page.locator(".budget-list");
   const rows = list.locator("summary");
-  await rows.first().waitFor({ timeout: 8_000 });
-  expect(await rows.count()).toBe(10);
-  expect(await list.locator(".notice").textContent()).toContain(
-    "1 item in sample/widgets waits for Spent to reset",
-  );
-  expect(
-    await page
-      .locator(".fleet-health > :visible:not(.health-alerts)")
-      .first()
-      .evaluate((node) => node.classList.contains("budget-list")),
-  ).toBe(true);
-  expect(await rows.first().textContent()).toContain("Limit reached");
-  expect(await list.getByText("Sign in again", { exact: true }).count()).toBe(
-    1,
-  );
-  const sign = page.locator("nav .count.health").first();
-  await sign.waitFor({ timeout: 8_000 });
-  expect(await sign.textContent()).toContain("Work waits for account capacity");
+  return {
+    page,
+    clearWait,
+    list,
+    rows,
+    sign: page.locator("nav .count.health").first(),
+    stale: rows.filter({ hasText: "Cedar" }),
+    gemini: rows.filter({ hasText: "Gemini models" }),
+  };
+}
 
-  const stale = rows.filter({ hasText: "Cedar" });
-  const gemini = rows.filter({ hasText: "Gemini models" });
-  const claude = rows.filter({ hasText: "Claude and GPT models" });
-  expect(await stale.locator(".budget-band, .budget-gap").count()).toBe(0);
-  expect(await gemini.ariaSnapshot()).toContain("Reaches reserve");
-  expect(await gemini.ariaSnapshot()).toContain("Five-hour limit");
-  expect(await gemini.locator(".budget-facts").textContent()).toContain(
-    "Forecast back",
-  );
-  expect(await gemini.locator(".budget-reset-mark").count()).toBe(2);
-  expect(await claude.ariaSnapshot()).toContain("Runs out");
-  expect(await rows.filter({ hasText: "Harbor" }).textContent()).toContain(
-    "left at reset",
-  );
-  expect(await rows.filter({ hasText: "Studio" }).textContent()).toContain(
-    "On pace",
-  );
-  const workshop = rows.filter({ hasText: "Workshop" });
-  expect(await workshop.textContent()).toContain(
-    "94% left · Too early to forecast",
-  );
-  expect(
-    await workshop.locator(".budget-provisional, .budget-after-reset").count(),
-  ).toBe(2);
-  expect(await list.locator(".budget-highlights").textContent()).toContain(
-    "Workshop has the most room now",
-  );
-  for (const width of [360, 390, 1280]) {
-    await page.setViewportSize({ width, height: 900 });
-    expect(
-      await page
-        .locator("html")
-        .evaluate((root) => root.scrollWidth <= root.clientWidth),
-    ).toBe(true);
-    await stale.focus();
-    await page.keyboard.press("Enter");
-    expect(
-      await list
-        .locator("details[open]")
-        .getByText("Jig keeps 10% in reserve for other work.")
-        .isVisible(),
-    ).toBe(true);
-    expect(
-      await page.getByText("Models: claude-opus, claude-sonnet").isVisible(),
-    ).toBe(true);
-    expect(
-      await page.getByText("Usage was last read 8h ago.").isVisible(),
-    ).toBe(true);
-    expect(await stale.ariaSnapshot()).toContain("No current forecast");
-    expect(await list.locator("details[open]").textContent()).not.toMatch(
-      /\b(?:false|undefined)\b/,
+beforeAll(
+  () =>
+    timed(SETUP_MS, async (step) => {
+      const scratch = opened.use(enrollmentScratch({ realTime: true }));
+      const dir = join(scratch.directory, "relay");
+      const { digest } = await step("build the app", () =>
+        buildPackage(ROOT, "packages/app", dir),
+      );
+      const hub = opened.use(
+        await step("open the Hub", () =>
+          openWork(scratch, {
+            relay: loadRelay(dir, digest),
+            dashboardOrigin: ORIGIN,
+          }),
+        ),
+      );
+      const host = await step("join a host", async () => {
+        await hub.admin.allowViewer({
+          ...terms,
+          capabilities: ["work.read", "health.read"],
+          fleetScope: "all",
+        });
+        return await openHost(scratch, hub).join();
+      });
+      const nowMs = scratch.clock.now();
+      const untilMs = nowMs + 65 * 60_000;
+      storeWork(hub, (db) =>
+        db.run(
+          "INSERT INTO work_order(p,work_id,target,evidence_rev,evaluation,remaining,eligibility) VALUES ('work',?,?,1,1,1,?)",
+          [
+            ISSUE,
+            ISSUE,
+            JSON.stringify({
+              waitingForHost: true,
+              waiting: {
+                status: "waiting",
+                reasons: [{ code: "capacity-limit" }],
+              },
+            }),
+          ],
+        ),
+      );
+      const tell = (hostSampleSeq: number, waiting: boolean) =>
+        signedBy(
+          host,
+          hub.pin,
+          scratch.clock,
+          "/v1/status",
+          frame("host.status", {
+            hostSampleSeq,
+            sampledAtMs: scratch.clock.now(),
+            totalSlots: 4,
+            availableSlots: 2,
+            activeAttempts: 0,
+            degraded: true,
+            accountBudgets: budgets(nowMs, untilMs),
+            quotaWaits: waiting ? [{ workId: ISSUE, untilMs }] : [],
+          }),
+        )();
+      expect((await step("report budgets", () => tell(1, true))).status).toBe(
+        200,
+      );
+      const { page } = opened.use(
+        await step("open Health", () => openHealth(hub)),
+      );
+      health = { page, clearWait: () => tell(2, false) };
+    }),
+  SETUP_MS,
+);
+
+afterAll(async () => {
+  await opened.disposeAsync();
+  console.log(`account budgets steps: ${times.join(", ")}`);
+}, SETUP_MS);
+
+test(
+  "Jig Health puts accounts first with a shared runway",
+  () =>
+    timed(CASE_MS, async (step) => {
+      const { page, list, rows, sign, stale, gemini } = openPage();
+      await step("show the accounts", async () => {
+        await rows.first().waitFor({ timeout: 8_000 });
+        expect(await rows.count()).toBe(10);
+        expect(await list.locator(".notice").textContent()).toContain(
+          "1 item in sample/widgets waits for Spent to reset",
+        );
+        expect(
+          await page
+            .locator(".fleet-health > :visible:not(.health-alerts)")
+            .first()
+            .evaluate((node) => node.classList.contains("budget-list")),
+        ).toBe(true);
+        expect(await rows.first().textContent()).toContain("Limit reached");
+        expect(
+          await list.getByText("Sign in again", { exact: true }).count(),
+        ).toBe(1);
+        await sign.waitFor({ timeout: 8_000 });
+        expect(await sign.textContent()).toContain(
+          "Work waits for account capacity",
+        );
+      });
+      await step("read the forecasts", async () => {
+        const claude = rows.filter({ hasText: "Claude and GPT models" });
+        expect(await stale.locator(".budget-band, .budget-gap").count()).toBe(
+          0,
+        );
+        expect(await gemini.ariaSnapshot()).toContain("Reaches reserve");
+        expect(await gemini.ariaSnapshot()).toContain("Five-hour limit");
+        expect(await gemini.locator(".budget-facts").textContent()).toContain(
+          "Forecast back",
+        );
+        expect(await gemini.locator(".budget-reset-mark").count()).toBe(2);
+        expect(await claude.ariaSnapshot()).toContain("Runs out");
+        expect(
+          await rows.filter({ hasText: "Harbor" }).textContent(),
+        ).toContain("left at reset");
+        expect(
+          await rows.filter({ hasText: "Studio" }).textContent(),
+        ).toContain("On pace");
+        const workshop = rows.filter({ hasText: "Workshop" });
+        expect(await workshop.textContent()).toContain(
+          "94% left · Too early to forecast",
+        );
+        expect(
+          await workshop
+            .locator(".budget-provisional, .budget-after-reset")
+            .count(),
+        ).toBe(2);
+        expect(
+          await list.locator(".budget-highlights").textContent(),
+        ).toContain("Workshop has the most room now");
+      });
+    }),
+  CASE_MS,
+);
+
+for (const width of WIDTHS)
+  for (const colorScheme of THEMES)
+    test(
+      `Jig Health fits ${width} px in ${colorScheme} and opens accounts by keyboard`,
+      () =>
+        timed(CASE_MS, async (step) => {
+          const { page, list, stale, gemini } = openPage();
+          const at = `${width} px, ${colorScheme}`;
+          await step(`${at}: size and theme`, async () => {
+            // A case that failed may have left an account open.
+            await list.evaluate((node) => {
+              for (const open of node.querySelectorAll("details[open]"))
+                open.removeAttribute("open");
+            });
+            await page.setViewportSize({ width, height: 900 });
+            await page.emulateMedia({ colorScheme });
+            await page.locator(`html[data-theme="${colorScheme}"]`).waitFor();
+            expect(
+              await page
+                .locator("html")
+                .evaluate((root) => root.scrollWidth <= root.clientWidth),
+            ).toBe(true);
+          });
+          await step(`${at}: open Cedar by keyboard`, async () => {
+            await stale.focus();
+            await page.keyboard.press("Enter");
+            expect(
+              await list
+                .locator("details[open]")
+                .getByText("Jig keeps 10% in reserve for other work.")
+                .isVisible(),
+            ).toBe(true);
+            expect(
+              await page
+                .getByText("Models: claude-opus, claude-sonnet")
+                .isVisible(),
+            ).toBe(true);
+            expect(
+              await page.getByText("Usage was last read 8h ago.").isVisible(),
+            ).toBe(true);
+            expect(await stale.ariaSnapshot()).toContain("No current forecast");
+            expect(
+              await list.locator("details[open]").textContent(),
+            ).not.toMatch(/\b(?:false|undefined)\b/);
+            await page.keyboard.press("Enter");
+          });
+          await step(`${at}: open Gemini by keyboard`, async () => {
+            await gemini.focus();
+            await page.keyboard.press("Space");
+            expect(
+              await list
+                .locator("details[open]")
+                .getByText("Jig keeps 10% in reserve for other work.")
+                .isVisible(),
+            ).toBe(true);
+            expect(
+              await list.locator("details[open] .budget-clock").count(),
+            ).toBe(2);
+          });
+          const output = process.env.JIG_ACCOUNT_BUDGET_SCREENSHOTS;
+          if (output && width !== 360)
+            await step(`${at}: screenshot`, async () => {
+              mkdirSync(output, { recursive: true });
+              const panel = await list.boundingBox();
+              if (!panel) throw new Error("Accounts panel is hidden");
+              await page.setViewportSize({
+                width,
+                height: Math.ceil(panel.height) + 360,
+              });
+              await list.screenshot({
+                path: join(output, `accounts-${width}-${colorScheme}.png`),
+              });
+            });
+          await page.keyboard.press("Space");
+        }),
+      CASE_MS,
     );
-    await page.keyboard.press("Enter");
-    await gemini.focus();
-    await page.keyboard.press("Space");
-    expect(
-      await list
-        .locator("details[open]")
-        .getByText("Jig keeps 10% in reserve for other work.")
-        .isVisible(),
-    ).toBe(true);
-    expect(await list.locator("details[open] .budget-clock").count()).toBe(2);
 
-    const output = process.env.JIG_ACCOUNT_BUDGET_SCREENSHOTS;
-    if (output) mkdirSync(output, { recursive: true });
-    for (const colorScheme of ["light", "dark"] as const) {
-      await page.emulateMedia({ colorScheme });
-      await page.locator(`html[data-theme="${colorScheme}"]`).waitFor();
-      if (output && width !== 360) {
-        const panel = await list.boundingBox();
-        if (!panel) throw new Error("Accounts panel is hidden");
-        await page.setViewportSize({
-          width,
-          height: Math.ceil(panel.height) + 360,
-        });
-        await list.screenshot({
-          path: join(output, `accounts-${width}-${colorScheme}.png`),
-        });
-      }
-    }
-    await page.keyboard.press("Space");
-  }
-
-  expect((await tell(2, false)).status).toBe(200);
-  await sign.waitFor({ state: "hidden", timeout: 8_000 });
-  expect(await rows.first().textContent()).toContain("Limit reached");
-}, 30_000);
+test(
+  "Jig Health drops the account sign when the wait ends",
+  () =>
+    timed(CASE_MS, async (step) => {
+      const { rows, sign, clearWait } = openPage();
+      expect((await step("clear the wait", clearWait)).status).toBe(200);
+      await step("hide the sign", async () => {
+        await sign.waitFor({ state: "hidden", timeout: 8_000 });
+        expect(await rows.first().textContent()).toContain("Limit reached");
+      });
+    }),
+  CASE_MS,
+);
