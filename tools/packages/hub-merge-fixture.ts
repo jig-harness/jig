@@ -75,6 +75,7 @@ export async function keep(
     hold?: boolean;
     draft?: boolean;
     behind?: boolean;
+    mergeState?: string;
     repository?: typeof WIDGETS;
     wire?: Parameters<typeof readReadiness>;
   } = {},
@@ -96,6 +97,7 @@ export async function keep(
     hold,
     draft,
     behind,
+    mergeState = behind ? "BEHIND" : "CLEAN",
     repository = WIDGETS,
     wire,
   } = options;
@@ -135,7 +137,7 @@ export async function keep(
         ? null
         : [],
     mergeable: conflict ? "CONFLICTING" : "MERGEABLE",
-    mergeState: behind ? "BEHIND" : "CLEAN",
+    mergeState,
     threadsComplete: true,
     reviewedHead: true,
     ...(wire ? readReadiness(...wire) : {}),

@@ -63,6 +63,14 @@ test.each([
     "Jig did not get enough evidence in time — needs a person",
     "could not read enough of this pull request from GitHub in time, so it cannot tell whether a repair is needed. The rounds stopped for that reason, not because a repair failed.",
   ],
+  [
+    "The failed check is outside the pull request's change and did not run again in time (“gates”) — needs a person",
+    "the failed check is outside this pull request",
+  ],
+  [
+    "A machine refused this head and base as moved, and neither changed in time — needs a person",
+    "a machine found that this commit or its base had moved",
+  ],
   ["Something newer", "Jig recorded no reason"],
 ])("%s has a sentence of its own", (lead, said) => {
   expect(whyOf({ ...stopped, summary: `${lead}: PR #7 · Export` })).toContain(

@@ -50,11 +50,12 @@ test("scheduledZone stays on the same weekday across every UTC hour boundary", (
 });
 
 test.each([
-  [false, "report-only"],
-  [true, "no scratch collection plan"],
+  [false, "report-only", "1"],
+  [true, "no scratch collection plan", "1"],
+  [true, "no scratch collection plan", "2"],
 ] as const)(
-  "scheduled collection mode %s fails over the limit when it has %s",
-  (collect, reason) => {
+  "scheduled collection mode %s with two registrations fails when it has %s and a limit of %s",
+  (collect, reason, limit) => {
     const home = mkdtempSync(join(tmpdir(), "fixture-health-"));
     const state = join(home, ".local", "state", "jig");
     const store = join(state, "test-fixtures-v1");
@@ -88,7 +89,7 @@ test.each([
           JIG_HOME: config,
           JIG_USER_LAYER: undefined,
           JIG_GC_HEAVY_LOCK: undefined,
-          JIG_TEST_FIXTURE_REGISTRY_LIMIT: "1",
+          JIG_TEST_FIXTURE_REGISTRY_LIMIT: limit,
           RESOURCE_LOCK_BYPASS: "1",
           TZ: tz,
         }),
@@ -111,6 +112,50 @@ test.each([
           reason: expect.stringContaining(reason),
         },
       },
+    });
+  },
+);
+
+test.each([
+  ["2", "fail"],
+  ["3", "pass"],
+] as const)(
+  "the doctor's check of two registrations against a limit of %s is a %s",
+  (limit, status) => {
+    const home = mkdtempSync(join(tmpdir(), "fixture-doctor-"));
+    for (const name of ["first", "second"])
+      mkdirSync(join(home, ".local/state/jig/test-fixtures-v1", name), {
+        recursive: true,
+      });
+    const health = resolve(
+      import.meta.dir,
+      "../../../../packages/harness/src/shared/fixture-health.ts",
+    );
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        "-e",
+        `import { fixtureRegistryCheck } from ${JSON.stringify(health)};
+         console.log(JSON.stringify(fixtureRegistryCheck()));`,
+      ],
+      {
+        env: {
+          ...process.env,
+          HOME: home,
+          USERPROFILE: home,
+          JIG_TEST_FIXTURE_REGISTRY_LIMIT: limit,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 15_000,
+      },
+    );
+    expectSpawnExit(result, 0);
+    expect(JSON.parse(result.stdout.toString())).toMatchObject({
+      id: "gc:fixture-registry",
+      status,
+      detail: expect.stringContaining(`holds 2 of ${limit} registrations`),
     });
   },
 );

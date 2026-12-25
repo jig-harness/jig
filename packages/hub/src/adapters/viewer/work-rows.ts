@@ -44,6 +44,7 @@ import {
 } from "./merge-facts.ts";
 import type { WorkRepository } from "../../storage/work-repositories.ts";
 import { changeAreasOf } from "./change-area-row.ts";
+import { askedRetryText } from "./retry-text.ts";
 import { linkFacts } from "./work-links.ts";
 
 type Row = ViewerRowUpdate;
@@ -162,6 +163,7 @@ function reasonOf(
     ...sourceText(work, ended),
     ...settledText(work),
     ...controlText(work, nowMs, hostVisible),
+    ...askedRetryText(work),
     ...attemptText(work, nowMs, hostVisible),
     ...offerText(work, visibleHostIds),
     ...skippedText(work, visibleHostIds),
@@ -333,7 +335,12 @@ function mergeRow(work: WorkItem, repoId: string, nowMs: number): Partial<Row> {
     ? undefined
     : mergeTargetOf(item, repoId, item.evidenceRevision);
   const readiness = readinessOf(work, nowMs);
+  const readySinceMs = work.pullJudgment?.readySinceMs;
   return {
+    ...(work.outside && readiness ? { openedOutside: true } : {}),
+    ...(readiness === "ready" && readySinceMs !== undefined
+      ? { readySinceMs }
+      : {}),
     ...(target ? { mergeTarget: target } : {}),
     ...(work.autoMergeUntilMs === undefined
       ? {}

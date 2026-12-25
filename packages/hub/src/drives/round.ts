@@ -79,12 +79,22 @@ export type RoundWait =
   | "unsettled"
   | RepairReadWait
   | "reviewer-silent"
-  | "comparison-refused"
   | "earlier-line"
-  | "base-red"
-  | "unrelated-check";
+  | StandingWait;
 
 export type RepairReadWait = "evidence" | "checks" | "reviewer";
+
+/** The waits that only a change from outside ends. */
+export type StandingWait =
+  | "base-red"
+  | "unrelated-check"
+  | "comparison-refused";
+
+/** The run of a check that a pull request waits for. */
+export type StandingCheck = Pick<
+  PullCheck,
+  "id" | "name" | "app" | "startedAtMs"
+>;
 
 export type RoundDecision =
   /** Nothing asks for a round, or nobody may start one. */
@@ -101,6 +111,20 @@ export type RoundDecision =
       readonly reason: "wait-expired";
       readonly waitingFor: RepairReadWait;
       readonly deadlineAtMs: number;
+    }
+  | {
+      readonly kind: "person";
+      readonly reason: "wait-expired";
+      readonly waitingFor: StandingWait;
+      readonly deadlineAtMs: number;
+      readonly baseBranch: string | null;
+      /** The checks that waited so long. Pull requests that wait for the same
+       * check of a base branch share its deadline, that of the first one. */
+      readonly checks: readonly {
+        readonly name: string;
+        readonly app: string | null;
+        readonly sharedDeadlineAtMs: number;
+      }[];
     }
   | { readonly kind: "round"; readonly round: DriveRound };
 
@@ -230,6 +254,23 @@ function isRedOnBase(facts: RoundFacts, check: PullCheck): boolean {
       (base) => base.name === check.name && base.provider === provider,
     )
   );
+}
+
+/** The failed checks that keep the pull request waiting for this reason, or
+ * undefined while no read says how its checks ended. */
+export function standingChecks(
+  facts: RoundFacts,
+  reason: Exclude<StandingWait, "comparison-refused">,
+): readonly StandingCheck[] | undefined {
+  const head = facts.readiness && headChecks(facts.readiness);
+  if (!head) return undefined;
+  return failedChecks(head)
+    .filter((check) =>
+      reason === "base-red"
+        ? isRedOnBase(facts, check)
+        : isDeclared(facts, check),
+    )
+    .map(({ id, name, app, startedAtMs }) => ({ id, name, app, startedAtMs }));
 }
 
 /** How many of these rounds do the same kind of work as `task`. A busy base

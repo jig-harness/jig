@@ -11,6 +11,7 @@ import type {
 } from "../storage/index.ts";
 import { faultKind, reportReadFailure } from "./defect.ts";
 import { type DrainStorage, notifyWork, type WorkNotice } from "./drain.ts";
+import type { ReadFirst } from "./read-first.ts";
 import {
   readSent,
   type ReadOutcome,
@@ -47,6 +48,10 @@ export interface RefreshOptions extends WorkNotice {
   readonly readers: readonly SourceReader[];
   /** The most reads one refresh makes when the source keeps moving. */
   readonly maxReads?: number;
+  /** Told once a read is durable, with the capture that names the deliveries
+   * it made good. It answers at once and never throws, so no read and no stop
+   * waits for it. */
+  readonly onCovered?: (captured: CapturedTarget) => void;
 }
 
 export type RefreshResult =
@@ -105,7 +110,11 @@ export interface SourceRefresher {
    * whose hold has not ended. A spent quota ends the pass for its owner's. */
   refreshPending(
     partition: string,
-    options: { readonly limit: number; readonly signal?: AbortSignal },
+    options: {
+      readonly limit: number;
+      readonly signal?: AbortSignal;
+      readonly readFirst?: ReadFirst | undefined;
+    },
   ): Promise<RefreshPass>;
 }
 
@@ -244,6 +253,7 @@ export function createSourceRefresher(
     });
     if (decision.ok) {
       failures.delete(keyOf(captured));
+      options.onCovered?.(captured);
       return { kind: "absent" };
     }
     if (decision.code === "stale-evidence") return undefined;
@@ -311,6 +321,7 @@ export function createSourceRefresher(
     });
     if (decision.ok) {
       failures.delete(keyOf(captured));
+      options.onCovered?.(captured);
       await keepHoldLabels(answer.value);
       return { kind: "refreshed" };
     }
@@ -559,6 +570,27 @@ export function createSourceRefresher(
     };
   }
 
+  /** Let what waits for its first full read go before the pulls of one pass.
+   * Answers whether a target is not to be read now: it was among them, or it
+   * is a pull and others still wait. The rest of the pass goes on, and the
+   * next one takes the next turn. */
+  function yieldingTo({
+    readFirst,
+    signal,
+  }: Parameters<SourceRefresher["refreshPending"]>[1]) {
+    const done = new Set<string>();
+    let waits = false;
+    return async (pending: SourceTarget): Promise<boolean> => {
+      if (!readFirst || parseTarget(pending)?.kind !== "pull") return false;
+      if (!waits && !done.has(pending.target)) {
+        const { read, more } = await readFirst(pending.partition, signal);
+        for (const target of read) done.add(target);
+        waits = more;
+      }
+      return waits || done.has(pending.target);
+    };
+  }
+
   return {
     refresh,
     refreshBatch,
@@ -590,9 +622,11 @@ export function createSourceRefresher(
     refreshUnmoved: (captured, signal, priority) =>
       attempt(captured, () => readUnmoved(captured, signal, priority)),
     settle,
-    async refreshPending(partition, { limit, signal }) {
+    async refreshPending(partition, pass) {
+      const { limit, signal } = pass;
       const results: RefreshPass[number][] = [];
       const spent = new Set<string>();
+      const yields = yieldingTo(pass);
       // Collect the whole due set before reading any target, so a read that
       // records an attempt or a gap does not shift a later page under us.
       const now = nowMs();
@@ -619,6 +653,7 @@ export function createSourceRefresher(
         // It would only meet the same spent quota as the one before it.
         if (spent.has(quota)) continue;
         const pending = { partition, target };
+        if (await yields(pending)) continue;
         const result = await refresh(pending, signal, priority);
         results.push({ ...pending, result });
         if (isSpent(result)) spent.add(quota);

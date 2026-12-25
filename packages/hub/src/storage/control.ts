@@ -244,6 +244,9 @@ function encodeControlBody(
     ...(request.attribution === undefined
       ? {}
       : { attribution: request.attribution }),
+    ...(request.action === "retry" && request.principalKind === "human"
+      ? { byPerson: true }
+      : {}),
     reasonDigest,
     recordedAtMs: nowMs,
     repoId: request.repoId,

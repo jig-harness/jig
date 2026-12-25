@@ -18,7 +18,10 @@ import { launchOf } from "../../../../../../../plugin/shared/launched-session.ts
 import { CHECK_RUNS_UNREADABLE_EXIT } from "./settings.ts";
 import { driverRuntime } from "./runtime.ts";
 import { incompletePassExit } from "./incomplete-pass.ts";
-import { restartAfterPendingTasks } from "./pending-background.ts";
+import {
+  endFailedPass,
+  restartAfterPendingTasks,
+} from "./pending-background.ts";
 import { measureStop } from "./stop-measure.ts";
 import { recordProbeStop } from "../status/probe-stop.ts";
 import { runDriveState } from "../state/client.ts";
@@ -190,27 +193,29 @@ type DispatchedPass = Exclude<
 >;
 
 /**
- * What a pass that exited 0, or whose push was held, left running is stopped,
- * or witnessed gone, before any verdict from its finish record releases the
- * drive's locks or a held round runs again. `null` when nothing is scanned.
+ * What a pass left running is stopped, or witnessed gone, before any verdict
+ * on it releases the drive's locks, waits or runs a round again. A pass that
+ * exited 0 (`completed`), or whose push was held, may have to run again for
+ * the task it left. `null` when the drive goes on with the pass's outcome.
  */
 async function stopPassTasks(
   context: DriveRoundContext,
   round: number,
-  baseEnv: NodeJS.ProcessEnv,
   pass: DispatchedPass,
-  scan: boolean,
+  completed: boolean,
 ): Promise<number | "continue" | null> {
-  if (!scan) return null;
-  return await restartAfterPendingTasks(
+  if (completed)
+    return await restartAfterPendingTasks(
+      context,
+      round,
+      pass.pending,
+      pass.guard,
+    );
+  return await endFailedPass(
     context,
     round,
-    baseEnv,
-    pass.passHandle?.pid,
-    pass.passStartTicks,
-    pass.ancestors,
-    pass.passCgroup,
-    pass.passCgroupNamespace,
+    pass,
+    pass.passRes.timedOut ? pass.passHandle : null,
   );
 }
 
@@ -258,7 +263,7 @@ export async function runReviewPassPhase(
   );
   if (typeof dispatchReviewPassResult !== "object")
     return dispatchReviewPassResult;
-  const { passRes, passHandle, passStartedAt, preexistingSnapshot } =
+  const { passRes, passStartedAt, preexistingSnapshot } =
     dispatchReviewPassResult;
   const stateDir = await resolveStateDir();
   const finish = readPassFinish(
@@ -272,7 +277,6 @@ export async function runReviewPassPhase(
   const pending = await stopPassTasks(
     context,
     round,
-    baseEnv,
     dispatchReviewPassResult,
     disposition.kind === "ok" || pushHeld,
   );
@@ -323,7 +327,6 @@ export async function runReviewPassPhase(
       passRes,
       passDeadlineSec,
       round,
-      passHandle,
       context,
       passStartedAt,
       preexistingSnapshot.files,

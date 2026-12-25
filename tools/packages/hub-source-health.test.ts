@@ -75,7 +75,10 @@ const scanned = new Set<string>();
 const scanOf = (partition: string, scope: unknown) =>
   JSON.stringify([partition, scope]);
 
-function healthOf(storage: RecoveredHubStorage) {
+function healthOf(
+  storage: RecoveredHubStorage,
+  reads?: Parameters<typeof sourceHealth>[0]["reads"],
+) {
   const registry = createRegistry([WIDGET_READS, SECRET_READS, LINEAR_READS]);
   assert(registry.ok);
   return sourceHealth({
@@ -96,11 +99,14 @@ function healthOf(storage: RecoveredHubStorage) {
     short: () => [],
     perOwner: ["github-reads"],
     linear: LINEAR_READS.key,
+    ...(reads ? { reads } : {}),
   });
 }
 
 async function openHealth(scratch: ReturnType<typeof enrollmentScratch>) {
-  const hub = await openWork(scratch, { sourceHealth: healthOf });
+  const hub = await openWork(scratch, {
+    sourceHealth: (storage) => healthOf(storage),
+  });
   expect(await hub.hub.addPartition(trackerPartition(LINEAR))).toMatchObject({
     ok: true,
   });
@@ -364,4 +370,43 @@ test("Health shows webhook refusals when the Hub reads no sources", async () => 
     "x-jig-viewer": "bob@example.com",
   });
   expect(narrower).not.toHaveProperty("webhookRefusals");
+});
+
+test("only a dashboard that asks is told of the reads of each source", async () => {
+  using scratch = enrollmentScratch();
+  const entry = {
+    source: "github",
+    name: WIDGETS.repoId,
+    state: "ok",
+    readAtMs: scratch.clock.now(),
+    reason: null,
+    deliveries: { count: 1, averageMs: 5, slowestMs: 5 },
+  } as const;
+  await using hub = await openWork(scratch, {
+    sourceHealth: (storage) =>
+      healthOf(storage, (seen) =>
+        seen.has(WIDGETS.repositoryId) ? [entry] : [],
+      ),
+  });
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read"],
+  });
+  const displayed = async (headers: Record<string, string>) => {
+    const reply = await ask(
+      hub,
+      "feed",
+      "/feed/snapshot",
+      { ...asAlice, ...headers },
+      frame("viewer.snapshot", { views: ["health"] }),
+    );
+    expect(reply.status).toBe(200);
+    return (reply.payload as unknown as { health: Record<string, unknown> })
+      .health;
+  };
+  expect((await displayed({ "x-jig-source-reads": "1" })).sourceReads).toEqual([
+    entry,
+  ]);
+  // The closed schema of an older dashboard has no such field.
+  expect(await displayed({})).not.toHaveProperty("sourceReads");
 });

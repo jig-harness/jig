@@ -69,6 +69,7 @@ import {
   recordPlaceWait,
   roundWaitHandoff,
 } from "./round-waits.ts";
+import { recordStandingWait, standingHandoff } from "./standing-waits.ts";
 
 /** An effect that may still act, or whose end only a person can say. */
 const UNSETTLED = sql.raw(
@@ -399,16 +400,12 @@ type Standing = ReturnType<typeof roundWaitHandoff> & {
  * expired starts again with the request, and its card is back an hour later. */
 function decideWithRequest(
   db: Queries,
-  ref: SourceItemRef,
   workId: string,
-  item: SourceItemView,
-  facts: RoundFacts,
-  rounds: readonly EarlierRound[],
-  counted: readonly EarlierRound[],
+  found: NonNullable<ReturnType<typeof roundOnFacts>>,
   nowMs: number,
 ): Standing {
+  const { ref, managed, facts, rounds, counted, decision: decided } = found;
   const { headSha } = facts.pull;
-  const decided = decideRound(db, ref, facts, rounds, counted);
   const standing = roundWaitHandoff(db, ref, headSha, decided, nowMs);
   const { decision, since } = standing;
   if (decision.kind !== "person") return standing;
@@ -438,7 +435,7 @@ function decideWithRequest(
   const more = decideRound(db, ref, beyond, rounds, counted);
   if (more.kind !== "round") return standing;
   if (askedAtMs !== undefined) {
-    if (lastReadAtMs(db, item) > askedAtMs) return { decision: more };
+    if (lastReadAtMs(db, managed.item) > askedAtMs) return { decision: more };
     if (nowMs < readByMs)
       return {
         decision: { kind: "wait", reason: "evidence" },
@@ -554,13 +551,13 @@ interface RoundStateOptions {
   readonly served?: RepairServing | undefined;
 }
 
-/** Where the rounds of a pull request stand, or undefined when it is not one
- * that this Hub looks after. With `assumed`, as if it had been taken over. */
-export function roundState(
+/** What the stored facts of a pull request that this Hub looks after ask for,
+ * before any wait of it reaches a person. */
+function roundOnFacts(
   db: Queries,
   workId: string,
   nowMs: number,
-  { assumed, openings, served }: RoundStateOptions = {},
+  { assumed, openings }: RoundStateOptions = {},
 ) {
   const ref = sourceItemOf(workId);
   if (!ref || !workId.startsWith("pull:")) return undefined;
@@ -568,24 +565,29 @@ export function roundState(
   if (!managed) return undefined;
   const rounds = earlierRounds(db, workId);
   const counted = countedRounds(rounds);
-  const { facts, read, bound } = roundFactsOf(
-    db,
-    workId,
-    ref,
-    managed,
-    counted,
-    nowMs,
-  );
-  const waiting = decideWithRequest(
-    db,
-    ref,
-    workId,
-    managed.item,
-    facts,
-    rounds,
-    counted,
-    nowMs,
-  );
+  const found = roundFactsOf(db, workId, ref, managed, counted, nowMs);
+  const decision = decideRound(db, ref, found.facts, rounds, counted);
+  return { ref, managed, rounds, counted, ...found, decision };
+}
+
+/** Where the rounds of a pull request stand, or undefined when it is not one
+ * that this Hub looks after. With `assumed`, as if it had been taken over. */
+export function roundState(
+  db: Queries,
+  workId: string,
+  nowMs: number,
+  options: RoundStateOptions = {},
+) {
+  const found = roundOnFacts(db, workId, nowMs, options);
+  if (!found) return undefined;
+  const { served } = options;
+  const { ref, managed, rounds, counted, facts, read, bound } = found;
+  const { pull } = managed;
+  const expired = standingHandoff(db, ref, pull, found.decision, nowMs);
+  // A wait that only a change from outside ends takes no request for a round.
+  const waiting: Standing = expired
+    ? { decision: expired }
+    : decideWithRequest(db, workId, found, nowMs);
   const { decision, since, ...asks } = waiting;
   const task = counted.at(-1)?.round.task;
   const newest = task && { task, number: roundsLike(task, bound) };
@@ -620,7 +622,7 @@ export function roundState(
   };
 }
 
-/** Record the decision on a whole pull read, including a wait that ended
+/** Record the decision on a whole pull read, including a wait that began or ended
  * between adoption looks. The repository transaction already owns this item. */
 export function observePlaceAfterRead(
   db: Queries,
@@ -628,7 +630,9 @@ export function observePlaceAfterRead(
   nowMs: number,
 ): void {
   const workId = workIdOf(ref);
-  if (!workId || !takeoverOf(db, ref)) return;
+  if (!workId) return;
+  recordStandingWait(db, ref, roundOnFacts(db, workId, nowMs), nowMs);
+  if (!takeoverOf(db, ref)) return;
   const state = roundState(db, workId, nowMs);
   recordPlaceWait(db, ref, state?.waitToRecord ?? null, nowMs);
 }

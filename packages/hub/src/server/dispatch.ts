@@ -10,9 +10,11 @@ import {
   FOLLOWUP_WRITES_HEADER,
   PAUSED_LANE_HEADER,
   VIEWER_ICONS_ACCEPT,
+  PULL_STANDING_HEADER,
   WORK_PARENT_REF_HEADER,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
+import { CYCLE_MEDIAN_HEADER } from "@jig/protocol/health-totals";
 import {
   OPEN_COMMENTS_HEADER,
   ROUND_READS_HEADER,
@@ -57,6 +59,7 @@ import {
   withoutTokenRenewals,
   withoutWebhookRefusals,
   withoutReviewerHealth,
+  withoutSourceReads,
   viewerRowFields,
   withoutWorkRanOn,
 } from "./reply.ts";
@@ -168,7 +171,8 @@ function withHealthOptIns(request: HubRequest, reply: HubReply): HubReply {
   const webhooks = request.webhookRefusals
     ? renewals
     : withoutWebhookRefusals(renewals);
-  return request.reviewerHealth ? webhooks : withoutReviewerHealth(webhooks);
+  const reads = request.sourceReads ? webhooks : withoutSourceReads(webhooks);
+  return request.reviewerHealth ? reads : withoutReviewerHealth(reads);
 }
 
 /** A request body as its listener reads it. A webhook must have one, and a
@@ -508,10 +512,12 @@ async function authenticateRequest(
     pausedLane: headers.get(PAUSED_LANE_HEADER) === "1",
     followupWrites: headers.get(FOLLOWUP_WRITES_HEADER) === "1",
     roundReads: headers.get(ROUND_READS_HEADER) === "1",
+    cycleMedian: headers.get(CYCLE_MEDIAN_HEADER) === "1",
     reviewOpenComments: headers.get(OPEN_COMMENTS_HEADER) === "1",
     partialHostMetrics: headers.get("x-jig-partial-machine-metrics") === "1",
     workRounds: headers.get("x-jig-work-rounds") === "1",
     workChangeAreas: headers.get("x-jig-work-change-areas") === "1",
+    pullStanding: headers.get(PULL_STANDING_HEADER) === "1",
     workIdentity: headers.get("x-jig-work-identity") === "1",
     workParentRef: headers.get(WORK_PARENT_REF_HEADER) === "1",
     workOutside: headers.get("x-jig-work-outside") === "1",
@@ -524,6 +530,7 @@ async function authenticateRequest(
     tokenRenewals: headers.get("x-jig-token-renewals") === "1",
     webhookRefusals: headers.get("x-jig-webhook-refusals") === "1",
     reviewerHealth: headers.get("x-jig-reviewer-health") === "1",
+    sourceReads: headers.get("x-jig-source-reads") === "1",
     accountReasons: headers.get("x-jig-account-reasons") === "1",
     accountDetails: headers.get("x-jig-account-details") === "1",
     accountWindowDuration: headers.get("x-jig-account-window-duration") === "1",

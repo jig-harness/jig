@@ -3,18 +3,34 @@
 // repair-base.test.ts and after-merge.test.ts.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { openEffectJournal } from "../../packages/dispatcher/src/effects/journal.ts";
 import { parseHostConfig } from "../../packages/dispatcher/src/host/config.ts";
+import { finishExecution } from "../../packages/dispatcher/src/host/finished.ts";
 import type { HostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import type { KeptLease } from "../../packages/dispatcher/src/host/lease.ts";
 import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
+import {
+  openPublications,
+  publisherDirectory,
+} from "../../packages/dispatcher/src/publisher/publications.ts";
 import type { PublishRequest } from "../../packages/dispatcher/src/publisher/publish.ts";
 import {
   hubResults,
   proposalResult,
   terminalResult,
 } from "../../packages/dispatcher/src/publisher/results.ts";
-import { HubRefusal } from "../../packages/protocol/src/enrollment-failure.ts";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "../../packages/protocol/src/enrollment-failure.ts";
 import {
   BRANCH,
   Killed,
@@ -198,12 +214,14 @@ test("a kept result that is damaged or of another attempt is not published", asy
   }
 });
 
-test("a kept result that the Hub refuses ends its lease and not its host", async () => {
-  await using host = publisherScratch();
-  const { request } = followupRequest(host, { policy: protecting("") });
-  await expect(host.start({ report: kill }).publish(request)).rejects.toThrow(
-    Killed,
-  );
+/** The effects of a dispatcher whose Hub refuses every request with `code()`,
+ * or never answers. */
+function hostOf(
+  host: PublisherScratch,
+  code: () => string | undefined,
+  sleep: (ms: number) => Promise<void> = async () => undefined,
+  now = () => 1,
+) {
   const config = parseHostConfig({
     instance: "hub",
     state: host.state,
@@ -217,61 +235,229 @@ test("a kept result that the Hub refuses ends its lease and not its host", async
     git: "/usr/bin/git",
     gh: "/usr/bin/true",
   });
-  const { forge, ...settings } = host.settings();
+  const { repositories, committer } = host.settings();
+  mkdirSync(host.state, { recursive: true });
   writeFileSync(
     config.publisherFile,
-    JSON.stringify({
-      repositories: settings.repositories,
-      tokenFile: host.tokenFile,
-      committer: settings.committer,
-    }),
+    JSON.stringify({ repositories, tokenFile: host.tokenFile, committer }),
     { mode: 0o600 },
   );
-  const { claim } = request;
-  const lease = {
-    signal: request.signal,
-    obstacle: request.obstacle,
-    recheck: request.recheck,
-    proposed: () => undefined,
-  };
   const logged: string[] = [];
-  let code = "stale-evidence";
   const effects = hostEffects(
     config,
     "h",
     {
       client: {
-        signed: () => Promise.reject(new HubRefusal(code, "No")),
+        signed() {
+          const refusal = code();
+          if (refusal === "hub-unreachable")
+            return Promise.reject(new EnrollmentFailure(refusal, "Away"));
+          return refusal
+            ? Promise.reject(new HubRefusal(refusal, "No"))
+            : new Promise(() => undefined);
+        },
       },
       self: () => ({ incarnation: "i" }),
       grantRevision: () => 1,
       enablePublicationEvents: () => undefined,
     } as unknown as HostHub,
-    { now: () => 1, sleep: async () => undefined },
+    { now, sleep: async () => undefined },
     (event) => logged.push(event),
+    sleep,
   );
-  const resumed = () => {
-    const carry = effects.resume({
-      offer: {
-        repo: claim.repo,
-        target: {
-          targetKind: "followup",
-          prNumber: 41,
-          mergeSha: claim.baseSha,
-          baseBranch: "main",
-        },
+  return { config, effects, logged };
+}
+
+type Held = Parameters<ReturnType<typeof hostEffects>["resume"]>[0];
+
+const heldFollowup = ({ claim }: PublishRequest) =>
+  ({
+    offer: {
+      repo: claim.repo,
+      target: {
+        targetKind: "followup",
+        prNumber: 41,
+        mergeSha: claim.baseSha,
+        baseBranch: "main",
       },
-      grant: claim,
-    } as unknown as Parameters<typeof effects.resume>[0]);
+    },
+    grant: claim,
+  }) as unknown as Held;
+
+const leaseOf = ({ signal, obstacle, recheck }: PublishRequest) => ({
+  signal,
+  obstacle,
+  recheck,
+  proposed: () => undefined,
+});
+
+test("a kept result that the Hub refuses ends its lease and not its host", async () => {
+  await using host = publisherScratch();
+  const { request } = followupRequest(host, { policy: protecting("") });
+  await expect(host.start({ report: kill }).publish(request)).rejects.toThrow(
+    Killed,
+  );
+  let code = "stale-evidence";
+  const { effects, logged } = hostOf(host, () => code);
+  const resumed = () => {
+    const carry = effects.resume(heldFollowup(request));
     assert(carry);
-    return carry(lease);
+    return carry(leaseOf(request));
   };
-  void forge;
   expect(await resumed()).toBe("host-shutdown");
   expect(logged).toEqual(["unpublished"]);
   // The Hub no longer takes this host for its own, so its process ends.
   code = "credential-revoked";
   await expect(resumed()).rejects.toThrow("No");
+});
+
+test.each([
+  ["ends while the next process looks", true, true],
+  ["ends and the Hub does not answer", true, false],
+  ["may still run", false, true],
+  ["may still run and the Hub does not answer", false, false],
+])(
+  "a result kept before its agent's session ended, when the agent %s",
+  async (_name, ends, answers) => {
+    await using host = publisherScratch();
+    const { request } = followupRequest(host, { policy: protecting("") });
+    const { claim, proposal, files } = request;
+    const { workId, attempt, leaseId } = claim;
+    const digest = `sha256:${"a".repeat(64)}`;
+    const started = {
+      kind: "launch-started",
+      workerRunId: "run",
+      startedAtMs: 1,
+    } as const;
+    {
+      using journal = openEffectJournal(
+        join(host.state, "hub.effects.sqlite"),
+        join(host.state, "guard", "hub.handed-over"),
+        { instanceId: "hub", hostId: "h" },
+      );
+      const asked = journal.begin("launch", "earlier", {
+        idempotencyKey: "launch",
+        workId,
+        attempt,
+        leaseId,
+        grantRevision: 1,
+        expectedEvidenceRevision: 1,
+        effectKind: "launch",
+        effectDigest: digest,
+        target: {
+          workflow: "followup.execute",
+          model: "claude-opus-5-5",
+          workspaceDigest: digest,
+          bindingAuthorityGeneration: 1,
+        },
+      });
+      journal.move(asked, "running", {
+        reservation: "b".repeat(32),
+        invocation: "c".repeat(32),
+        proof: started,
+        started,
+      });
+    }
+    let code = answers ? "stale-evidence" : undefined;
+    let looked = 0;
+    let nowMs = 1;
+    const { config, effects, logged } = hostOf(
+      host,
+      () => code,
+      async (ms) => {
+        nowMs += ms;
+        looked += 1;
+        if (!ends || looked !== 3) return;
+        // The journal has it, although the Hub does not take the report.
+        code = answers ? code : "hub-unreachable";
+        await effects.ledger?.exited(workId, attempt, {
+          kind: "launch-exited",
+          workerRunId: "run",
+          exitCode: 255,
+          zeroLiveProcesses: true,
+          exitedAtMs: 2,
+        });
+        code = answers ? code : undefined;
+      },
+      () => nowMs,
+    );
+    const output = join(config.attempts, leaseId, "output");
+    const saved = join(config.unpublished, leaseId);
+
+    const held = heldFollowup(request);
+    expect(effects.resume(held)).toBeUndefined();
+    effects.proposed?.(held, { kind: "proposed", proposal });
+    expect(effects.resume(held)).toBeDefined();
+    // Nobody can approve it yet, and nothing about it is damaged.
+    const damaged: string[] = [];
+    const publications = openPublications(publisherDirectory(host.state));
+    expect(publications.waiting((said) => damaged.push(said))).toEqual([]);
+    expect(damaged).toEqual([]);
+
+    // The forge of this publisher is local, so it prepares what is resumed.
+    await expect(host.start({ report: kill }).publish(request)).rejects.toThrow(
+      Killed,
+    );
+    mkdirSync(dirname(output), { recursive: true });
+    renameSync(files, output);
+    effects.proposed?.(held, { kind: "proposed", proposal });
+    const carry = effects.resume(held);
+    assert(carry);
+    const carried = carry(leaseOf(request));
+    if (ends && !answers) {
+      // It goes on to the publication, which waits for the Hub.
+      const until = performance.now() + 4_000;
+      while (!existsSync(saved) && performance.now() < until)
+        await Bun.sleep(5);
+      expect([existsSync(output), existsSync(saved)]).toEqual([false, true]);
+      expect(looked).toBe(3);
+      return;
+    }
+    expect(await carried).toBe("host-shutdown");
+    expect(logged.filter((event) => event === "unpublished")).toHaveLength(1);
+    expect(looked).toBe(ends ? 3 : 30);
+    expect(nowMs).toBeLessThanOrEqual(30_001);
+    expect([existsSync(output), existsSync(saved)]).toEqual([!ends, ends]);
+    expect(host.effects.handOvers).toEqual([]);
+  },
+);
+
+test("a result is kept with what is known of its run before the agent's exit is reported", async () => {
+  await using host = publisherScratch();
+  const { request } = followupRequest(host, { policy: protecting("") });
+  const { claim, proposal, files, signal, obstacle, recheck } = request;
+  const { config, effects } = hostOf(host, () => "stale-evidence");
+  const output = join(config.attempts, claim.leaseId, "output");
+  mkdirSync(dirname(output), { recursive: true });
+  renameSync(files, output);
+  const executionMeta = {
+    procedure: "followup",
+    model: "claude-opus-5-5",
+    exitCode: 0,
+    durationMs: 5,
+  };
+  const { offer, grant } = heldFollowup(request);
+  await expect(
+    finishExecution(
+      { config, ...effects },
+      {
+        offer,
+        grant,
+        signal,
+        answer: { kind: "proposed", proposal },
+        executionMeta,
+      },
+      { obstacle, renewNow: recheck } as unknown as KeptLease,
+      undefined,
+      async () => kill(),
+    ),
+  ).rejects.toThrow(Killed);
+  const publications = openPublications(publisherDirectory(host.state));
+  expect(publications.of("hub", claim).kept()).toEqual({
+    proposal,
+    files: join(config.unpublished, claim.leaseId),
+    executionMeta,
+  });
 });
 
 test("a proposal that the Hub holds in the words of an earlier release counts as told", async () => {

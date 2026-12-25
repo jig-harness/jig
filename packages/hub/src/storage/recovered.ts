@@ -1,3 +1,4 @@
+import { askedRetryOperations } from "./asked-retries.ts";
 import { reviewerHealthOperations } from "./reviewer-health.ts";
 import { measureLoopWork, observeLoopPass } from "../adapters/loop-stalls.ts";
 import { baseMergeabilityOperations } from "./base-mergeability.ts";
@@ -135,6 +136,7 @@ import { sourceBatchOperations } from "./source-batch.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { pullReadinessOperations } from "./pull-readiness.ts";
 import { sourceGapOperations } from "./source-gaps.ts";
+import { deliveryReceiptOperations } from "./delivery-receipts.ts";
 import { linearListingOperations } from "./linear-listing-progress.ts";
 import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
@@ -764,6 +766,7 @@ export async function recoverStorage(
         ),
         Object.assign(
           sourceGapOperations(read),
+          deliveryReceiptOperations(read),
           pullReadinessOperations(read),
           reviewerHealthOperations(read, writer.mutate, now),
         ),
@@ -784,9 +787,12 @@ export async function recoverStorage(
       Object.assign(
         claimOperations(writer.mutate, read, now, held, config),
         offerOperations(writer.mutate, read, now, held, config),
-        resultOperations(writer.mutate, now, config.spendCaps),
+        resultOperations(writer.mutate, now, config),
         Object.assign(
-          pickupOperations(writer.mutate, read, now),
+          Object.assign(
+            pickupOperations(writer.mutate, read, now),
+            askedRetryOperations(writer.mutate, read, now),
+          ),
           roundOfferOperations(writer.mutate, read, now, held),
           Object.assign(
             followupOfferOperations(writer.mutate, read, now, held, config),

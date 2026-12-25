@@ -21,6 +21,7 @@ type Kind =
   | "round"
   | "followup"
   | "followup-manual"
+  | "away"
   | "exhausted";
 
 const reviewKind = (summary: string): Kind =>
@@ -29,6 +30,12 @@ const reviewKind = (summary: string): Kind =>
     : summary.startsWith("Approval needed")
       ? "approval"
       : "merge-decision";
+
+const HANDED_OFF = ["refused", "round", "away", "followup-manual"] as const;
+
+const handedOffKind = (inboxId: string): Kind =>
+  HANDED_OFF.find((kind) => inboxId.startsWith(`${kind}:`)) ??
+  (inboxId.startsWith("followup") ? "followup" : "exhausted");
 
 export function kindOf({ category, inboxId, summary }: ViewerInboxItem): Kind {
   switch (category) {
@@ -46,10 +53,7 @@ export function kindOf({ category, inboxId, summary }: ViewerInboxItem): Kind {
     case "merge-ready":
       return "merge-ready";
     case "budget-exhausted":
-      if (inboxId.startsWith("refused:")) return "refused";
-      if (inboxId.startsWith("round:")) return "round";
-      if (inboxId.startsWith("followup-manual:")) return "followup-manual";
-      return inboxId.startsWith("followup") ? "followup" : "exhausted";
+      return handedOffKind(inboxId);
   }
 }
 
@@ -133,6 +137,12 @@ const texts: Readonly<
   round: {
     label: "Repair handed off",
     ask: (name) => `Take over ${name}?`,
+  },
+  away: {
+    label: "Machine away",
+    ask: (name) => `Wait for the machine that holds ${name}?`,
+    why: "This machine finished work that it has not published, and its lease on the work ended over an hour ago. Only that machine holds the result, so Jig starts nothing in its place.",
+    next: "Bring the machine back. If this item stays, the result can only be given up: open the work, choose Stop under More requests, and release the stop once Work shows that the attempt ended. Jig can then try again while attempts remain.",
   },
   "followup-manual": {
     label: "Follow-up handed off",

@@ -18,6 +18,7 @@ import {
 import { DeliveredUsageSection } from "./delivered-usage-section.ts";
 import { HealthStallSection } from "./health-stall-section.ts";
 import { HealthTotalsSection } from "./health-totals-section.ts";
+import { refusedSourceAlerts } from "./health-source-reads.ts";
 import { tokenRenewalAlerts } from "./health-token-renewals.ts";
 import { HealthUseSection } from "./health-use-section.ts";
 import { hostCard } from "./host-card.ts";
@@ -610,7 +611,10 @@ export class FleetHealth {
             ? "Jig is in quarantine. It offers no new work."
             : "At the last report Jig was in quarantine and offered no new work.",
         );
-      alerts.push(...tokenRenewalAlerts(view.health, phase === "live"));
+      alerts.push(
+        ...tokenRenewalAlerts(view.health, phase === "live"),
+        ...refusedSourceAlerts(view.health, phase === "live"),
+      );
       if (this.#healthProblem) alerts.push(this.#healthProblem);
     }
     paint(this.#alerts, alerts.map(notice));
