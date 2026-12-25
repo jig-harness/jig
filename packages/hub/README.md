@@ -5045,10 +5045,11 @@ A hold or stop blocks new claims and offers for the work and invalidates its
 pending offers. A hold with `holdUntilAtMs` stops blocking once the Hub clock
 reaches that time, and `request.show` then answers `expired`. A stop blocks
 the whole work until a person releases it, whether its scope is an attempt, a
-drive or a stage. It does not yet follow the work to a replacement work ID, so
-an offer under another ID is not blocked. The host hears of either when it
-renews the lease of a running attempt, once a minute: the Hub does not send the
-`work.stopped` signal yet. A stop then ends the agent or the waiting
+drive or a stage. Another work ID does not clear it: a hold or stop of an issue
+also blocks the repair rounds and the follow-up of a pull request that the Hub
+opened for the issue or that was handed over for it. The host hears of either
+when it renews the lease of a running attempt, once a minute: the Hub does not
+send the `work.stopped` signal yet. A stop then ends the agent or the waiting
 publication. A hold keeps the lease: the agent finishes, and the publisher
 waits and goes on after the release. A release clears the holds and stops
 recorded for that work.
