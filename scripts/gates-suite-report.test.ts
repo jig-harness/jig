@@ -1,9 +1,84 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { load as loadYaml } from "../lib/vendor/js-yaml.mjs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { readYaml, workflowFiles } from "../lib/workflows.ts";
 
 const root = resolve(import.meta.dir, "..");
+
+/** A step allowed to run `bun test` directly, named by workflow file, job and
+ * step name, with the reason it cannot go through the reporting runner. */
+type Exemption = {
+  workflow: string;
+  job: string;
+  step: string;
+  reason: string;
+};
+
+const rawBunTestExemptions: readonly Exemption[] = [
+  {
+    workflow: "external-preconditions.yml",
+    job: "observe",
+    step: "Test the observer before it maintains an issue",
+    reason:
+      "a scheduled observer that installs nothing and runs no `bun run generate`, " +
+      "so the reporting runner cannot start there; it tests itself before it " +
+      "writes an issue, and the gates' whole suite runs the same files " +
+      "through the runner on every change to them (#4569)",
+  },
+];
+
+type Step = { name?: string; run?: string; shell?: string };
+type Workflow = { jobs?: Record<string, { steps?: Step[] } | null> } | null;
+type RawStep = {
+  workflow: string;
+  job: string;
+  step: string | undefined;
+  at: number;
+};
+
+/** The steps of one workflow file that run `bun test` directly. */
+function rawBunTestSteps(workflow: string, doc: Workflow): RawStep[] {
+  return Object.entries(doc?.jobs ?? {}).flatMap(([job, body]) =>
+    (body?.steps ?? []).flatMap((step, index) =>
+      usesRawBunTest(step.run ?? "", step.shell)
+        ? [{ workflow, job, step: step.name, at: index + 1 }]
+        : [],
+    ),
+  );
+}
+
+/** Every step in `dir`'s workflow files that runs `bun test` directly and no
+ * exemption names, then every exemption whose step runs no such command any
+ * more, so an exemption cannot outlive its step. */
+function rawBunTestProblems(
+  dir: string,
+  exemptions: readonly Exemption[],
+): string[] {
+  const listing = workflowFiles(dir);
+  if (!("files" in listing))
+    return ["error" in listing ? listing.error : `no workflow folder: ${dir}`];
+  const problems: string[] = [];
+  const raw: RawStep[] = [];
+  for (const path of listing.files) {
+    const file = readYaml(path);
+    if ("error" in file) problems.push(file.error);
+    else raw.push(...rawBunTestSteps(basename(path), file.doc as Workflow));
+  }
+  const names = (s: RawStep | Exemption) => (e: RawStep | Exemption) =>
+    e.workflow === s.workflow && e.job === s.job && e.step === s.step;
+  for (const s of raw)
+    if (!exemptions.some(names(s)))
+      problems.push(
+        `${s.workflow} job ${s.job} step "${s.step ?? s.at}" runs bun test directly`,
+      );
+  for (const e of exemptions)
+    if (!raw.some(names(e)))
+      problems.push(
+        `stale exemption: ${e.workflow} job ${e.job} step "${e.step}" runs no bun test directly`,
+      );
+  return problems;
+}
 
 // The effective shell depends on step, job and workflow defaults and on the
 // runner's platform (a Windows step with no shell runs PowerShell), so a step
@@ -119,17 +194,73 @@ test("every CI suite uses the reporting runner and its executed-test check", () 
   expect(runner).toContain("`--reporter-outfile=$" + "{report}`");
   expect(runner).toContain("readReportInput(report)");
   expect(runner).toContain("checkReports([input])");
-  for (const file of ["gates.yml", "nightly.yml"]) {
-    const workflow = loadYaml(
-      readFileSync(join(root, ".github/workflows", file), "utf8"),
-    ) as {
-      jobs: Record<string, { steps?: { run?: string; shell?: string }[] }>;
+  // Direct Bun test commands bypass the fresh report and the tripwire, in
+  // every workflow file, not only the gates'. The suite contracts in
+  // gates.test.ts pin selections and complete shard sets.
+  expect(
+    rawBunTestProblems(join(root, ".github/workflows"), rawBunTestExemptions),
+  ).toEqual([]);
+  for (const exemption of rawBunTestExemptions)
+    expect(exemption.reason.trim()).not.toBe("");
+});
+
+test("the raw-Bun scan reads every workflow file and fails a stale exemption", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-suite-report-"));
+  try {
+    const workflow = (job: string, step: string, run: string) =>
+      `jobs:\n  ${job}:\n    steps:\n      - name: ${step}\n        run: ${run}\n`;
+    const exemption: Exemption = {
+      workflow: "observer.yaml",
+      job: "observe",
+      step: "Self-test",
+      reason: "fixture",
     };
-    // Direct Bun test commands bypass the fresh report and the tripwire. The
-    // suite contracts in gates.test.ts pin selections and complete shard sets.
-    for (const job of Object.values(workflow.jobs))
-      for (const step of job.steps ?? [])
-        expect(usesRawBunTest(step.run ?? "", step.shell)).toBeFalse();
+    writeFileSync(
+      join(dir, "website.yml"),
+      workflow("build", "Test", "bun test ./website/"),
+    );
+    writeFileSync(
+      join(dir, "observer.yaml"),
+      workflow("observe", "Self-test", "bun test ./observer/"),
+    );
+    expect(rawBunTestProblems(dir, [exemption])).toEqual([
+      'website.yml job build step "Test" runs bun test directly',
+    ]);
+    // The exemption holds its own job only.
+    writeFileSync(
+      join(dir, "website.yml"),
+      workflow("build", "Self-test", "bun test ./website/"),
+    );
+    expect(
+      rawBunTestProblems(dir, [{ ...exemption, workflow: "website.yml" }]),
+    ).toEqual([
+      'observer.yaml job observe step "Self-test" runs bun test directly',
+      'website.yml job build step "Self-test" runs bun test directly',
+      'stale exemption: website.yml job observe step "Self-test" runs no bun test directly',
+    ]);
+    // A renamed step, or one that goes through the runner, leaves its
+    // exemption stale.
+    writeFileSync(
+      join(dir, "website.yml"),
+      workflow("build", "Test", "bun run test ./website/"),
+    );
+    writeFileSync(
+      join(dir, "observer.yaml"),
+      workflow("observe", "Self-test of the observer", "bun test ./observer/"),
+    );
+    expect(rawBunTestProblems(dir, [exemption])).toEqual([
+      'observer.yaml job observe step "Self-test of the observer" runs bun test directly',
+      'stale exemption: observer.yaml job observe step "Self-test" runs no bun test directly',
+    ]);
+    writeFileSync(
+      join(dir, "observer.yaml"),
+      workflow("observe", "Self-test", "bun run test ./observer/"),
+    );
+    expect(rawBunTestProblems(dir, [exemption])).toEqual([
+      'stale exemption: observer.yaml job observe step "Self-test" runs no bun test directly',
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
