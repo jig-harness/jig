@@ -854,15 +854,13 @@ export function hostAttempts(
     const elapsedMs = endedAtMs - beganAtMs;
     seat.agentEnded();
     log("ended", { workId, attempt, answer: answer.kind, exitCode });
-    await keepFailure(ports, { offer, grant, answer, signal, given, session });
+    const held = { offer, grant, answer, signal };
+    await using _kept = keepFailure(ports, { ...held, given, session });
     lease.workerEnded();
-    return finishExecution(
+    return await finishExecution(
       ports,
       {
-        offer,
-        grant,
-        answer,
-        signal,
+        ...held,
         ...(description === undefined ? {} : { description }),
         ...executionDetails(hub, order.payload.execution, exitCode, elapsedMs),
       },

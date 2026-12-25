@@ -220,7 +220,9 @@ function report(
 }
 
 function printFailures(config: HostConfig) {
-  for (const failure of readFailures(config, clock.now()))
+  for (const failure of readFailures(config, clock.now(), (file) =>
+    console.error(`unreadable: ${file}`),
+  ))
     console.log(JSON.stringify(failure));
 }
 

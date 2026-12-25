@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   cleanerFor,
@@ -24,13 +24,18 @@ import {
   type EndedRun,
   givenTo,
   inputSweep,
-  keepFailure,
+  keepFailure as startKeeping,
   readFailures,
   sweepFailureInputs,
 } from "../../packages/dispatcher/src/host/failures.ts";
 import { failedTests } from "../../packages/dispatcher/src/host/round-log.ts";
 import { list } from "./hub-read-fixture.ts";
 import { openPullWorld, ROUND } from "./hub-hold-rounds-fixture.ts";
+
+/** Until both files are written. */
+async function keepFailure(...given: Parameters<typeof startKeeping>) {
+  await using _kept = startKeeping(...given);
+}
 
 const DAY = 86_400_000;
 /** What the fixture's unit gives its agent. */
@@ -52,7 +57,8 @@ function planHarness({ harness }: World, said: string, reply: object) {
   const program = `${harness.script}-planned.ts`;
   writeFileSync(
     program,
-    `import { createInterface } from "node:readline";
+    `import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
 if (process.argv[2] === "limits") {
   console.log(JSON.stringify({ state: "unknown" }));
   process.exit(0);
@@ -69,7 +75,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       ready: true,
     });
   else if (frame.kind === "ci.repair") {
-    process.stderr.write(${JSON.stringify(said)});
+    writeFileSync(2, ${JSON.stringify(said)});
     const { kind, ...payload } = ${JSON.stringify(reply)};
     send(kind, frame, {
       workId: frame.payload.workId,
@@ -223,6 +229,25 @@ test("a failed agent leaves the end of its output beside the cause", async () =>
   expect(world.finished()).toBe(1);
 });
 
+test("a long output keeps whole lines of its end, also past a slow journal", async () => {
+  await using world = await openPullWorld();
+  let passedOn = 0;
+  using _errors = spyOn(process.stderr, "write").mockImplementation(((
+    chunk: Uint8Array,
+  ) => {
+    passedOn += chunk.length;
+    setTimeout(() => process.stderr.emit("drain"), 5);
+    return false;
+  }) as typeof process.stderr.write);
+  const said = `${"a whole line\n".repeat(30_000)}the end\n`;
+  planHarness(world, said, refusal);
+  const [failure] = await repairRedCheck(world, "failed test");
+  const { text = "", cut } = failure?.input?.agentOutput ?? {};
+  expect(cut).toBe(true);
+  expect(text).toEndWith("a whole line\nthe end\n");
+  expect(passedOn).toBe(said.length);
+});
+
 test("an output that cannot be cleaned is dropped with a note, and the cause stays", async () => {
   await using world = await openPullWorld();
   const hidden = Buffer.from(GIVEN).toString("base64");
@@ -248,7 +273,7 @@ function scratchHost() {
     clock: { now: () => nowMs, sleep: () => Promise.resolve() },
     log: (event: string, details?: object) =>
       events.push(details ? { event, details } : { event }),
-  } as unknown as Parameters<typeof keepFailure>[0];
+  } as unknown as Parameters<typeof startKeeping>[0];
   const runner = { name: "one", kind: "claude", model: "claude-opus-5" };
   const run = (
     edit: Partial<EndedRun> = {},
@@ -328,6 +353,38 @@ describe("what is recorded", () => {
     writeFileSync(join(host.directory, "hub.failures"), "");
     await keepFailure(host.ports, host.run());
     expect(host.events).toMatchObject([{ event: "failure-not-kept" }]);
+  });
+
+  test("the cause alone when its input cannot be kept", async () => {
+    using host = scratchHost();
+    const session = { output: () => Promise.reject(new Error("gone")) };
+    await keepFailure(host.ports, host.run({ session }));
+    expect(host.events).toMatchObject([{ event: "failure-input-not-kept" }]);
+    expect(host.failures()).toMatchObject([
+      { cause: { code: "ended" }, input: null },
+    ]);
+  });
+
+  test("a damaged file is named, and the other failures are read", async () => {
+    using host = scratchHost();
+    const directory = join(host.directory, "hub.failures");
+    await keepFailure(host.ports, host.run());
+    const damaged = `1700000000000-${"e".repeat(32)}.json`;
+    writeFileSync(join(directory, damaged), '{"schema":');
+    const unread: string[] = [];
+    const read = readFailures(host.places, host.now(), (file) =>
+      unread.push(file),
+    );
+    expect([...read]).toHaveLength(1);
+    expect(unread).toEqual([join(directory, damaged)]);
+  });
+
+  test("a sign-in that the run renewed is masked, old and new", async () => {
+    using host = scratchHost();
+    const renewed = "renewed-sign-in";
+    const given = { ...host.run().given, credentialsNow: () => [renewed] };
+    await keepFailure(host.ports, host.run({ given }, `${GIVEN} ${renewed}`));
+    expect(host.failures()[0]?.input?.agentOutput?.text).toBe("*** ***");
   });
 
   test("no text when a credential of the run cannot be read", async () => {

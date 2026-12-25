@@ -3,7 +3,7 @@
 // is a file of its own that ends after the configured days. Nothing of either
 // leaves this host.
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
 import { isRecord } from "../../../../plugin/shared/guards.ts";
 import { readPrivate, writePrivate } from "../private-file.ts";
@@ -28,6 +28,7 @@ const TEST_LENGTH = 200;
 const GIT_MS = 10_000;
 const SWEEP_MS = 3_600_000;
 
+const NOT_KEPT = "(not kept)";
 const DROPPED = "It may hold a secret, so it was not kept";
 
 interface Kept {
@@ -136,21 +137,35 @@ const isInput = (value: unknown): value is FailureInput =>
 function readAs<T>(
   file: string,
   isKind: (value: unknown) => value is T,
+  unread: (file: string) => void,
 ): T | undefined {
   const text = readPrivate(file);
   if (text === undefined) return undefined;
-  const value: unknown = JSON.parse(text);
-  return isKind(value) ? value : undefined;
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+  if (isKind(value)) return value;
+  unread(file);
+  return undefined;
 }
 
-/** Every recorded failure, the oldest first, with its input while it is kept. */
-export function* readFailures(places: Places, nowMs: number) {
+/** Every recorded failure, the oldest first, with its input while it is kept.
+ * `unread` is told of each file that somebody damaged, and the others follow. */
+export function* readFailures(
+  places: Places,
+  nowMs: number,
+  unread: (file: string) => void = () => undefined,
+) {
   for (const name of filesIn(directoryOf(places))) {
-    const failure = readAs(join(directoryOf(places), name), isFailure);
+    const failure = readAs(join(directoryOf(places), name), isFailure, unread);
     if (!failure) continue;
     const keptUntilMs = recordedAt(name) + keptMs(places);
     const file = join(inputsOf(places), name);
-    const input = nowMs < keptUntilMs ? readAs(file, isInput) : undefined;
+    const input =
+      nowMs < keptUntilMs ? readAs(file, isInput, unread) : undefined;
     yield {
       ...failure,
       input: input ?? null,
@@ -286,16 +301,18 @@ const DIFF = [
 /** What the change under test holds, from the host's own clone. */
 async function changeOf(
   { git, repositories }: Pick<HostConfig, "git" | "repositories">,
-  offer: Offer,
+  { offer, signal }: Pick<EndedRun, "offer" | "signal">,
   keep: (text: string) => Kept,
 ): Promise<FailureInput["change"]> {
   const commits = commitsOf(offer);
   const { baseSha, headSha } = commits;
   if (baseSha === headSha) return commits;
+  const late = AbortSignal.timeout(GIT_MS);
   const ask = cloneGit(
     git,
     repositories[offer.repo] ?? "",
-    AbortSignal.timeout(GIT_MS),
+    // The deadline that ended a run has aborted its signal already.
+    signal.aborted ? late : AbortSignal.any([signal, late]),
     GIT_MS,
   );
   const range = [`${baseSha}...${headSha}`, "--"];
@@ -319,9 +336,10 @@ async function changeOf(
 
 async function inputOf(
   config: Pick<HostConfig, "git" | "repositories">,
-  { offer, given, session }: EndedRun,
+  run: EndedRun,
   clean: Cleaner,
 ): Promise<FailureInput> {
+  const { given, session } = run;
   const output = await session.output();
   const keep = (text: string): Kept => {
     const cleaned = clean(text);
@@ -331,8 +349,8 @@ async function inputOf(
   const checks = failedChecks
     .slice(0, MOST_CHECKS)
     .map(({ checkName, runId, logExcerpt }) => ({
-      name: clean(checkName) ?? MASK_NAME,
-      runId: clean(runId) ?? MASK_NAME,
+      name: clean(checkName) ?? NOT_KEPT,
+      runId: clean(runId) ?? NOT_KEPT,
       log: logExcerpt ? keep(logExcerpt) : { dropped: "It could not be read" },
     }));
   const said = output.text ? keep(output.text) : undefined;
@@ -341,7 +359,7 @@ async function inputOf(
   );
   const tests = [...new Set(texts.flatMap(failedTests))];
   return bounded({
-    change: await changeOf(config, offer, keep),
+    change: await changeOf(config, run, keep),
     failedTests: tests
       .slice(0, MOST_TESTS)
       .map((name) => name.slice(0, TEST_LENGTH).toWellFormed()),
@@ -355,63 +373,86 @@ async function inputOf(
   });
 }
 
-const MASK_NAME = "(not kept)";
-
-/** Keep the cause of a failed run and its input. Nothing that goes wrong here
- * may change how the attempt ends. */
-export async function keepFailure(
-  { config, clock, log }: Pick<HostPorts, "config" | "clock" | "log">,
+/** The files of one failure: its cause, and then what it was judged from. */
+async function writeFailure(
+  config: Pick<HostConfig, "git" | "repositories"> & Places,
   run: EndedRun,
-): Promise<void> {
+  { source, cause }: Cause,
+  recordedAtMs: number,
+): Promise<{ readonly file: string; readonly inputError?: unknown }> {
   const { offer, grant, given } = run;
   const { workId, attempt, leaseId } = grant;
+  const file = `${recordedAtMs}-${leaseId}.json`;
+  if (!FILE.test(file)) throw new ProgramFailed("The lease names no file");
+  const now = given.credentialsNow();
+  const known =
+    given.credentials && now
+      ? [...new Set([...given.credentials, ...now])].sort(
+          (left, right) => right.length - left.length,
+        )
+      : undefined;
+  // Without the credentials no text can be checked, so none is kept.
+  const clean: Cleaner = known ? cleanerFor(known) : () => undefined;
+  const { code, reason, unrelatedChecks } = cause;
+  const failure: Failure = {
+    schema: SCHEMA,
+    source,
+    workId,
+    attempt,
+    repo: offer.repo,
+    kind: offer.actionKind,
+    recordedAtMs,
+    cause: {
+      code,
+      reason: clean(reason) ?? DROPPED,
+      ...(unrelatedChecks
+        ? {
+            unrelatedChecks: unrelatedChecks.map(
+              (check) => clean(check) ?? NOT_KEPT,
+            ),
+          }
+        : {}),
+    },
+  };
+  mkdirSync(directoryOf(config), { recursive: true, mode: 0o700 });
+  writePrivate(join(directoryOf(config), file), JSON.stringify(failure));
+  // The cause stands without its input.
   try {
-    const failed = causeOf(run);
-    if (!failed) return;
-    const now = given.credentialsNow();
-    const known =
-      given.credentials && now
-        ? [...new Set([...given.credentials, ...now])].sort(
-            (left, right) => right.length - left.length,
-          )
-        : undefined;
-    // Without the credentials no text can be checked, so none is kept.
-    const clean: Cleaner = known ? cleanerFor(known) : () => undefined;
-    const recordedAtMs = clock.now();
-    const name = `${recordedAtMs}-${leaseId}.json`;
-    if (!FILE.test(name)) throw new ProgramFailed("The lease names no file");
-    const { unrelatedChecks } = failed.cause;
-    const failure: Failure = {
-      schema: SCHEMA,
-      source: failed.source,
-      workId,
-      attempt,
-      repo: offer.repo,
-      kind: offer.actionKind,
-      recordedAtMs,
-      cause: {
-        code: failed.cause.code,
-        reason: clean(failed.cause.reason) ?? DROPPED,
-        ...(unrelatedChecks
-          ? {
-              unrelatedChecks: unrelatedChecks.map(
-                (check) => clean(check) ?? MASK_NAME,
-              ),
-            }
-          : {}),
-      },
-    };
-    // The cause first: an input without one could not be found.
-    mkdirSync(directoryOf(config), { recursive: true, mode: 0o700 });
-    writePrivate(join(directoryOf(config), name), JSON.stringify(failure));
     const input = await inputOf(config, run, clean);
-    writePrivate(join(inputsOf(config), name), JSON.stringify(input));
-    log("failure-kept", { workId, attempt, file: basename(name) });
-  } catch (error) {
-    log("failure-not-kept", {
-      workId,
-      attempt,
-      reason: error instanceof Error ? error.name : "unknown",
-    });
+    writePrivate(join(inputsOf(config), file), JSON.stringify(input));
+    return { file };
+  } catch (inputError) {
+    return { file, inputError };
   }
+}
+
+const nameOf = (error: unknown) =>
+  error instanceof Error ? error.name : "unknown";
+
+/** Keep the cause of a failed run and its input, beside whatever the attempt
+ * does next. Nothing that goes wrong here may change how the attempt ends;
+ * the disposal waits until both files are written. */
+export function keepFailure(
+  { config, clock, log }: Pick<HostPorts, "config" | "clock" | "log">,
+  run: EndedRun,
+): AsyncDisposable {
+  const { workId, attempt } = run.grant;
+  async function keep() {
+    try {
+      const cause = causeOf(run);
+      if (!cause) return;
+      const kept = await writeFailure(config, run, cause, clock.now());
+      const { file, inputError } = kept;
+      if ("inputError" in kept)
+        log("failure-input-not-kept", {
+          ...{ workId, attempt, file },
+          reason: nameOf(inputError),
+        });
+      else log("failure-kept", { workId, attempt, file });
+    } catch (error) {
+      log("failure-not-kept", { workId, attempt, reason: nameOf(error) });
+    }
+  }
+  const kept = keep();
+  return { [Symbol.asyncDispose]: () => kept };
 }

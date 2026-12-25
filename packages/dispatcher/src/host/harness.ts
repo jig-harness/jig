@@ -195,13 +195,27 @@ function frameReader(output: NodeJS.ReadableStream) {
   };
 }
 
-/** Pass a program's standard error on, and keep its end. */
+let draining: Promise<void> | undefined;
+/** Settles when this process can write its standard error again. All programs
+ * wait for the same one. */
+function errorsDrained(): Promise<void> {
+  draining ??= once(process.stderr, "drain").then(() => {
+    draining = undefined;
+  });
+  return draining;
+}
+
+/** Pass a program's standard error on, and keep its end. The program waits
+ * while nobody reads this process's own. */
 function outputTail(stream: NodeJS.ReadableStream) {
   const chunks: Buffer[] = [];
   let size = 0;
   let isCut = false;
   stream.on("data", (chunk: Buffer) => {
-    process.stderr.write(chunk);
+    if (!process.stderr.write(chunk)) {
+      stream.pause();
+      void errorsDrained().then(() => stream.resume());
+    }
     chunks.push(chunk);
     size += chunk.length;
     while (size - (chunks[0]?.length ?? size) > OUTPUT_LIMIT) {
@@ -211,6 +225,8 @@ function outputTail(stream: NodeJS.ReadableStream) {
   });
   const { promise: closed, resolve } = Promise.withResolvers<void>();
   stream.on("close", () => resolve());
+  // A pipe that breaks ends the text and no attempt.
+  stream.on("error", () => resolve());
   /** The end of it once the program is gone. A first line that may lack its
    * start is left out, because nobody could tell a secret in it. */
   return async () => {

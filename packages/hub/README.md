@@ -2576,7 +2576,8 @@ failure and leaves nothing. Neither does one whose dispatcher was killed.
 - **How long:** an input is deleted after 90 days, within an hour or so while
   the dispatcher runs, and its cause stays. Set `"failureInputDays"` in the
   host's configuration, from 1 to 3650. It also counts for inputs that are
-  already there.
+  already there. Before rolling back to an older dispatcher, remove the field:
+  an older one rejects it.
 - **Size:** one input takes at most 64 KiB. What was shortened says `cut`.
 - **What is removed:** every value of the runner's sign-in, tokens and keys of
   known shapes, values named as a password or a token, and email addresses.
