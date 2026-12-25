@@ -109,6 +109,30 @@ test("a start from the dashboard that was withdrawn is named", async () => {
   );
 });
 
+test.each([
+  [
+    "the settings after an edit",
+    { title: "A clearer title" },
+    "hold-settings-invalid",
+  ],
+  ["a close", CLOSED, "issue-closed"],
+] as const)(
+  "with invalid hold-label settings, %s is named as what stopped the result",
+  async (_, fields, code) => {
+    await using attempt = await startedAttempt();
+    const { hub, scratch } = attempt.offers;
+    await edit(attempt.offers, fields);
+    await hub.hub.recordRepoHoldLabels(
+      String(REPO_ID),
+      null,
+      scratch.clock.now(),
+    );
+    expect(await attempt.push()).toMatchObject({ code: "stale-revision" });
+    await giveUp(attempt);
+    expect(shown(attempt)?.refusalHold?.reason).toBe(publicationRefusals[code]);
+  },
+);
+
 test("a change that no longer stops the result is not named", async () => {
   await using attempt = await startedAttempt();
   await edit(attempt.offers, CLOSED);

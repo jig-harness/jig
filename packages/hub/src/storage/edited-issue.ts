@@ -137,8 +137,9 @@ function editStopAt(
 }
 
 /** What a person changed in an issue that stops its finished result, by the
- * same rule as `editedEvidenceMatches`. Undefined when no later trusted read
- * shows such a change. */
+ * rule of `editStop`. Undefined when no such change is known: no later trusted
+ * read shows one, or the facts of the admission are gone. The result may be
+ * refused all the same, which `editedEvidenceMatches` decides. */
 function editStopOf(
   tx: Queries,
   input: SourcePosition,
@@ -295,8 +296,13 @@ export function issueStop(
       return gap.reason === "access-missing" || gap.reason === "not-visible"
         ? "issue-hidden"
         : "issue-unread";
-    const holdLabels = holdLabelsFor(tx, position) ?? [];
-    return editStopOf(tx, position, { claimed, pickupLabels, holdLabels });
+    const holdLabels = holdLabelsFor(tx, position);
+    const stop = editStopOf(tx, position, {
+      claimed,
+      pickupLabels,
+      holdLabels: holdLabels ?? [],
+    });
+    return stop ?? (holdLabels ? undefined : "hold-settings-invalid");
   });
   const stop = stops.find((one) => one && one !== "issue-changed");
   return (

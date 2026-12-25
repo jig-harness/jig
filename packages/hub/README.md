@@ -1925,7 +1925,8 @@ issue back from the assignee that the claim gave it still do.
 
 A result that stops for one of these reasons ends its attempt as `refused`, and
 Work names the reason: the issue was closed, got a hold label, lost its pickup
-label or was taken back, Jig can no longer see it, or a read of it failed. A
+label or was taken back, Jig can no longer see it, a read of it failed, or the
+repository's hold-label settings are invalid. A
 hold or a stop of the work itself shows as such.
 
 A changed description stops nothing. The host compares the description with the

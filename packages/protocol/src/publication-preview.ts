@@ -87,6 +87,8 @@ export const publicationRefusals = {
   "issue-changed": "The issue changed while the attempt worked on it.",
   "issue-closed": "The issue was closed while the attempt worked on it.",
   "issue-held": "The issue got a hold label while the attempt worked on it.",
+  "hold-settings-invalid":
+    "The repository's hold-label settings are invalid, which holds its issues.",
   "issue-unmarked":
     "The issue's pickup label was taken off while the attempt worked on it.",
   "issue-reassigned":
