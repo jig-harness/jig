@@ -415,6 +415,8 @@ async function collectReplay(
   const anchorHeads = new Map<string, RecoveryCheckpoint>();
   let latest: SerialPosition = { serial: 0, opId: null };
   const seenSerials = new Set<number>();
+  // Anew for each pass: damage since the one before must stop this one.
+  const checked = await log.checkPayloads();
   for (const position of heads) {
     place.at(position.partition, position.checkpoint.seq);
     const tail = required(
@@ -423,6 +425,7 @@ async function collectReplay(
         partition: position.partition,
         localHead: position.checkpoint,
         includeLocalEntry: true,
+        checked,
       }),
     );
     verifyChain(
