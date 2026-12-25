@@ -2236,7 +2236,9 @@ it. Remove the field before you go back.
 The [takeover suite](../../tools/packages/hub-takeover.test.ts) covers the
 refusals, repeated and simultaneous commands, and a Hub that dies on either side
 of the record. The [program suite](../../tools/packages/hub-takeover-program.test.ts)
-runs the installed Hub and host from the takeover to the follow-up.
+runs the installed Hub and host from the takeover to the follow-up, and
+[another](../../tools/packages/hub-takeover-rivals-program.test.ts) with someone
+else who writes to the pull request.
 
 ## Repair the pull request
 

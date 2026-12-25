@@ -62,13 +62,15 @@ const ASK_MS = 500;
  * preload of the dispatcher reads it, see `afterApproval`. */
 export const approvalsIn = (cwd: string) => join(cwd, "approvals");
 
-/** For a preload of the dispatcher: a `setTimeout`. A publication looks
- * for its approval every five seconds. Here an approval ends the pause between
- * two of those looks, so the dispatcher looks at once, by the same look and
- * with the same count of tries. The other pauses of five seconds, such as the
- * one before it asks an unreachable Hub again, last as long as ever: only
- * `approved` in `packages/dispatcher/src/publisher/publish.ts` waits for an
- * approval, and under another name the walkthroughs would only be slower. */
+/** For a preload of the dispatcher: a `setTimeout`. A publication looks for its
+ * approval every five seconds. Here an approval ends the pause between two of
+ * those looks, so the dispatcher looks at once. Whoever waits for the approval
+ * of other work looks once more too, finds none and waits on: such a look costs
+ * nothing and counts for nothing (`steady` in the publisher's `work.ts`). The
+ * other pauses of five seconds, such as the one before it asks an unreachable
+ * Hub again, last as long as ever: only `approved` in
+ * `packages/dispatcher/src/publisher/publish.ts` waits for an approval, and
+ * under another name the walkthroughs would only be slower. */
 export const afterApproval = (cwd: string) => `((wait) => {
   const { statSync } = require("node:fs");
   const count = () =>

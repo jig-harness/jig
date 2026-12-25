@@ -83,7 +83,9 @@ test("the manifest keeps the measured shards, and no half of one is overloaded",
   }
 });
 
-test("no file of a PostgreSQL shard takes longer than one test file may", () => {
+// The seconds are of earlier runs. `scripts/test-durations.ts` holds the files of
+// a run itself to the same limit.
+test("the shard plan has no file whose known seconds reach the limit of one test file", () => {
   const slow = planned
     .flatMap(({ phases }) => phases.flatMap((phase) => phase.files))
     .filter((file) => packageTestSeconds([file]) >= 90);
