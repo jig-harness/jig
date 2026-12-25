@@ -4631,6 +4631,15 @@ pass in a row on, each one is the log's `hub.measurement` event with the fault
 `time-untrusted`. A step that fails is the same event, with the kind of
 partition and the code of the refusal or the kind of the error.
 
+A finished day is counted in pages of at most 200 stored facts, or 25 in the
+work partition, where a fact costs more reads. Each page is a decision of its
+own, so listeners run between two of them. The pages stay in memory, and the
+last decision stores all totals of the day at once. A Hub that stops in between
+has stored nothing of that day and counts it again. Evidence that arrives
+meanwhile has its page counted again. The report of a run has the whole day
+counted again, because it can change which claim of a charge counts. Confirmed
+charges are read together in the last decision.
+
 ### Reading measurements
 
 `measurementRows` answers the single facts of one partition,
@@ -4713,7 +4722,8 @@ The [matrix suite](../../tools/design/hub-storage-measurement.test.ts) records
 and reads back every stored fact. The
 [charge](../../tools/design/hub-storage-measurement-charges.test.ts),
 [retention](../../tools/design/hub-storage-measurement-retention.test.ts),
-[scope](../../tools/design/hub-storage-measurement-scope.test.ts) and
+[scope](../../tools/design/hub-storage-measurement-scope.test.ts),
+[paging](../../tools/design/hub-storage-measurement-day-pages.test.ts) and
 [upkeep](../../tools/design/hub-storage-measurement-upkeep.test.ts) suites
 cover the rest on a Hub with its recovery log.
 
