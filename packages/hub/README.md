@@ -4208,7 +4208,8 @@ yet, and the Hub does not read the disks of other hosts.
   hour, and the next read of that pull request goes on from there. Before that
   read ends, it asks again whether the kept pages still hold. The request for
   the checks counts toward the 20, and the one for the threads comes on top. If
-  only the checks changed, it reads the checks anew. If the pull request
+  only the checks changed, it reads the checks anew and keeps the threads, also
+  when only the recheck at the end of a read shows it. If the pull request
   changed, it starts over. A restart starts over too. Transport retries also
   count against the source request budget. If the check results disagree across
   reads or a required page cannot be read, readiness stays unknown.

@@ -11,6 +11,7 @@ import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import type { CoverageGapReason } from "../storage/source-model.ts";
 import {
+  CHECK_REPLAY_FIELDS,
   isSamePull,
   type PageCursors,
   PULL_REPLAY_FIELDS,
@@ -50,6 +51,8 @@ interface Part<F extends FoundPage> {
   requests: number;
   /** How many of its pages of threads an earlier read got. */
   readonly earlierThreads: number;
+  /** Only its checks moved, so the next read gets them from the first page. */
+  haveChecksMoved?: boolean;
 }
 
 interface KeptPart<F extends FoundPage> extends Part<F> {
@@ -72,9 +75,14 @@ export function createPullParts<F extends FoundPage>(nowMs: () => number) {
       const age = nowMs() - (part?.keptAtMs ?? 0);
       return age >= 0 && age < KEPT_MS ? part : undefined;
     },
-    keep(key: string, part: Part<F>, generation: number | undefined): void {
+    keep(
+      key: string,
+      part: Part<F>,
+      generation: number | undefined,
+      keptAtMs = nowMs(),
+    ): void {
       parts.delete(key);
-      parts.set(key, { ...part, generation, keptAtMs: nowMs() });
+      parts.set(key, { ...part, generation, keptAtMs });
       const [oldest] = parts.keys();
       if (parts.size > MAX_KEPT && oldest !== undefined) parts.delete(oldest);
     },
@@ -144,12 +152,11 @@ async function verifyThreads<F extends FoundPage>(
 async function verifyChecks<F extends FoundPage>(
   ask: PullAsk<F>,
   pull: Json,
-  read: PullRead<F>,
-  requests: number,
+  part: Part<F>,
 ): Promise<ReadOutcome<void>> {
-  const pages = read.checkPages();
+  const pages = part.read.checkPages();
   if (!pages.length) return ok(undefined);
-  if (requests >= MAX_PULL_READ_REQUESTS) return unread("incomplete-read");
+  if (part.requests >= MAX_PULL_READ_REQUESTS) return unread("incomplete-read");
   const { query, variables, compare } = pullCheckReplay(pull, pages);
   const operation = PULL_CHECK_REPLAY_OPERATION;
   const answer = await ask.replay({ operation, query, variables });
@@ -158,6 +165,11 @@ async function verifyChecks<F extends FoundPage>(
     case "same":
       return ok(undefined);
     case "changed":
+      part.haveChecksMoved = isSamePull(
+        object(answer.value) ?? {},
+        pull,
+        CHECK_REPLAY_FIELDS,
+      );
       return pullReadFailure("source-moved", true);
     case "incomplete":
       return unread("incomplete-read");
@@ -193,7 +205,7 @@ async function complete<F extends FoundPage>(
   const { read, earlierThreads } = part;
   const found = read.first;
   if (!found) return unread("incomplete-read");
-  const checks = await verifyChecks(ask, found.item, read, part.requests);
+  const checks = await verifyChecks(ask, found.item, part);
   if (!checks.ok) return checks;
   const earlier = read.threadPages.slice(0, earlierThreads);
   const threads = await verifyThreads(ask, found.item, earlier);
@@ -283,9 +295,10 @@ export async function gatherPull<F extends FoundPage>(
 ): Promise<ReadOutcome<TargetAnswer>> {
   const { key } = ask;
   const kept = parts.take(key);
-  const continued: Continued<F> = kept
-    ? await goOn(ask, kept, firstPage)
-    : { kind: "moved", first: firstPage };
+  const continued: Continued<F> =
+    kept && !kept.haveChecksMoved
+      ? await goOn(ask, kept, firstPage)
+      : { kind: "moved", first: firstPage };
   const begun = await partOf(ask, continued, kept);
   if (!begun.ok) {
     if (kept && ask.isCutShort(begun)) parts.keep(key, kept, kept.generation);
@@ -294,6 +307,12 @@ export async function gatherPull<F extends FoundPage>(
   if ("kind" in begun.value) return ok(begun.value);
   const part = begun.value;
   const answer = await complete(ask, part);
+  if (part.haveChecksMoved) {
+    // Checks can move in every read, and the threads must not outlive the hour.
+    const keptAtMs = part.earlierThreads > 0 ? kept?.keptAtMs : undefined;
+    parts.keep(key, part, ask.generation(), keptAtMs);
+    return answer;
+  }
   // A pull of one page would only be read again.
   if (
     !answer.ok &&
