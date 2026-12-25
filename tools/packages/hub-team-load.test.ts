@@ -12,7 +12,7 @@ import {
   timeProblems,
 } from "./hub-team-load/profile.ts";
 import { reportOf } from "./hub-team-load.ts";
-import { runLoad } from "./hub-team-load/run.ts";
+import { firstRenewals, runLoad } from "./hub-team-load/run.ts";
 
 const even = (count: number, ms: number) =>
   Array.from({ length: count }, () => ms);
@@ -99,6 +99,48 @@ test("every host of a Team holds its feed while a claim and a report get through
     expect(enter("/v1/feed")).not.toThrow();
   for (const path of ["/v1/work/claim", "/v1/work/result", "/v1/lease/renew"])
     expect(enter(path)).not.toThrow();
+});
+
+/** Whether a promise has settled once the queued work has run. */
+async function settled(promise: Promise<unknown>) {
+  let done = false;
+  void promise.then(() => {
+    done = true;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  return done;
+}
+
+test("the usage reports wait for every lease's first renewal answer", async () => {
+  const renewals = firstRenewals(["a", "b"], 60_000);
+  const waiting = renewals.awaited(new AbortController().signal);
+  renewals.answered("a");
+  renewals.answered("a");
+  expect(await settled(waiting)).toBe(false);
+  renewals.answered("b");
+  expect(await settled(waiting)).toBe(true);
+  await waiting;
+  expect(
+    await settled(firstRenewals([]).awaited(new AbortController().signal)),
+  ).toBe(true);
+});
+
+test("a renewal that never gets an answer holds the reports only to the bound", async () => {
+  const renewals = firstRenewals(["a", "b"], 50);
+  renewals.answered("a");
+  const began = performance.now();
+  await renewals.awaited(new AbortController().signal);
+  expect(performance.now() - began).toBeGreaterThanOrEqual(40);
+});
+
+test("the end of the run releases the wait at once, also before it began", async () => {
+  const renewals = firstRenewals(["a"], 60_000);
+  const over = new AbortController();
+  const waiting = renewals.awaited(over.signal);
+  expect(await settled(waiting)).toBe(false);
+  over.abort();
+  expect(await settled(waiting)).toBe(true);
+  expect(await settled(renewals.awaited(over.signal))).toBe(true);
 });
 
 test("a small load records every delivery, claim and usage report once", async () => {

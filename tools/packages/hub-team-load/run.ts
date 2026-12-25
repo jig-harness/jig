@@ -268,26 +268,35 @@ async function burst(
 }
 
 /** One promise for each lease's first renewal answer, whatever the answer. A
- * run reports its usage only after it, so that a late renewal still counts. */
-function firstRenewals(claims: Claims) {
+ * run reports its usage only after them, so that a late renewal still counts. */
+export function firstRenewals(
+  leaseIds: readonly string[],
+  withinMs = FIRST_RENEWALS_WITHIN_MS,
+) {
   const each = new Map<string, () => void>();
   const all = Promise.all(
-    claims.flatMap(({ holder }) => {
-      if (!holder) return [];
+    leaseIds.map((leaseId) => {
       const { promise, resolve } = Promise.withResolvers<void>();
-      each.set(holder.lease.leaseId, resolve);
-      return [promise];
+      each.set(leaseId, resolve);
+      return promise;
     }),
   );
   return {
     answered: (leaseId: string) => each.get(leaseId)?.(),
-    /** Every first answer, or the bound: a missing one shows in the counts. */
-    async awaited() {
-      let timer: Timer | undefined;
-      const bound = new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, FIRST_RENEWALS_WITHIN_MS);
-      });
-      await Promise.race([all, bound]).finally(() => clearTimeout(timer));
+    /** Every first answer, the bound or the end of the run, whichever comes
+     * first: a missing answer then shows in the counts. */
+    async awaited(over: AbortSignal) {
+      const { promise: ended, resolve } = Promise.withResolvers<void>();
+      const end = () => resolve();
+      const timer = setTimeout(end, withinMs);
+      over.addEventListener("abort", end, { once: true });
+      if (over.aborted) end();
+      try {
+        await Promise.race([all, ended]);
+      } finally {
+        clearTimeout(timer);
+        over.removeEventListener("abort", end);
+      }
     },
   };
 }
@@ -333,34 +342,29 @@ async function work(
       const leases = claims.flatMap(({ holder }) =>
         holder?.host === host ? [holder.lease] : [],
       );
-      try {
-        await Bun.sleep((at * everyMs) / hosts.length);
-        let { cursor } = await host.feed(hostUrl, null, 0);
-        if (at === 0) await Bun.sleep(holdFirstMs);
-        while (!over.aborted) {
-          const began = performance.now();
-          const from = cursor;
-          ({ cursor } = await timed(() => host.feed(hostUrl, from, 0)));
-          for (const lease of leases) {
-            const answer = await timed(() => host.renew(hostUrl, lease));
-            answered(lease.leaseId);
-            if (answer === "renewed") renewed.add(lease.leaseId);
-            else if (answer === "attempt-closed" && reported.has(lease.leaseId))
-              continue;
-            else refusals.push(answer);
-          }
-          const left = everyMs - (performance.now() - began);
-          ({ cursor } = await host.feed(
-            hostUrl,
-            cursor,
-            Math.round(Math.max(0, left)),
-          ));
-          // News ends a hold early, and the host still keeps to its pace.
-          await Bun.sleep(Math.max(0, everyMs - (performance.now() - began)));
+      await Bun.sleep((at * everyMs) / hosts.length);
+      let { cursor } = await host.feed(hostUrl, null, 0);
+      if (at === 0) await Bun.sleep(holdFirstMs);
+      while (!over.aborted) {
+        const began = performance.now();
+        const from = cursor;
+        ({ cursor } = await timed(() => host.feed(hostUrl, from, 0)));
+        for (const lease of leases) {
+          const answer = await timed(() => host.renew(hostUrl, lease));
+          answered(lease.leaseId);
+          if (answer === "renewed") renewed.add(lease.leaseId);
+          else if (answer === "attempt-closed" && reported.has(lease.leaseId))
+            continue;
+          else refusals.push(answer);
         }
-      } finally {
-        // A host that ends or fails holds no report back.
-        for (const lease of leases) answered(lease.leaseId);
+        const left = everyMs - (performance.now() - began);
+        ({ cursor } = await host.feed(
+          hostUrl,
+          cursor,
+          Math.round(Math.max(0, left)),
+        ));
+        // News ends a hold early, and the host still keeps to its pace.
+        await Bun.sleep(Math.max(0, everyMs - (performance.now() - began)));
       }
     }),
   );
@@ -446,7 +450,9 @@ async function present(
     const watching = Promise.all(
       pages.map((page) => watch(feed, page, RELOAD_EVERY_MS, ends)),
     );
-    const renewals = firstRenewals(claims);
+    const renewals = firstRenewals(
+      claims.flatMap(({ holder }) => (holder ? [holder.lease.leaseId] : [])),
+    );
     const working = work(host, claims, hosts, profile, reported, ends, {
       answered: renewals.answered,
       holdFirstMs: options.holdFirstRenewalMs ?? 0,
@@ -463,7 +469,7 @@ async function present(
       ),
       // Each lease is renewed once before its run reports, by order, not time.
       at(burstMs / 3, async () => {
-        await renewals.awaited();
+        await renewals.awaited(over.signal);
         over.signal.throwIfAborted();
         return await reportTwice(program, host, claims, reported);
       }),
