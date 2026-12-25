@@ -56,9 +56,12 @@ function counted(
   ready = async () => true,
 ) {
   const clock = { ms: NOON };
-  const seen = { reads: 0, purges: 0 };
+  const seen = { reads: 0, purges: 0, departures: 0 };
+  /** Runs while the figures are being read. */
+  const during: { run?: () => void } = {};
   function* cacheUse() {
     seen.reads += 1;
+    during.run?.();
     yield;
     return { repositories, sinceMs: NOON - 1, models: [], modelsLeftOut: 0 };
   }
@@ -67,7 +70,10 @@ function counted(
     _at: unknown,
     run: (storage: object, turn: () => Promise<void>) => Promise<unknown>,
   ) => {
-    const feedPosition = () => ({ purges: seen.purges });
+    const feedPosition = () => ({
+      serial: seen.departures,
+      purges: seen.purges,
+    });
     const storage = { cacheUse, feedPosition };
     const mine = last.then(() => run(storage, () => Promise.resolve()));
     last = mine;
@@ -77,6 +83,7 @@ function counted(
     hub: {
       ready,
       readViewer,
+      workLeftSince: (serial: number) => serial !== seen.departures,
       feedPurgeChanged: ({ purges }: { purges: number }) =>
         purges !== seen.purges,
     },
@@ -89,6 +96,7 @@ function counted(
     read: async (asked = request) => read(asked),
     clock,
     seen,
+    during,
   };
 }
 
@@ -130,6 +138,27 @@ test("figures are read again once a purge ended measurements", async () => {
   seen.purges += 1;
   await read();
   expect(seen.reads).toBe(2);
+});
+
+test("figures are read again once work was moved away or deleted", async () => {
+  const { read, seen } = counted(() => succeed(undefined));
+  await read();
+  seen.departures += 1;
+  await read();
+  expect(seen.reads).toBe(2);
+});
+
+test("work that goes while the figures are read refuses them", async () => {
+  const { read, seen, during } = counted(() => succeed(undefined));
+  during.run = () => {
+    seen.departures += 1;
+  };
+  expect(
+    await read().then(
+      () => "told",
+      () => "refused",
+    ),
+  ).toBe("refused");
 });
 
 test("figures resting on work outside the grant are withheld", async () => {
