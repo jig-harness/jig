@@ -311,6 +311,23 @@ describe("a sign-in path pointed at another file", () => {
     expect(start([keyed]).canLaunch(keyed)).toBe(true);
   });
 
+  test("a runner keeps its wait when one that read another part of the file is gone", () => {
+    const { root, runner, point, start } = world("claude");
+    const keyed = {
+      ...runner,
+      name: "keyed",
+      baseUrl: "https://provider.example",
+    };
+    for (const name of ["first", "second"]) {
+      mkdirSync(join(root, name), { recursive: true });
+      const text = "key-birch\nCLAUDE_CODE_OAUTH_TOKEN=token-alder\n";
+      writeFileSync(join(root, name, FILES.claude), text, { mode: 0o600 });
+    }
+    start([keyed, runner]).learn(runner, refusal);
+    point("second");
+    expect(start().canLaunch(runner)).toBe(false);
+  });
+
   test("a wait that moves onto a newer one keeps the newer refusal's time", () => {
     const { state } = world("codex");
     let time = START;

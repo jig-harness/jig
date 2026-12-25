@@ -95,11 +95,7 @@ const LASTING: Readonly<
 const lastingPart = ({ kind, baseUrl }: Runner, text: string) =>
   (baseUrl ? firstLine : LASTING[kind])(text);
 
-/** Runners that share a path can each read another part of its file. */
-function signInDigest(
-  members: readonly AccountUse[],
-  file: string,
-): string | undefined {
+function signInDigest(runner: Runner, file: string): string | undefined {
   let text: string;
   try {
     text = readFileSync(file, "utf8").trim();
@@ -107,11 +103,7 @@ function signInDigest(
     if (error instanceof Error && "code" in error) return undefined;
     throw error;
   }
-  if (!text) return undefined;
-  const parts = members.map(({ runner }) => lastingPart(runner, text) ?? text);
-  return sha256(
-    JSON.stringify([...new Set(parts)].sort((a, b) => a.localeCompare(b))),
-  );
+  return text ? sha256(lastingPart(runner, text) ?? text) : undefined;
 }
 
 function targetOf(path: string): string {
@@ -155,6 +147,8 @@ const renamed = (move: Pick<Move, "sources">, source: string | undefined) =>
 
 interface Link {
   readonly file: string;
+  /** One of the members, which all read the same part of the file. */
+  readonly runner: Runner;
   readonly target: string;
   readonly key: string;
   readonly members: readonly AccountUse[];
@@ -163,13 +157,16 @@ interface Link {
 }
 
 function openLinks(storage: Storage, uses: readonly AccountUse[]): Link[] {
+  // A provider's key and a sign-in of Claude can stand in one file.
   const byPath = Map.groupBy(uses, ({ runner, credential }) =>
-    credential ? `${runner.kind}:${resolve(credential)}` : undefined,
+    credential
+      ? `${runner.kind}:${runner.baseUrl ? "key" : ""}:${resolve(credential)}`
+      : undefined,
   );
   return [...byPath].flatMap(([path, members]) => {
     const [first] = members;
     if (!path || !first?.credential) return [];
-    const { key, credential } = first;
+    const { key, credential, runner } = first;
     const file = join(
       storage.state,
       `${storage.instance}.account-path-${sha256(path)}`,
@@ -180,11 +177,12 @@ function openLinks(storage: Storage, uses: readonly AccountUse[]): Link[] {
     return [
       {
         file,
+        runner,
         target,
         key,
         members,
         prior,
-        signIn: signInDigest(members, target),
+        signIn: signInDigest(runner, target),
       },
     ];
   });
@@ -312,7 +310,7 @@ export function followSignIns(
     remember(key: string) {
       for (const link of links) {
         if (link.key !== key) continue;
-        const signIn = signInDigest(link.members, link.target);
+        const signIn = signInDigest(link.runner, link.target);
         if (!signIn) continue;
         const kept = signIn === link.signIn ? moves.get(link) : undefined;
         bind(link, signIn, kept ?? []);
