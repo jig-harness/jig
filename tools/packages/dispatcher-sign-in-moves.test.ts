@@ -215,6 +215,85 @@ describe("a sign-in path pointed at another file", () => {
     expect(last.canLaunch(runner)).toBe(true);
   });
 
+  test("a refusal still in a slot follows two moves", () => {
+    const { runner, save, point, start } = world("codex");
+    const saved = start().savedRefusal(runner)(refusal);
+    for (const name of ["second", "third"]) {
+      save(name, "alder");
+      point(name);
+      start();
+    }
+    const restarted = start();
+    restarted.learnSaved(saved);
+    expect(restarted.canLaunch(runner)).toBe(false);
+  });
+
+  test("a refusal still in a slot follows a move there and back", () => {
+    const { runner, save, point, start, pass } = world("codex");
+    const first = start();
+    first.learn(runner, { ...refusal, retryAtMs: START + HOUR });
+    const saved = first.savedRefusal(runner)(refusal);
+    save("second", "alder");
+    point("second");
+    start();
+    point("first");
+    const restarted = start();
+    restarted.learnSaved(saved);
+    pass(2 * HOUR);
+    expect(restarted.canLaunch(runner)).toBe(false);
+  });
+
+  test("a refusal does not follow the path to another sign-in in the same file", () => {
+    const { runner, save, point, start } = world("codex");
+    const saved = start().savedRefusal(runner)(refusal);
+    save("second", "alder");
+    point("second");
+    start();
+    save("second", "birch");
+    const restarted = start();
+    restarted.learnSaved(saved);
+    expect(restarted.canLaunch(runner)).toBe(true);
+  });
+
+  test("a stop between the move and emptying the old file's wait is made good", async () => {
+    const { runner, save, point, start, state, pass, showRoom } =
+      world("codex");
+    start().learn(runner, refusal);
+    const waits = () =>
+      readdirSync(state).filter((name) => name.includes(".account-wait-"));
+    const [old = ""] = waits();
+    const before = readFileSync(join(state, old), "utf8");
+    save("second", "alder");
+    point("second");
+    start();
+    // As a process leaves it that ends just before its last write.
+    writeFileSync(join(state, old), before);
+    const restarted = start();
+    pass(HOUR);
+    showRoom();
+    await restarted.refreshBudgets(signal);
+    expect(restarted.canLaunch(runner)).toBe(true);
+    point("first");
+    expect(start().canLaunch(runner)).toBe(true);
+  });
+
+  test("a provider's key for Claude Code is known by its first line", () => {
+    const { root, runner, point, start } = world("claude");
+    const keyed = { ...runner, baseUrl: "https://provider.example" };
+    const key = (name: string, text: string) => {
+      mkdirSync(join(root, name), { recursive: true });
+      writeFileSync(join(root, name, FILES.claude), text, { mode: 0o600 });
+    };
+    key("first", "key-alder\nnote one\n");
+    start([keyed]).learn(keyed, refusal);
+    key("second", "key-alder\nnote two\n");
+    point("second");
+    expect(start([keyed]).canLaunch(keyed)).toBe(false);
+    key("third", "key-birch\nnote two\n");
+    point("third");
+    expect(start([keyed]).canLaunch(keyed)).toBe(true);
+  });
+
   test("a runner that stays on the old file keeps its wait too", () => {
     const { root, runner, save, point, start } = world("codex");
     const direct = { ...runner, name: "direct", signIn: join(root, "first") };

@@ -1309,7 +1309,8 @@ beside an issue that is offered. The host asks `jig limits` before each claim
 and again just before the start. An answer it cannot read stops nothing: then
 the host learns of the limit when an agent ends. All runners that share a
 sign-in share the learned wait. When a sign-in path is a symbolic link and you
-point it at another file with the same sign-in, the wait stays after a restart.
+point it at another file with the same sign-in, the wait stays after a restart,
+if the dispatcher had started with that path once before you moved the link.
 A successful reading taken after the refusal
 can end the wait when it comes from the quota source associated with the
 refusal and shows capacity in every affected window. When the dispatcher

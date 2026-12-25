@@ -35,7 +35,8 @@ interface Binding {
   readonly signIn: string;
   /** The quota source of each runner that signs in through this path. */
   readonly sources: Readonly<Record<string, string>>;
-  readonly moved?: Move;
+  /** Every move whose refusals may still be held in a slot. */
+  readonly moves: readonly Move[];
 }
 
 const sha256 = (text: string) =>
@@ -78,18 +79,12 @@ function googleLogin(text: string): string | undefined {
   );
 }
 
-/** The part of a sign-in file that stays when its tokens are renewed. */
-function lastingPart(kind: Runner["kind"], text: string): string | undefined {
-  switch (kind) {
-    case "codex":
-      return codexLogin(text);
-    case "antigravity":
-      return googleLogin(text);
-    case "claude":
-      return /^CLAUDE_CODE_OAUTH_TOKEN=(.+)$/m.exec(text)?.[1]?.trim();
-    case "opencode":
-      return text.split(/\r?\n/, 1)[0]?.trim();
-  }
+/** The part of a sign-in file that stays when its tokens are renewed, told by
+ * the file's own form. A key file for a provider holds its key first. */
+function lastingPart(text: string): string | undefined {
+  if (text.startsWith("{")) return codexLogin(text) ?? googleLogin(text);
+  const token = /^CLAUDE_CODE_OAUTH_TOKEN=(.+)$/m.exec(text)?.[1];
+  return (token ?? text.split("\n", 1)[0])?.trim();
 }
 
 function signInDigest(kind: Runner["kind"], file: string): string | undefined {
@@ -101,7 +96,7 @@ function signInDigest(kind: Runner["kind"], file: string): string | undefined {
     throw error;
   }
   return text
-    ? sha256(JSON.stringify([kind, lastingPart(kind, text) ?? text]))
+    ? sha256(JSON.stringify([kind, lastingPart(text) ?? text]))
     : undefined;
 }
 
@@ -167,6 +162,7 @@ function openLinks(storage: Storage, uses: readonly AccountUse[]): Link[] {
       `${storage.instance}.account-path-${sha256(path)}`,
     );
     const raw = readPrivate(file);
+    const prior: Binding | undefined = raw ? JSON.parse(raw) : undefined;
     const target = targetOf(credential);
     return [
       {
@@ -175,24 +171,75 @@ function openLinks(storage: Storage, uses: readonly AccountUse[]): Link[] {
         target,
         key,
         members,
-        prior: raw ? (JSON.parse(raw) as Binding) : undefined,
+        prior,
         signIn: signInDigest(runner.kind, target),
       },
     ];
   });
 }
 
-function bind({ file, key, members }: Link, signIn: string, moved?: Move) {
+function bind(
+  { file, key, members }: Link,
+  signIn: string,
+  moves: readonly Move[],
+) {
   const next: Binding = {
     key,
     signIn,
     sources: Object.fromEntries(
       members.map(({ runner, source }) => [runner.name, source]),
     ),
-    ...(moved && { moved }),
+    moves,
   };
   const text = JSON.stringify(next);
   if (readPrivate(file) !== text) writePrivate(file, text);
+}
+
+/** Carry the wait to the path's new file. Moves that led to the old file now
+ * lead on to the new one, while nothing was learned there since. */
+function moveOn(
+  waits: AccountWaits,
+  { key, members }: Link,
+  prior: Binding,
+): Move[] {
+  const sources = movedSources(prior, members);
+  const state = waits.get(prior.key);
+  const toRevision = waits.carry(key, state, (source) =>
+    renamed({ sources }, source),
+  );
+  const earlier = prior.moves
+    .filter(
+      ({ to, toRevision: at }) => to === prior.key && at === state.revision,
+    )
+    .map((move) => ({
+      ...move,
+      to: key,
+      toRevision,
+      sources: {
+        ...sources,
+        ...Object.fromEntries(
+          Object.entries(move.sources).map(([old, source]) => [
+            old,
+            sources[source] ?? source,
+          ]),
+        ),
+      },
+    }));
+  const latest = {
+    from: prior.key,
+    fromRevision: state.revision,
+    to: key,
+    toRevision,
+    sources,
+  };
+  return [...earlier, latest];
+}
+
+/** The moves that hold for the sign-in the path leads to now. */
+function movesOf(waits: AccountWaits, link: Link): readonly Move[] {
+  const { key, prior, signIn } = link;
+  if (!prior || prior.signIn !== signIn) return [];
+  return prior.key === key ? prior.moves : moveOn(waits, link, prior);
 }
 
 /** Take each account's wait along to the file its sign-in path leads to now.
@@ -203,38 +250,31 @@ export function followSignIns(
   uses: readonly AccountUse[],
 ) {
   const links = storage ? openLinks(storage, uses) : [];
-  const moves = new Map<Link, Move>();
-  const left = new Set<string>();
-  for (const link of links) {
-    const { key, prior, signIn, members } = link;
-    // A file that cannot be read says nothing yet: keep what was known.
-    if (!signIn) continue;
-    let moved = prior?.key === key ? prior.moved : undefined;
-    if (prior && prior.key !== key && prior.signIn === signIn) {
-      const sources = movedSources(prior, members);
-      const state = waits.get(prior.key);
-      moved = {
-        from: prior.key,
-        fromRevision: state.revision,
-        to: key,
-        toRevision: waits.carry(key, state, (source) =>
-          renamed({ sources }, source),
-        ),
-        sources,
-      };
-      left.add(prior.key);
-    }
-    if (moved) moves.set(link, moved);
-    bind(link, signIn, moved);
+  const used = new Set(uses.map(({ key }) => key));
+  /** Coming back to an old file later must not revive its old wait. An earlier
+   * process may have ended between its move and this. */
+  function leave(moves: readonly Move[]) {
+    for (const { from, fromRevision } of moves)
+      if (!used.has(from) && waits.get(from).revision === fromRevision)
+        waits.reset(from);
   }
-  for (const { key } of uses) left.delete(key);
-  // Coming back to the old file later must not revive its old wait.
-  for (const key of left) waits.reset(key);
+
+  for (const { prior } of links) leave(prior?.moves ?? []);
+  const moves = new Map<Link, readonly Move[]>();
+  for (const link of links) {
+    // A file that cannot be read says nothing yet: keep what was known.
+    if (!link.signIn) continue;
+    const found = movesOf(waits, link);
+    moves.set(link, found);
+    bind(link, link.signIn, found);
+  }
+  for (const found of moves.values()) leave(found);
 
   return {
     /** The refusal, and the same one under each path its sign-in moved to. */
     forward(saved: AccountRefusal): AccountRefusal[] {
       const followed = [...moves.values()]
+        .flat()
         .filter(
           (move) =>
             move.from === saved.key && move.fromRevision === saved.revision,
@@ -260,7 +300,9 @@ export function followSignIns(
       for (const link of links) {
         if (link.key !== key) continue;
         const signIn = signInDigest(link.kind, link.target);
-        if (signIn) bind(link, signIn, moves.get(link));
+        if (!signIn) continue;
+        const kept = signIn === link.signIn ? moves.get(link) : undefined;
+        bind(link, signIn, kept ?? []);
       }
     },
   };

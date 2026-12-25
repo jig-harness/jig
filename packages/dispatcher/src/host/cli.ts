@@ -197,7 +197,9 @@ function clearLimit(config: HostConfig, name?: string) {
   waits.clear(key);
   log("account-limit-cleared", {
     runner: runner.name,
-    runners: members.map((use) => use.runner.name).sort(),
+    runners: members
+      .map((use) => use.runner.name)
+      .sort((left, right) => left.localeCompare(right)),
   });
 }
 
