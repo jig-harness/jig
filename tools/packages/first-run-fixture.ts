@@ -22,6 +22,7 @@ import { VERDICT } from "../../packages/harness/src/isolation.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { openForge } from "./first-run-forge.ts";
+import { planAgent, USAGE_LINE } from "./harness/session.ts";
 import {
   FORGE_HOST,
   homeEnv,
@@ -40,10 +41,16 @@ import {
   openSources,
   pullDelivery,
   readHub,
+  SOONER_PRELOAD,
   sourcesConfig,
 } from "./hub-sources-fixture.ts";
 
-import { type Item, openHostUnit, workIdOf } from "./first-run-host.ts";
+import {
+  afterApproval,
+  type Item,
+  openHostUnit,
+  workIdOf,
+} from "./first-run-host.ts";
 
 export const REPO = "example-owner/sample";
 const FORGE_TOKEN = "example-publisher-token";
@@ -91,6 +98,48 @@ export const cutsOf = (
     .flatMap((cut): Cut[] => [cut, { ...cut, after: true }])
     .toSpliced(0, 0, ...(admission === "reserve" ? [{ path: ANSWER }] : []));
 
+/** What the next agent leaves of an issue, at once or when it is told to. */
+export function planChange(
+  suite: Suite,
+  { forge }: Pick<FirstRun, "forge">,
+  text: string,
+  stays = false,
+  base = "main",
+) {
+  planAgent(suite, {
+    files: {
+      "a.patch": forge.patchOf(text, base),
+      "pr.json": JSON.stringify({
+        title: text.trim(),
+        body: "Why.",
+        draft: true,
+      }),
+      "jig-result.json": JSON.stringify({
+        schema: "jig-worker-result/v1",
+        summary: "Said more.",
+        artifacts: [
+          { artifactId: "patch", kind: "patch", relativePath: "a.patch" },
+          { artifactId: "pr", kind: "pr-draft", relativePath: "pr.json" },
+        ],
+        proposedBranch: "main",
+      }),
+    },
+    stdout: USAGE_LINE,
+    ...(stays ? { stays: "until signalled" } : {}),
+  });
+}
+
+/** Writes the database's two logins where the Hub reads them and provisions it. */
+export function provisionHub(
+  { config, run }: Program,
+  { writer, operator }: { writer: string; operator: string },
+  sources: object,
+) {
+  writeFileSync(config.recoveryUrlFile, writer);
+  writeFileSync(config.recoveryOperatorUrlFile, operator);
+  run("provision", { sources });
+}
+
 /** `publisher` is what its owner sets beside the least. */
 export async function openFirstRun(
   suite: Suite,
@@ -101,6 +150,7 @@ export async function openFirstRun(
   const { cwd, config, enrollment } = program;
   const at = (...parts: string[]) => join(cwd, ...parts);
   const apis = await openSources(config.instanceId);
+  apis.start.preload = SOONER_PRELOAD;
   const forgeRoot = at("forge");
   mkdirSync(forgeRoot);
   const forge = openForge(forgeRoot, REPO, FORGE_TOKEN);
@@ -185,7 +235,8 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
     }),
   );
 
-  // A minute between two renewals is three seconds here. No other time differs.
+  // A minute between two renewals is three seconds here, and an approval ends
+  // the pause of the publication that waits for it. No other time differs.
   const clock = at("renews-sooner.js");
   const killBeforeReport = at("kill-before-pull-report");
   const killPushAt = at("kill-push-at");
@@ -269,8 +320,9 @@ globalThis.fetch = Object.assign((url, options) => {
   return fetch(url, options);
 }, fetch);
 const wait = globalThis.setTimeout;
+const pause = ${afterApproval(cwd)};
 globalThis.setTimeout = Object.assign(
-  (run, ms, ...rest) => wait(run, ms === ${RENEW_MS} ? 3_000 : ms, ...rest),
+  (run, ms, ...rest) => pause(run, ms === ${RENEW_MS} ? 3_000 : ms, ...rest),
   wait,
 );
 `,

@@ -88,8 +88,10 @@ When an answer is missing:
    and read until the Hub starts again.
 
 The [store tests](../../tools/packages/hub-postgres-store.test.ts) run one set
-of contract cases on both engines, and break the connection in four ways at
-every statement of a decision. This writer has no recovery log yet.
+of contract cases on both engines, and
+[others](../../tools/packages/hub-postgres-store-breaks.test.ts) break the
+connection in four ways at every statement of a decision. This writer has no
+recovery log yet.
 
 ### Saying a statement to PostgreSQL
 

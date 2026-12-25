@@ -329,7 +329,8 @@ restores, and meets each refusal that an operator can cause.
 `hub-sources-program.test.ts` sends it signed and forged deliveries, then reads
 the items with the installed harness's `jig hub`, and a
 module loaded before the program (`hub-sources-preload.ts`) answers for GitHub
-and Linear on loopback. `hub-dispatch-program.test.ts` enrolls a host and offers
+and Linear on loopback. `hub-sources-burst-program.test.ts` sends it a burst,
+stops it and interrupts its repair. `hub-dispatch-program.test.ts` enrolls a host and offers
 it one issue with the command and one by its label. `hub-connector-program.test.ts`
 enrolls a private connector, sends its reports beside such deliveries and narrows
 its grant while one commits. `hub-shipped-routes.test.ts` reads
@@ -356,6 +357,7 @@ JIG_HUB_POSTGRES_TEST_URL=$(tools/packages/start-hub-postgres.sh) &&
   export JIG_HUB_POSTGRES_TEST_URL &&
   bun run test --parallel=1 ./tools/packages/hub-program.test.ts \
     ./tools/packages/hub-sources-program.test.ts \
+    ./tools/packages/hub-sources-burst-program.test.ts \
     ./tools/packages/hub-dispatch-program.test.ts \
     ./tools/packages/hub-connector-program.test.ts \
     ./tools/packages/hub-shipped-routes.test.ts
@@ -364,9 +366,10 @@ JIG_HUB_POSTGRES_TEST_URL=$(tools/packages/start-hub-postgres.sh) &&
 Each walkthrough provisions and drops its own database. Walkthroughs can
 share the disposable PostgreSQL pair.
 
-`recovery-log/hub-start.test.ts` runs the Hub's start against the same server,
-and `recovery-log/postgres-checkpoint.test.ts` the log reads beneath it, each
-in databases that it creates and removes. They damage the log below the Hub's
+`recovery-log/hub-start.test.ts` and `recovery-log/hub-start-long-log.test.ts`
+run the Hub's start against the same server, and
+`recovery-log/postgres-checkpoint.test.ts` the log reads beneath it, each in
+databases that it creates and removes. They damage the log below the Hub's
 checkpoint, trigger each pause and start on a log of 400,000 entries, which
 takes about 30 seconds and a gigabyte of memory. Run them after the
 walkthroughs: all of them at once can use up the server's 100 connections.

@@ -921,8 +921,10 @@ the first host too are approved on the host. A dashboard merge with
 `"identity": "publisher"` stops once a second host is enrolled; it needs the
 App. The [two-host suite](../../tools/packages/hub-several-hosts.test.ts)
 covers the choice, a host killed mid-attempt and the follow-ups. The
-[outage walkthroughs](../../tools/packages/host-outage.test.ts) take the network
-of one host, or the Hub, away for ten minutes and count the pull requests.
+outage walkthroughs take the network of
+[one host](../../tools/packages/host-outage.test.ts), or
+[the Hub](../../tools/packages/host-outage-kept.test.ts), away for ten minutes
+and count the pull requests.
 
 ### Rolling upgrades
 
@@ -2520,9 +2522,12 @@ record and terminal result show which writes landed and link to them. To undo
 a close, reopen the issue in its tracker. The Hub records the close against
 the merge and will leave the reopened issue open for that merge.
 
-The [installed walkthrough](../../tools/packages/after-merge.test.ts) covers a
-squashed merge while the Hub is down, a merge that is seen again, a host that
-dies, a stop, a revert and a pull request closed without a merge.
+The installed walkthroughs cover a
+[squashed merge while the Hub is down](../../tools/packages/after-merge.test.ts)
+and a merge that is seen again, a
+[host that dies](../../tools/packages/after-merge-kills.test.ts), a
+[stop and a revert](../../tools/packages/after-merge-queue.test.ts), and a
+[pull request closed without a merge](../../tools/packages/after-merge-limits.test.ts).
 
 ## When work stops
 

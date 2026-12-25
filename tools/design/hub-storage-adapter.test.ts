@@ -700,7 +700,7 @@ function competingClaim(
 }
 
 for (const target of [branch, assignment]) {
-  // PostgreSQL lets one Hub write at a time: hub-postgres-recovery.test.ts.
+  // PostgreSQL lets one Hub write at a time: hub-postgres-recovery-sessions.test.ts.
   test.skipIf(onPostgres)(
     `one of two independent writers wins the ${target.kind} claim`,
     async () => {

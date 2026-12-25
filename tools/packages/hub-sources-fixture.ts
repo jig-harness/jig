@@ -36,6 +36,11 @@ import {
 } from "./source-bindings/github-registry.ts";
 
 export const PRELOAD = join(import.meta.dirname, "hub-sources-preload.ts");
+/** The same, with a second between two reads that deliveries ask for. */
+export const SOONER_PRELOAD = join(
+  import.meta.dirname,
+  "hub-sources-sooner-preload.ts",
+);
 
 export function webhookHealth(feed: string, token: string) {
   return sendRequest(new URL(feed), {
