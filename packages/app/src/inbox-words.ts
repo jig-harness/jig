@@ -3,7 +3,8 @@
 // shown as it came, so an older or newer Hub is still readable.
 import type { ViewerInboxItem } from "@jig/protocol/contract";
 import { words } from "./dom.ts";
-import { asksHub, issueOf } from "./hub-question.ts";
+import { asksHub, workOf } from "./hub-question.ts";
+import { isUnread, roundNext, roundsStopped } from "./round-card.ts";
 
 /** Each kind of item, told apart by its category, its ID and its summary. */
 type Kind =
@@ -21,6 +22,7 @@ type Kind =
   | "followup"
   | "followup-manual"
   | "away"
+  | "away-write"
   | "exhausted";
 
 const reviewKind = (summary: string): Kind =>
@@ -32,9 +34,13 @@ const reviewKind = (summary: string): Kind =>
 
 const HANDED_OFF = ["refused", "round", "away", "followup-manual"] as const;
 
-const handedOffKind = (inboxId: string): Kind =>
-  HANDED_OFF.find((kind) => inboxId.startsWith(`${kind}:`)) ??
-  (inboxId.startsWith("followup") ? "followup" : "exhausted");
+function handedOffKind(inboxId: string, summary: string): Kind {
+  const kind = HANDED_OFF.find((prefix) => inboxId.startsWith(`${prefix}:`));
+  // A stop gives up an unpublished result, but settles no write.
+  if (kind === "away" && summary.startsWith("Machine away with a write "))
+    return "away-write";
+  return kind ?? (inboxId.startsWith("followup") ? "followup" : "exhausted");
+}
 
 export function kindOf({ category, inboxId, summary }: ViewerInboxItem): Kind {
   switch (category) {
@@ -52,7 +58,7 @@ export function kindOf({ category, inboxId, summary }: ViewerInboxItem): Kind {
     case "merge-ready":
       return "merge-ready";
     case "budget-exhausted":
-      return handedOffKind(inboxId);
+      return handedOffKind(inboxId, summary);
   }
 }
 
@@ -68,7 +74,12 @@ interface Words {
 const lowerFirst = (text: string) =>
   `${text.slice(0, 1).toLowerCase()}${text.slice(1)}`;
 
-const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
+const texts: Readonly<
+  Record<Exclude<Kind, "question" | "round">, Words> & {
+    /** Its other words depend on the item: round-card.ts. */
+    round: Pick<Words, "label" | "ask">;
+  }
+> = {
   "unknown-merge": {
     label: "Unknown merge",
     ask: (name) => `Did ${name} merge?`,
@@ -84,8 +95,8 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
   "unknown-write": {
     label: "Unknown write",
     ask: (name, lead) => `Did the ${lowerFirst(lead)} for ${name} arrive?`,
-    why: "Jig could not confirm whether this write succeeded.",
-    next: "Check the destination on GitHub or your tracker before resolving it on the hub with resolve-effect.",
+    why: "The connection ended before Jig heard whether this write succeeded. Until that is settled, Jig holds this work and sends nothing twice.",
+    next: "Jig looks at the destination again and shows you what is there. Your answer is recorded with your name. If it did not arrive, Jig may offer the same write to a machine once more.",
   },
   publication: {
     label: "Needs approval",
@@ -131,14 +142,18 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
   round: {
     label: "Repair handed off",
     ask: (name) => `Take over ${name}?`,
-    why: "Automatic repair rounds stopped for this pull request.",
-    next: "Open it in Work to inspect the latest rounds and take over.",
   },
   away: {
     label: "Machine away",
     ask: (name) => `Wait for the machine that holds ${name}?`,
     why: "This machine finished work that it has not published, and its lease on the work ended over an hour ago. Only that machine holds the result, so Jig starts nothing in its place.",
     next: "Bring the machine back. If this item stays, the result can only be given up: open the work, choose Stop under More requests, and release the stop once Work shows that the attempt ended. Jig can then try again while attempts remain.",
+  },
+  "away-write": {
+    label: "Machine away",
+    ask: (name) => `Wait for the machine that worked on ${name}?`,
+    why: "This machine opened the pull request, but Jig could not confirm whether another write of it succeeded. Its lease on the work ended over an hour ago. The pull request gets no repair until that write is settled.",
+    next: "Bring the machine back. If it never returns, ask whoever runs the hub to revoke the machine and then resolve the write with resolve-effect. Stop does not settle the write.",
   },
   "followup-manual": {
     label: "Follow-up handed off",
@@ -210,6 +225,8 @@ export function titleOf(item: ViewerInboxItem): string {
   if (kind === "question")
     return item.decision?.framing.call.question ?? item.summary;
   const read = parts(item.summary);
+  if (read && isUnread(item))
+    return `Read ${read.title ? `“${read.title}”` : read.ref} again?`;
   return read
     ? texts[kind].ask(read.title ? `“${read.title}”` : read.ref, read.lead)
     : item.summary;
@@ -219,6 +236,7 @@ const LABEL_MAX = 60;
 
 export function labelOf(item: ViewerInboxItem): string {
   const kind = kindOf(item);
+  if (kind === "round" && isUnread(item)) return "Not fully read from GitHub";
   if (kind !== "question") return texts[kind].label;
   const label = words(item.decision?.framing.class ?? "Decision");
   // An agent may name the kind of its question as it likes.
@@ -229,14 +247,16 @@ export function labelOf(item: ViewerInboxItem): string {
  * number of its work. */
 export function refOf(item: ViewerInboxItem): string | undefined {
   if (item.category !== "needs-decision") return parts(item.summary)?.ref;
-  // The Hub names a question after its attempt; a person knows the issue.
+  // The Hub names a question after its attempt; a person knows the issue
+  // or the pull request.
   return item.decision && asksHub(item)
-    ? issueOf(item.decision)
+    ? workOf(item.decision)
     : item.decision?.key;
 }
 
 export function whyOf(item: ViewerInboxItem): string | undefined {
   const kind = kindOf(item);
+  if (kind === "round") return roundsStopped(item);
   return kind === "question"
     ? item.decision?.framing.call.why
     : texts[kind].why;
@@ -246,6 +266,7 @@ export function whyOf(item: ViewerInboxItem): string | undefined {
 export function nextOf(item: ViewerInboxItem): string {
   const kind = kindOf(item);
   if (kind === "question") return "Open the source to settle this one.";
+  if (kind === "round") return roundNext(item);
   // Only an issue's own result opens a pull request.
   return kind === "publication" && item.workId.startsWith("pull:")
     ? ROUND_NEXT

@@ -1,6 +1,7 @@
 // Scope: what a person can do to the selected record: dispatch an issue with
 // their own tracker account, or ask the Hub for a change.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
+import { mayStartAgain } from "./direct-dispatch.ts";
 import { h } from "./dom.ts";
 import { HubActions } from "./hub-actions.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
@@ -25,7 +26,7 @@ function isDispatchable(row: ViewerRowUpdate, state: LiveState): boolean {
       row.driveState === "held" ||
       row.driveState === "stopped") &&
     !row.linkedPulls?.some(({ state: pull }) => pull === "open") &&
-    (!row.hostId || !row.linkedPulls?.length) &&
+    mayStartAgain(row) &&
     !row.blockerKinds?.includes("human-decision")
   );
 }

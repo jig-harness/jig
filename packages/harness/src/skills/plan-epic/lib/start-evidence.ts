@@ -16,7 +16,6 @@ import {
   readClaimMarker,
   readClaimOutcome,
 } from "../../../shared/pickup/claim-marker.ts";
-import { UNKNOWN_ASSOCIATION } from "../../../../../../plugin/shared/tracker/comment-port.ts";
 import { readLinkedPr } from "../../../shared/pickup/linked-pr.ts";
 import { trackerConfigFrom } from "../../../../../../plugin/shared/tracker/config.ts";
 import {
@@ -28,7 +27,7 @@ import {
 import { openTracker } from "../../../shared/tracker/index.ts";
 import { issueKeysOrNull } from "../../../../../../plugin/shared/tracker/keys.ts";
 import type {
-  IssueComment,
+  CommentFact,
   Tracker,
 } from "../../../../../../plugin/shared/tracker/port.ts";
 import { trustedComment } from "./move-record.ts";
@@ -43,21 +42,17 @@ export type StartEvidence = (key: string) => Promise<string | null>;
 /** What the comments say about a claim marker on the child. */
 export type ClaimStatus = "none" | "live" | "indeterminate";
 
-function unverifiedComment(c: IssueComment): boolean {
-  return (
-    c.self !== true &&
-    (c.authorAssociation === undefined ||
-      c.authorAssociation === "" ||
-      c.authorAssociation === UNKNOWN_ASSOCIATION)
-  );
+function unverifiedComment(c: CommentFact): boolean {
+  return c.unverifiedAuthority === true;
 }
 
-/** The attempts a trusted comment recorded a terminal claim outcome for. */
-function endedAttempts(comments: readonly IssueComment[]): Set<string> {
+/** The attempts a verified comment recorded a terminal claim outcome for. */
+function endedAttempts(comments: readonly CommentFact[]): Set<string> {
   const ended = new Set<string>();
   for (const c of comments) {
-    // Only the planner's credential or a trusted author can end a claim; a
-    // marker-shaped outcome from anyone else must not free a live one.
+    // Only a comment whose author the tracker verified as a repository writer
+    // or the planner's own credential can end a claim; a marker-shaped outcome
+    // from anyone else must not free a live one.
     if (!trustedComment(c)) continue;
     const outcome = readClaimOutcome(c.body);
     if (outcome !== null && isTerminalClaimOutcome(outcome.outcome))
@@ -69,12 +64,14 @@ function endedAttempts(comments: readonly IssueComment[]): Set<string> {
 /**
  * Whether the comments hold a claim marker no terminal outcome (`released` or
  * `unresolved`, matching `claim-token.ts`) ended. Both a claim and the outcome
- * that ends it count only from the planner's credential or a trusted author.
- * A verified non-writer's comment is ignored, while an unended claim-shaped
- * comment whose authorship cannot be verified yields `indeterminate` so the
- * planner does not proceed as though no claim exists.
+ * that ends it count only when the tracker verifies the comment's author
+ * (`CommentFact.trusted`: verified repository write access or the planner's
+ * own credential, never a relationship label). A verified non-writer's comment
+ * is ignored, while an unended claim-shaped comment whose authorship cannot be
+ * verified yields `indeterminate` so the planner does not proceed as though no
+ * claim exists.
  */
-export function claimStatus(comments: readonly IssueComment[]): ClaimStatus {
+export function claimStatus(comments: readonly CommentFact[]): ClaimStatus {
   const ended = endedAttempts(comments);
   let sawIndeterminate = false;
   for (const c of comments) {
@@ -87,7 +84,7 @@ export function claimStatus(comments: readonly IssueComment[]): ClaimStatus {
 }
 
 /** Whether a verified live claim marker holds the child. */
-export function liveClaim(comments: readonly IssueComment[]): boolean {
+export function liveClaim(comments: readonly CommentFact[]): boolean {
   return claimStatus(comments) === "live";
 }
 
@@ -128,7 +125,7 @@ export function defaultStartEvidence(
 ): StartEvidence {
   return async (key) => {
     const tracker = open();
-    const status = claimStatus(await tracker.listComments(key));
+    const status = claimStatus((await tracker.issueComments(key)).comments);
     if (status === "live") return "a live claim marker is on it";
     if (status === "indeterminate")
       return "a claim marker is on it whose author cannot be verified";

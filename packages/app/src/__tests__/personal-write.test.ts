@@ -701,6 +701,38 @@ test("hosted Dispatch takes a retried issue and refuses a published one", async 
   expect(
     dispatchFault({ ...retried, linkedPulls: [pull] }, fixture.state),
   ).toContain("not waiting");
+  // One that a person merged says nothing against the retry.
+  expect(
+    dispatchFault(
+      {
+        ...retried,
+        linkedPulls: [{ ...pull, state: "merged", linkSource: "pr-body" }],
+      },
+      fixture.state,
+    ),
+  ).toBeUndefined();
+  // A person resumed what the merged one left of the issue.
+  const resumed = { ...retried, reason: "Another attempt is available." };
+  for (const state of ["merged", "closed"] as const)
+    expect(
+      dispatchFault(
+        { ...resumed, linkedPulls: [{ ...pull, state }] },
+        fixture.state,
+      ),
+    ).toBeUndefined();
+  for (const state of ["open", "draft"] as const)
+    expect(
+      dispatchFault(
+        {
+          ...resumed,
+          linkedPulls: [
+            { ...pull, state: "merged" },
+            { ...pull, pullId: "9", prNumber: 9, state },
+          ],
+        },
+        fixture.state,
+      ),
+    ).toBeDefined();
   expect(
     dispatchFault({ ...retried, state: "blocked" }, fixture.state),
   ).toContain("not waiting");

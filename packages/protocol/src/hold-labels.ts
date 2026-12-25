@@ -85,10 +85,12 @@ export function parseHoldLabels(
   return holdLabelsFromConfig(parsed);
 }
 
-/** The first label on an item that matches any hold label, if any. */
+/** The first label on an item that matches any hold label, if any, as the
+ * item carries it. Label names compare without case, as GitHub's do. */
 export function matchedHoldLabel(
   labels: readonly string[],
   holds: readonly string[] = DEFAULT_HOLD_LABELS,
 ): string | undefined {
-  return labels.find((label) => holds.includes(label));
+  const wanted = new Set(holds.map((hold) => hold.toLowerCase()));
+  return labels.find((label) => wanted.has(label.toLowerCase()));
 }

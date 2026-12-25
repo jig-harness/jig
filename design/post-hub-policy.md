@@ -40,13 +40,13 @@ cannot stand in for proof. Unlinking stops dependent routes immediately.
 For each selected identity intersect current GitHub access, organization
 and repository grants, viewer scope and any required team restriction.
 A tracker fact also needs current tracker access. A personal working set
-then filters lists and their totals, never Inbox or notifications (proposed,
-[question 2](hub-two-people.md#open-questions)).
+then filters lists and their totals, never Inbox or notifications
+([choice 2](hub-two-people.md#what-the-maintainers-decided)).
 The picker offers all eligible repositories, including
 permitted extras outside the team default. An empty selection shows none.
 Use stable repository IDs across renames and reverify transfers. Show a
-configured repository logo, then a verified repository social preview where the
-Hub reads one, then a deterministic monogram. Serve images through an authorized reader with
+configured repository logo, then a deterministic monogram, and no social preview
+([choice 1](hub-two-people.md#what-the-maintainers-decided)). Serve images through an authorized reader with
 approved origins and bounded media types and sizes. Avoid external browser
 requests that expose private selections.
 
@@ -86,15 +86,15 @@ Recheck at claim, launch and before publishing. For an attempt on a person's
 own account, reassignment invalidates the old offer, stops further effects and
 drains or fences outstanding work. On a shared account a finished result is
 still published, unless the claim itself assigned the issue and somebody took it
-away ([each moment of a reassignment](hub-two-people.md#reassignment);
-whether it stays so is [question 4](hub-two-people.md#open-questions)).
+away ([each moment of a reassignment](hub-two-people.md#reassignment),
+[choice 4](hub-two-people.md#what-the-maintainers-decided)).
 Reconcile an uncertain publication and settle its original reservation
 before admitting a successor. Never transfer credentials or charges.
 An executor can serve both developers without owning either identity.
 
 My work shows eligible accounts, model, payer, remaining slots (for a shared
-account only to viewers of the whole fleet, proposed,
-[question 6](hub-two-people.md#open-questions)), quota,
+account only to viewers of the whole fleet,
+[choice 6](hub-two-people.md#what-the-maintainers-decided)), quota,
 last refresh and a safe reason for waiting. Hide other people's private
 accounts. Require provider-supported personal consent on the executor,
 with scoped revocation. Account freshness, monetary reservations and slot

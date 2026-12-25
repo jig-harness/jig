@@ -51,18 +51,21 @@ export interface HubDatabase {
 }
 
 const sqliteDatabase = (config: ListenerStorageConfig): HubDatabase => {
-  const { databasePath } = config;
+  const { databasePath, openWaitMs } = config;
   return {
     provision: async () => provision(config),
-    isProvisioned: async () => isProvisioned(databasePath),
+    isProvisioned: async () => isProvisioned(databasePath, openWaitMs),
     isCopy: async () =>
       // A log that a replaced database left behind is not part of its
       // successor.
-      existsSync(databasePath) && inspectDatabase(databasePath).foreignLog,
+      existsSync(databasePath) &&
+      inspectDatabase(databasePath, openWaitMs).foreignLog,
     verify: async () => verifyStored(config),
     isUnused: async () => isUnused(databasePath),
-    lastFence: async () => inspectDatabase(databasePath).progress.fence,
-    isLastRuns: async (recorded) => sameDatabase(databasePath, recorded),
+    lastFence: async () =>
+      inspectDatabase(databasePath, openWaitMs).progress.fence,
+    isLastRuns: async (recorded) =>
+      sameDatabase(databasePath, recorded, openWaitMs),
     read: async (read) => readStored(config, read),
     fill(write) {
       const { sqlite } = connect(config);

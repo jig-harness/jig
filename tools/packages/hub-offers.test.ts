@@ -820,11 +820,9 @@ test("a held poll answers when an offer comes, when the Hub stops, and when the 
   const { hub, feed, dispatch } = offers;
   const { hostId } = await offers.join();
   const { cursor } = await feed.poll(null);
-  const held = () => feed.ask(cursor, { waitMs: 30_000 });
-
-  const offered = held();
+  const offered = await feed.hold(cursor);
   await dispatch();
-  expect((await offered).payload).toMatchObject({ events: [{}] });
+  expect((await offered.answer).payload).toMatchObject({ events: [{}] });
 
   const began = performance.now();
   const { cursor: after } = await feed.poll(cursor);
@@ -832,15 +830,16 @@ test("a held poll answers when an offer comes, when the Hub stops, and when the 
   expect(waited.events).toEqual([]);
   expect(performance.now() - began).toBeGreaterThan(690);
 
-  const stopped = feed.ask(after, { waitMs: 30_000 });
-  await Bun.sleep(100);
+  const stopped = await feed.hold(after);
   await hub.restart(Number(new URL(hub.pin.hubUrl).port));
-  expect(await stopped).toMatchObject({ status: 200, payload: { events: [] } });
+  expect(await stopped.answer).toMatchObject({
+    status: 200,
+    payload: { events: [] },
+  });
 
-  const revoked = feed.ask(after, { waitMs: 30_000 });
-  await Bun.sleep(100);
+  const revoked = await feed.hold(after);
   await hub.admin.revokeHost({ hostId, actor: "operator" });
-  expect(await revoked).toMatchObject({
+  expect(await revoked.answer).toMatchObject({
     status: 401,
     payload: { code: "credential-revoked" },
   });

@@ -42,6 +42,7 @@ Its message starts with "Switched on by Kit until 27 Dec." for the switch or
 | `check-failed` | | a failed check to be fixed; then the failed checks by name, where the Hub names them: "Failed checks: gates, lint." | The switch |
 | `conflict` | | a conflict to be fixed | The switch |
 | `threads` | | review | The switch |
+| `findings` | | the reviewer’s severe findings to be answered; then each by severity and place, where the Hub names them: "Open findings: high at src/a.ts:12." | The switch |
 | `approval` | | approval | The switch |
 | `review` | | Jig’s reviewer to review this commit | The switch |
 | `changes-requested` · | | requested changes | The switch |
@@ -56,7 +57,7 @@ Its message starts with "Switched on by Kit until 27 Dec." for the switch or
 | `host-silent` | Report stale | Pine last reported 32 minutes ago. Wait for a new report. | The switch |
 | `hold`, `stop` | On hold | A person must lift the hold before this can merge. | Lift hold |
 | **Who acts next** (a line under the wait sentence, heading Waiting, Auto-merge on or Queued) | | | |
-| a wait only a person settles | | A person acts next: then each act once, in the order of the waits: mark it ready, lift the hold, lift the stop, approve it, make the decision, update the branch, answer the requested changes, answer the review threads, re-run the failed check or re-arm the drive, fix the conflict, and open the pull request on GitHub where Jig could not read which branch rule holds it back. While the agent works (`jig-working`), the requested changes, threads, failed check and conflict are its own. | The switch |
+| a wait only a person settles | | A person acts next: then each act once, in the order of the waits: mark it ready, lift the hold, lift the stop, approve it, make the decision, update the branch, answer the requested changes, answer the review threads, answer the reviewer’s findings on GitHub, re-run the failed check or re-arm the drive, fix the conflict, and open the pull request on GitHub where Jig could not read which branch rule holds it back. While the agent works (`jig-working`), the requested changes, threads, findings, failed check and conflict are its own. | The switch |
 | every wait settles by itself | | Nobody needs to act: this settles by itself. | The switch |
 | a wait on another pull request (`dependency`) and no person's act, an agent's check (`merge-check`) nobody asked for yet, or any code the page does not know | | No line. | The switch |
 | **Whose work and how long** (a line under the pull request; the list says "Outside Jig" beside it and "for 3h 5m" under Ready, and above the order "longest ready for 3h 5m") | | | |

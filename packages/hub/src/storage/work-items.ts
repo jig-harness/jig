@@ -274,7 +274,7 @@ export function workItemOperations(
   const { sourceItem } = sourceItemOperations(db);
 
   function openOffer(workId: string, nowMs: number) {
-    if (lacks(db, workId, "offer")) return undefined;
+    if (lacks(db, workId, "pendingOffer")) return undefined;
     const row = first<{ expires_ms: bigint; host_id: string }>(
       db,
       sql`SELECT expires_ms,host_id FROM offer WHERE p='work' AND work_id=${workId}
@@ -561,17 +561,12 @@ export function workItemOperations(
         managed,
         sharedOpenings,
         judgment,
+        newest?.grantedAtMs,
       ),
       ...(repair ? { repair } : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
-      ...askedRetryField(
-        db,
-        workId,
-        sourceOpen,
-        ordered?.order.remaining,
-        newest?.attempt,
-      ),
+      ...askedRetryField(db, workId, sourceOpen, nowMs, ordered, newest),
       ...(has("offered") || ordered
         ? placement(workId, nowMs, ordered !== undefined, running)
         : {}),
@@ -791,7 +786,7 @@ export function workItemOperations(
     const shown = overflow ? [] : (selected?.items ?? matching.slice(0, limit));
     const workIds = shown.map(({ workId }) => workId);
     return {
-      count: shown.length,
+      workIds,
       fields: {
         total: matching.length,
         revision,
@@ -913,7 +908,7 @@ export function workItemOperations(
         return {
           ...found.fields,
           ...(links ? { links } : {}),
-          items: found.items(0, found.count, managed, found.records()),
+          items: found.items(0, found.workIds.length, managed, found.records()),
         };
       });
     },
