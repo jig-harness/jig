@@ -66,7 +66,9 @@ test.each([
     });
     expect(refused?.reason).toContain(why);
     expect(refused?.reason).toContain("jig upgrade --release <folder>");
-    expect(refused?.reason).toContain("jig install");
+    expect(refused?.reason).toContain(
+      "jig install --release <folder> --trust-key <file> --git <absolute path>",
+    );
   },
 );
 
