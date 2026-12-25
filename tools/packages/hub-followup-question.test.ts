@@ -4,15 +4,18 @@
 // another try passes the chosen option on.
 import { strict as assert } from "node:assert";
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { expect, test } from "bun:test";
+import { startFollowups } from "../../packages/hub/src/program/followups.ts";
 import { offerToHost } from "../../packages/hub/src/program/host-choice.ts";
+import type { PullOfferOptions } from "../../packages/hub/src/program/pull-offers.ts";
 import type {
   ParkedDecision,
   ViewerInboxItem,
   WorkShowReply,
 } from "../../packages/protocol/src/contract/entry.ts";
 import { asked, questionOf } from "./hub-question-fixture.ts";
-import { REPO_ID } from "./hub-intake-fixture.ts";
+import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import { pullOnHub, ROUND } from "./hub-rounds-fixture.ts";
 import {
   merged,
@@ -304,6 +307,33 @@ test("a question costs no try, and its answer stays through the tries that fail 
   expect(offer).not.toHaveProperty("mayAsk");
 }, 60_000);
 
+test("an attempt that never started after the answer does not use up the try that the question gave back", async () => {
+  await using on = await mergedPull();
+  const failed = { outcome: "failed", summary: "The agent ended." } as const;
+  for (let tries = 0; tries < 3; tries += 1)
+    await on.report((await on.claimed()).lease, failed);
+  await on.request("retry");
+  await on.ask((await on.claimed()).lease);
+  await on.answer("B");
+  const { lease } = await on.claimed();
+  expect(
+    await on.store().releaseLease({
+      workId: lease.workId,
+      attempt: lease.attempt,
+      leaseId: lease.leaseId,
+      hostId: on.host().hostId,
+      authorityGeneration: 1,
+      reason: "runner-budget-exhausted",
+      nowMs: on.scratch.clock.now(),
+      id: "release-unstarted",
+    }),
+  ).toMatchObject({ ok: true });
+  const last = await on.claimed();
+  expect(last.offer.answers).toMatchObject([{ option: "B" }]);
+  await on.report(last.lease, failed);
+  expect(on.followups()).toEqual([]);
+}, 60_000);
+
 test("a third question of a follow-up is a failed attempt that keeps its words", async () => {
   await using on = await mergedPull();
   for (const text of ["First one?", "Second one?"]) {
@@ -348,6 +378,51 @@ test("the Hub looks for a host that reads the answer of a follow-up", async () =
     "hosts-outdated",
   );
   expect(await offer(CARRIES)).toBe(true);
+}, 60_000);
+
+test("Work says that the machines need an update when none reads the answer, until one does", async () => {
+  await using on = await mergedPull();
+  await on.ask((await on.claimed()).lease);
+  await on.answer("A");
+  const [owner = "", name = ""] = REPO.split("/");
+  const repository = {
+    repositoryId: String(REPO_ID),
+    ownerId: "9",
+    owner,
+    name,
+  };
+  const sweep = async (carries: object) => {
+    await on.poll(carries);
+    const swept = Promise.withResolvers<void>();
+    await using _offers = startFollowups({
+      storage: on.store(),
+      clock: {
+        wallMs: on.scratch.clock.now,
+        sleep: async (_ms: number, signal?: AbortSignal) => {
+          swept.resolve();
+          if (signal && !signal.aborted) await once(signal, "abort");
+          return "aborted" as const;
+        },
+      },
+      random: randomBytes,
+      inTurn: on.inTurn,
+      onDefect: () => swept.reject(new Error("the sweep failed")),
+      source: {
+        forgeId: FORGE,
+        repositories: [repository],
+        scope: { check: async () => ({ kind: "served" }) },
+        reader: { base: async () => ({ ok: true, value: {} }) },
+      } as unknown as PullOfferOptions["source"],
+    });
+    await swept.promise;
+    return (await on.row()).reason;
+  };
+  const outdated = "needs an update";
+  expect(await sweep({ takenOverPulls: true, questions: true })).toContain(
+    outdated,
+  );
+  expect(await sweep(CARRIES)).not.toContain(outdated);
+  expect(await on.poll()).toMatchObject([{ answers: [{ option: "A" }] }]);
 }, 60_000);
 
 test("a host that is not verified cannot put a follow-up's question", async () => {

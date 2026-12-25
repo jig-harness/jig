@@ -123,8 +123,8 @@ export function followupOfAttempt(
 }
 
 /** Whether this pull's work is still running or already finished, how many
- * follow-up tries counted, and whether the newest asked a person: that gave
- * its try back, also one that a person had granted. */
+ * follow-up tries counted, and whether the newest one that did any work asked a
+ * person: that gave its try back, also one that a person had granted. */
 function attemptsOn(tx: Queries, workId: string) {
   const rows = tx.all<{
     terminal: string | null;
@@ -148,14 +148,14 @@ function attemptsOn(tx: Queries, workId: string) {
     : ends.some(({ terminal }) => terminal === "completed")
       ? ("done" as const)
       : undefined;
-  const tries = ends.filter(
+  const worked = ends.filter(
     ({ terminal, launched, waited }) =>
       waited !== 1n &&
       terminal !== THROTTLED &&
-      terminal !== ASKED &&
       !(launched !== 1n && (terminal === INELIGIBLE || terminal === UNFUNDED)),
-  ).length;
-  return { prior, tries, asked: rows.at(-1)?.terminal === ASKED };
+  );
+  const tries = worked.filter(({ terminal }) => terminal !== ASKED).length;
+  return { prior, tries, asked: worked.at(-1)?.terminal === ASKED };
 }
 
 /** Whether the earlier line took the follow-up of a pull request that was handed

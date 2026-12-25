@@ -1871,16 +1871,17 @@ Set `"agentQuestions": true` in the Hub configuration and restart it to let
 agents on verified hosts ask a person. A question already waiting can still
 be answered with the switch off while the isolation proof holds. An agent that
 works on an issue, or follows up on a merge, can then end its attempt with a
-question. The Hub gives the try back, holds the work and takes the answer from a person who may operate work in that
-repository; the next attempt gets the answer as data. After two questions in a
-row, or when the issue closes or its title or blockers change, no answer is
-awaited. An edited description leaves the question open. While any active
-dispatcher is missing from the list, no host is told that its agents may ask,
-and a question that arrives anyway counts as a failed attempt with its words
-kept. A follow-up asks twice at most in all, and what happens to its issue
-does not end its question. After an answer that waits or leaves the next step to
-a person, no follow-up starts until someone releases the hold, and Work says
-why. The list does not expire: remove a dispatcher whose isolation you no
+question. The Hub gives the try back, holds the work and takes the answer from a
+person who may operate work in that repository; the next attempt gets the answer
+as data. An issue's question no longer waits after two questions in a row, or
+when the issue closes or its title or blockers change. An edited description
+leaves it open. A follow-up asks twice at most in all, and nothing that happens
+to its issue ends its question. After an answer that waits or leaves the next
+step to a person, no follow-up starts until someone releases the hold, and Work
+says why. Work also says so when no connected machine can read the answer. While
+any active dispatcher is missing from the list, no host is told that its agents
+may ask, and a question that arrives anyway counts as a failed attempt with its
+words kept. The list does not expire: remove a dispatcher whose isolation you no
 longer trust. A dispatcher and a dashboard of an earlier release neither send
 nor show questions.
 
