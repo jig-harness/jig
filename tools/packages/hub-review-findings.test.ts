@@ -405,7 +405,7 @@ function reviews(...given: readonly ReturnType<typeof review>[]) {
 
 test("a review that only comments reports its findings in its body", async () => {
   await using on = await pullOnHub();
-  const body = [bullet(HIGH), encoded([])].join("\n");
+  const body = signed(bullet(HIGH), encoded([]));
   // The reviewer's later reply is a review without a text.
   await on.read(
     {},
@@ -446,6 +446,201 @@ test("a review whose text is missing or of no known format is unreadable", async
     reviewed([], reviews(review("PRR_1", "One severe problem.")), REVIEWS),
   );
   expect(judged(on)).toMatchObject(unreadable);
+});
+
+const E = encoded([]);
+const mildE = { ...HIGH, severity: "low", fingerprint: "mild0" };
+const many = Array.from({ length: 300 }, (_, i) => ({
+  ...mildE,
+  fingerprint: `mild${i}`,
+  line: i + 1,
+}));
+const UNREADABLE = { reasons: ["evidence"], unread: ["findings"] };
+/** The end that the reviewer writes below its text. */
+const signed = (text: string, record: string, head = HEAD) =>
+  [
+    text,
+    "",
+    "---",
+    "<sub>shadow review · 0 inline · not a merge gate</sub>",
+    `<!-- ai-reviewed-sha: ${head} -->`,
+    `<!-- ai-review-delta-basis: ${OLD_HEAD} -->`,
+    "<!-- ai-review-round: 3 -->",
+    record,
+  ].join("\n");
+const short = (record: string) =>
+  `Text.\n<!-- ai-reviewed-sha: ${HEAD} -->\n${record}`;
+
+// A record counts only in the end that the reviewer writes. Anywhere else it is
+// a mention or an example, and the text is of no known format.
+const TEXTS: readonly (readonly [string, string, object])[] = [
+  ["the reviewer's own end", signed("_No findings._", E), READY],
+  ["the shortest end", short(E), READY],
+  ["the end, line break after it", `${signed("Fine.", E)}\n`, READY],
+  ["the end, CRLF", signed("Fine.", E).replaceAll("\n", "\r\n"), READY],
+  ["the end, CRLF after it", `${short(E)}\n`.replaceAll("\n", "\r\n"), READY],
+  ["the end, low findings held", signed("Fine.", encoded([mildE])), READY],
+  ["the end, 300 held", signed("Fine.", encoded(many)), READY],
+  [
+    "the end, a high one held",
+    signed("Fine.", encoded([HIGH])),
+    { reasons: ["findings"] },
+  ],
+  ["the end of another commit", signed("Fine.", E, OLD_HEAD), UNREADABLE],
+  [
+    "the end below an open fence",
+    signed("```\nCut here", encoded([HIGH])),
+    UNREADABLE,
+  ],
+  [
+    "a low bullet, open fence, the end",
+    signed(`${bullet(mildE)}\n\`\`\`\nCut`, encoded([HIGH])),
+    UNREADABLE,
+  ],
+  ["a low bullet and the end", signed(bullet(mildE), E), READY],
+  [
+    "a low bullet that names the record",
+    bullet({ ...mildE, comment: "ai-review-backlog is not read." }),
+    READY,
+  ],
+  [
+    "a low bullet and a record elsewhere",
+    `${bullet(mildE)}\n\n    ${encoded([HIGH])}\n\nDone.`,
+    UNREADABLE,
+  ],
+  ["the end in a fence", `Broken:\n\`\`\`\n${short(E)}\n\`\`\``, UNREADABLE],
+  ["the end indented", short(E).replaceAll("\n", "\n    "), UNREADABLE],
+  ["the end quoted", short(E).replaceAll("\n", "\n> "), UNREADABLE],
+  ["the end with words after it", `${short(E)}\nIt broke.`, UNREADABLE],
+  [
+    "the end with a broken record",
+    short("<!-- ai-review-backlog: ??? -->"),
+    UNREADABLE,
+  ],
+  ["the end and a second record", `${E}\n${short(E)}`, UNREADABLE],
+  ["real empty record alone", E, UNREADABLE],
+  [
+    "real record, prose around",
+    `## Review\n\n_No findings._\n\n${E}\n`,
+    UNREADABLE,
+  ],
+  ["real record of low findings", encoded([mildE]), UNREADABLE],
+  ["low bullet without record", bullet(mildE), READY],
+  ["real record, CRLF text", `## Review\r\n\r\n${E}\r\nDone.\r\n`, UNREADABLE],
+  ["real record, CRLF, last line", `## Review\r\n${E}`, UNREADABLE],
+  [
+    "real record, no spaces in marker",
+    E.replace("<!-- ", "<!--").replace(" -->", "-->"),
+    UNREADABLE,
+  ],
+  ["real record after words on its line", `No findings. ${E}`, UNREADABLE],
+  ["real record before words on its line", `${E} Reviewed.`, UNREADABLE],
+  [
+    "real record then another marker on its line",
+    `${E}<!-- ai-reviewed-sha: ${HEAD} -->`,
+    UNREADABLE,
+  ],
+  ["mention", "Review failed; ai-review-backlog was not produced.", UNREADABLE],
+  [
+    "mention in a code span",
+    "Review failed; `ai-review-backlog` missing",
+    UNREADABLE,
+  ],
+  ["record in a code span", `Expected \`${E}\``, UNREADABLE],
+  ["record alone in a code span", `\`${E}\``, UNREADABLE],
+  ["fenced", `\`\`\`\n${E}\n\`\`\`\nIt broke.`, UNREADABLE],
+  ["fenced ~~~", `~~~\n${E}\n~~~\nIt broke.`, UNREADABLE],
+  ["fence never closed", `\`\`\`\n${E}`, UNREADABLE],
+  [
+    "fence in a list item",
+    `- like this:\n\n  \`\`\`\n  ${E}\n  \`\`\`\n\nIt broke.`,
+    UNREADABLE,
+  ],
+  [
+    "fence deep in a list item",
+    `1. like this:\n\n     \`\`\`\n     ${E}\n     \`\`\`\n\nIt broke.`,
+    UNREADABLE,
+  ],
+  [
+    "fence opened on the bullet line",
+    `- \`\`\`\n  ${E}\n  \`\`\`\n\nIt broke.`,
+    UNREADABLE,
+  ],
+  [
+    "indented code (4 spaces)",
+    `Review failed. It should end with:\n\n    ${E}\n`,
+    UNREADABLE,
+  ],
+  [
+    "indented code (tab)",
+    `Review failed. It should end with:\n\n\t${E}\n`,
+    UNREADABLE,
+  ],
+  ["quoted", `> ${E}\n\nIt broke.`, UNREADABLE],
+  ["span over three lines", `It should be \`\n${E}\n\` but failed`, UNREADABLE],
+  ["inside another comment", `<!-- template\n${E}\nIt broke.`, UNREADABLE],
+  ["inside pre", `<pre>\n${E}\n</pre>\nIt broke.`, UNREADABLE],
+  ["broken base64", "<!-- ai-review-backlog: ??? -->", UNREADABLE],
+  ["no end", "<!-- ai-review-backlog: W10=", UNREADABLE],
+  ["no value", "<!-- ai-review-backlog: -->", UNREADABLE],
+  ["not an array", encoded({}), UNREADABLE],
+  ["array of junk", encoded([1]), UNREADABLE],
+  ["two records", `${E}\n${E}`, UNREADABLE],
+  ["one real, one broken", `${E}\n<!-- ai-review-backlog: ??? -->`, UNREADABLE],
+  [
+    "real and fenced example",
+    `${E}\n\`\`\`\n${encoded([HIGH])}\n\`\`\``,
+    UNREADABLE,
+  ],
+  [
+    "upper case name",
+    E.replace("ai-review-backlog", "AI-REVIEW-BACKLOG"),
+    UNREADABLE,
+  ],
+  [
+    "other marker name",
+    E.replace("ai-review-backlog", "ai-review-backlog-v2"),
+    UNREADABLE,
+  ],
+  ["record of a high finding", encoded([HIGH]), UNREADABLE],
+  [
+    "record shows more than it holds",
+    `<details><summary>🗂️ <b>Beyond this PR</b> — 2 finding(s)</summary>\n</details>\n${E}`,
+    UNREADABLE,
+  ],
+  [
+    "empty record beside a P1 line",
+    `P1: the lock is never released.\n${E}`,
+    UNREADABLE,
+  ],
+  ["empty record beside 'review failed'", `Review failed.\n${E}`, UNREADABLE],
+  [
+    "low bullet beside a P1 line",
+    `P1: the lock is never released.\n${bullet(mildE)}`,
+    READY,
+  ],
+  [
+    "huge real record",
+    encoded(
+      Array.from({ length: 300 }, (_, i) => ({
+        ...mildE,
+        fingerprint: `mild${i}`,
+        line: i + 1,
+      })),
+    ),
+    UNREADABLE,
+  ],
+  [
+    "huge near-record",
+    `<!-- ai-review-backlog: ${"--> ".repeat(12_000)}x`,
+    UNREADABLE,
+  ],
+  ["huge blanks", `${" ".repeat(50_000)}x ai-review-backlog`, UNREADABLE],
+];
+test.each(TEXTS)("a submitted review, %s", async (_name, body, expected) => {
+  await using on = await pullOnHub();
+  await on.read({}, reviewed([], reviews(review("PRR_1", body)), REVIEWS));
+  expect(judged(on)).toMatchObject(expected);
 });
 
 test("a reviewer with a format of its own is read in that format", async () => {

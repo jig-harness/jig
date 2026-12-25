@@ -316,6 +316,24 @@ function inCodeRabbitFormat(
   return withoutThread(found, found, open);
 }
 
+/** Whether a text ends as Jig's reviewer ends it: the line that names the
+ * commit it reviewed, its notes on that review, and its record as the last
+ * line. A record anywhere else is a mention or an example of one. */
+function endsInRecord(body: string, policy: MergePolicy, head: unknown) {
+  const lines = [...unfencedLines(body.trimEnd())].map((line) =>
+    line.replace(/\r$/, ""),
+  );
+  if (!/^<!-- ai-review-backlog: [A-Za-z0-9+/=]+ -->$/.test(lines.pop() ?? ""))
+    return false;
+  while (
+    /^<!-- ai-review-(?:round|delta-basis): \w+ -->$/.test(lines.at(-1) ?? "")
+  )
+    lines.pop();
+  return (
+    lines.at(-1) === `<!-- ${policy.reviewWitness?.shaMarker}: ${head} -->`
+  );
+}
+
 function inReview(
   summary: Summary,
   policy: MergePolicy,
@@ -325,7 +343,11 @@ function inReview(
   if (reviewerProfile(policy.reviewerApp ?? "")?.bodyFormat === "coderabbit")
     return inCodeRabbitFormat(summary, policy, anchors);
   const { body } = summary;
-  if (!parseBodyFindings(body).length && !body.includes("ai-review-backlog"))
+  // The reviewer writes no such comment in its own words, only its record.
+  const isKnown = /<!--\s*ai-review-backlog/i.test(body)
+    ? endsInRecord(body, policy, head)
+    : parseBodyFindings(body).length > 0;
+  if (!isKnown)
     throw new Unreadable("The review has a text of no known format");
   return inJigFormat(summary, policy, anchors, head);
 }
