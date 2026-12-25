@@ -88,7 +88,7 @@ export function answeredPoints(
   db: Queries,
   workId: string,
 ): ReadonlyMap<string, number> {
-  if (lacks(db, workId, "effect")) return new Map();
+  if (lacks(db, workId, "forgeWrite")) return new Map();
   return new Map(
     db
       .all<{ id: string; revision: bigint }>(
@@ -586,6 +586,8 @@ interface OpeningRow {
 }
 
 // The repository batch retains effects with no attempt to compare their bases.
+// The effects lead to their attempts. Without statistics SQLite may go the
+// other way, which reads every attempt to find those of a few effects.
 function readOpeningRows(db: Queries, sought: SQL, repositoryBatch = false) {
   return db.all<OpeningRow>(
     sql`SELECT e.work_id,e.attempt_no,${openedPullNumber} AS number,
@@ -593,7 +595,7 @@ function readOpeningRows(db: Queries, sought: SQL, repositoryBatch = false) {
         ${repositoryBatch ? sql`NULL` : publicationBranch} AS branch_target,
         ${repositoryBatch ? sql`json_extract(e.target_body,'$.baseBranch')` : sql`NULL`} AS base_branch,
         ${repositoryBatch ? sql`json_extract(e.target_body,'$.headBranch')` : sql`NULL`} AS head_branch
-      FROM effect AS e ${repositoryBatch ? sql`LEFT JOIN` : sql`JOIN`} attempt AS a
+      FROM effect AS e ${repositoryBatch ? sql`LEFT JOIN` : sql`CROSS JOIN`} attempt AS a
         ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
       WHERE ${sought} ORDER BY e.work_id,e.attempt_no,e.reservation`,
   );

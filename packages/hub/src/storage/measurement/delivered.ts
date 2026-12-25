@@ -309,17 +309,21 @@ function deliveryOf(
   };
 }
 
-export function readDeliveredUsage(
+/** Each merge costs some statements, so this pauses after every one of them.
+ * Only a reader that is pinned to one position may let others in there. */
+export function* readDeliveredUsage(
   tx: Queries,
   reader: MeasurementReader,
   days: 7 | 14,
   nowMs: number,
-):
-  | DeliveredAnswer
-  | ReturnType<typeof refuse<"grant-stale" | "outside-scope">> {
+): Generator<
+  void,
+  DeliveredAnswer | ReturnType<typeof refuse<"grant-stale" | "outside-scope">>
+> {
   const sight = sightOf(tx, reader, nowMs, TOTALS_CAPABILITIES);
   if (!("covers" in sight)) return sight;
   const opened = allOpenedPulls(tx);
+  yield;
   const openedBy = new Map<string, number[]>();
   for (const { workId, attempt } of opened)
     openedBy.set(workId, [...(openedBy.get(workId) ?? []), attempt]);
@@ -333,6 +337,7 @@ export function readDeliveredUsage(
   const deliveries: Delivery[] = [];
   const left = { withheld: 0, "beyond-kept": 0, none: 0 };
   for (const merge of mergesSince(tx, nowMs - days * DAY_MS)) {
+    yield;
     if (
       merge.partition.startsWith("repo:") &&
       !sight.seesPartition(merge.partition)

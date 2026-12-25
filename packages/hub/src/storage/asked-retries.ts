@@ -15,6 +15,7 @@ import {
 } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { followupState } from "./followup.ts";
+import { lacks } from "./item-facts.ts";
 import { linkedPullsInTheWay } from "./linked-pulls.ts";
 import { coveredByTakeover } from "./pull-takeover.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
@@ -151,6 +152,7 @@ export function askedRetryField(
   newest: { readonly terminal: unknown } | undefined,
 ): { readonly askedRetry?: AskedRetryView } {
   if (remaining !== 1 || !newest || newest.terminal === null) return {};
+  if (lacks(db, workId, "retry")) return {};
   const row = first<AskedRow>(
     db,
     sql`${unused} AND r.target=${workId} ${grouped}`,

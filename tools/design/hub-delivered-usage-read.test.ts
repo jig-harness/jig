@@ -2,6 +2,7 @@
 // reply that its contract accepts, a merge that no attempt of the Hub opened
 // left out, and a viewer without Health access refused.
 import { expect, test } from "bun:test";
+import type { ViewerCapability } from "@jig/protocol/contract";
 import {
   DELIVERED_USAGE_PATH,
   type HealthDeliveriesReply,
@@ -129,4 +130,68 @@ test("health.deliveries answers per stage, leaves out a person's merge, and refu
       )
     ).status,
   ).toBe(400);
+});
+
+test("health.deliveries answers nobody whose access or whose records end while it reads", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "health-deliveries-races", {
+    repositories: [REPO],
+  });
+  await hub.hub.addPartition(repoPartition("github.com", REPO.repositoryId));
+  const grant = (capabilities: readonly ViewerCapability[]) =>
+    hub.admin.allowViewer({
+      viewer: ALICE,
+      capabilities,
+      repositories: [REPO.repoId],
+      fleetScope: "all",
+      lifetimeMs: 90 * DAY_MS,
+      actor: "operator",
+    });
+  await grant(["work.read", "health.read"]);
+  let alice = await browser(hub);
+  const read = () =>
+    ask(
+      hub,
+      "feed",
+      DELIVERED_USAGE_PATH,
+      alice,
+      frame("health.deliveries", { days: 14 }),
+    );
+  // Runs once the figures are read and before the hub answers with them.
+  let meanwhile: () => Promise<unknown> = () => Promise.resolve();
+  const { readViewer } = hub.hub;
+  hub.hub.readViewer = (at, run, ...rest) =>
+    readViewer(
+      at,
+      async (storage, turn) => {
+        const found = await run(storage, turn);
+        await meanwhile();
+        return found;
+      },
+      ...rest,
+    );
+  expect((await read()).status).toBe(200);
+
+  meanwhile = () => hub.hub.purgeMeasurements(REPO);
+  expect(await read()).toMatchObject({
+    status: 503,
+    payload: { code: "hub-busy" },
+  });
+  meanwhile = () => Promise.resolve();
+  expect((await read()).status).toBe(200);
+
+  meanwhile = () => grant(["work.read"]);
+  const narrowed = await read();
+  expect(narrowed.status).toBeGreaterThanOrEqual(400);
+  expect(narrowed.payload).not.toHaveProperty("stages");
+  meanwhile = () => Promise.resolve();
+  await grant(["work.read", "health.read"]);
+  alice = await browser(hub);
+  expect((await read()).status).toBe(200);
+
+  meanwhile = () =>
+    hub.admin.revokeViewer({ viewer: ALICE, actor: "operator" });
+  const revoked = await read();
+  expect(revoked.status).toBeGreaterThanOrEqual(400);
+  expect(revoked.payload).not.toHaveProperty("stages");
 });
