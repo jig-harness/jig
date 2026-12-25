@@ -2458,7 +2458,9 @@ make, use the entry's term instead.
 - <a id="failure-title"></a>**Failure title** — a check-run title that says
   the check run ended without its review: it contains one of the whole words
   `did not complete`, `incomplete`, `fail`, `failed`, `failure` or `error`,
-  in any case, and does not say that none happened, as `No error found` does.
+  in any case, and nowhere has a phrase that names none, such as
+  `No error found` or `0 critical errors`. Such a phrase excludes the whole
+  title, so `Review failed without error details` is not a failure title.
   The drive reads a reviewer check run's summary for gave-up words only under
   a failure title, since a review's own summary may quote them
   ([drive-pr](plugin/skills/drive-pr/README.md),
