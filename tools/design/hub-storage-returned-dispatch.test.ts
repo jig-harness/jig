@@ -251,17 +251,26 @@ test("the tries that follow a dispatch by themselves come back as well, up to th
   expect(candidates(w.hub, "pickup")).toEqual([]);
 });
 
-test("a dispatch from before an attempt that spent its try starts nothing later", async () => {
-  using f = recoveryFixture();
-  using w = await world(f);
-  await w.start();
-  await w.end("failed");
-  await w.retry();
-  // The label gave this one, and is gone now.
-  await w.start(true);
-  await w.end("tracker-rate-limited");
-  expect(candidates(w.hub, "pickup")).toEqual([]);
-});
+// After its launch, the second end spends the try as well.
+test.each(["failed", "source-ineligible"])(
+  "a dispatch from before an attempt that spent its try by %s starts nothing later",
+  async (reason) => {
+    using f = recoveryFixture();
+    using w = await world(f);
+    await w.start();
+    w.launch();
+    await w.end(reason);
+    await w.retry();
+    // The label gave this one, and is gone now.
+    await w.start(true);
+    await w.end("tracker-rate-limited");
+    expect(candidates(w.hub, "pickup")).toEqual([]);
+    // The dispatch of a person counts again.
+    await w.start();
+    await w.end("tracker-rate-limited");
+    expect(candidates(w.hub, "pickup")).toEqual(RETURNED);
+  },
+);
 
 test("an issue that only the label started is no pickup without it", async () => {
   using f = recoveryFixture();

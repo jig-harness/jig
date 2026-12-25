@@ -25,7 +25,8 @@ const RETURNING_ENDS = JSON.stringify([
 /** Attempts of a dispatch, with every later one started by the Hub itself after
  * a try came back. A question of a later one gave its try back too, and its hold
  * keeps the issue until a person answers. The dispatch's own question is
- * `askedDispatch`. A try that a person granted needs a dispatch of its own. */
+ * `askedDispatch`. A try that a person granted needs a dispatch of its own, and
+ * so does every try after it. */
 const returned = (workId: SQL) => sql`FROM work_order AS b
   JOIN attempt AS d ON d.p=b.p AND d.work_id=b.work_id
   JOIN attempt_recovery AS r ON r.p=d.p AND r.work_id=d.work_id
@@ -43,8 +44,7 @@ const returned = (workId: SQL) => sql`FROM work_order AS b
         AND (a.terminal IS NOT ${ASKED} OR a.attempt_no=d.attempt_no))
     AND NOT EXISTS (SELECT 1 FROM control_request AS c
       WHERE c.p=b.p AND c.target=b.work_id AND c.action='retry'
-        AND json_extract(c.arguments,'$.attempt')=(SELECT max(attempt_no)
-          FROM attempt WHERE p=b.p AND work_id=b.work_id))`;
+        AND json_extract(c.arguments,'$.attempt')>=d.attempt_no)`;
 
 /** Work that is no source item has a target of another form. */
 const targetPart = (index: 0 | 1) =>
