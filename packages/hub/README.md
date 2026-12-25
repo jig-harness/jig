@@ -2518,9 +2518,11 @@ Two cases reach nobody yet:
 | `refused-at-source` | A person takes over, or somebody pushes a commit | a person |
 | `wait-expired` | A person takes over, or a read shows that something changed | a person |
 
-The hour counts only while Jig reads the pull request. While it cannot, the
-round stays with Jig, nobody is told, and Health lists the pull request after
-ten minutes without an answer. The next full read decides.
+A person is told only while Jig's last read still speaks for the pull request.
+While Jig cannot read it, the round stays with Jig and nobody is told. When its
+reads have failed for ten minutes, Work says so and Health lists the pull
+request. The next full read decides, and checks or a reviewer that it finds
+unchanged since an hour or more before reach a person at once.
 
 ### What a marked issue can wait for
 
