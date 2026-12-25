@@ -7,8 +7,14 @@ import type {
   PublisherEffects,
 } from "./effects.ts";
 import { comparisonMoved } from "./prepare-round.ts";
-import { linearRateRefusal } from "../effects/ledger.ts";
-import { person, PublicationProblem, Unanswered } from "./problem.ts";
+import { rateRefusal } from "../effects/ledger.ts";
+import {
+  GitHubRateLimited,
+  person,
+  PublicationProblem,
+  RateLimited,
+  Unanswered,
+} from "./problem.ts";
 import type { PublicationClaim } from "./proposal.ts";
 import type { Ended, Publication, Waiting } from "./publications.ts";
 import type { ResumeRequest } from "./publish.ts";
@@ -19,6 +25,10 @@ const RETRY_MS = 5_000;
 const LOOKS = 5;
 /** The longest pause between two tries of something that does not answer. */
 const LONGEST_MS = 300_000;
+/** The longest wait a request limit may ask of a publication. */
+const LONGEST_LIMIT_MS = 3_600_000;
+/** The least wait after a GitHub limit that names none, as GitHub asks. */
+const UNNAMED_LIMIT_MS = 60_000;
 
 /** A new delivery about the issue is read within seconds. Longer than this,
  * its facts have changed, and a person decides. */
@@ -111,6 +121,14 @@ function waitsToStart(
   );
 }
 
+/** The wait a refusal for a request limit asked for. GitHub wants a minute
+ * where its answer names none. */
+function limitWait(error: unknown): number | undefined {
+  if (error instanceof GitHubRateLimited)
+    return error.retryAfterMs ?? UNNAMED_LIMIT_MS;
+  return error instanceof RateLimited ? error.retryAfterMs : undefined;
+}
+
 /** What an effect that is not done waits for before it is asked for again.
  * Throws when it has ended and did not happen. */
 function waitsOn(
@@ -123,9 +141,9 @@ function waitsOn(
     case "running":
       return { for: "hub", reason: `${what}: the hub has yet to record it` };
     case "refused": {
-      if (linearRateRefusal(outcome.proof))
-        return { for: "forge", reason: "Linear rate limit" };
       const { reason } = outcome.proof as { reason?: string };
+      if (rateRefusal(outcome.proof))
+        return { for: "forge", reason: String(reason) };
       if (reason && comparisonMoved(reason))
         throw new PublicationProblem("failed", reason);
       throw person(
@@ -160,6 +178,7 @@ export interface Work {
       cause: Cause,
       pace: "steady" | "growing",
       wake?: AbortSignal,
+      atLeastMs?: number,
     ) => Promise<void>;
     readonly goOn: () => void;
     readonly answered: <T>(ask: () => Promise<T>) => Promise<T>;
@@ -188,11 +207,13 @@ export function createPauses(
     if (current) publication.goOn();
     current = undefined;
   }
-  /** `steady` is for what costs nothing to look at again. */
+  /** `steady` is for what costs nothing to look at again. `atLeastMs` is the
+   * wait a request limit asked for, at most an hour. */
   async function wait(
     cause: Cause,
     pace: "steady" | "growing",
     wake?: AbortSignal,
+    atLeastMs = 0,
   ) {
     if (signal.aborted) throw new Interrupted();
     if (current?.for !== cause.for || current.reason !== cause.reason) {
@@ -202,7 +223,7 @@ export function createPauses(
       nextMs = RETRY_MS;
     }
     await options.sleep(
-      nextMs,
+      Math.max(nextMs, Math.min(atLeastMs, LONGEST_LIMIT_MS)),
       wake ? AbortSignal.any([signal, wake]) : signal,
     );
     if (signal.aborted) throw new Interrupted();
@@ -222,7 +243,7 @@ export function createPauses(
         } catch (error) {
           const cause = causeOf(error);
           if (!cause) throw error;
-          await wait(cause, tokenUse.pace(error));
+          await wait(cause, tokenUse.pace(error), undefined, limitWait(error));
         }
       }
     },
@@ -294,13 +315,24 @@ export async function carryOut(
 ): Promise<object> {
   const { request, pause } = work;
   const { signal } = request;
+  /** What the last refusal for a request limit asked to wait. */
+  let limitMs: number | undefined;
+  const watched: typeof handOver = async (...asked) => {
+    try {
+      return await handOver(...asked);
+    } catch (error) {
+      limitMs = limitWait(error);
+      throw error;
+    }
+  };
   for (let moved = 0; moved < STALE_TRIES; ) {
+    limitMs = undefined;
     if (await unobstructed(work)) moved = 0;
     await pause.answered(async () => {
       await look();
       work.token.lasts();
     });
-    const outcome = await handOff(work, effect, handOver, check, beforeReserve);
+    const outcome = await handOff(work, effect, watched, check, beforeReserve);
     if (!outcome) continue;
     if (signal.aborted) throw new Interrupted();
     if (outcome.state === "applied" && outcome.reported) {
@@ -313,7 +345,7 @@ export async function carryOut(
       moved += 1;
       request.recheck();
     }
-    await pause.wait(cause, isMoved ? "steady" : "growing");
+    await pause.wait(cause, isMoved ? "steady" : "growing", undefined, limitMs);
   }
   if (request.claim.round)
     throw new PublicationProblem("failed", "The pull request keeps changing");

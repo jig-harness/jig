@@ -158,7 +158,8 @@ export function failingNow({
 
 export const unavailable = {
   "not-permitted": "Merging needs permission. Ask the owner for access.",
-  "no-merge-identity": "Jig is not set up to merge here. Merge on GitHub.",
+  "no-merge-identity":
+    "Merging through Jig is off for this repository. Merge this pull request on GitHub.",
   held: "A person must lift the hold before this can merge.",
   "failed-check": "Fix these problems, then check the next commit.",
   "needs-computer": "Use a computer to merge.",

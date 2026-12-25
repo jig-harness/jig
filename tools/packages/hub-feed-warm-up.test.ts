@@ -81,8 +81,8 @@ test("the warm-up reads the work of every bound repository, keeps nothing and sh
 
   await hub.restart();
   expect(await warmUpOf(hub)).toEqual(expect.arrayContaining([PULL, hidden]));
-  // More rows than a snapshot may have: no page, so not warmed.
-  expect(await warmUpOf(hub, 1)).toBeUndefined();
+  // More rows than the Hub reads at once: it warms with the first part.
+  expect(await warmUpOf(hub, 1)).toHaveLength(1);
   expect(await hub.feed.warmUp()).toBe(true);
   expect(keptCopies(hub)).toEqual([{ snapshots: 0, rows: 0 }]);
   expect(await firstPage(hub)).toBe(before);

@@ -1,6 +1,7 @@
 // Scope: source items as work: each with its order, newest attempt, live offer
 // and the holds and stops in force. A read names the repositories it may see
 // first; an item outside them is found no more than one that does not exist.
+import { pickupPositions, runningWork } from "./work-places.ts";
 import { itemFacts, sourceKey, lacks } from "./item-facts.ts";
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import { sql } from "drizzle-orm/sql";
@@ -9,6 +10,7 @@ import {
   type WeightedLane,
 } from "../core/eligibility/index.ts";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
+import { type AskedRetryView, askedRetryField } from "./asked-retries.ts";
 import { type SkippedRunner, hostWord } from "./host.ts";
 import { type RoundView, roundView } from "./drive-rounds.ts";
 import type { RepairServing } from "./host-load.ts";
@@ -98,6 +100,8 @@ export interface WorkItem {
     readonly nextDueAtMs?: number;
   };
   readonly attempt?: WorkAttempt;
+  /** A retry that a person asked for and no attempt has used yet. */
+  readonly askedRetry?: AskedRetryView;
   /** When the offer that a host may still claim ends. */
   readonly offeredUntilMs?: number;
   readonly lastDecline?: DeclineReason;
@@ -184,6 +188,8 @@ export interface WorkCandidate {
   readonly priority: number | null;
   readonly prNumber: number | null;
   readonly closedAtMs: number | null;
+  /** Its place in the queue, when the read asks for it. */
+  readonly pickupPosition?: number | null;
 }
 
 interface WorkListRead {
@@ -191,6 +197,7 @@ interface WorkListRead {
   readonly rejectOverflow?: boolean;
   readonly groups?: WorkGroupSelection;
   readonly updatedTimes?: boolean;
+  readonly pickupPositions?: boolean;
   /** A query restricted to terminal workflow states cannot match source-open rows. */
   readonly endedOnly?: boolean;
   /** Read only these items, open or closed, by their keys. */
@@ -562,6 +569,13 @@ export function workItemOperations(
       ...(repair ? { repair } : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
+      ...askedRetryField(
+        db,
+        workId,
+        sourceOpen,
+        ordered?.order.remaining,
+        newest?.attempt,
+      ),
       ...(has("offered") || ordered
         ? placement(workId, nowMs, ordered !== undefined, running)
         : {}),
@@ -709,10 +723,11 @@ export function workItemOperations(
   function selection(
     matching: readonly Candidate[],
     select: NonNullable<WorkListRead["select"]>,
-    updatedTimes: boolean | undefined,
+    options: WorkListRead,
   ) {
     const nowMs = now();
-    const grants = updatedTimes
+    const positions = options.pickupPositions ? pickupPositions(db) : undefined;
+    const grants = options.updatedTimes
       ? latestGrantTimes(
           db,
           matching.map(({ workId }) => workId),
@@ -729,6 +744,9 @@ export function workItemOperations(
     const { page, remaining } = select(
       matching.map((candidate, index) => ({
         ...candidate,
+        ...(positions
+          ? { pickupPosition: positions.get(candidate.workId) ?? null }
+          : {}),
         updatedAtMs: grants
           ? Math.max(
               candidate.sourceChangedMs,
@@ -772,7 +790,7 @@ export function workItemOperations(
     const overflow = options?.rejectOverflow && matching.length > limit;
     const selected =
       options?.select && !overflow
-        ? selection(matching, options.select, options.updatedTimes)
+        ? selection(matching, options.select, options)
         : undefined;
     const shown = overflow ? [] : (selected?.items ?? matching.slice(0, limit));
     const workIds = shown.map(({ workId }) => workId);
@@ -850,6 +868,8 @@ export function workItemOperations(
         scope,
       );
     },
+    /** The work IDs with an open attempt, for a reader to keep its own of. */
+    runningWork: () => readQuery(() => runningWork(db, now())),
     /** One item as work, while it belongs to one of these repositories. */
     workItem(
       workId: string,

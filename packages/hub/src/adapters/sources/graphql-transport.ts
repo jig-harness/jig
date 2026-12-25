@@ -21,6 +21,7 @@ import {
   type HttpOptions,
   type HttpRequest,
   linearQuotaReset,
+  onCurrentCredential,
   sendOnce,
   sendRead,
 } from "./http.ts";
@@ -108,14 +109,17 @@ const PULL_FAULTS: ReadonlyMap<string, "split" | "isolate"> = new Map([
   [PULL_CHECK_REPLAY_OPERATION, "isolate"],
 ]);
 
-export function createGraphqlTransport(options: GraphqlTransportOptions): {
+export function createGraphqlTransport(given: GraphqlTransportOptions): {
   readonly send: SourceTransport;
   readonly write: SourceTransport;
   readonly probe: (input: { deadline: Deadline }) => Promise<ProbeSend>;
   readonly quotaResetAtMs: () => number | undefined;
 } {
+  const authorization = AUTHORIZATION[given.source];
+  const options = onCurrentCredential(given, () =>
+    authorization(given.token()),
+  );
   const { source, key, token, clock } = options;
-  const authorization = AUTHORIZATION[source];
   /** GitHub's budget keeps its waits; Linear's readers share this one. */
   const quota =
     source === "linear"

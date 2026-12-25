@@ -96,7 +96,10 @@ export function restText(work: WorkItem): string[] {
     : [];
 }
 
-const ROUND_WAITS: Record<
+/** What Work says of each reason that a repair round does not start for. A
+ * reason that is new here also needs its recovery in "When work stops" of the
+ * Hub's README. */
+export const ROUND_WAITS: Record<
   Exclude<Extract<RoundDecision, { reason: string }>["reason"], "wait-expired">,
   string | undefined
 > = {
@@ -442,6 +445,24 @@ function endText(
 const unattemptedText = ({ refusalHold }: WorkItem): string[] =>
   refusalHold ? [refusalHold.reason] : [];
 
+/** An open attempt whose lease is over. Whether it has a result, or published
+ * one, is a detail of its host, so other viewers read neither. */
+function leaseOverText(
+  work: WorkItem,
+  { leaseExpiresAtMs, publication }: NonNullable<WorkItem["attempt"]>,
+  hostVisible: boolean,
+): string {
+  const name = nameOf(work);
+  if (!hostVisible)
+    return `The lease of ${name} ended, and the attempt is still open.`;
+  const at = time(leaseExpiresAtMs);
+  if (publication?.state === "opened")
+    return `The lease of ${name} ended at ${at} after it opened pull request #${publication.pullNumber}.`;
+  return publication
+    ? `The lease of ${name} ended at ${at} before its result was published.`
+    : `${capital(name)} has no result, and its lease ended at ${at}.`;
+}
+
 /** Where the newest attempt stands. */
 function attemptStateText(
   work: WorkItem,
@@ -453,15 +474,10 @@ function attemptStateText(
   const { terminal, leaseExpiresAtMs, publication } = attempt;
   const name = nameOf(work);
   if (terminal !== null) return endText(work, terminal, hostVisible);
-  const lease = hostVisible ? ` at ${time(leaseExpiresAtMs)}` : "";
   if (hostVisible && publication?.approvedBy && !work.controls.length)
     return resultText(work);
   if (!isLiveAttempt(work, nowMs))
-    return [
-      hostVisible && publication
-        ? `The lease of ${name} ended${lease} before its result was published.`
-        : `${capital(name)} has no result, and its lease ended${lease}.`,
-    ];
+    return [leaseOverText(work, attempt, hostVisible)];
   const result = hostVisible ? resultText(work) : [];
   if (result.length) return result;
   const running =
@@ -470,7 +486,7 @@ function attemptStateText(
       : capital(name);
   return [
     hostVisible
-      ? `${running}${agentOf(work)} is running; its lease ends${lease}.`
+      ? `${running}${agentOf(work)} is running; its lease ends at ${time(leaseExpiresAtMs)}.`
       : `${running} is running.`,
   ];
 }

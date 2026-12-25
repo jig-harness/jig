@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
-import { GitHubDoor } from "../github.ts";
+import { carriesAnyLabel, GitHubDoor } from "../github.ts";
 import {
   dispatchFault,
   PersonalWrites,
@@ -738,6 +738,23 @@ test("hosted Dispatch takes a retried issue and refuses a published one", async 
   ).toContain("not waiting");
 });
 
+test("a pickup label GitHub returns in another case is accepted", async () => {
+  const github = new FakeGitHub();
+  github.onWrite = () =>
+    Response.json([{ name: "JIG:PICKUP" }], { status: 201 });
+  const door = new GitHubDoor(TOKEN, signal, github.fetch);
+  await door.markForPickup("1001", 5, "jig:pickup");
+  expect(github.labels).toEqual(["jig:pickup"]);
+});
+
+test("carriesAnyLabel compares GitHub labels without regard to case", () => {
+  expect(carriesAnyLabel(["JIG:Pickup"], ["jig:pickup", "jig:hold"])).toBe(
+    true,
+  );
+  expect(carriesAnyLabel(["JIG:HOLD"], ["jig:pickup", "jig:hold"])).toBe(true);
+  expect(carriesAnyLabel(undefined, ["jig:hold"])).toBe(false);
+});
+
 test("an unconfirmed pickup label write has an uncertain outcome", async () => {
   const github = new FakeGitHub();
   github.onWrite = () => Response.json([]);
@@ -749,6 +766,26 @@ test("an unconfirmed pickup label write has an uncertain outcome", async () => {
     uncertain: true,
   });
   expect(github.labels).toEqual(["jig:pickup"]);
+});
+
+test("a hold label in any case holds a hosted dispatch", async () => {
+  const fixture = await writesFixture();
+  fixture.set({ authority: { ...hello, githubPickupLabel: "jig:pickup" } });
+  const { workflowState: _, ...rest } = issue;
+  const row: ViewerRowUpdate = {
+    ...rest,
+    workId: "issue:github.com:1001:5",
+    issueRef: {
+      trackerInstanceId: "github.com",
+      namespace: "1001",
+      issueId: "5",
+      issueKey: "5",
+    },
+    state: "waiting",
+    issueLabels: ["JIG:HOLD"],
+    blockedBy: [],
+  };
+  expect(dispatchFault(row, fixture.state)).toContain("jig:hold");
 });
 
 test("dispatch is refused when the tracker disagrees with the Hub", async () => {

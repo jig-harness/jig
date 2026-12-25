@@ -384,6 +384,8 @@ test("what another read finds wrong is refused by name, and nothing is recorded"
     ["earlier-line-driven", { comments: [ledger("soon")] }],
     ["earlier-line-asked", { labels: ["jig:drive"] }],
     ["earlier-line-asked", { labels: ["jig:rearm"] }],
+    ["earlier-line-asked", { labels: ["JIG:DRIVE"] }],
+    ["earlier-line-asked", { labels: ["Jig:Rearm"] }],
     ["earlier-line-unread", { comments: Array(2_001).fill("Hello.") }],
   ];
   for (const [code, shown] of cases) {

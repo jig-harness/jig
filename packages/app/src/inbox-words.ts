@@ -20,6 +20,7 @@ type Kind =
   | "round"
   | "followup"
   | "followup-manual"
+  | "away"
   | "exhausted";
 
 const reviewKind = (summary: string): Kind =>
@@ -28,6 +29,12 @@ const reviewKind = (summary: string): Kind =>
     : summary.startsWith("Approval needed")
       ? "approval"
       : "merge-decision";
+
+const HANDED_OFF = ["refused", "round", "away", "followup-manual"] as const;
+
+const handedOffKind = (inboxId: string): Kind =>
+  HANDED_OFF.find((kind) => inboxId.startsWith(`${kind}:`)) ??
+  (inboxId.startsWith("followup") ? "followup" : "exhausted");
 
 export function kindOf({ category, inboxId, summary }: ViewerInboxItem): Kind {
   switch (category) {
@@ -45,10 +52,7 @@ export function kindOf({ category, inboxId, summary }: ViewerInboxItem): Kind {
     case "merge-ready":
       return "merge-ready";
     case "budget-exhausted":
-      if (inboxId.startsWith("refused:")) return "refused";
-      if (inboxId.startsWith("round:")) return "round";
-      if (inboxId.startsWith("followup-manual:")) return "followup-manual";
-      return inboxId.startsWith("followup") ? "followup" : "exhausted";
+      return handedOffKind(inboxId);
   }
 }
 
@@ -130,6 +134,12 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
     why: "Automatic repair rounds stopped for this pull request.",
     next: "Open it in Work to inspect the latest rounds and take over.",
   },
+  away: {
+    label: "Machine away",
+    ask: (name) => `Wait for the machine that holds ${name}?`,
+    why: "This machine finished work that it has not published, and its lease on the work ended over an hour ago. Only that machine holds the result, so Jig starts nothing in its place.",
+    next: "Bring the machine back. If this item stays, the result can only be given up: open the work, choose Stop under More requests, and release the stop once Work shows that the attempt ended. Jig can then try again while attempts remain.",
+  },
   "followup-manual": {
     label: "Follow-up handed off",
     ask: (name) => `Check the follow-up of ${name}?`,
@@ -149,6 +159,27 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
     next: "After you press Retry, Jig may offer one more attempt to a machine. It may not start at once.",
   },
 };
+
+/** The next step on a ready pull request's card once the Hub's answer brings
+ * no button. */
+export const mergeWithheld = {
+  stated:
+    "There is no Merge button for this commit now. What stands below says why.",
+  facts:
+    "Jig has no fresh facts from GitHub about this pull request, so there is no Merge button now. Until they are read, look on GitHub.",
+};
+
+/** What such a card is called in place of its question. */
+export function withheldTitleOf(
+  item: ViewerInboxItem,
+  why: keyof typeof mergeWithheld,
+): string {
+  const { ref, title } = parts(item.summary) ?? { ref: item.summary };
+  const name = title ? `“${title}”` : ref;
+  return why === "facts"
+    ? `${name} waits for fresh facts from GitHub`
+    : `${name} can’t be merged here now`;
+}
 
 const ROUND_NEXT =
   "After you press Publish, the machine that prepared it pushes this commit to the pull request and posts its replies, if it has any.";

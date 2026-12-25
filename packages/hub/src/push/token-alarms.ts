@@ -1,14 +1,17 @@
 import type { PushStore } from "./store.ts";
 // Scope: Web Push state machine and authorization for per-owner GitHub token
-// renewal alarms and all-clear recovery notices. Commits incident transitions
+// renewal alarms, raised also while GitHub refuses the owner's token or a
+// tracker the Hub's key, and all-clear recovery notices. Commits incident transitions
 // and pending notices in one SQLite transaction so restarts never lose or
 // duplicate notices, and verifies currency before sending.
 import type { Database } from "bun:sqlite";
 import type { PushAlertState } from "@jig/protocol/web-push";
 import { holdsOn } from "../core/viewer/access.ts";
 import type { LiveViewerGrant } from "../core/viewer/ports.ts";
+import type { SourceRefusals } from "../program/credential-refusals.ts";
 import type { SourcesConfig } from "../program/sources-config.ts";
 import { inspectTokenRenewals } from "../program/token-renewal-health.ts";
+import { trackerCredentials } from "../program/tracker-credentials.ts";
 import type { StoredPendingPush, StoredPushSubscription } from "./store.ts";
 
 const TOKEN_ALARM_WORK_PREFIX = "token-renewal:";
@@ -197,11 +200,13 @@ export function ownerReposMap(
     if (list) list.push(slug);
     else map.set(repo.ownerId, [slug]);
   }
+  for (const { alarmId, repoIds } of sources ? trackerCredentials(sources) : [])
+    map.set(alarmId, [...repoIds]);
   return map;
 }
 
-/** A viewer may receive a token renewal notice for an owner only when their
- * grant includes `health.read` and at least one repository of that owner. */
+/** A viewer may receive a notice for an owner's or a tracker's token only when
+ * their grant includes `health.read` and at least one repository read with it. */
 export function canSeeTokenAlarm(
   viewer: LiveViewerGrant,
   workId: string,
@@ -213,22 +218,44 @@ export function canSeeTokenAlarm(
   return repos.some((repo) => holdsOn(viewer, "health.read", repo));
 }
 
+/** The alarm state of each tracker's key. One that has not answered since the
+ * start is left out, as an owner is. */
+const trackerAlarmStates = (
+  sources: SourcesConfig,
+  refusals: SourceRefusals | undefined,
+) =>
+  trackerCredentials(sources).flatMap(({ kind, alarmId }) =>
+    refusals?.trackerKnown(kind)
+      ? [
+          {
+            ownerId: alarmId,
+            alarmed: refusals.trackerSince(kind) !== undefined,
+          },
+        ]
+      : [],
+  );
+
 /** Current alarm state for every configured GitHub owner, including owners
- * reverted to a static token with no sidecar (`alarmed: false`). */
+ * reverted to a static token with no sidecar (`alarmed: false`). An owner
+ * whose files raise nothing and whom GitHub has not answered since the start
+ * is left out: an incident raised before a restart then neither clears nor
+ * repeats until GitHub answers. */
 function ownerAlarmStates(
   sources: SourcesConfig,
   nowMs: number,
+  refusals?: SourceRefusals,
 ): readonly { readonly ownerId: string; readonly alarmed: boolean }[] {
   const inspected = new Map(
-    inspectTokenRenewals(sources, nowMs).map(({ ownerId, alarmed }) => [
-      ownerId,
-      alarmed,
-    ]),
+    inspectTokenRenewals(sources, nowMs, undefined, refusals?.githubSince).map(
+      ({ ownerId, alarmed }) => [ownerId, alarmed],
+    ),
   );
-  return (sources.github?.owners ?? []).map(({ ownerId }) => ({
-    ownerId,
-    alarmed: inspected.get(ownerId) ?? false,
-  }));
+  return (sources.github?.owners ?? []).flatMap(({ ownerId }) => {
+    const alarmed = inspected.get(ownerId) ?? false;
+    return alarmed || !refusals || refusals.githubKnown(ownerId)
+      ? [{ ownerId, alarmed }]
+      : [];
+  });
 }
 
 function buildTokenAlarmRows(input: {
@@ -270,13 +297,19 @@ function buildTokenAlarmRows(input: {
 export function ingestTokenAlarms({
   sources,
   commit,
+  refusals,
   ...input
 }: Omit<Parameters<typeof buildTokenAlarmRows>[0], "transitions"> & {
   readonly sources: SourcesConfig | undefined;
   readonly commit: PushStore["commitTokenAlarms"];
+  /** The credentials a source refuses now. */
+  readonly refusals?: SourceRefusals | undefined;
 }): void {
   if (!sources) return;
-  const states = ownerAlarmStates(sources, input.nowMs);
+  const states = [
+    ...ownerAlarmStates(sources, input.nowMs, refusals),
+    ...trackerAlarmStates(sources, refusals),
+  ];
   if (!states.length) return;
   commit(
     states,

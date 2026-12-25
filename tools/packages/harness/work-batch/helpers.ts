@@ -5,6 +5,7 @@
  * (open issues only, every label and facet condition applied, an empty
  * label list refused).
  */
+import { carriedLabel } from "../../../../plugin/shared/pr-labels/projection.ts";
 import {
   facetInputs,
   parseTrackerConfig,
@@ -273,9 +274,11 @@ export function fakeTracker(
         (i) =>
           open(i) &&
           query.withSomeOf.every((some) =>
-            some.some((l) => i.labels.includes(l)),
+            some.some((l) => carriedLabel(i.labels, l) !== undefined),
           ) &&
-          !(query.withNoneOf ?? []).some((l) => i.labels.includes(l)) &&
+          !(query.withNoneOf ?? []).some(
+            (l) => carriedLabel(i.labels, l) !== undefined,
+          ) &&
           facetsMatch(i, query),
       );
     },
