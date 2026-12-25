@@ -9,6 +9,10 @@ import type { CheckedPayloads } from "./port.ts";
 const PAGE_ROWS = 256;
 const DIGEST_BYTES = 32;
 const PREFIX = "sha256:";
+/** The digests are kept in blocks of 1 MiB. One buffer that grows by doubling
+ * needs three times its content at the moment it moves, and leaves every
+ * outgrown one behind until the next collection. */
+const BLOCK_ROWS = 32_768;
 
 interface PayloadRow {
   readonly place: number;
@@ -21,7 +25,7 @@ interface PayloadRow {
  * so its places are 1, 2, 3 and so on, and a gap means damage. Both the place
  * of a digest here and the next place to look up below rest on that. */
 function soundRows() {
-  let digests = Buffer.alloc(PAGE_ROWS * DIGEST_BYTES);
+  const blocks: Buffer[] = [];
   let count = 0;
   return {
     /** Add the next row. False ends the run. */
@@ -30,17 +34,19 @@ function soundRows() {
       if (!(bytes instanceof Uint8Array)) return false;
       countLoopRead(1, bytes.byteLength);
       if (place !== count + 1 || digestBytes(bytes) !== digest) return false;
-      const at = count * DIGEST_BYTES;
-      if (at === digests.length)
-        digests = Buffer.concat([digests, Buffer.alloc(digests.length)]);
-      digests.write(digest.slice(PREFIX.length), at, "hex");
+      const row = count % BLOCK_ROWS;
+      if (row === 0) blocks.push(Buffer.alloc(BLOCK_ROWS * DIGEST_BYTES));
+      blocks
+        .at(-1)
+        ?.write(digest.slice(PREFIX.length), row * DIGEST_BYTES, "hex");
       count += 1;
       return true;
     },
     has(place: number | null, digest: string): boolean {
       if (place === null || place < 1 || place > count) return false;
-      const at = (place - 1) * DIGEST_BYTES;
-      return digest === PREFIX + digests.toString("hex", at, at + DIGEST_BYTES);
+      const block = blocks[Math.floor((place - 1) / BLOCK_ROWS)];
+      const at = ((place - 1) % BLOCK_ROWS) * DIGEST_BYTES;
+      return digest === PREFIX + block?.toString("hex", at, at + DIGEST_BYTES);
     },
   };
 }
