@@ -17,7 +17,12 @@ import {
 import { connectHub } from "../../packages/harness/src/hub/client.ts";
 import { readBatch } from "../../packages/harness/src/hub/watch-batch.ts";
 import { installEnv } from "./artifact-check.ts";
-import { provisionAnchor, withProgram } from "./hub-program-install.ts";
+import {
+  BURST,
+  provisionAnchor,
+  sendBurst,
+  withProgram,
+} from "./hub-program-install.ts";
 import { sendRequest } from "./hub-server-wire.ts";
 import {
   CREDENTIALS,
@@ -50,6 +55,7 @@ interface Work {
 }
 
 const SKEW_MS = 300_000;
+const FIRST_MS = 1_800_000_000_000;
 const PULL = '["pull",7]';
 
 test("the installed Hub refuses an unsafe source configuration without quoting it", async () => {
@@ -730,16 +736,12 @@ test.skipIf(!postgres)(
         originalThrough = through() ?? 0;
         const deliveries = [
           replay,
-          ...Array.from({ length: 49 }, (_, n) =>
-            issueDelivery(
-              Temporal.Instant.fromEpochMilliseconds(
-                1_800_000_000_000 + n * 1000,
-              ).toString(),
-            ),
+          ...Array.from({ length: BURST - 1 }, (_, n) =>
+            issueDelivery(new Date(FIRST_MS + n * 1000).toISOString()),
           ),
         ];
-        const replies = await Promise.all(
-          deliveries.map((delivery) => send(webhooks, delivery)),
+        const replies = await sendBurst(anchor.owner, deliveries, (delivery) =>
+          send(webhooks, delivery),
         );
         refused = replies.filter((status) => status === 503).length;
         expect(refused).toBeGreaterThan(0);
@@ -747,7 +749,7 @@ test.skipIf(!postgres)(
           gitHub.add(delivery, replies[index] ?? 500);
         gitHub.add(replay, 503, undefined, null);
         gitHub.add(replay, 503, undefined, 9999);
-        expect(count()).toBe(50 - refused);
+        expect(count()).toBe(BURST - refused);
 
         const viewer = "front:alice@example.com";
         const { administer } = enrollment(host);
@@ -826,11 +828,11 @@ test.skipIf(!postgres)(
       };
       await serve(async ({ webhooks }) => {
         const end = performance.now() + 25_000;
-        while (count() < 51 && performance.now() < end) {
+        while (count() < BURST + 1 && performance.now() < end) {
           await gitHub.sendQueued((delivery) => send(webhooks, delivery));
           await Bun.sleep(50);
         }
-        expect(count()).toBe(51);
+        expect(count()).toBe(BURST + 1);
         expect(gitHub.posts.length).toBe(refused + 1 + sentBeforeKill);
         expect(gitHub.pages.some((query) => query.includes("cursor"))).toBe(
           true,

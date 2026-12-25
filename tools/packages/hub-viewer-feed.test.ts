@@ -500,6 +500,26 @@ test("a narrowed grant resets the feed, also while a poll is held", async () => 
   expect(await held).toEqual(refused(403, "outside-scope"));
 });
 
+test("a grant that is revoked while a held poll waits to read again ends the poll", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { cursor } = await snapshot(hub);
+  const held = askChanges(hub, { cursor, waitMs: 20_000 });
+  // Two decisions that tell this viewer nothing: the poll checks the grant and
+  // then waits until its last read is long enough ago.
+  for (const id of [1, 2]) {
+    await Bun.sleep(100);
+    await hub.admin.allowViewer({
+      ...terms,
+      viewer: `front:bob${id}@example.com`,
+    });
+  }
+  await Bun.sleep(10);
+  await hub.admin.revokeViewer({ viewer: ALICE, actor: "operator" });
+  const answer = await Promise.race([held, Bun.sleep(8_000)]);
+  expect(answer).toEqual(refused(403, "outside-scope"));
+});
+
 test("a cursor serves only the viewer and the Hub it was made for", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);

@@ -2,8 +2,8 @@
 // Nothing is acknowledged before the flush, and a failed one ends the writing.
 import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
-import { readlinkSync } from "node:fs";
-import { join } from "node:path";
+import { strict as assert } from "node:assert";
+import { basename, join } from "node:path";
 import {
   enableLoopStalls,
   type StorageWait,
@@ -11,6 +11,7 @@ import {
 import {
   createSqliteRecoveryCopy,
   createSqliteRecoveryLog,
+  openSqliteRecoveryCoordinator,
   openSqliteRecoveryLog,
   type RecoveryLogFault,
 } from "../../packages/hub/src/recovery-log/sqlite.ts";
@@ -36,16 +37,15 @@ function heldDisk() {
   const real = disk.flush;
   const waiting: { file: string; go: (error?: Error) => void }[] = [];
   let arrived = Promise.withResolvers<void>();
-  const spy = spyOn(disk, "flush").mockImplementation(async (file: number) => {
-    const name = readlinkSync(`/proc/self/fd/${file}`).split("/").at(-1) ?? "";
+  const spy = spyOn(disk, "flush").mockImplementation(async (at) => {
     const held = Promise.withResolvers<void>();
     waiting.push({
-      file: name,
+      file: basename(at.path),
       go: (error) => (error ? held.reject(error) : held.resolve()),
     });
     arrived.resolve();
     await held.promise;
-    await real(file);
+    await real(at);
   });
   return {
     /** The next flush that waits. It fails the test when it is of another file. */
@@ -163,6 +163,23 @@ test.skipIf(onPostgres)(
   },
 );
 
+test.skipIf(onPostgres)(
+  "a run file that cannot be flushed takes no decision back and stops nothing",
+  async () => {
+    using f = recoveryFixture();
+    using hub = await open(f);
+    {
+      using held = heldDisk();
+      const decided = hub.recordDirectoryGrant(grant);
+      for (const file of [LOG, DATABASE]) (await held.next(file))();
+      (await held.next(RUN))(new Error("EIO"));
+      expect(await decided).toEqual(accepted);
+    }
+    expect(hub.serving()).toBe(true);
+    expect(await hub.recordNonce(nonce)).toBe("recorded");
+  },
+);
+
 function logs(dir: string) {
   const path = join(dir, "log.sqlite");
   const copyPath = join(dir, "copy.sqlite");
@@ -240,6 +257,48 @@ test("closing the log lets a write that waits for the disk end first", async () 
   }
   using again = openSqliteRecoveryLog(path);
   expect((await readHead(again)).seq).toBe(1);
+});
+
+test("a write that waits for its turn when the log closes is refused and leaves nothing", async () => {
+  using f = recoveryFixture();
+  const { path } = logs(f.dir);
+  const log = openSqliteRecoveryLog(path);
+  const one = entry("one", EMPTY_RECOVERY_CHECKPOINT);
+  {
+    using held = heldDisk();
+    const first = log.append(one);
+    const flush = await held.next("log.sqlite-wal");
+    const second = log.append(one);
+    log[Symbol.dispose]();
+    flush();
+    expect(await first).toMatchObject({ ok: true, value: { seq: 1 } });
+    expect(await second).toEqual({ ok: false, code: "unavailable" });
+  }
+  using again = openSqliteRecoveryLog(path);
+  expect((await readHead(again)).seq).toBe(1);
+});
+
+test("a Hub that takes over during a flush finds the entry, and the old one writes no more", async () => {
+  using f = recoveryFixture();
+  const { path } = logs(f.dir);
+  using old = openSqliteRecoveryLog(path);
+  using coordinator = openSqliteRecoveryCoordinator(path);
+  using taker = openSqliteRecoveryLog(path);
+  using held = heldDisk();
+  const appended = old.append(entry("one", EMPTY_RECOVERY_CHECKPOINT));
+  const flush = await held.next("log.sqlite-wal");
+  // The fence moves behind the entry, never before it.
+  const moved = await coordinator.advanceFence(initialFence, "reconcile");
+  assert(moved.ok);
+  const head = await readHead(taker, moved.value);
+  expect(head.seq).toBe(1);
+  flush();
+  expect(await appended).toMatchObject({ ok: true, value: { seq: 1 } });
+  expect(await old.append(entry("two", head))).toEqual({
+    ok: false,
+    code: "stale-fence",
+  });
+  expect(await readHead(taker, moved.value)).toEqual(head);
 });
 
 test("a long wait for the disk is reported under its own name and is no stall of the loop", async () => {

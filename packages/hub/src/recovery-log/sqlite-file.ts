@@ -315,6 +315,7 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
   const copyWal = copyPath === undefined ? undefined : walFlusher(copyPath);
   let last: LastWrite | undefined;
   let stopped = false;
+  let closing = false;
   /** Pending while a write waits for the disk between its two commits, or
    * before it is acknowledged. Nothing else may use the connections then. */
   let writing: Promise<void> | undefined;
@@ -609,7 +610,7 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     run: () => RecoveryResult<T>,
   ): Promise<RecoveryResult<T>> {
     while (writing) await writing;
-    if (stopped) return failure("unavailable");
+    if (stopped || closing) return failure("unavailable");
     const turn = Promise.withResolvers<void>();
     writing = turn.promise;
     try {
@@ -694,8 +695,10 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     emptyLog() {
       foldDue = true;
     },
-    /** A write that still waits for the disk ends first. */
+    /** A write that still waits for the disk ends first. One that waits for
+     * its turn has changed nothing, and is refused. */
     close() {
+      closing = true;
       if (writing) void writing.then(closeNow);
       else closeNow();
     },

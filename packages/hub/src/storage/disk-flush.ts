@@ -1,12 +1,17 @@
 // Scope: waiting for the disk without holding up the thread that serves pages.
-import { closeSync, constants, fsync, openSync } from "node:fs";
+import { closeSync, constants, fsync as fsyncFile, openSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { promisify } from "node:util";
 import { observeWait } from "../adapters/loop-stalls.ts";
 
+const fsync = promisify(fsyncFile);
+
 /** The one call that waits for the disk. A test puts a slow or a broken disk
- * in its place. */
-export const disk = { flush: promisify(fsync) };
+ * in its place, and tells the files apart by their path. */
+export const disk = {
+  flush: ({ file }: { readonly file: number; readonly path: string }) =>
+    fsync(file),
+};
 
 /** The commit stands in the file, and nobody knows whether it is on the disk.
  * Linux reports a failed flush once and then forgets it, so a later flush that
@@ -32,7 +37,7 @@ export function walFlusher(databasePath: string) {
         // SQLite holds no lock on this file that closing it could release.
         const opened = file ?? openSync(path, "r");
         file = opened;
-        await observeWait(wait, () => disk.flush(opened));
+        await observeWait(wait, () => disk.flush({ file: opened, path }));
       } catch (error) {
         throw new UnflushedCommit(path, error);
       }
@@ -53,7 +58,7 @@ export async function overwriteFlushed(
   const file = await open(path, constants.O_RDWR | constants.O_CREAT, 0o600);
   try {
     await file.write(text, 0);
-    await observeWait(wait, () => disk.flush(file.fd));
+    await observeWait(wait, () => disk.flush({ file: file.fd, path }));
   } finally {
     await file.close();
   }

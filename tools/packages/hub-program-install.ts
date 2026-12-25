@@ -85,6 +85,41 @@ export async function refuseAppends(ownerUrl: string) {
   }
 }
 
+/** What the webhook lane and its line take, and what a burst sends beyond. */
+const LANE_AND_LINE = 4 + 256;
+export const BURST = LANE_AND_LINE + 20;
+
+/** Send a burst while no append of the running Hub gets through, until the Hub
+ * has refused what is too much. Gives the answers in the order sent. */
+export async function sendBurst<Message>(
+  ownerUrl: string,
+  messages: readonly Message[],
+  send: (message: Message) => Promise<number>,
+): Promise<number[]> {
+  const owner = new SQL(ownerUrl, { max: 1 });
+  const refused = Promise.withResolvers<void>();
+  let answered = 0;
+  let answers: Promise<number[]> | undefined;
+  try {
+    await owner.begin(async (tx) => {
+      await tx`SELECT 1 FROM public.coordinator FOR UPDATE`;
+      answers = Promise.all(
+        messages.map(async (message) => {
+          const status = await send(message);
+          answered += 1;
+          if (answered >= messages.length - LANE_AND_LINE) refused.resolve();
+          return status;
+        }),
+      );
+      // An append gives up after five seconds.
+      await Promise.race([refused.promise, answers, Bun.sleep(4_000)]);
+    });
+    return (await answers) ?? [];
+  } finally {
+    await owner.close();
+  }
+}
+
 /** The anchor's coordinator fence token, read through the owner's URL. */
 export async function readFenceToken(ownerUrl: string) {
   return (await readCoordinator(ownerUrl)).fence;
