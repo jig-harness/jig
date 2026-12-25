@@ -1,6 +1,7 @@
 // Scope: the single writer's owner lease of a repository (OP-HOST-09): who may
 // take it, the former owner's drain, the next generation, the replay of a
 // request whose answer was lost, and its renewal (OP-HOST-05).
+import type { GatheredMutation } from "./gathered-decisions.ts";
 import { sql } from "drizzle-orm/sql";
 import {
   changed,
@@ -353,6 +354,8 @@ export function ownerLeaseOperations(
   mutate: RecoveryMutation,
   now: () => number,
   leaseMs: number,
+  /** Renewals that wait for the writer together are one decision. */
+  gathered: GatheredMutation,
 ) {
   return {
     /** Take the lease under the request's key: asked again with the same key,
@@ -408,7 +411,7 @@ export function ownerLeaseOperations(
         identifier(repo);
         safeInteger(ownerGeneration, "renewed owner generation", 1);
       }
-      return mutate("work", ["directory"], (tx) => {
+      return gathered("work", ["directory"], (tx) => {
         const input = decidedNow(request, now);
         const value = input.ownerLeases.map((held) =>
           renewed(tx, input, held, leaseMs),

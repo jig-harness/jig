@@ -1,6 +1,7 @@
 import { issueSourceKind } from "@jig/protocol/source-kind";
 import { reviewerHold } from "./reviewer-health.ts";
 import { endHeldWishes } from "./merge-wish-rows.ts";
+import { endStoppedRounds } from "./one-more-round.ts";
 import { sql } from "drizzle-orm/sql";
 import {
   changed,
@@ -39,7 +40,7 @@ import type { DriveRound } from "../drives/round.ts";
 import { roundHeld, roundRuns, roundStands } from "./drive-rounds.ts";
 import { type Followup, followupStands, issueControls } from "./followup.ts";
 import { linkedPullOpen } from "./linked-pulls.ts";
-import { coveredByTakeover } from "./pull-takeover.ts";
+import { takeoverInTheWay } from "./merged-rest.ts";
 import { pullRepositoryId, repoHoldLabels } from "./repo-hold-labels.ts";
 import { retrySlotObstacle } from "./retry.ts";
 import {
@@ -585,7 +586,7 @@ export function offerStands(
     }
   }
   return (
-    !coveredByTakeover(tx, workId) &&
+    !takeoverInTheWay(tx, workId, nowMs, automatic === true) &&
     !linkedPullOpen(tx, workId) &&
     !pickupTypeMoved(tx, inputs, automatic) &&
     inputs.every((position) =>
@@ -674,7 +675,8 @@ export function decideWorkClaim(
   if (body.automatic && pickupBlocked(tx, body.inputs))
     return refuse("stale-evidence");
   // The pull request of an earlier attempt may have been merged since.
-  if (retrySlotObstacle(tx, offer.work_id)) return refuse("stale-evidence");
+  if (retrySlotObstacle(tx, offer.work_id, input.nowMs))
+    return refuse("stale-evidence");
   return claim(
     tx,
     input,
@@ -957,6 +959,7 @@ export function workOperations<Result>(
         tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments)
           VALUES ('work',${requestId},${target},${action},${actor},${revision},'{}')`);
         endHeldWishes(tx, target, action);
+        if (action === "stop") endStoppedRounds(tx);
         tx.run(sql`UPDATE offer SET status='invalidated' WHERE p='work' AND status='pending' AND work_id IN
           (SELECT work_id FROM work_order WHERE p='work' AND (work_id=${target} OR target=${target}))`);
         return changed;

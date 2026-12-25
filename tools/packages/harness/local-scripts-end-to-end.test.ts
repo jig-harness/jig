@@ -17,7 +17,7 @@ import {
   writtenProof,
 } from "../../../packages/harness/src/local/admission.ts";
 import { LAUNCH_PROOF } from "../../../packages/harness/src/local/launch-proof.ts";
-import { APP } from "./github-estate.ts";
+import { APP, NAMED } from "./github-estate.ts";
 import {
   CAPTURED,
   CASES,
@@ -114,7 +114,7 @@ describe.skipIf(
     installed = made;
     writeFileSync(
       join(dirname(made.recordFile), "registries.json"),
-      JSON.stringify({ registries: [] }),
+      JSON.stringify(NAMED()),
       { mode: 0o600 },
     );
   }, SLOW);
@@ -186,7 +186,7 @@ describe.skipIf(
         [{ host: "github.com", owner: APP.owner, name: APP.name }],
         () => ({
           ok: true,
-          value: { github: desk.estate.github(), registries: [] },
+          value: { github: desk.estate.github(), stated: desk.estate.stated() },
         }),
       );
       if (!proof.ok) throw new Error(proof.reason);

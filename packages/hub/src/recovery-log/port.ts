@@ -38,8 +38,17 @@ export type RecoveryEntry = Omit<
 > &
   RecoveryCheckpoint;
 
+/** The payloads that one sweep over a log has read and hashed. */
+export interface CheckedPayloads {
+  /** Whether the payload stored at `place` had exactly this digest. */
+  has(place: number | null, digest: string): boolean;
+}
+
 export interface ReadRecoveryTail extends RecoveryPartition {
   readonly localHead: RecoveryCheckpoint;
+  /** What `checkPayloads` of the same log returned for this pass. A payload
+   * that it covers is not read again. Any other one is read and hashed here. */
+  readonly checked?: CheckedPayloads | undefined;
   /** Request verified operation metadata for a non-genesis local checkpoint. */
   readonly includeLocalEntry?: boolean;
 }
@@ -102,6 +111,12 @@ export interface RecoveryPurgeMarker {
 
 /** Serving and erasure in the same independent failure domain as the log. */
 export interface HostedRecoveryLog extends RecoveryLogPort {
+  /** Reads and hashes every payload once, in the order in which they are
+   * stored, for the `readTail` calls of one pass over all partitions. It
+   * reports no damage: the entry's `readTail` finds and names it. Undefined
+   * from a log that gains nothing by it, and checks each payload with its
+   * entry. */
+  checkPayloads(): Promise<CheckedPayloads | undefined>;
   readPartitions(
     expected: RecoveryFence,
   ): Promise<RecoveryResult<readonly string[]>>;
@@ -112,10 +127,13 @@ export interface HostedRecoveryLog extends RecoveryLogPort {
     expected: RecoveryFence,
     partition: string,
   ): Promise<RecoveryResult<void>>;
-  /** Runs a synchronous boundary while the anchor prevents a fence advance. */
+  /** Runs a synchronous boundary while the anchor prevents a fence advance.
+   * With `check`, nothing leaves the boundary, so a log whose write waits for
+   * the disk may answer from the fence it reads beside that write. */
   withCurrentFence<T>(
     expected: RecoveryFence,
     emit: () => T,
+    purpose?: "check",
   ): Promise<RecoveryResult<T>>;
   readEvidence(
     expected: RecoveryFence,

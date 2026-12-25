@@ -63,6 +63,7 @@ export async function keep(
     coverage?: "complete" | "partial";
     failed?: boolean;
     missingChecks?: boolean;
+    readiness?: Partial<PullReadinessFacts>;
     conflict?: boolean;
     headBranch?: string;
     reviewer?: "human" | "bot";
@@ -145,6 +146,7 @@ export async function keep(
     threadsComplete: true,
     reviewedHead: true,
     ...(wire ? readReadiness(...wire) : {}),
+    ...options.readiness,
     ...(paths ? { changedFiles: { headSha: head, baseSha: base, paths } } : {}),
   };
   await keepPull(
@@ -279,7 +281,7 @@ export async function configuredPublisher(
     ...(await browser(hub)),
     ...DESKTOP,
     "x-jig-merge-wait-reason": "1",
-    "x-jig-merge-blockers": "1",
+    "x-jig-merge-blockers": "2",
   };
   expect(await firstControl(hub, headers)).toMatchObject({ button: "none" });
   expect(await signed(publisherPoll)).toMatchObject({

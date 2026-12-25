@@ -64,6 +64,8 @@ export interface RoundFacts {
     readonly provider: string;
     readonly name: string;
   }[];
+  /** A person asked for one round beyond the limits. */
+  readonly oneMore?: boolean;
   /** What each earlier round was bound to, oldest first, and the failed
    * checks its agent found outside the change. */
   readonly rounds: readonly (Pick<DriveRound, "task" | "headSha" | "baseSha"> &
@@ -283,7 +285,11 @@ export const roundsLike = (
 /** Every round counts toward a first limit, so a busy base cannot start them
  * without end. A conflict round that a newer base overtook left the head as it
  * was through no fault of its own, so it does not count as idle. */
-function limitOf({ rounds, pull }: RoundFacts, task: DriveRound["task"]) {
+function limitOf(
+  { rounds, pull, oneMore }: RoundFacts,
+  task: DriveRound["task"],
+) {
+  if (oneMore) return undefined;
   if (roundsLike(task, rounds) >= MAX_ROUNDS) return "round-limit" as const;
   const last = rounds.slice(-MAX_IDLE_ROUNDS);
   return last.length === MAX_IDLE_ROUNDS &&

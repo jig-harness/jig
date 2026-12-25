@@ -492,6 +492,13 @@ export interface RequestNonce {
   readonly retainUntilAtMs: number;
 }
 
+/** Throw for a nonce that `insertNonce` could not keep. */
+export function checkNonce(nonce: RequestNonce) {
+  identifier(nonce.credentialId);
+  identifier(nonce.nonce);
+  safeInteger(nonce.retainUntilAtMs, "nonce retention");
+}
+
 /** Remember a verified request nonce on this coordinator's disk alone. A
  * database from an earlier moment serves only under a higher recovery epoch,
  * which every signature covers, so a forgotten nonce cannot be used again. */

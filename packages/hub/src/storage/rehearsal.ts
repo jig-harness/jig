@@ -54,7 +54,7 @@ export type OpenRehearsedStore = (
 const rehearsedSqlite =
   (config: ListenerStorageConfig): OpenRehearsedStore =>
   (reason) => {
-    const files = inspectDatabase(config.databasePath);
+    const files = inspectDatabase(config.databasePath, config.openWaitMs);
     const { foreignLog, backup } = files;
     if (reason === "reconcile" && foreignLog)
       throw new RecoveryStopped("restore-required");
@@ -64,7 +64,12 @@ const rehearsedSqlite =
         const directory = mkdtempSync(`${config.databasePath}-rehearsal-`);
         const databasePath = join(directory, "hub.sqlite");
         try {
-          copyDatabase(config.databasePath, databasePath, foreignLog);
+          copyDatabase(
+            config.databasePath,
+            databasePath,
+            foreignLog,
+            config.openWaitMs,
+          );
           admitAlone(databasePath, backup);
           const { sqlite, db } = connect({ ...config, databasePath });
           try {

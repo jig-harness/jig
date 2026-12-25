@@ -1,7 +1,7 @@
 import { providerRefusalFor } from "../../packages/hub/src/program/provider-policy.ts";
 // Scope: a whole in-process Hub with one host that can join it, the governed
 // reads of one issue behind it, and what a host does with an offer.
-import { expect } from "bun:test";
+import { expect, spyOn } from "bun:test";
 import { randomBytes } from "node:crypto";
 import {
   openPostgresRecoveryCoordinator,
@@ -81,6 +81,25 @@ export function feedOf(
   }
   return {
     ask,
+    /** A long poll that the Hub holds by now. It looks again only for a poll it
+     * admitted, had nothing for and let wait. Admission waits for the disk, so
+     * no fixed time can stand for that. */
+    async hold(cursor: string | null) {
+      const look = hub.hub.feedAsked;
+      using looks = spyOn(hub.hub, "feedAsked");
+      const waiting = Promise.withResolvers<void>();
+      looks.mockImplementation((...asked) => {
+        if (looks.mock.calls.length > 1) waiting.resolve();
+        return look(...asked);
+      });
+      const answer = ask(cursor, { waitMs: 30_000 });
+      const early = answer.then(({ status }) => {
+        throw new HubFixtureError(`the poll was not held: ${status}`);
+      });
+      await Promise.race([waiting.promise, early]);
+      early.catch(() => undefined);
+      return { answer };
+    },
     async poll(cursor: string | null, more?: object): Promise<Served> {
       const reply = await ask(cursor, more);
       const { status, ...message } = reply;

@@ -17,7 +17,7 @@ import {
   sameAcrossPages,
 } from "./github-readiness.ts";
 import { reviewerFacts } from "./github-review-witness.ts";
-import { Gathered } from "./graphql.ts";
+import { Gathered, nodesOf } from "./graphql.ts";
 import { type ReadOutcome, type TargetAnswer, unread } from "./read.ts";
 import type { Json } from "./values.ts";
 
@@ -121,10 +121,57 @@ class CheckPages {
   }
 }
 
+/** What a page of review threads says that can change without a trace in the
+ * pull's own time of change, and whether another page follows it. */
+export function threadEvidence(connection: unknown): string {
+  return JSON.stringify([
+    object(object(connection)?.pageInfo)?.hasNextPage,
+    nodesOf(connection)?.map((node) => {
+      const thread = object(node);
+      return [
+        thread?.id,
+        thread?.isResolved,
+        object(thread?.comments)?.totalCount,
+      ];
+    }),
+  ]);
+}
+
+/** What the last request of a read in parts compares, next to its pages. */
+export const PULL_REPLAY_FIELDS =
+  "number updatedAt state isDraft reviewDecision headRefOid headRefName baseRefOid baseRefName baseRef { target { oid } }";
+
+/** Whether `now` still shows the pull that was read. The tip of the base
+ * stands in for `baseRefOid` where the read asked for it. */
+export function isSamePull(now: Json, pull: Json): boolean {
+  const base =
+    "baseRef" in pull && pull.state === "OPEN"
+      ? targetOf(now.baseRef)?.oid
+      : now.baseRefOid;
+  return (
+    base === pull.baseRefOid &&
+    [
+      "updatedAt",
+      "state",
+      "isDraft",
+      "reviewDecision",
+      "headRefOid",
+      "headRefName",
+      "baseRefName",
+    ].every((field) => now[field] === pull[field])
+  );
+}
+
+export interface ThreadPage {
+  readonly cursor: string | null;
+  readonly evidence: string;
+}
+
 /** The pages of one pull, which must all describe one comparison. */
 export class PullRead<F extends PullPageFound> {
-  readonly threads = new Gathered();
-  readonly #timeline = new Gathered();
+  threads = new Gathered();
+  #threadPages: ThreadPage[] = [];
+  #timeline = new Gathered();
   readonly #head = new CheckPages("headRef");
   readonly #base = new CheckPages("baseRef");
   #first: F | undefined;
@@ -141,8 +188,52 @@ export class PullRead<F extends PullPageFound> {
     this.#managed = managed;
   }
 
+  get timeline(): readonly unknown[] {
+    return this.#timeline.nodes;
+  }
+
   get first() {
     return this.#first;
+  }
+
+  /** The pages of review threads that this read holds, in order. */
+  get threadPages(): readonly ThreadPage[] {
+    return this.#threadPages;
+  }
+
+  /** The pull as one page shows it. */
+  #shown({ item }: F): Json {
+    return this.#managed || "baseRef" in item
+      ? againstBaseTip(item)
+      : { ...item, mergeable: "UNKNOWN" };
+  }
+
+  /** Whether a page asked for with `cursors` still describes this pull. A pull
+   * without readiness then takes its other facts from that page, because
+   * nothing else tells that they are the same. */
+  stillShows(found: F, cursors: PageCursors): boolean {
+    const pull = this.#shown(found);
+    if (pullComparison(pull) !== this.#compared) return false;
+    this.#partial ||= found.partial;
+    if (this.#managed)
+      return (
+        this.#sameManagedPage(pull, found.policy, cursors) &&
+        // No further page may follow that would find the base's checks moved.
+        !(this.#baseChanged && !this.#head.cursor && this.#headFailedCheck())
+      );
+    this.#first = { ...found, item: pull };
+    return true;
+  }
+
+  /** Take over the threads and reviews of an earlier read of the same
+   * comparison. Its checks may have moved since, so they are read again. */
+  adopt(earlier: PullRead<F>): void {
+    if (earlier.#compared !== this.#compared) return;
+    this.threads = earlier.threads;
+    this.#threadPages = earlier.#threadPages;
+    this.#lastThreads = earlier.#lastThreads;
+    this.#timeline = earlier.#timeline;
+    this.#partial ||= earlier.#partial;
   }
 
   firstRequest(): PageCursors {
@@ -195,10 +286,7 @@ export class PullRead<F extends PullPageFound> {
   /** Take the connections advanced by this request. Completed lists can be
    * returned again by GitHub at their first page. */
   take(found: F, cursors: PageCursors): CoverageGapReason | undefined {
-    const pull =
-      this.#managed || "baseRef" in found.item
-        ? againstBaseTip(found.item)
-        : { ...found.item, mergeable: "UNKNOWN" };
+    const pull = this.#shown(found);
     const compared = pullComparison(pull);
     const first = this.#first === undefined;
     if (!first && compared !== this.#compared) return "source-moved";
@@ -210,6 +298,10 @@ export class PullRead<F extends PullPageFound> {
     if (!this.threads.done) {
       if (!this.threads.add(pull.reviewThreads)) return "incomplete-read";
       this.#lastThreads = object(pull.reviewThreads);
+      this.#threadPages.push({
+        cursor: cursors.threads,
+        evidence: threadEvidence(pull.reviewThreads),
+      });
     }
     if (!this.#timeline.add(pull.timelineItems)) return "incomplete-read";
     return this.#managed ? this.#manageChecks(pull, cursors, first) : undefined;

@@ -1,4 +1,9 @@
 import { expect, test } from "bun:test";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
+import { codexProgramVersion } from "../../../plugin/shared/agent-harness/codex-effort.ts";
 import { orderArgs, TOOLS } from "../../../packages/harness/src/tools.ts";
 
 // Codex 0.180.0 added `codex exec --effort` and warns on the older
@@ -63,6 +68,26 @@ test("an older, pre-release or unknown Codex keeps the -c override it accepts", 
     expect(at).toBeGreaterThan(0);
     expect(argv[at - 1]).toBe("-c");
     expect(legacy(argv)).toEqual(['model_reasoning_effort="low"']);
+  }
+});
+
+test("a version probe on Windows asks the program nothing and keeps the -c override", () => {
+  // Windows has no unreadable stand-in for CODEX_HOME, and a probe without one
+  // would let Codex read the account directory under the user's home.
+  const dir = mkdtempSync(join(tmpdir(), "jig-codex-effort-"));
+  try {
+    const ran = join(dir, "ran");
+    const program = writeFakeProgram(
+      join(dir, "codex"),
+      `#!/bin/sh\n: > '${ran}'\necho "codex-cli 0.180.0"\n`,
+    );
+    const env = { PATH: process.env.PATH };
+    expect(codexProgramVersion(program, env, dir, "linux")).toBe("0.180.0");
+    rmSync(ran, { force: true });
+    expect(codexProgramVersion(program, env, dir, "win32")).toBeUndefined();
+    expect(existsSync(ran)).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
