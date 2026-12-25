@@ -27,7 +27,10 @@ import {
   proposalResult,
   terminalResult,
 } from "../../packages/dispatcher/src/publisher/results.ts";
-import { HubRefusal } from "../../packages/protocol/src/enrollment-failure.ts";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "../../packages/protocol/src/enrollment-failure.ts";
 import {
   BRANCH,
   Killed,
@@ -248,6 +251,8 @@ function hostOf(
       client: {
         signed() {
           const refusal = code();
+          if (refusal === "hub-unreachable")
+            return Promise.reject(new EnrollmentFailure(refusal, "Away"));
           return refusal
             ? Promise.reject(new HubRefusal(refusal, "No"))
             : new Promise(() => undefined);
@@ -309,6 +314,7 @@ test("a kept result that the Hub refuses ends its lease and not its host", async
 
 test.each([
   ["ends while the next process looks", true, true],
+  ["ends and the Hub does not answer", true, false],
   ["may still run", false, true],
   ["may still run and the Hub does not answer", false, false],
 ])(
@@ -353,11 +359,12 @@ test.each([
         started,
       });
     }
+    let code = answers ? "stale-evidence" : undefined;
     let looked = 0;
     let nowMs = 1;
     const { config, effects, logged } = hostOf(
       host,
-      () => (answers ? "stale-evidence" : undefined),
+      () => code,
       async (ms, signal) => {
         // The rest of the time does not run out during a look.
         if (signal !== request.signal)
@@ -368,6 +375,7 @@ test.each([
         looked += 1;
         if (!ends || looked !== 3) return;
         // The journal has it, although the Hub does not take the report.
+        code = answers ? code : "hub-unreachable";
         await effects.ledger?.exited(workId, attempt, {
           kind: "launch-exited",
           workerRunId: "run",
@@ -375,6 +383,7 @@ test.each([
           zeroLiveProcesses: true,
           exitedAtMs: 2,
         });
+        code = answers ? code : undefined;
       },
       () => nowMs,
     );
@@ -400,7 +409,17 @@ test.each([
     effects.proposed?.(held, { kind: "proposed", proposal });
     const carry = effects.resume(held);
     assert(carry);
-    expect(await carry(leaseOf(request))).toBe("host-shutdown");
+    const carried = carry(leaseOf(request));
+    if (ends && !answers) {
+      // It goes on to the publication, which waits for the Hub.
+      const until = performance.now() + 4_000;
+      while (!existsSync(saved) && performance.now() < until)
+        await Bun.sleep(5);
+      expect([existsSync(output), existsSync(saved)]).toEqual([false, true]);
+      expect(looked).toBe(3);
+      return;
+    }
+    expect(await carried).toBe("host-shutdown");
     expect(logged.filter((event) => event === "unpublished")).toHaveLength(1);
     expect(looked).toBe(ends ? 3 : 30);
     expect(nowMs).toBeLessThanOrEqual(30_001);

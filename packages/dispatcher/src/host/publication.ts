@@ -227,8 +227,8 @@ export function hostEffects(
       }
   }
   /** Whether nothing of an attempt still runs. The process that kept its result
-   * may have ended before it saw the agent's session end. The Hub is told only
-   * once the end is known, so that it cannot hold up the look. */
+   * may have ended before it saw the agent's session end. Nothing here waits
+   * for the Hub, which hears of the end before it admits any write. */
   async function agentEnded(
     { workId, attempt }: PublicationClaim,
     signal: AbortSignal,
@@ -237,6 +237,8 @@ export function hostEffects(
       .history(workId, attempt)
       .some(({ slot }) => slot === "launch");
     if (!wasLaunched || ledger.launchEnded(workId, attempt)) return true;
+    const failed = (error: unknown) =>
+      log("recovery-failed", { workId, attempt, reason: String(error) });
     const until = now() + EXIT_MS;
     while (now() < until) {
       await sleep(EXIT_LOOK_MS, signal);
@@ -244,12 +246,12 @@ export function hostEffects(
       // Another attempt's effect may have the ledger's turn for longer.
       const looked = new AbortController();
       const hasEnded = await Promise.race([
-        ledger.lookForLaunchEnd(workId, attempt),
+        ledger.lookForLaunchEnd(workId, attempt).catch(failed),
         sleep(until - now(), AbortSignal.any([signal, looked.signal])),
       ]);
       looked.abort();
       if (hasEnded === true) {
-        await recover();
+        void recover().catch(failed);
         return true;
       }
     }

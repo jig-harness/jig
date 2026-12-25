@@ -276,7 +276,14 @@ test("a killed dispatcher's launch is seen ended on the machine alone, and the H
     };
     using ledger = on.open({
       observe: () => (ended ? { applied: exited } : undefined),
-      wrap: (hub) => ({ ...hub, reconcile: away, status: away }),
+      wrap: () => ({
+        reserve: away,
+        consume: away,
+        status: away,
+        abandon: away,
+        reconcile: away,
+        escalate: away,
+      }),
     });
     expect(await ledger.lookForLaunchEnd(workId, attempt)).toBe(false);
     ended = true;
