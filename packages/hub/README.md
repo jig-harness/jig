@@ -2737,9 +2737,13 @@ and each further field narrows the list. The Hub judges the rows as the viewer
 reads them: a host the viewer may not see matches nothing, and a fact that the
 source never stated sorts last. `query` finds part of a title or an issue key,
 or, for a number such as `42` or `app#42`, that pull request or issue.
-`includeRecentlyDone` adds what closed at its source in the last 14 days. With
-more than 10,000 open items, the Hub answers a filter or an order with
-`hub-busy`, unless a search by text, issue key or epic leaves fewer.
+`includeRecentlyDone` adds what closed at its source in the last 14 days.
+
+The list has no limit on open items: `nextCursor` leads through all of them, in
+any order but that of `driveState`, and within one repository or group. The
+other filters, and an order by `driveState`, make the Hub judge every row. With
+more than 10,000 open items it answers those with `hub-busy`, unless a search
+by text, issue key or epic leaves fewer.
 
 | Work ID | Names |
 | --- | --- |
@@ -2814,13 +2818,33 @@ told and does not end the wait.
 
 | Limit | Value |
 | --- | --- |
-| Rows of one snapshot | 10,000, in pages of 50, or `limit` up to 200. The Hub answers `hub-busy` rather than cut the list. |
-| Pages of one snapshot | Kept for 5 minutes, for the newest four snapshots of each viewer. An item that leaves one of the repositories a snapshot covers ends it. |
+| Rows of one page | 50, or `limit` up to 200. |
+| Rows read at once | 10,000. A longer snapshot comes in [parts](#a-snapshot-of-more-than-10000-rows). |
+| Pages of one part | Kept for 5 minutes, for the newest four parts of each viewer. An item that leaves one of the repositories a snapshot covers ends it. |
 | Parts of one batch | 200 changes each, kept for one minute, for the newest four batches of each viewer. A lost part gives `hub-busy`, and the reader starts again from its cursor. |
 | Changes since a cursor | 2,000 that the viewer may see. More end the cursor with `cursor-expired`. |
 | Waiting polls | 8 for each viewer and 96 in all. |
 
 `inbox` is always empty.
+
+#### A snapshot of more than 10,000 rows
+
+Running work comes first in a snapshot, however long nothing about it changed,
+and then the newest change first. So the first page shows what is running.
+
+The Hub reads at most 10,000 rows at once. A longer snapshot comes in parts,
+and a reader notices nothing of it: `nextCursor` leads from the last page of a
+part to the next part, and all pages have one `cursor`, `streamSeq` and
+`watermarkRevision`. Running work is in the first part, and the rest follows by
+work ID, with the order above within each part. No row comes twice.
+
+Each part is read at its own moment. The `cursor` names the moment of the
+first, so `viewer.changes` then tells everything that changed in between. A
+page cursor ends with `cursor-invalid`, and the reader starts again, five
+minutes after its part was read, when an item has left the repositories since
+the first part, or when the Hub started again and no longer knows which running
+work or which members of a dashboard came first. `totalEstimate` counts the rows of the
+parts read and the items still to come, all of them the viewer's to see.
 
 #### Which items a viewer sees
 

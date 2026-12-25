@@ -1,6 +1,7 @@
 import type { FeedPosition } from "../../storage/index.ts";
 import type { CursorOwner as Owner } from "./cursor.ts";
 import type { FeedQuery as Query } from "./feed-read-slices.ts";
+import type { PartCursor } from "./snapshot-parts.ts";
 
 export interface FeedCursor {
   readonly owner: Owner;
@@ -19,4 +20,7 @@ export interface PageCursor {
   readonly roster?: string | undefined;
   readonly sort: string;
   readonly workId: string;
+  readonly part?: PartCursor | undefined;
+  /** This was the last page of its part, so the next part has to be read. */
+  readonly ended?: true;
 }
