@@ -431,8 +431,8 @@ collector still owns the scratch writer record. An inherited scope uses its
 existing registration.
 
 A run inside another scope does not go on in report-only mode when a
-collection holds the lock past the wait of about six seconds: it fails with
-`collection in progress`, `retry creation`. Such a run is a child that
+collection holds the lock past the wait: it fails with `collection in
+progress`, `retry creation`. Such a run is a child that
 inherits a run's registration, or a scope made under another scope's root. It
 needs the lock to acknowledge its launch, to write its owner record and to add
 its root to the registration it joins, and a collection that holds the lock
