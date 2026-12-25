@@ -1,6 +1,8 @@
 // Scope: pull-request publication, settlement and opening-base state for a Work row.
+import type { PullJudgment } from "../core/pull-readiness.ts";
 import type { Queries } from "./connection.ts";
 import { type FollowupState, followupState } from "./followup.ts";
+import { wasDoneOutside } from "./outside-work.ts";
 import type { PublicationLinks } from "./publication-links.ts";
 import {
   managedPulls,
@@ -24,9 +26,14 @@ export interface SettledPull {
   readonly followupRefused?: true;
 }
 
-interface PullState {
+export interface PullState {
   readonly autoMergeUntilMs?: number;
   readonly baseChanged?: true;
+  /** Neither opened by an attempt of the Hub nor handed over to it. A read
+   * with shared openings serves notifications, which do not say it. */
+  readonly outside?: true;
+  /** Started repair rounds, measured only for a pull request opened here, and
+   * the repositories that the hosts named. */
   readonly repairRounds?: {
     readonly count: number;
     readonly repoIds: readonly string[];
@@ -75,22 +82,6 @@ function settledPull(
   };
 }
 
-function pullRepairRepoIds(
-  db: Queries,
-  ref: SourceItemRef,
-  managed?: readonly { readonly hostId?: string; readonly repoId: string }[],
-  sharedOpenings?: SharedPullOpenings,
-): readonly string[] {
-  if (managed) {
-    return managed.flatMap(({ hostId, repoId }) =>
-      hostId === undefined ? [] : [repoId],
-    );
-  }
-  return managedPulls(db, ref, sharedOpenings?.pulls).flatMap(
-    ({ attempt, repoId }) => (attempt === undefined ? [] : [repoId]),
-  );
-}
-
 /** What only a pull request has: a base that moved, and a switch in force. */
 function pullState(
   db: Queries,
@@ -98,16 +89,23 @@ function pullState(
   ref: SourceItemRef,
   { approval }: SourceItemView,
   nowMs: number,
+  branch: string | undefined,
   managed?: readonly { readonly hostId?: string; readonly repoId: string }[],
   sharedOpenings?: SharedPullOpenings,
 ): PullState {
   const autoMergeUntilMs = standingUntil(db, workId, nowMs);
   const baseChanged =
     approval && !matchesOpeningBase(db, ref, approval.baseRef, sharedOpenings);
-  const repoIds = pullRepairRepoIds(db, ref, managed, sharedOpenings);
+  const own = managed ?? managedPulls(db, ref, sharedOpenings?.pulls);
+  const repoIds = own.flatMap(({ hostId, repoId }) =>
+    hostId === undefined ? [] : [repoId],
+  );
   return {
     ...(autoMergeUntilMs === undefined ? {} : { autoMergeUntilMs }),
     ...(baseChanged ? { baseChanged: true } : {}),
+    ...(!sharedOpenings && wasDoneOutside(db, ref.partition, own, branch)
+      ? { outside: true }
+      : {}),
     ...(repoIds.length
       ? {
           repairRounds: {
@@ -127,6 +125,7 @@ export function publicationFields(
   published: boolean,
   managed: PublicationLinks | undefined,
   sharedOpenings?: SharedPullOpenings,
+  judgment?: Pick<PullJudgment, "headBranch">,
 ): PullState & { readonly settled?: SettledPull } {
   const links = managed ? (managed.get(workId) ?? []) : undefined;
   const opened = links?.at(-1);
@@ -135,7 +134,16 @@ export function publicationFields(
     : undefined;
   return {
     ...(item.kind === "pull"
-      ? pullState(db, workId, item, item, nowMs, links, sharedOpenings)
+      ? pullState(
+          db,
+          workId,
+          item,
+          item,
+          nowMs,
+          judgment?.headBranch?.name,
+          links,
+          sharedOpenings,
+        )
       : {}),
     ...(settled ? { settled } : {}),
   };
