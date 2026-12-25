@@ -13,6 +13,7 @@ import {
   readHead,
 } from "../../packages/hub/src/storage/connection.ts";
 import { directoryOperations } from "../../packages/hub/src/storage/directory.ts";
+import { inventoryOperations } from "../../packages/hub/src/storage/inventory.ts";
 import { readEndedWork } from "../../packages/hub/src/storage/measurement/host-metrics.ts";
 import {
   openPostgresStorage,
@@ -660,6 +661,78 @@ test.skipIf(!address)(
       [pull(9), 500, true],
     ]);
     expect(read(pg.mutate, pg.db)).toEqual(want);
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "PostgreSQL goes on with an interrupted inventory scan as SQLite does",
+  async () => {
+    using f = fixture();
+    const { sqlite } = connect(f.config);
+    using _closed = { [Symbol.dispose]: () => sqlite.close() };
+    await using store = await postgres();
+    using pg = await openPostgresStorage(store.config);
+    const partition = 'repo:["github.com","1"]';
+    const scope = { kind: "pulls" } as const;
+    const goOn = (mutate: typeof pg.mutate, db: Queries) => {
+      mutate("work", [], (tx) => {
+        tx.run(
+          sql`INSERT INTO partition_head VALUES (${partition},'repo',0,NULL,NULL)`,
+        );
+        return accepted;
+      });
+      const scans = inventoryOperations(db, mutate);
+      const start = { partition, scope, grantRevision: 1, nowMs: 1_000 };
+      const told: unknown[] = [];
+      const look = () =>
+        told.push(scans.unfinishedInventoryScan(partition, scope, 2_000));
+      const scan = { partition, scanBoundaryId: "first", nowMs: 1_500 };
+      told.push(
+        scans.startInventoryScan({ ...start, scanBoundaryId: "repair" }),
+        scans.startInventoryScan({ ...start, ...scan, resumable: true }),
+      );
+      look();
+      const page = { grantRevision: 1, pageSeq: 1, presentIds: ["7"] };
+      told.push(
+        scans.recordInventoryPage({
+          ...scan,
+          ...page,
+          complete: false,
+          next: 'cursor "2"',
+        }),
+      );
+      look();
+      told.push(
+        scans.renewInventoryScan({ ...scan, renewedBoundaryId: "second" }),
+      );
+      look();
+      const second = { ...scan, scanBoundaryId: "second" };
+      const rest = { step: "open", cursor: "open-2", after: "7" } as const;
+      told.push(scans.recordInventoryRest({ ...second, rest }));
+      look();
+      told.push(
+        scans.recordInventoryRest({ ...second, rest: null, done: true }),
+      );
+      look();
+      return told;
+    };
+    const lite = drizzle(sqlite);
+    const want = goOn(gatedWriter(lite), lite);
+    expect(want).toMatchObject([
+      accepted,
+      accepted,
+      { scan: { scanBoundaryId: "first" }, next: null },
+      accepted,
+      { scan: { scanBoundaryId: "first" }, next: 'cursor "2"' },
+      accepted,
+      { scan: { scanBoundaryId: "second", pagesReceived: 1 } },
+      accepted,
+      { rest: { step: "open", cursor: "open-2", after: "7" } },
+      accepted,
+      undefined,
+    ]);
+    expect(goOn(pg.mutate, pg.db)).toEqual(want);
   },
   60_000,
 );

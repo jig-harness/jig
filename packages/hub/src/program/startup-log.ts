@@ -69,11 +69,14 @@ export function createStartupLog({
   clock,
   log,
   sinceMs,
+  refused = (_name, error) => error,
 }: {
   readonly clock: Pick<HubClock, "monotonicMs">;
   readonly log: (input: LogInput) => void;
   /** The monotonic reading when the process began this start. */
   readonly sinceMs: number;
+  /** What a step throws in place of the error that ended it. */
+  readonly refused?: (name: StartupStep, error: unknown) => unknown;
 }): StartupLog {
   const elapsed = (startedAtMs: number) =>
     Math.max(0, Math.round(clock.monotonicMs() - startedAtMs));
@@ -89,6 +92,8 @@ export function createStartupLog({
       const startedAtMs = clock.monotonicMs();
       try {
         return await work();
+      } catch (error) {
+        throw refused(name, error);
       } finally {
         record(name, startedAtMs);
       }

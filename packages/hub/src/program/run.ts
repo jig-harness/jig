@@ -20,7 +20,13 @@ import {
   viewerRepositories,
 } from "./connectors-config.ts";
 import { createDispatch } from "./dispatch.ts";
-import { checked, checkedAsync, diagnostic, Refusal } from "./failure.ts";
+import {
+  atStep,
+  checked,
+  checkedAsync,
+  diagnostic,
+  Refusal,
+} from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
 import {
   githubCloseLabelsFor,
@@ -108,6 +114,12 @@ function viewerPickupLabels(source: IssueSource | undefined): string[] {
     (label) => label !== undefined,
   );
 }
+
+/** How long each opening of the database waits for a program that is closing
+ * it. A slow disk can keep it at that for seconds, and nothing is served yet.
+ * A lock that stays ends the start at the first wait. No signal handler is
+ * installed before the listeners, so a stop ends a start that waits at once. */
+const START_WAIT_MS = 10_000;
 
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
@@ -256,8 +268,8 @@ async function serve(
   startup: StartupLog,
 ) {
   const track = (step: string) => shutdown.step(step);
-  const { storage, server, expectedManifestDigest, expectedPackageDigest } =
-    config;
+  const { server, expectedManifestDigest, expectedPackageDigest } = config;
+  const storage = { ...config.storage, openWaitMs: START_WAIT_MS };
   await startup.step("startup.verify", () =>
     observeLoopPass("startup.verify", () => requireProvisioned(storage)),
   );
@@ -958,6 +970,7 @@ export async function run(command: "start" | "provision", args: string[]) {
       clock,
       log: (input) => logger.log(input),
       sinceMs: startedAtMs,
+      refused: atStep,
     });
     startup.record("startup.config", startedAtMs);
     if (!loaded.ok) {
