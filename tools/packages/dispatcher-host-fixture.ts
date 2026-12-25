@@ -21,6 +21,7 @@ import type { Held, Offer } from "../../packages/dispatcher/src/host/slot.ts";
 import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
 import type { HubHandler } from "../../packages/hub/src/server/types.ts";
 import { measureProgram } from "../../packages/protocol/src/package-digest.ts";
+import { memoryScratchRoot } from "../design/memory-scratch.ts";
 import { git, gitEnv, runChecked } from "../plugin/artifact.ts";
 import {
   FORGE_HOST,
@@ -204,6 +205,7 @@ export async function joinUntilAnswered(
       return await host.join(asked);
     } catch (error) {
       if (!waitsItOut(error) || performance.now() >= until) throw error;
+      await Bun.sleep(250);
     }
   }
 }
@@ -243,7 +245,13 @@ export async function openExecutionHost(
 ) {
   const { fleet, totalSlots, liveRepo, repositories, spendCaps } = options;
   const repo = liveRepo ?? REPO;
-  const scratch = enrollmentScratch({ realTime: true });
+  // The Hub and the dispatcher flush each commit to disk, and on a busy disk
+  // that alone passes the deadlines between them. Nothing here loses power, so
+  // the files are kept in memory where the machine has it.
+  const scratch = enrollmentScratch({
+    realTime: true,
+    parent: memoryScratchRoot(),
+  });
   const at = (...parts: string[]) => join(scratch.directory, ...parts);
   const home = await installInto(suite, `host-${name}`);
   expectSpawnExit(home.ran, 0, "jig install");

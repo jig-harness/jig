@@ -21,6 +21,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { memoryScratchRoot } from "../design/memory-scratch.ts";
 import {
   digestOfText,
   eventually,
@@ -74,7 +75,10 @@ const STAYS = { ...PICKUP, stays: "until signalled" };
 test(
   "a host of these tests joins although the Hub's disk stalled past the deadline",
   async () => {
-    using scratch = enrollmentScratch({ realTime: true });
+    using scratch = enrollmentScratch({
+      realTime: true,
+      parent: memoryScratchRoot(),
+    });
     let stallsNext = false;
     let stalls = 0;
     await using hub = await openHub(scratch, "hub", {
@@ -94,7 +98,8 @@ test(
     stallsNext = true;
     await joinUntilAnswered(openHost(scratch, hub));
     expect(stalls).toBe(1);
-    // The join whose answer came too late is still open, and enrolled no host.
+    // Two joins began. The host redeemed the second one, which closed it. The
+    // one it never heard of stays open until it expires, and enrolls nobody.
     expect(hub.admin.joins()).toHaveLength(1);
     expect(hub.admin.hosts()).toHaveLength(1);
   },
