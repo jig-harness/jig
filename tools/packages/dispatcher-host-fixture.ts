@@ -13,6 +13,10 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  type JoinRequest,
+  waitsItOut,
+} from "../../packages/dispatcher/src/enrollment/join.ts";
 import type { Held, Offer } from "../../packages/dispatcher/src/host/slot.ts";
 import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
 import type { HubHandler } from "../../packages/hub/src/server/types.ts";
@@ -187,6 +191,23 @@ export async function eventually<T>(
   }
 }
 
+/** Join as a person does, who asks again when the Hub was too slow to answer.
+ * The Hub commits a join on its own thread, so one slow sync of a busy disk
+ * takes the request past its deadline. */
+export async function joinUntilAnswered(
+  host: ReturnType<typeof openHost>,
+  asked?: JoinRequest,
+) {
+  const until = performance.now() + WAIT_MS;
+  for (;;) {
+    try {
+      return await host.join(asked);
+    } catch (error) {
+      if (!waitsItOut(error) || performance.now() >= until) throw error;
+    }
+  }
+}
+
 interface FleetFixture {
   readonly hub: TestHub;
   readonly feeds: Map<string, HubHandler>;
@@ -268,7 +289,7 @@ export async function openExecutionHost(
       ...(rollout ? { rollout: () => rollout(`sha256:${hostPackage}`) } : {}),
     }));
   const host = openHost(scratch, hub, "host", hostPackage);
-  const enrolled = await host.join({
+  const enrolled = await joinUntilAnswered(host, {
     ...request,
     ...(totalSlots !== undefined
       ? { scope: { repositories: [repo], queues: ["default"] } }

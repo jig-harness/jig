@@ -25,6 +25,7 @@ import {
   digestOfText,
   eventually,
   hasUserManager,
+  joinUntilAnswered,
   openExecutionHost,
 } from "./dispatcher-host-fixture.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
@@ -39,7 +40,12 @@ import {
   USAGE_LINE,
 } from "./harness/session.ts";
 import { startSuite, type Suite } from "./harness/suite.ts";
-import { signedBy } from "./hub-enrollment-fixture.ts";
+import {
+  enrollmentScratch,
+  openHost,
+  openHub,
+  signedBy,
+} from "./hub-enrollment-fixture.ts";
 import { hex } from "./hub-offer-fixture.ts";
 import { DAY, releaseKey } from "./rolling-upgrade/files-fixture.ts";
 
@@ -64,6 +70,36 @@ const PICKUP = {
   stdout: USAGE_LINE,
 };
 const STAYS = { ...PICKUP, stays: "until signalled" };
+
+test(
+  "a host of these tests joins although the Hub's disk stalled past the deadline",
+  async () => {
+    using scratch = enrollmentScratch({ realTime: true });
+    let stallsNext = false;
+    let stalls = 0;
+    await using hub = await openHub(scratch, "hub", {
+      wrapLog: (log) => ({
+        ...log,
+        append(...asked) {
+          // The Hub gives a join 2 s. A slow sync holds its thread like this.
+          if (stallsNext) {
+            stallsNext = false;
+            stalls += 1;
+            Bun.sleepSync(2_100);
+          }
+          return log.append(...asked);
+        },
+      }),
+    });
+    stallsNext = true;
+    await joinUntilAnswered(openHost(scratch, hub));
+    expect(stalls).toBe(1);
+    // The join whose answer came too late is still open, and enrolled no host.
+    expect(hub.admin.joins()).toHaveLength(1);
+    expect(hub.admin.hosts()).toHaveLength(1);
+  },
+  SLOW,
+);
 
 const noIsolation = skipsIsolation("dispatcher host");
 
@@ -98,14 +134,18 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       .values();
   };
 
-  test("an attempt file being replaced or gone is not read as an attempt", async () => {
-    await using world = await openExecutionHost(suite, "replacing");
-    const attempts = world.path("host", "hub.attempts");
-    mkdirSync(attempts, { recursive: true });
-    writeFileSync(join(attempts, "half.json.next"), "");
-    symlinkSync(join(attempts, "gone"), join(attempts, "gone.json"));
-    expect(world.slots()).toEqual([]);
-  });
+  test(
+    "an attempt file being replaced or gone is not read as an attempt",
+    async () => {
+      await using world = await openExecutionHost(suite, "replacing");
+      const attempts = world.path("host", "hub.attempts");
+      mkdirSync(attempts, { recursive: true });
+      writeFileSync(join(attempts, "half.json.next"), "");
+      symlinkSync(join(attempts, "gone"), join(attempts, "gone.json"));
+      expect(world.slots()).toEqual([]);
+    },
+    SLOW,
+  );
 
   test(
     "an offer runs to a proposal in a worktree at the offered commit",
