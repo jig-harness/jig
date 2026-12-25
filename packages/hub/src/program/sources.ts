@@ -83,6 +83,7 @@ import {
 } from "../storage/index.ts";
 import { pullItem } from "../storage/source-facts.ts";
 import { byListedAuthor } from "./adoptions.ts";
+import { firstReadsOf } from "./first-reads.ts";
 import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
 import {
@@ -90,11 +91,13 @@ import {
   type SourceBindingCommands,
 } from "./source-binding-commands.ts";
 import { breakerRegistry, KEYS, PROBE_LEASE_MS } from "./source-breakers.ts";
+import { createDeliveryTimes } from "./delivery-times.ts";
 import { sourceHealth } from "./source-health.ts";
+import { createSourceReads } from "./source-reads.ts";
 import {
   type CredentialChange,
   createCredentialRefusals,
-  type GithubRefusals,
+  type SourceRefusals,
 } from "./credential-refusals.ts";
 import {
   createGithubReadersByOwner,
@@ -162,7 +165,7 @@ export interface SourceIntake {
   /** The held calls and the gaps of the sources of these repositories. */
   readonly sourceHealth: ReturnType<typeof sourceHealth>;
   /** The credentials a source refuses now. */
-  readonly credentialRefusals: GithubRefusals;
+  readonly credentialRefusals: SourceRefusals;
   /** Cached visual icons of configured GitHub repositories, for browser feeds. */
   readonly repoIcons?: RepoIconStore | undefined;
   /** Start reading. The listeners must be open, so nothing runs for a Hub
@@ -679,9 +682,25 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     ...(linearReader ? [linearReader] : []),
   ];
   const notice = { storage, nowMs, onDefect };
-  const refresher = createSourceRefresher({ ...notice, readers });
+  const deliveryTimes = createDeliveryTimes({
+    nowMs,
+    receivedAt: storage.coveredDeliveries,
+  });
+  const refresher = createSourceRefresher({
+    ...notice,
+    readers,
+    onCovered: deliveryTimes.covered,
+  });
+  /** The repositories that a check found bound to this Hub. */
+  const served = new Set<string>();
+  const readFirst = firstReadsOf(github, githubReader, {
+    ...notice,
+    refresher,
+    serves: (partition) => served.has(partition),
+  });
   const scanner = createInventoryScanner({
     ...notice,
+    readFirst,
     readers,
     scope,
     refresher,
@@ -717,6 +736,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       ...notice,
       refresher,
       reader: githubReader,
+      readFirst,
       targets(repositoryId) {
         const repository = github.repositories.find(
           (repo) => repo.repositoryId === repositoryId,
@@ -839,6 +859,16 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       short: () => schedule?.short() ?? [],
       nowMs,
       refusedSince: refusals.githubSince,
+      reads: createSourceReads({
+        config,
+        sources,
+        storage,
+        refusals,
+        short: () => schedule?.short() ?? [],
+        readAt: (source) => schedule?.readAt(source),
+        deliveries: deliveryTimes,
+        nowMs,
+      }),
     }),
     credentialRefusals: refusals,
     repoIcons,
@@ -931,6 +961,8 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         ...(lister ? { lister } : {}),
         trackerListers,
         ...(pulls ? { pulls } : {}),
+        readFirst,
+        onServed: (partition) => served.add(partition),
         ...(githubReader
           ? {
               mergeability: {

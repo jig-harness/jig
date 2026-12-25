@@ -41,6 +41,21 @@ describe("the schema's own format", () => {
           true,
         ]);
   });
+  test("a field names its readers, or the release that last read it", () => {
+    const parse = (entry: Record<string, unknown>) => () =>
+      parseSchema(withField({ type: "string", ...entry }));
+    const retired = { read_by: [], retired_reader: "v1.2.0" };
+    expect(parse(retired)).not.toThrow();
+    expect(parse({ read_by: [] })).toThrow("read_by must name the skills");
+    expect(parse({ ...retired, read_by: ["x"] })).toThrow("must be empty");
+    expect(parse({ ...retired, retired_reader: "main" })).toThrow(
+      "retired_reader must be a release",
+    );
+    const found = (value: unknown) =>
+      checkConfig({ a: { b: value } }, parse(retired)()).map((f) => f.id);
+    expect(found("set")).toEqual(["no-effect:a.b"]);
+    expect(found(null)).toEqual(["null:a.b"]);
+  });
   test("a list nested in a list or map has its entries typed", () => {
     const errors = checkConfig(
       {

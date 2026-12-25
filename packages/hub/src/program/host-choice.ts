@@ -6,6 +6,7 @@
 // recent feed request. An automatic offer gets a shorter window when another
 // host could serve it.
 import type { AllowedProviders, TestPostgres } from "@jig/protocol/contract";
+import type { HostNeeds, RetryTurns } from "./retry-turns.ts";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import type { HostStage } from "../storage/host-stages.ts";
 import type { DeclineReason } from "../storage/offer-declines.ts";
@@ -70,6 +71,8 @@ export function hostChoice(storage: Storage, nowMs: number) {
   const hosts = grantedHosts(storage.enrollments(), nowMs);
   const loads = storage.hostLoads(hosts);
   const several = hosts.length > 1;
+  /** The slots kept for work that goes first, by the stage it takes. */
+  const keptSlots = new Map<string, readonly HostStage[]>();
 
   const loadOf = (hostId: string): HostLoad =>
     loads.get(hostId) ?? {
@@ -94,12 +97,16 @@ export function hostChoice(storage: Storage, nowMs: number) {
           ? capacity.availableSlots -
             Math.max(0, held - capacity.activeAttempts)
           : Infinity;
-    const total = Math.min(enrolledFree, reportedFree) - waiting;
+    const kept = keptSlots.get(host.hostId) ?? [];
+    const total = Math.min(enrolledFree, reportedFree) - waiting - kept.length;
     if (stage === undefined || capacity?.stageSlots === undefined) return total;
     const reported = capacity.stageSlots[stage];
     if (reported === undefined) return total;
     const stageFree =
-      reported - (stageRunning[stage] ?? 0) - (stageWaiting[stage] ?? 0);
+      reported -
+      (stageRunning[stage] ?? 0) -
+      (stageWaiting[stage] ?? 0) -
+      kept.filter((other) => other === stage).length;
     return Math.min(total, stageFree);
   };
   const servingRepo = (repo: string) =>
@@ -191,7 +198,10 @@ export function hostChoice(storage: Storage, nowMs: number) {
     const open = capability.hosts.filter(
       (host) =>
         !declined?.has(host.hostId) &&
-        ((!several && !loadOf(host.hostId).capacity) || free(host, stage) > 0),
+        ((!several &&
+          !loadOf(host.hostId).capacity &&
+          !keptSlots.has(host.hostId)) ||
+          free(host, stage) > 0),
     );
     const expired =
       workId !== undefined && open.length > 1
@@ -212,8 +222,37 @@ export function hostChoice(storage: Storage, nowMs: number) {
       : { why: declined?.values().next().value ?? "hosts-busy" };
   }
 
+  /** Leave the slot that this work could take now to it. */
+  function keepSlot({
+    repo,
+    prefer,
+    workId,
+    takenOver,
+    stage = "pickup",
+    allowedProviders,
+    testPostgres,
+    avoid,
+  }: HostNeeds): void {
+    const { host } = pick(
+      repo,
+      prefer,
+      workId,
+      takenOver,
+      stage,
+      allowedProviders,
+      testPostgres,
+      avoid,
+    );
+    if (host)
+      keptSlots.set(host.hostId, [
+        ...(keptSlots.get(host.hostId) ?? []),
+        stage,
+      ]);
+  }
+
   return {
     pick,
+    keepSlot,
     lifetime: (repo: string) =>
       servingRepo(repo).length > 1 ? SHARED_OFFER_MS : OFFER_MS,
     /** The repositories that some host may be offered work in now. */
@@ -264,8 +303,9 @@ export async function choosePickupHost(
 export type HostChoices = ReturnType<typeof hostChoice>;
 
 /** Choose a host for one offer and record the offer, in one turn, so that no
- * other offer takes the slot in between. Reports why no host could take it
- * or whether the offer was recorded. */
+ * other offer takes the slot in between. With `retries`, those that a person
+ * asked for go first. Reports why no host could take it or whether the offer
+ * was recorded. */
 export const offerToHost = (
   {
     storage,
@@ -276,43 +316,30 @@ export const offerToHost = (
     readonly clock: { readonly wallMs: () => number };
     readonly inTurn: InTurn;
   },
-  {
-    repo,
-    prefer,
-    avoid,
-    workId,
-    takenOver,
-    stage = "pickup",
-    allowedProviders,
-    testPostgres,
-  }: {
-    readonly repo: string;
-    readonly prefer?: string | undefined;
-    readonly avoid?: string | undefined;
-    readonly workId: string;
-    readonly takenOver?: boolean;
-    readonly stage?: HostStage;
-    readonly allowedProviders?: AllowedProviders | null | undefined;
-    readonly testPostgres?: TestPostgres | undefined;
-  },
+  needs: HostNeeds,
   offer: (
     host: StoredEnrollment,
     lifetimeMs: number,
   ) => Promise<{ readonly ok: boolean }>,
+  retries?: RetryTurns,
 ): Promise<boolean | NoHost | DeclineReason> =>
   inTurn(async () => {
+    if (retries?.defers(needs)) return "hosts-busy";
     const choices = hostChoice(storage, clock.wallMs());
+    retries?.ahead(needs.workId).forEach(choices.keepSlot);
     const chosen = choices.pick(
-      repo,
-      prefer,
-      workId,
-      takenOver,
-      stage,
-      allowedProviders,
-      testPostgres,
-      avoid,
+      needs.repo,
+      needs.prefer,
+      needs.workId,
+      needs.takenOver,
+      needs.stage,
+      needs.allowedProviders,
+      needs.testPostgres,
+      needs.avoid,
     );
-    return chosen.host
-      ? (await offer(chosen.host, choices.lifetime(repo))).ok
+    const result = chosen.host
+      ? (await offer(chosen.host, choices.lifetime(needs.repo))).ok
       : chosen.why;
+    retries?.tried(needs, result);
+    return result;
   });

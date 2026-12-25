@@ -21,9 +21,9 @@ import {
   ownIdentity,
 } from "../../../../plugin/shared/liveness.ts";
 import { writeScratchOwner } from "../../../../packages/harness/src/shared/scratch-owner.ts";
+import { withoutRetired } from "../../../../packages/harness/src/shared/fixture-registry-index.ts";
 import {
   cachedFixtureEnclosure,
-  withoutRetired,
   nextFixtureRegistryPage,
   registerFixtureScope,
   retireFixtureScope,
@@ -480,6 +480,33 @@ test("the enclosure index is reused across batches only while the store is uncha
     registerFixtureScope(join(f.base, "b"), { registry, node }, f.store).ok,
   ).toBe(true);
   expect(cachedFixtureEnclosure(f.store, first)).not.toBe(first);
+});
+
+test("a store that changed is read again only where it changed", () => {
+  const f = fixture();
+  for (const name of ["a", "b", "c"])
+    registerExited(f.store, [{ root: join(f.base, name) }]);
+  const old = new Date(Date.now() - 3_600_000);
+  const folders = readdirSync(f.store).map((name) => join(f.store, name));
+  for (const folder of folders) utimesSync(folder, old, old);
+  const first = cachedFixtureEnclosure(f.store);
+  const [same = "", changed = "", removed = ""] = folders;
+  // Unreadable to a second read, with a change time that shows no change.
+  writeFileSync(join(same, "unexpected"), "");
+  utimesSync(same, old, old);
+  rmSync(removed, { recursive: true });
+  const node = readdirSync(join(changed, "nodes"))[0] ?? "";
+  const root = join(f.base, "later");
+  expect(
+    registerFixtureScope(root, { registry: changed, node }, f.store).ok,
+  ).toBe(true);
+  const next = cachedFixtureEnclosure(f.store, first).index;
+  expect(next.complete).toBe(true);
+  expect([...next.held.keys()].sort()).toEqual([same, changed].sort());
+  expect(next.roots.get(root)).toEqual(new Set([changed]));
+  // A folder that did change and cannot be read leaves the index incomplete.
+  writeFileSync(join(changed, "unexpected"), "");
+  expect(cachedFixtureEnclosure(f.store, first).index.complete).toBe(false);
 });
 
 test("the cached enclosure index survives the collector's own retirements", () => {

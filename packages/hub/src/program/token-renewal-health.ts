@@ -181,7 +181,7 @@ function inspectFile(
 }
 
 /** What Health says while GitHub refuses an owner's token. */
-const REFUSED_TOKEN_REASON =
+export const REFUSED_TOKEN_REASON =
   "GitHub refuses a token the Hub reads this owner with. Replace or renew the owner's token file, or the shared registry token file when one is set; this clears at the next read GitHub answers.";
 
 /** GitHub's own refusal outranks every reading but an ended token, which
