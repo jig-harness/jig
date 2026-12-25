@@ -525,6 +525,39 @@ describe("only a closing link moves an item the merge names", () => {
     };
     const settled = settle(run);
     expect(settled.ok).toBe(false);
+    if (settled.ok) return;
+    expect(settled.failure.code).toBe("unsettled");
+    expect(settled.failure.reason).toContain("no item plan for");
+    expect(settled.failure.reason).toContain("ABC-123");
+    expect(settled.failure.reason).not.toContain("ABC-124");
+  });
+
+  test("an unread tracker verdict with no ambiguous item gives no missing-plan refusal", () => {
+    const read = facts.itemOf(
+      linear(),
+      "Closes ABC-123\nReferences ABC-124",
+      BRANCH,
+      undefined,
+      { title: "Add the export" },
+    );
+    const run: RunFile = {
+      schema: 1,
+      pr: 7,
+      startedAt: "2026-12-09T00:00:00.000Z",
+      facts: mergeFacts(read),
+      arms: { apply: ["tracker"], skipped: [] },
+      verdicts: {
+        tracker: {
+          verdict: "unread",
+          check: "answered",
+          items: [],
+          evidence: "the tracker could not be read",
+        },
+      } as unknown as RunFile["verdicts"],
+      marker: 1,
+    };
+    const settled = settle(run);
+    expect(settled.ok).toBe(true);
   });
 
   test("a key only the branch carries is commented on as a branch name, not a reference", () => {
