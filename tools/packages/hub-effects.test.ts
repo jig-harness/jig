@@ -298,6 +298,31 @@ test("a killed dispatcher's launch is seen ended on the machine alone, and the H
   ]);
 });
 
+test("a launch is seen ended while the ledger waits for a Hub that does not answer", async () => {
+  await using on = await attemptOnHub();
+  {
+    using ledger = on.open();
+    await ledger.perform(on.lease, launch, async () => ({ applied: launched }));
+  }
+  let ended = false;
+  const { promise: waits, resolve } = Promise.withResolvers<void>();
+  using ledger = on.open({
+    observe: () => (ended ? { applied: exited } : undefined),
+    wrap: (hub) => ({
+      ...hub,
+      reconcile() {
+        resolve();
+        return new Promise(() => undefined);
+      },
+    }),
+  });
+  void ledger.recover();
+  await waits;
+  ended = true;
+  const { workId, attempt } = on.lease;
+  expect(await ledger.lookForLaunchEnd(workId, attempt)).toBe(true);
+});
+
 for (const own of [true, false])
   test(`a launch that may have started is ${own ? "settled by a later incarnation's fence around its processes" : "uncertain when the fence stands around another's"}`, async () => {
     await using on = await attemptOnHub();

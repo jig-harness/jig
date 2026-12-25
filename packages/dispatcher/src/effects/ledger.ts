@@ -867,14 +867,15 @@ export function effectLedger(options: LedgerOptions) {
     launchEnded,
 
     /** Look on this machine alone whether every launch of an attempt ended, and
-     * write it down. The hub hears of it from the next `recover`. */
-    lookForLaunchEnd: (workId: string, attempt: number) =>
-      inTurn(async () => {
-        for (const launch of journal.tries(workId, attempt, "launch"))
-          if (["handed-over", "running", "uncertain"].includes(launch.step))
-            await lookedFor(launch);
-        return launchEnded(workId, attempt);
-      }),
+     * write it down. The hub hears of it from the next `recover`. It takes no
+     * turn, because the one before it may wait for the hub: a move that comes
+     * between is refused by the journal, and the caller looks again. */
+    async lookForLaunchEnd(workId: string, attempt: number): Promise<boolean> {
+      for (const launch of journal.tries(workId, attempt, "launch"))
+        if (["handed-over", "running", "uncertain"].includes(launch.step))
+          await lookedFor(launch);
+      return launchEnded(workId, attempt);
+    },
   };
 }
 

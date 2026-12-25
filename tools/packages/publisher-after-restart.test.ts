@@ -219,8 +219,7 @@ test("a kept result that is damaged or of another attempt is not published", asy
 function hostOf(
   host: PublisherScratch,
   code: () => string | undefined,
-  sleep: (ms: number, signal?: AbortSignal) => Promise<void> = async () =>
-    undefined,
+  sleep: (ms: number) => Promise<void> = async () => undefined,
   now = () => 1,
 ) {
   const config = parseHostConfig({
@@ -365,12 +364,7 @@ test.each([
     const { config, effects, logged } = hostOf(
       host,
       () => code,
-      async (ms, signal) => {
-        // The rest of the time does not run out during a look.
-        if (signal !== request.signal)
-          return await new Promise((resolve) =>
-            signal?.addEventListener("abort", () => resolve(), { once: true }),
-          );
+      async (ms) => {
         nowMs += ms;
         looked += 1;
         if (!ends || looked !== 3) return;

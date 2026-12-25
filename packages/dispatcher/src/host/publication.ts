@@ -243,14 +243,7 @@ export function hostEffects(
     while (now() < until) {
       await sleep(EXIT_LOOK_MS, signal);
       if (signal.aborted) return false;
-      // Another attempt's effect may have the ledger's turn for longer.
-      const looked = new AbortController();
-      const hasEnded = await Promise.race([
-        ledger.lookForLaunchEnd(workId, attempt).catch(failed),
-        sleep(until - now(), AbortSignal.any([signal, looked.signal])),
-      ]);
-      looked.abort();
-      if (hasEnded === true) {
+      if (await ledger.lookForLaunchEnd(workId, attempt).catch(failed)) {
         void recover().catch(failed);
         return true;
       }
