@@ -4019,10 +4019,12 @@ error and the leading codes of a refusal.
 
 ### Warning before a disk or an account runs out
 
-Every ten minutes the Hub stores how much the disk with its database has left,
+Every ten minutes the Hub stores how much the disk with its own files has left,
 and what each account that its hosts report has used, with its reset time. It
 keeps these readings for 21 days, so that a weekly clean-up is seen twice. From
-them it forecasts when the disk is full or the account reaches its reserve:
+them it forecasts when the disk is full or the account reaches its reserve. A
+Hub with its database in PostgreSQL watches the disk of its `statePath` and not
+that of the PostgreSQL server, which needs a watch of its own.
 
 - **The range.** The earliest time follows from the faster of two paces, the
   latest from the slower: of the last day and the last 3 days for a disk, and of the
@@ -4036,11 +4038,13 @@ them it forecasts when the disk is full or the account reaches its reserve:
 - **No forecast.** Fewer than four readings, or readings over less than 6 hours of
   a disk or 1 hour of an account, give the last reading and no forecast. That
   holds for the first hour of an account's new window too. A reading older than an hour counts as old, and
-  never as room left.
+  never as room left. An account at its reserve needs no pace: one reading says
+  that it is out now.
 
 A warning starts when the earliest time is near and, for an account, comes
-before its reset. It stays one warning while the forecast shifts, and a restart
-does not repeat it. It ends when the account's window begins anew, or when the
+before its reset. It stays one warning while the forecast shifts, and also
+across a restart. Only a Hub that dies right after it logged a warning logs it
+once more. It ends when the account's window begins anew, or when the
 forecast leaves half as much time again as starts a warning. A missing or old
 reading does not end it.
 
@@ -4054,9 +4058,10 @@ configuration. These are the defaults:
 A release from before this setting refuses a configuration that has it, so take
 it out before you return to one.
 
-The log's `hub.run-out` event names each warning that starts or ends, with its
-earliest and latest time, its basis and the act that helps: `free-disk-space`
-or `use-another-account`. A pass that fails is the same event with the state
+The log's `hub.run-out` event has the state `open` when a warning starts and
+`ended` when it ends. Both name what they are about, and `subject` is the same
+in the two. The first also has the earliest and the latest time, the basis and
+the act that helps: `free-disk-space` or `use-another-account`. A pass that fails is the same event with the state
 `failed` and its fault. The dashboard and notifications do not show warnings
 yet, and the Hub does not read the disks of other hosts.
 

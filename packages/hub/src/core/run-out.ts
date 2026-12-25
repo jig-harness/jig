@@ -57,8 +57,6 @@ const FEWEST_READINGS = 4;
 const SHORTEST_PACE_MS = HOUR_MS / 2;
 /** A smaller rise of a disk's free space is ordinary coming and going. */
 const CLEAN_UP_SHARE = 0.03;
-/** Reset times of one window differ by this much between two readings. */
-const SAME_RESET_MS = 10 * 60_000;
 /** A larger fall of the used share, in points, is a new window. */
 const SAME_USE_POINTS = 1;
 /** A warning ends only when there is this much more time than starts one. */
@@ -167,13 +165,14 @@ function countedLeft(
   return Math.min(left, at(readings, recurring.from).left + freedLater);
 }
 
-/** Where the readings of the account's present window begin. */
+/** Where the readings of the account's present window begin: where the use
+ * fell, or the reset time of the reading before had come. A reset time that
+ * only moves is a better estimate of the same window's end. */
 export function windowStart(readings: readonly RunOutReading[]): number {
   for (let index = readings.length - 1; index > 0; index -= 1) {
-    const { left, resetsAtMs: reset } = at(readings, index);
-    const { left: before, resetsAtMs: earlier } = at(readings, index - 1);
-    if (left - before > SAME_USE_POINTS) return index;
-    if (reset && earlier && Math.abs(reset - earlier) > SAME_RESET_MS)
+    const { left, atMs } = at(readings, index);
+    const { left: before, resetsAtMs } = at(readings, index - 1);
+    if (left - before > SAME_USE_POINTS || (resetsAtMs && resetsAtMs <= atMs))
       return index;
   }
   return 0;

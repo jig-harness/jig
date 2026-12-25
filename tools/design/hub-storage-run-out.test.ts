@@ -30,7 +30,11 @@ async function watched(f: Fixture) {
   const now = () => clock.ms;
   let hub: RecoveredHubStorage = await open(f, { now });
   /** Give one reading each pass for so many hours. */
-  async function pass(hours: number, freeGb: (hour: number) => number | null) {
+  async function pass(
+    hours: number,
+    freeGb: (hour: number) => number | null,
+    tells = true,
+  ) {
     const seen: string[] = [];
     for (let step = 0; step < hours * PER_HOUR; step += 1) {
       const free = freeGb(step / PER_HOUR);
@@ -42,12 +46,14 @@ async function watched(f: Fixture) {
       );
       if (!outcome.ok) throw new Error(outcome.code);
       seen.push(
-        ...outcome.warnings.map(({ subject, state }) =>
+        ...outcome.untold.map(({ subject, state }) =>
           subject.kind === "disk"
             ? `disk ${state}`
             : `${subject.name} ${subject.window} ${state}`,
         ),
       );
+      if (outcome.untold.length && tells)
+        expect(await hub.toldOfRunOut(outcome.untold)).toEqual(accepted);
       clock.ms += PASS;
     }
     return seen;
@@ -214,4 +220,67 @@ test("an account that is not read has no new reading", async () => {
   expect(w.states()).toMatchObject([
     { outlook: { state: "old", last: { atMs: readAtMs, left: 30 } } },
   ]);
+});
+
+test("a warning that nobody was told of is given again after a restart", async () => {
+  using f = recoveryFixture();
+  using w = await watched(f);
+  const filling = (hour: number) => 170 - 10 * hour;
+  expect(await w.pass(6.5, filling, false)).toEqual(["disk open"]);
+  await w.restart();
+  expect(await w.pass(0.5, () => 100)).toEqual(["disk open"]);
+  await w.restart();
+  expect(await w.pass(1, () => 95)).toEqual([]);
+});
+
+test("the warnings of a subject that is gone go with its readings", async () => {
+  using f = recoveryFixture();
+  using w = await watched(f);
+  await w.pass(7, (hour) => 150 - 10 * hour);
+  w.clock.ms += READINGS_KEPT_MS;
+  // The last reading goes, and the warning with it ends.
+  expect(await w.pass(0.5, () => null)).toEqual(["disk ended"]);
+  w.clock.ms += READINGS_KEPT_MS + PASS;
+  await w.pass(0.5, () => null);
+  expect(
+    f.db
+      .query("SELECT count(*) AS n FROM observation WHERE p='directory'")
+      .get(),
+  ).toEqual({ n: 0 });
+});
+
+test("a reset time that only moves ends no warning", async () => {
+  using f = recoveryFixture();
+  using w = await watched(f);
+  const report = await enrolled(f, w);
+  const seen: string[] = [];
+  for (let step = 0; step < 16 * PER_HOUR; step += 1) {
+    // From hour 12 on, the provider names a reset two hours later.
+    const reset = START + (step < 12 * PER_HOUR ? 14 : 16) * HOUR + PASS;
+    await report([budget({}, step * 2.5 + 10, reset, w.clock.ms)]);
+    seen.push(...(await w.pass(1 / PER_HOUR, () => null)));
+  }
+  expect(seen).toEqual(["example one weekly open"]);
+});
+
+test("each host's reading of a shared account counts", async () => {
+  using f = recoveryFixture();
+  using w = await watched(f);
+  const report = await enrolled(f, w);
+  const shared = { shared: true };
+  const reset = START + 40 * HOUR;
+  w.clock.ms += HOUR;
+  // Two entries of one report stand for the reports of two hosts.
+  await report([
+    budget(shared, 20, reset, w.clock.ms - 60_000),
+    budget(shared, 10, reset, w.clock.ms - 120_000),
+  ]);
+  await w.pass(1 / PER_HOUR, () => null);
+  expect(
+    f.db
+      .query(
+        "SELECT count(*) AS n FROM observation WHERE source='run-out-reading'",
+      )
+      .get(),
+  ).toEqual({ n: 2 });
 });

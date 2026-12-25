@@ -1,7 +1,8 @@
 // Scope: the watch over what can run out while the Hub runs: the disk with its
-// database, and the accounts its hosts report. Every ten minutes it stores a
+// own files, and the accounts its hosts report. Every ten minutes it stores a
 // reading of each and logs the warnings that start or end. A stop ends the loop
 // between two passes.
+import { createHash } from "node:crypto";
 import { statfs } from "node:fs/promises";
 import { dirname } from "node:path";
 import { observeLoopPass } from "../adapters/loop-stalls.ts";
@@ -9,6 +10,7 @@ import { createTimeTrust, type HubClock } from "../core/clock.ts";
 import type { LogEventRegistry, LogInput } from "../core/log-record.ts";
 import { faultKind } from "../intake/defect.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
+import { canonicalJson } from "../storage/records.ts";
 import type {
   DiskSpace,
   RunOutLeads,
@@ -45,7 +47,11 @@ export function readRunOutLeads(value: unknown = {}): RunOutLeads {
   return { diskMs: lead(diskHours), accountMs: lead(accountHours) };
 }
 
-/** What the file system of the Hub's database has left for this user. */
+/** A disk that does not answer in this time has no reading. */
+const DISK_WAIT_MS = 10_000;
+
+/** What the file system with the Hub's own files has left for this user. With
+ * a database in PostgreSQL those are the files beside it. */
 export async function databaseDisk(databasePath: string): Promise<DiskSpace> {
   const { bavail, blocks, bsize } = await statfs(dirname(databasePath));
   return { freeBytes: bavail * bsize, totalBytes: blocks * bsize };
@@ -55,7 +61,11 @@ export const RUN_OUT_LOG_EVENTS = {
   "hub.run-out": {
     state: { codes: ["open", "ended", "failed"] },
     kind: { codes: ["disk", "account"] },
+    /** Tells apart what the other fields may name alike. */
+    subject: "identifier",
+    provider: "identifier",
     account: "identifier",
+    group: "identifier",
     hostId: "identifier",
     window: { codes: ["short", "weekly", "monthly"] },
     earliestMs: "finite",
@@ -80,8 +90,14 @@ export function runOutLogged({
     fields: {
       state,
       kind: subject.kind,
+      subject: createHash("sha256")
+        .update(canonicalJson(subject))
+        .digest("hex")
+        .slice(0, 12),
       ...(subject.kind === "account"
         ? {
+            provider: subject.provider,
+            ...(subject.group === null ? {} : { group: subject.group }),
             account: subject.name.replaceAll(" ", "-"),
             window: subject.window,
             ...(subject.hostId === null ? {} : { hostId: subject.hostId }),
@@ -111,7 +127,7 @@ export function startRunOutWatch(
     readonly runOutLeads: RunOutLeads;
     readonly storage: { readonly databasePath: string };
   },
-  storage: Pick<RecoveredHubStorage, "recordRunOut">,
+  storage: Pick<RecoveredHubStorage, "recordRunOut" | "toldOfRunOut">,
   clock: HubClock,
   log: (input: LogInput) => void,
   readDisk = databaseDisk,
@@ -127,13 +143,29 @@ export function startRunOutWatch(
       fields: { state: "failed", fault },
     });
 
-  /** A disk that cannot be read has no reading. The accounts still have. */
+  let reading: Promise<DiskSpace | undefined> | undefined;
+  /** A disk that cannot be read, or does not answer, has no reading. The
+   * accounts still have. A read that hangs is not started a second time. */
   async function disk(): Promise<DiskSpace | undefined> {
+    reading ??= readDisk(databasePath)
+      .catch((error: unknown) => {
+        failed(faultKind(error));
+        return undefined;
+      })
+      .finally(() => {
+        reading = undefined;
+      });
+    const waiting = new AbortController();
+    const late = clock
+      .sleep(DISK_WAIT_MS, AbortSignal.any([signal, waiting.signal]))
+      .then((end) => {
+        if (end === "elapsed") failed("disk-unanswered");
+        return undefined;
+      });
     try {
-      return await readDisk(databasePath);
-    } catch (error) {
-      failed(faultKind(error));
-      return undefined;
+      return await Promise.race([reading, late]);
+    } finally {
+      waiting.abort();
     }
   }
 
@@ -143,8 +175,12 @@ export function startRunOutWatch(
       const space = await disk();
       if (signal.aborted) return;
       const outcome = await storage.recordRunOut(space, runOutLeads);
-      if (!outcome.ok) failed(outcome.code);
-      else for (const warning of outcome.warnings) log(runOutLogged(warning));
+      if (!outcome.ok) return failed(outcome.code);
+      if (!outcome.untold.length) return;
+      // Told first: a stop in between repeats a line and loses none.
+      for (const warning of outcome.untold) log(runOutLogged(warning));
+      const told = await storage.toldOfRunOut(outcome.untold);
+      if (!told.ok) failed(told.code);
     } catch (error) {
       failed(faultKind(error));
     }

@@ -67,8 +67,12 @@ export interface RunOutWarning {
   readonly atMs: number;
   /** The forecast that started it. The current one is in the outlook. */
   readonly forecast: RunOutForecast;
-  /** When the account's window begins anew, as it was known then. */
-  readonly resetsAtMs: number | null;
+}
+
+interface StoredWarning extends RunOutWarning {
+  readonly revision: number;
+  /** Whether the Hub's program said that it told of it. */
+  readonly told: boolean;
 }
 
 export interface RunOutState {
@@ -188,7 +192,9 @@ function insert(
  * its revision, so one that two hosts report counts once. */
 function store(db: Queries, readings: readonly NewReading[], nowMs: number) {
   let stored = false;
-  for (const { subject, atMs, details } of readings) {
+  // Several hosts may report one shared account, and each reading counts.
+  const inOrder = readings.toSorted((one, other) => one.atMs - other.atMs);
+  for (const { subject, atMs, details } of inOrder) {
     const key = keyOf(subject);
     // The clock was ahead once. Readings of that time would hide later ones.
     if (lastRevision(db, READING, key) > nowMs)
@@ -222,9 +228,22 @@ function trim(db: Queries, key: string, beforeMs: number): boolean {
   return true;
 }
 
-function seriesOf(db: Queries, key: string, kind: RunOutKind, nowMs: number) {
+/** The readings that a forecast needs. Those since an open warning show
+ * whether the account's window has begun anew. */
+function seriesOf(
+  db: Queries,
+  key: string,
+  kind: RunOutKind,
+  nowMs: number,
+  open?: RunOutWarning,
+) {
   const sinceMs =
-    nowMs - (kind === "disk" ? READINGS_KEPT_MS : ACCOUNT_READ_MS);
+    kind === "disk"
+      ? nowMs - READINGS_KEPT_MS
+      : Math.min(
+          nowMs - ACCOUNT_READ_MS,
+          (open?.atMs ?? nowMs) - ACCOUNT_READ_MS,
+        );
   const read = (where: ReturnType<typeof sql>) =>
     db
       .all<{ revision: bigint; details: string }>(
@@ -256,22 +275,23 @@ function seriesOf(db: Queries, key: string, kind: RunOutKind, nowMs: number) {
   return { readings, full: "full" in newest ? newest.full : 100 };
 }
 
-function latestWarning(db: Queries, key: string): RunOutWarning | undefined {
-  const row = first<{ occurred_ms: bigint; details: string }>(
+function latestWarning(db: Queries, key: string): StoredWarning | undefined {
+  const row = first<{ revision: bigint; occurred_ms: bigint; details: string }>(
     db,
-    sql`SELECT occurred_ms,details FROM observation WHERE p=${PARTITION}
+    sql`SELECT revision,occurred_ms,details FROM observation WHERE p=${PARTITION}
       AND source=${WARNING} AND event_id=${key} ORDER BY revision DESC LIMIT 1`,
   );
   if (!row) return undefined;
-  const { state, forecast, resetsAtMs } = parseStoredJson(
+  const { state, forecast, told } = parseStoredJson(
     row.details,
-  ) as RunOutWarning;
+  ) as StoredWarning;
   return {
     subject: subjectOf(key),
     state,
     atMs: storedInteger(row.occurred_ms, "warning time"),
     forecast,
-    resetsAtMs,
+    revision: storedInteger(row.revision, "warning revision", 1),
+    told,
   };
 }
 
@@ -287,7 +307,8 @@ function hasReset(
   nowMs: number,
 ): boolean {
   if (warning.subject.kind !== "account") return false;
-  if (warning.resetsAtMs !== null && warning.resetsAtMs <= nowMs) return true;
+  const resetsAtMs = readings.at(-1)?.resetsAtMs;
+  if (resetsAtMs && resetsAtMs <= nowMs) return true;
   const start = windowStart(readings);
   return start > 0 && (readings[start]?.atMs ?? 0) > warning.atMs;
 }
@@ -318,22 +339,30 @@ function decide(
         state: "open",
         atMs: nowMs,
         forecast: outlook.forecast,
-        resetsAtMs: outlook.last.resetsAtMs ?? null,
       }
     : undefined;
 }
 
-function keepWarning(db: Queries, key: string, warning: RunOutWarning) {
-  const { state, atMs, forecast, resetsAtMs } = warning;
+function keepWarning(
+  db: Queries,
+  key: string,
+  { state, atMs, forecast }: RunOutWarning,
+) {
   const revision = lastRevision(db, WARNING, key) + 1;
-  // Its earlier warnings are kept as long as the readings behind them.
-  db.run(sql`DELETE FROM observation WHERE p=${PARTITION} AND source=${WARNING}
-    AND event_id=${key} AND occurred_ms<${atMs - READINGS_KEPT_MS}`);
-  insert(db, WARNING, key, revision, atMs, atMs, {
-    state,
-    forecast,
-    resetsAtMs,
-  });
+  const details = { state, forecast, told: false };
+  insert(db, WARNING, key, revision, atMs, atMs, details);
+}
+
+/** Warnings go as readings do, so a subject that is gone leaves nothing. An
+ * open one stays as long as it stands. */
+function trimWarnings(db: Queries, key: string, beforeMs: number): boolean {
+  const open = openWarning(db, key)?.revision ?? Number.MAX_SAFE_INTEGER;
+  const old = sql`p=${PARTITION} AND source=${WARNING} AND event_id=${key}
+    AND revision<${open} AND occurred_ms<${beforeMs}`;
+  if (!first(db, sql`SELECT 1 FROM observation WHERE ${old} LIMIT 1`))
+    return false;
+  db.run(sql`DELETE FROM observation WHERE ${old}`);
+  return true;
 }
 
 export function runOutOperations(
@@ -343,7 +372,8 @@ export function runOutOperations(
 ) {
   return {
     /** Store what the Hub's disk and the hosts' accounts have left now, and
-     * start or end the warnings. Returns the warnings that changed. */
+     * start or end the warnings. Returns those nobody was told of yet, also
+     * from a pass whose Hub stopped before it told of them. */
     recordRunOut(disk: DiskSpace | undefined, leads: RunOutLeads) {
       return mutate(PARTITION, [], (tx) => {
         const nowMs = now();
@@ -354,26 +384,37 @@ export function runOutOperations(
             atMs: nowMs,
             details: { left: disk.freeBytes, full: disk.totalBytes },
           });
+        const beforeMs = nowMs - READINGS_KEPT_MS;
         let wrote = store(tx, readings, nowMs);
-        const warnings: RunOutWarning[] = [];
+        const untold: StoredWarning[] = [];
         const keys = new Set([...keysOf(tx, READING), ...keysOf(tx, WARNING)]);
         for (const key of keys) {
-          if (trim(tx, key, nowMs - READINGS_KEPT_MS)) wrote = true;
+          if (trim(tx, key, beforeMs)) wrote = true;
+          if (trimWarnings(tx, key, beforeMs)) wrote = true;
           const subject = subjectOf(key);
-          const warning = decide(
-            subject,
-            seriesOf(tx, key, subject.kind, nowMs),
-            openWarning(tx, key),
-            leads,
-            nowMs,
-          );
-          if (!warning) continue;
-          keepWarning(tx, key, warning);
-          warnings.push(warning);
+          const open = openWarning(tx, key);
+          const series = seriesOf(tx, key, subject.kind, nowMs, open);
+          const warning = decide(subject, series, open, leads, nowMs);
+          if (warning) {
+            keepWarning(tx, key, warning);
+            wrote = true;
+          }
+          const latest = latestWarning(tx, key);
+          if (latest && !latest.told) untold.push(latest);
         }
-        return wrote || warnings.length
-          ? { ...changed, warnings }
-          : { ...unchanged, warnings };
+        return { ...(wrote ? changed : unchanged), untold };
+      });
+    },
+
+    /** Keep that somebody was told of these warnings. */
+    toldOfRunOut(warnings: readonly StoredWarning[]) {
+      return mutate(PARTITION, [], (tx) => {
+        for (const { subject, revision, state, forecast } of warnings)
+          tx.run(sql`UPDATE observation
+            SET details=${canonicalJson({ state, forecast, told: true, version: 1 })}
+            WHERE p=${PARTITION} AND source=${WARNING}
+              AND event_id=${keyOf(subject)} AND revision=${revision}`);
+        return warnings.length ? changed : unchanged;
       });
     },
 
