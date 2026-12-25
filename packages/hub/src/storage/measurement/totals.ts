@@ -95,17 +95,24 @@ const DAY = sql.raw("o.source NOT IN ('tracker','forge','ci')");
 const within = (at: SQL, startMs: number, endMs: number) =>
   sql`${at}>=${startMs} AND ${at}<${endMs}`;
 
+/** Which rows are read: a condition on the row `o`, and where it comes from. */
+interface Place {
+  readonly where: SQL;
+  readonly from?: SQL;
+}
+
 /** A check is counted once, on the day a trusted read first saw it, with the
  * state it has now. Reading it again neither moves nor repeats it. */
-function checksOf(tx: Queries, partition: string, startMs: number) {
+function checksOf(tx: Queries, partition: string, { where, from }: Place) {
   const first = readEvidence(
     tx,
-    sql`o.p=${partition} AND o.source='ci' AND ${within(countedSql, startMs, startMs + DAY_MS)}
+    sql`o.p=${partition} AND o.source='ci' AND ${where}
       AND substr(o.event_id,1,8)='trusted:'
       AND NOT EXISTS (SELECT 1 FROM observation AS e WHERE e.p=o.p AND e.source=o.source
         AND e.event_id=o.event_id AND e.revision<o.revision)
       AND NOT EXISTS (SELECT 1 FROM trimmed_evidence AS t WHERE t.p=o.p AND t.source=o.source
         AND t.event_id=o.event_id)`,
+    from,
   );
   return first.flatMap((row) =>
     readEvidence(
@@ -115,12 +122,12 @@ function checksOf(tx: Queries, partition: string, startMs: number) {
   );
 }
 
-/** The evidence of one day. A day has far more checks than anything else, so
+/** The evidence of one day or of a part of it. A day has far more checks than anything else, so
  * they are read only for a kind that needs them. */
 function evidenceOf(
   tx: Queries,
   partition: string,
-  startMs: number,
+  place: Place,
   kinds?: ReadonlySet<MeasuredKind>,
 ) {
   const checks = kinds?.has("check") ?? true;
@@ -129,10 +136,11 @@ function evidenceOf(
     ...(others
       ? readEvidence(
           tx,
-          sql`o.p=${partition} AND ${DAY} AND ${within(countedSql, startMs, startMs + DAY_MS)} AND ${newestSql}`,
+          sql`o.p=${partition} AND ${DAY} AND ${place.where} AND ${newestSql}`,
+          place.from,
         )
       : []),
-    ...(checks ? checksOf(tx, partition, startMs) : []),
+    ...(checks ? checksOf(tx, partition, place) : []),
   ];
 }
 
@@ -216,6 +224,52 @@ function fromCharges(
   );
 }
 
+/** The primary key of a stored fact within its partition. */
+export interface FactKey {
+  readonly source: string;
+  readonly eventId: string;
+  readonly revision: number;
+}
+
+/** What these facts alone add to the totals of their day. */
+export function factTotals(
+  tx: Queries,
+  partition: string,
+  startMs: number,
+  keys: readonly FactKey[],
+  openings: Openings,
+): Map<string, Total> {
+  const boundaries = boundaryReader(tx);
+  const named = keys.map(({ source, eventId, revision }) => [
+    source,
+    eventId,
+    revision,
+  ]);
+  const rows = evidenceOf(tx, partition, {
+    where: sql`1=1`,
+    from: sql`json_each(${canonicalJson(named)}) AS k
+      CROSS JOIN observation AS o INDEXED BY sqlite_autoindex_observation_1
+      ON o.p=${partition} AND o.source=json_extract(k.value,'$[0]')
+      AND o.event_id=json_extract(k.value,'$[1]') AND o.revision=json_extract(k.value,'$[2]')`,
+  });
+  return sumTotals(
+    rows.flatMap((row) => fromEvidence(tx, boundaries, row, startMs, openings)),
+  );
+}
+
+/** What the confirmed charges add to the totals of a day. */
+export function chargeTotals(
+  tx: Queries,
+  partition: string,
+  startMs: number,
+  boundaries = boundaryReader(tx),
+): Total[] {
+  if (partition !== "work") return [];
+  return (["charge", "merged"] as const).flatMap((kind) =>
+    fromCharges(tx, boundaries, kind, startMs),
+  );
+}
+
 /** Every total of one day, from the evidence that is stored for it now. With
  * `kinds`, only the totals of these kinds are whole. */
 export function dayTotals(
@@ -227,14 +281,13 @@ export function dayTotals(
   const boundaries = boundaryReader(tx);
   const openings = openingsOf(tx);
   return sumTotals([
-    ...evidenceOf(tx, partition, startMs, kinds).flatMap((row) =>
-      fromEvidence(tx, boundaries, row, startMs, openings),
-    ),
-    ...(partition === "work"
-      ? (["charge", "merged"] as const).flatMap((kind) =>
-          fromCharges(tx, boundaries, kind, startMs),
-        )
-      : []),
+    ...evidenceOf(
+      tx,
+      partition,
+      { where: within(countedSql, startMs, startMs + DAY_MS) },
+      kinds,
+    ).flatMap((row) => fromEvidence(tx, boundaries, row, startMs, openings)),
+    ...chargeTotals(tx, partition, startMs, boundaries),
   ]);
 }
 

@@ -69,6 +69,7 @@ import {
 } from "./hosts.ts";
 import { joinOperations } from "./joins.ts";
 import { cycleUpkeep } from "./measurement/cycle-upkeep.ts";
+import { forgetDays } from "./measurement/day-pages.ts";
 import { measurementOperations } from "./measurement/index.ts";
 import { modelPerformanceOperations } from "./measurement/model-performance.ts";
 import { purgedThrough } from "./purged.ts";
@@ -530,6 +531,7 @@ function coordinatorWriter(
       applyPurgeMarkers(db, [marker]);
       file.commit();
       cycles.reset();
+      forgetDays(db);
       for (const decided of listeners) decided();
       return changed;
     });
