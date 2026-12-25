@@ -5,6 +5,7 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
+import { standingWaitOf } from "../../packages/app/src/standing-wait-card.ts";
 import {
   ROUND_WAIT_EXPIRED,
   ROUND_WAITS,
@@ -481,13 +482,24 @@ async function runRound(on: On, results: readonly object[]) {
 const WAITS: Readonly<
   Record<
     string,
-    { more: object; names: string; prepare?: (on: On) => Promise<void> }
+    {
+      more: object;
+      names: string;
+      /** The title of the card in the app. */
+      asks: RegExp;
+      prepare?: (on: On) => Promise<void>;
+    }
   >
 > = {
-  "base-red": { more: { ...redHead, ...redBase }, names: "gates" },
+  "base-red": {
+    more: { ...redHead, ...redBase },
+    names: "gates",
+    asks: /^Fix “gates” on main\?$/,
+  },
   "unrelated-check": {
     more: redHead,
     names: "gates",
+    asks: /^Run “gates” again for .+\?$/,
     prepare: (on) =>
       runRound(on, [
         { ...PROPOSED, unrelatedChecks: ["gates"] },
@@ -497,6 +509,7 @@ const WAITS: Readonly<
   "comparison-refused": {
     more: redHead,
     names: "head and base",
+    asks: /^Check .+ on GitHub\?$/,
     prepare: (on) =>
       runRound(on, [{ outcome: "failed", roundComparisonMoved: true }]),
   },
@@ -507,7 +520,7 @@ const decisionOf = (on: On) =>
 
 test.each(Object.entries(WAITS))(
   "a repair round that waits an hour for %s reaches a person once",
-  async (reason, { more, names, prepare }) => {
+  async (reason, { more, names, asks, prepare }) => {
     expect(Object.keys(ROUND_WAIT_EXPIRED)).toContain(reason);
     await using on = await pullOnHub();
     await prepare?.(on);
@@ -540,6 +553,11 @@ test.each(Object.entries(WAITS))(
         summary: expect.stringContaining(names),
       }),
     ]);
+    const [card] = cards;
+    assert(card);
+    const words = standingWaitOf(card);
+    expect(words?.title).toMatch(asks);
+    expect(words?.why).toContain("nothing is wrong with the pull request");
     expect(decisionOf(on)).toMatchObject({
       kind: "person",
       reason: "wait-expired",

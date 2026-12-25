@@ -32,14 +32,6 @@ const STOPPED: readonly (readonly [string, string])[] = [
     "The repair rounds stopped because the reviewer of this commit did not report in time.",
   ],
   [
-    "The failed check is outside the pull request's change",
-    "The repair rounds stopped because the failed check is outside this pull request's change and did not run again in time.",
-  ],
-  [
-    "A machine refused this head and base as moved",
-    "The repair rounds stopped because a machine found that this commit or its base had moved, and neither changed in time.",
-  ],
-  [
     "Jig did not get enough evidence in time",
     "Jig could not read enough of this pull request from GitHub in time, so it cannot tell whether a repair is needed. The rounds stopped for that reason, not because a repair failed.",
   ],
@@ -66,7 +58,7 @@ export function roundsStopped(item: ViewerInboxItem): string {
   );
 }
 
-const STOP_NEXT =
+export const STOP_NEXT =
   "Stop here ends the rounds until a person releases the stop in Work.";
 
 export const roundNext = (item: ViewerInboxItem): string =>
