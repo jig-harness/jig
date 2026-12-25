@@ -3562,6 +3562,22 @@ all-clear notice is sent. New Web Push subscriptions include token renewal
 alarms by default; devices enrolled before this release enable "A GitHub token
 renewal fails or recovers" on the Account page.
 
+When GitHub answers a read with 401, the Hub counts that owner's token as
+refused until GitHub answers it again; a static personal token counts too, and
+so does the registry token, shared or the owner's own, so a token refused at
+the start shows even though no read runs. Only an answer to the token in the
+file now counts: a late answer to a replaced token changes nothing. Health
+shows the owner as failed, with what to do: replace or renew the owner's token
+file, or the shared registry token file. Web Push sends the same token alarm
+and its all-clear. It needs nothing from GitHub, so a Hub whose only repository
+is refused still tells its viewers. A 403 or 404 for one item says nothing
+about the token and raises nothing. The Hub logs `hub.source-credential` once
+when a refusal begins (`state: refused`, `action: replace-token`, the source
+and owner) and once when it ends (`state: answered`). Linear's refused key is
+logged the same way, without a Health entry or a notice. The refusal is kept in
+memory. After a restart an alarm raised before it neither clears nor repeats
+until GitHub answers again.
+
 ### Reviewer health
 
 Health and `jig hub reviewer-health <configuration>` show when GitHub last

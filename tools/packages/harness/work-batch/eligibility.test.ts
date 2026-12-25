@@ -144,6 +144,20 @@ describe("size", () => {
       excludeReason(issue("ENG-1", { labels: [...base, "large"] }), P, none),
     ).toEqual({ kind: "conflicting-size-labels", sizes: ["large", "small"] });
   });
+
+  it("reads a batchable, too-large or conflicting size label in another case", () => {
+    const of = (labels: string[]) =>
+      excludeReason(issue("ENG-1", { labels }), P, none);
+    expect(of(["SMALL", "web", "bug", "area:billing"])).toBeNull();
+    expect(of(["LARGE", "web", "bug", "area:billing"])).toEqual({
+      kind: "not-batchable-size",
+      size: "LARGE",
+    });
+    expect(of(["SMALL", "LARGE", "web", "bug", "area:billing"])).toEqual({
+      kind: "conflicting-size-labels",
+      sizes: ["LARGE", "SMALL"],
+    });
+  });
 });
 
 describe("repository, type and context", () => {
@@ -186,6 +200,24 @@ describe("repository, type and context", () => {
     expect(excludeReason(issue("ENG-1", { labels }), P, none)).toEqual({
       kind: "wrong-repo",
       repo: null,
+    });
+  });
+
+  it("reads repository and type labels in another case", () => {
+    const of = (labels: string[]) =>
+      excludeReason(issue("ENG-1", { labels }), P, none);
+    expect(of(["small", "WEB", "BUG", "area:billing"])).toBeNull();
+    expect(of(["small", "API", "bug", "area:billing"])).toEqual({
+      kind: "wrong-repo",
+      repo: "API",
+    });
+    expect(of(["small", "WEB", "API", "bug", "area:billing"])).toEqual({
+      kind: "conflicting-repo-labels",
+      repos: ["API", "WEB"],
+    });
+    expect(of(["small", "web", "BUG", "FEATURE", "area:billing"])).toEqual({
+      kind: "conflicting-type-labels",
+      types: ["BUG", "FEATURE"],
     });
   });
 
