@@ -383,8 +383,8 @@ that takes longer it writes its whole context to the cache again. End the
 delegation prompt with this directive, with `<skill-dir>` replaced by the
 absolute path:
 
-> **Run a check that can take more than four minutes in slices.** Start it
-> with `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr foreground-wait launch -- <command>`,
+> **Run a check that can take more than four minutes in slices.** This is for
+> a check that is safe to run twice, as tests and gates are. Start it with `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr foreground-wait launch -- <command>`,
 > then run `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr foreground-wait wait --max-sec 240`,
 > and that same wait again for as long as it exits `20`. Exit `0` means the
 > check passed. `30` means that it failed, or that a process of it could not

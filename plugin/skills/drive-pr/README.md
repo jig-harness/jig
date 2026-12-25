@@ -900,9 +900,9 @@ The driver has Claude Code keep a pass's prompt cache for an hour
 account on an API key or usage credits otherwise gets five minutes and pays
 for the whole context again after each longer wait. To choose for yourself,
 set `CLAUDE_CODE_PROMPT_CACHE_TTL`, `ENABLE_PROMPT_CACHING_1H` or
-`FORCE_PROMPT_CACHING_5M` in the environment that arms the drive; whatever the
-value, the driver then sets nothing. It also sets nothing when
-`ANTHROPIC_BASE_URL` names another endpoint. A `promptCacheTtl` in Claude
+`FORCE_PROMPT_CACHING_5M` in the environment that arms the drive; with any
+value but an empty one, the driver then sets nothing. It also sets nothing
+when `ANTHROPIC_BASE_URL` names another endpoint. A `promptCacheTtl` in Claude
 Code's settings file does not count, since
 [Claude Code puts the variable before it](https://code.claude.com/docs/en/env-vars).
 
