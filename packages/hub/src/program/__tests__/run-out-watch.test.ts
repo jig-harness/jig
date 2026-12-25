@@ -249,3 +249,40 @@ test("a warning counts as told only when the log's writer took it", async () => 
   await watch[Symbol.asyncDispose]();
   expect(clock.pendingSleeps()).toBe(0);
 });
+
+test("more warnings than the log holds get out over several passes", async () => {
+  const clock = createScriptedClock();
+  const logger = createBoundedLogger({
+    clock,
+    events: RUN_OUT_LOG_EVENTS,
+    limits: { maxRecords: 120 },
+    writer: { write: async () => undefined },
+  });
+  let untold = Array.from({ length: 250 }, (_, index) => ({
+    ...warning,
+    revision: index + 1,
+    told: false,
+  }));
+  const left: number[] = [];
+  const watch = startRunOutWatch(
+    {
+      runOutLeads: readRunOutLeads(),
+      storage: { databasePath: "/hub.sqlite" },
+    },
+    {
+      recordRunOut: async () => ({ ok: true, changed: false, untold }),
+      async toldOfRunOut(warnings) {
+        untold = untold.slice(warnings.length);
+        left.push(untold.length);
+        return { ok: true, changed: true };
+      },
+    },
+    clock,
+    logger,
+    async () => ({ freeBytes: 1, totalBytes: 2 }),
+  );
+  await clock.advance(60_000);
+  for (let pass = 0; pass < 3; pass += 1) await clock.advance(600_000);
+  expect(left).toEqual([150, 50, 0]);
+  await watch[Symbol.asyncDispose]();
+});

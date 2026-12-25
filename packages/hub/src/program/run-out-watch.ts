@@ -50,6 +50,8 @@ export function readRunOutLeads(value: unknown = {}): RunOutLeads {
 
 /** How long a pass waits for the disk's answer, and for the log. */
 const WAIT_MS = 10_000;
+/** Far below what the logger holds, so a long arrears still gets out. */
+const TOLD_AT_ONCE = 100;
 
 /** What the file system with the Hub's own files has left for this user. With
  * a database in PostgreSQL those are the files beside it. */
@@ -197,9 +199,10 @@ export function startRunOutWatch(
       if (signal.aborted) return;
       const outcome = await storage.recordRunOut(space, runOutLeads);
       if (!outcome.ok) return failed(outcome.code);
-      // Those not told of now are given again by the next pass.
-      if (!outcome.untold.length || !(await tell(outcome.untold))) return;
-      const told = await storage.toldOfRunOut(outcome.untold);
+      // The next pass gives again those not told of now.
+      const untold = outcome.untold.slice(0, TOLD_AT_ONCE);
+      if (!untold.length || !(await tell(untold))) return;
+      const told = await storage.toldOfRunOut(untold);
       if (!told.ok) failed(told.code);
     } catch (error) {
       failed(faultKind(error));
