@@ -169,6 +169,7 @@ describe("hosts-4 view visibility for users and administrators", () => {
     expect(sentHeaders?.get("x-jig-inbox-replaced")).toBe("1");
     expect(sentHeaders?.get("x-jig-merge-wait-reason")).toBe("1");
     expect(sentHeaders?.get("x-jig-merge-blockers")).toBe("1");
+    expect(sentHeaders?.get("x-jig-pull-standing")).toBe("1");
     expect(sentHeaders?.get("x-jig-round-reads")).toBe("1");
     expect(sentHeaders?.get("x-jig-cycle-median")).toBe("1");
   });

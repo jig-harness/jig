@@ -177,6 +177,27 @@ function setField(
 
 type Mutation = [string, unknown, readonly string[]];
 
+/** A representable non-integer inside the node's bounds, or undefined when none can satisfy them. */
+function fractionInBounds(node: Json, value: number): number | undefined {
+  const low = typeof node.minimum === "number" ? node.minimum : -Infinity;
+  const high = typeof node.maximum === "number" ? node.maximum : Infinity;
+  return [
+    typeof node.minimum === "number" ? node.minimum + 0.5 : undefined,
+    typeof node.maximum === "number" ? node.maximum - 0.5 : undefined,
+    value + 0.5,
+    value - 0.5,
+    0.5,
+    -0.5,
+  ].find(
+    (candidate): candidate is number =>
+      candidate !== undefined &&
+      Number.isFinite(candidate) &&
+      !Number.isInteger(candidate) &&
+      candidate >= low &&
+      candidate <= high,
+  );
+}
+
 function numberMutations(node: Json, value: number, where: string): Mutation[] {
   if (node.type === "number")
     return [
@@ -184,9 +205,11 @@ function numberMutations(node: Json, value: number, where: string): Mutation[] {
     ];
   const out: Mutation[] = [
     [`${where}: integer sent as a string`, String(value), REASON.wrongType],
-    [`${where}: fraction in an integer`, 0.5, REASON.wrongType],
-    [`${where}: 2^53 (integer overflow)`, 2 ** 53, REASON.maximum],
   ];
+  const fraction = fractionInBounds(node, value);
+  if (fraction !== undefined)
+    out.push([`${where}: fraction in an integer`, fraction, REASON.wrongType]);
+  out.push([`${where}: 2^53 (integer overflow)`, 2 ** 53, REASON.maximum]);
   if (
     typeof node.maximum === "number" &&
     node.maximum < Number.MAX_SAFE_INTEGER
@@ -262,12 +285,20 @@ function arrayMutations(
       Array.from({ length: node.maxItems + 1 }, () => value[0]),
       REASON.maxItems,
     ]);
-  if (node.uniqueItems === true && value.length > 0)
-    out.push([
-      `${where}: a duplicate item`,
-      [...value, clone(value[0])],
-      REASON.uniqueItems,
-    ]);
+  if (node.uniqueItems === true && value.length > 0) {
+    // A second copy of the first item at the last slot keeps the list's length,
+    // so a sample already at maxItems breaks only uniqueness.
+    const duplicate =
+      value.length >= 2
+        ? value.map((item, i) =>
+            i === value.length - 1 ? clone(value[0]) : clone(item),
+          )
+        : typeof node.maxItems === "number" && node.maxItems < 2
+          ? undefined
+          : [clone(value[0]), clone(value[0])];
+    if (duplicate !== undefined)
+      out.push([`${where}: a duplicate item`, duplicate, REASON.uniqueItems]);
+  }
   if (typeof node.minItems === "number" && node.minItems > 0)
     out.push([
       `${where}: fewer than minItems`,

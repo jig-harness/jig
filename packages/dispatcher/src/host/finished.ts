@@ -24,6 +24,8 @@ export interface Finished {
   >;
   /** What the attempt used, when the harness says. */
   readonly measured?: Measured | undefined;
+  /** What the issue's description said when the attempt read it first. */
+  readonly description?: string;
   /** What the agent left, if it proposed. It outlives the attempt. */
   readonly files: string;
   /** Ends when the attempt may do nothing more. */
@@ -282,7 +284,7 @@ export async function finishExecution(
   ports: Pick<HostPorts, "config" | "finish" | "outlives" | "proposed">,
   result: Pick<
     Finished,
-    "offer" | "grant" | "answer" | "signal" | "executionMeta"
+    "offer" | "grant" | "answer" | "signal" | "executionMeta" | "description"
   >,
   lease: KeptLease,
   undoClaim: UndoClaim | undefined,
