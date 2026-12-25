@@ -490,6 +490,13 @@
           },
           "maxItems": 20
         },
+        "openedOutside": {
+          "const": true,
+          "type": "boolean"
+        },
+        "readySinceMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
         "attempt": {
           "$ref": "common.schema.json#/$defs/posSeq"
         },

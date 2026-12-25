@@ -48,6 +48,7 @@ import type {
   TrustedReadCommit,
 } from "./source-model.ts";
 
+import { readySince, readySinceIn, waitFacts } from "./ready-since.ts";
 import { standingObservation } from "./standing-merge.ts";
 import { PULL_READINESS as FAMILY, roundWaitOfRead } from "./round-waits.ts";
 
@@ -140,6 +141,19 @@ export function recordPullReadiness(
     complete,
     readiness: pullReadiness,
   });
+  const ready = readySince(
+    db,
+    ref,
+    readySinceIn(latestEvent(db, partition, FAMILY, target)?.body),
+    {
+      headSha,
+      observedAtMs,
+      isOpen: pull.state === "open",
+      sameBase,
+      verdict,
+      mergeState: pullReadiness.mergeState,
+    },
+  );
   const quiet = isQuiet(verdict);
   const expiresAtMs = observedAtMs + lifetimeMs(quiet);
   const { nowMs } = decidedNow({ nowMs: observedAtMs }, now);
@@ -172,6 +186,7 @@ export function recordPullReadiness(
         complete,
       ),
       ...(standing ? { standing } : {}),
+      ...(ready ? { ready } : {}),
     },
   });
   // Keep the changed comparison so a merge wish can end even if the pull
@@ -255,7 +270,12 @@ function recordedVerdict(
   db: Queries,
   item: SourceItemView,
   nowMs: number,
-): (PullJudgment & { readonly checkedAtMs?: number }) | undefined {
+):
+  | (PullJudgment & {
+      readonly checkedAtMs?: number;
+      readonly readySinceMs?: number;
+    })
+  | undefined {
   const last = lastRead(db, item, nowMs);
   if (!last) return undefined;
   const { event, isCurrent } = last;
@@ -277,6 +297,7 @@ function recordedVerdict(
   const { reasons, checks } = verdict as PullJudgment;
   return {
     checkedAtMs: event.occurredAtMs,
+    ...waitFacts(event.body, item),
     ...fileFacts(event.body.facts, item),
     ...blockerFacts(verdict as PullJudgment),
     reasons: Array.isArray(reasons)
@@ -423,6 +444,8 @@ export function pullJudgment(
 ):
   | (PullJudgment & {
       readonly checkedAtMs?: number;
+      /** Since when it is ready to merge without a break. */
+      readonly readySinceMs?: number;
       readonly unansweredAtMs?: number;
       readonly unansweredSinceMs?: number;
       /** Since when the Hub has not read the pull at all, and when the next

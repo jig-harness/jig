@@ -110,6 +110,8 @@ export interface WorkItem {
     readonly unplaced?: string;
   };
   readonly baseChanged?: true;
+  /** Only for a pull request that the Hub neither opened nor took over. */
+  readonly outside?: true;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   /** Only for an open pull request whose last read failed. */
   readonly failedRead?: FailedRead;
@@ -561,6 +563,7 @@ export function workItemOperations(
         published,
         managed,
         sharedOpenings,
+        judgment,
       ),
       ...(repair ? { repair } : {}),
       ...(ordered ? { order: ordered.order } : {}),
