@@ -79,7 +79,8 @@ export function endStoppedRounds(tx: Queries): void {
 export function askedRoundDeadlinesAfter(fromMs: number, waitMs: number) {
   const askedAt = sql`CAST(json_extract(r.arguments,'$.recordedAtMs') AS INTEGER)`;
   return sql`
-    SELECT json_extract(o.target,'$[0]') AS partition,json_extract(o.target,'$[1]') AS item,
+    SELECT CAST(json_extract(o.target,'$[0]') AS TEXT) AS partition,
+      CAST(json_extract(o.target,'$[1]') AS TEXT) AS item,
       ${askedAt}+${waitMs} AS at
     FROM control_request AS r JOIN work_order AS o ON o.p=r.p AND o.work_id=r.target
     WHERE ${standing} AND ${askedAt}>${fromMs - waitMs}`;
