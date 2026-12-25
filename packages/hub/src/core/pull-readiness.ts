@@ -117,6 +117,12 @@ export interface ReviewFinding {
   readonly line: string | null;
 }
 
+export interface PullFollowupRecords extends EarlierLine {
+  /** Digests of vouched comments that carry a Hub publisher's report mark. */
+  readonly publisherReports?: readonly string[];
+  readonly publisherReportUnproven?: true;
+}
+
 export interface PullReadinessFacts {
   readonly headBranch?: {
     readonly name: string;
@@ -163,7 +169,7 @@ export interface PullReadinessFacts {
   readonly managedBase?: string;
   /** What the earlier dispatcher line recorded in the comments. Null when they
    * are too many to read, and absent for a pull request of the Hub's own. */
-  readonly earlierLine?: EarlierLine | null;
+  readonly earlierLine?: PullFollowupRecords | null;
   /** The login of its author, with `[bot]` behind that of an app. Read together
    * with `earlierLine`. */
   readonly author?: string;

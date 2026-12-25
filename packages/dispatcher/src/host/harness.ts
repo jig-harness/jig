@@ -16,6 +16,7 @@ import {
   type FollowupProposedReply,
   isConflictProposedReply,
   isErrorEnvelope,
+  isFollowupAskedReply,
   isFollowupProposedReply,
   isHarnessHandshakeReply,
   isPickupAskedReply,
@@ -147,15 +148,21 @@ function refusesOrder(
   );
 }
 
+const askedReplyIn = (frame: unknown, kind: Order["kind"]) =>
+  kind === "followup.execute"
+    ? isFollowupAskedReply(frame) && frame
+    : isPickupAskedReply(frame) && frame;
+
 /** Only an order that lets its agent ask is answered with a question. */
-const asksOn = (frame: unknown, { payload }: Order) =>
-  "mayAsk" in payload &&
-  payload.mayAsk === true &&
-  isPickupAskedReply(frame) &&
-  frame.payload.workId === payload.workId &&
-  frame.payload.attempt === payload.attempt
-    ? frame.payload.question
+function asksOn(frame: unknown, { kind, payload }: Order) {
+  if (!("mayAsk" in payload) || payload.mayAsk !== true) return undefined;
+  const reply = askedReplyIn(frame, kind);
+  return reply &&
+    reply.payload.workId === payload.workId &&
+    reply.payload.attempt === payload.attempt
+    ? reply.payload.question
     : undefined;
+}
 
 /** The frames of a program's output, one at a time. */
 function frameReader(output: NodeJS.ReadableStream) {
@@ -338,7 +345,7 @@ export async function startHarness(
     }
   }
 
-  type OptionalFeature = "questions" | "testPostgres";
+  type OptionalFeature = "questions" | "followupQuestions" | "testPostgres";
   async function greet(
     more: { readonly managedMode: boolean } & Partial<
       Record<OptionalFeature, true>
@@ -535,4 +542,20 @@ export async function answerOrHalt(
     clearTimeout(late);
     signal.removeEventListener("abort", cancel);
   }
+}
+
+/** Whose questions the installed harness lets an agent end with: those of
+ * pickups, and then those of follow-ups, which an older one does not know.
+ * `isKnown` is false when it could not say it now. */
+export async function questionsTaken(
+  release: HarnessRelease,
+  ending?: AbortSignal,
+) {
+  const words: ("questions" | "followupQuestions")[] = [];
+  for (const word of ["questions", "followupQuestions"] as const) {
+    const takes = await harnessTakes(release, word, ending);
+    if (!takes) return { words, isKnown: takes === false };
+    words.push(word);
+  }
+  return { words, isKnown: true };
 }

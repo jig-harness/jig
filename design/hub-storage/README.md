@@ -59,7 +59,7 @@ transfer. Use UTF-8 byte order for identifiers and encoded sort keys.
 
 | Adapter | Physical choices | Transaction boundary |
 | --- | --- | --- |
-| SQLite | Local file, integer affinity for `BIGINT`, `BINARY` comparison, foreign keys on for each connection, write-ahead logging and full synchronization | One gated writer, `BEGIN IMMEDIATE` before deciding. Keep read transactions short and checkpoint outside decisions. |
+| SQLite | Local file, integer affinity for `BIGINT`, `BINARY` comparison, foreign keys on for each connection, write-ahead logging, and each commit on the disk before it is acknowledged | One gated writer, `BEGIN IMMEDIATE` before deciding. Keep read transactions short and checkpoint outside decisions. |
 | PostgreSQL | Dedicated UTF-8 database with C collation, `BIGINT`, synchronous commit, logged tables, partial and composite B-tree indexes as shown | Read committed, with a transaction-level advisory lock before reading decision inputs, so one decision at a time in the whole database. Use fresh statements after locking. Use repeatable read for snapshot construction. |
 
 Define the storage interface around complete operations. Both engines run the
@@ -192,7 +192,8 @@ table leaves out.
 | `round-standing-wait` | Managed pull, in its repository partition | The pull | What only a change from outside ends: the `reason` (`base-red`, `unrelated-check` or `comparison-refused`), the `headSha`, `baseSha` and `baseBranch` it counts for, and in `waits` each run of a check with its start and, for a red base, the start that the pulls waiting for it share. The Hub removes this record when the wait ends | `OP-SRC-03` | The Hub in Work and the Inbox (`OP-VIEW-02`, `OP-VIEW-03`) |
 | `reviewer-health` | Managed base, in its repository partition | The managed base | `health` holds reviewer activity, waiting heads and the recovery or start of an incident. `policyObservedAtMs` records when the latest policy read began | `OP-SRC-03` | The Hub when offering, claiming and reporting Health (`OP-HOST-01`, `OP-HOST-04`, `OP-VIEW-02`, `OP-VIEW-03`) |
 | `pull-settlement` | Pull that an attempt opened or an owner handed over, in its repository partition, with one revision for each change of its end | The pull | The `outcome` (`merged`, `closed` or `reopened`) and, for a merge, the `mergeSha` GitHub names. A merge is final | `OP-SRC-03` | The Hub, to offer the one follow-up of a merge (`OP-HOST-01`, `OP-HOST-04`), and Work and Merge reads (`OP-VIEW-02`, `OP-VIEW-03`) |
-| `pull-takeover` | Pull that an attempt did not open and an owner handed over, in its repository partition, with one revision for each change of the issue behind it | The work ID of the issue behind it | Its `repo`, `branch` and `baseBranch`, the work ID of the `issue` behind it (its own number when there is none), and the `actor`, `configured-author` when nobody named it | The hub, through the operator's `take-over` command, or by itself for an author that the configuration lists | The hub, wherever it asks whether it looks after the pull: repair rounds, the follow-up, merges (`OP-HOST-01`, `OP-HOST-04`), and Work and Merge reads (`OP-VIEW-02`, `OP-VIEW-03`) |
+| `merge-author-policy` | The configured authors of all repositories, in the work partition | The setting itself | The `enabled` map: for each repository partition, each enabled login and when its current period of eligibility began | The Hub when it starts | The Hub when looking for merges that need a follow-up |
+| `pull-takeover` | Pull that an attempt did not open and an owner handed over, in its repository partition, with one revision for each change of the issue behind it | The work ID of the issue behind it | Its `repo`, `branch` and `baseBranch`, the work ID of the `issue` behind it (its own number when there is none), and the `actor`. Automatic repair takeovers record `configured-author` and takeovers of merges record `configured-author-merge` | The hub, through the operator's `take-over` command, or by itself for an author that the configuration lists | The hub, wherever it asks whether it looks after the pull: repair rounds, the follow-up, merges (`OP-HOST-01`, `OP-HOST-04`), and Work and Merge reads (`OP-VIEW-02`, `OP-VIEW-03`) |
 | `owner-priorities` | The one individual setting, in the directory partition, with one revision for each change | The setting itself | The `revision` that the individual priorities record states, the `record` and the `weights` as JSON text, and the operating-system `actor`. A `record` of null says that the setting was removed. No version is removed | The hub, through the operator's `priorities` command | The hub, wherever it orders issues to offer |
 | `inbox-message` | One sender's message under one idempotency key, in the work partition, written once | The repository, in lower case | The `sender`'s principal, the `repoId`, the `workId` it concerns or null, the `kind` (`message` or `question`), the `dueAtMs` and the `device` (`phone` or `computer`), each null when not stated, and the `contentDigest` of its free text: the message, what an answer frees and where to answer. The text is sensitive evidence beside the log, under the message and its post time. Every ten minutes the Hub's upkeep purges the text of messages posted 14 days or more before, then removes their records; a failed purge leaves the record for the next pass. It never answers a parked decision, authorizes a write or changes what is eligible | `OP-EXT-12` | `OP-EXT-13`, the Inbox |
 | `coverage-gap` | Source target, or the whole scope of a scan, in its source partition | The target | The `status` (`open` or `closed`), the closed-list `reason` nobody could read it, `holdUntilAtMs` for the earliest retry when known, and the `watermark` the target had when the gap was written | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-08` | `OP-SRC-03`, `OP-SRC-04`, through the refresh queue |
@@ -945,8 +946,12 @@ enforces its rules then, so the
 - Each write checks the fence inside its transaction. A signature holds the
   write lock. The handle of the running Hub has no operation that moves the
   fence.
-- Payload, evidence, entry and head commit together, with write-ahead logging
-  and full synchronization. Both settings are read back when the log is opened.
+- Payload, evidence, entry and head commit together, with write-ahead logging.
+  An append of the serving Hub commits with `synchronous=NORMAL`. The Hub then
+  flushes the write-ahead log itself, beside its loop, and answers only after
+  that. A flush that fails stops the Hub, and is never repeated. Everything
+  else commits with full synchronization. Both settings are read back when the
+  log is opened. The serving database commits in the same way.
 - Only provisioning creates a log. A start without one is refused. So is
   provisioning beside the files that a lost log left.
 - The log records its path, inode and creation time. A note beside it records
@@ -974,7 +979,9 @@ states:
   identity of each. Nothing detects that, so never start a Hub from one.
 - The Hub's account can rewrite the log. Agents must run where they cannot open
   it.
-- A disk that hangs also hangs the Hub.
+- While a disk hangs, no decision ends, and neither does what asks for one or
+  copies a long page. Other reads go on. A long wait is logged as
+  `hub.storage-wait`.
 
 ## Other engines
 

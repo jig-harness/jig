@@ -579,7 +579,7 @@ export class InboxView {
   /** What became of an item that no longer waits here. */
   #told({ item, stage }: Entry): HTMLElement[] {
     const row = this.#state.view?.rows.get(item.workId);
-    if (stage === "Ended") return [notice(endedText(row))];
+    if (stage === "Ended") return [notice(endedText(item, row))];
     const sent = this.#answers?.of(item);
     if (sent) return answerReceipt(sent, row);
     const pressed = this.#pressed.get(item.inboxId);

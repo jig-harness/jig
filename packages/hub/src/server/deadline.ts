@@ -6,6 +6,9 @@ export interface RequestScope {
   readonly deadline: HubRequestDeadline;
   readonly check: () => void;
   readonly expire: () => void;
+  /** From here on the work goes on when the sender leaves, who is still
+   * reported as gone. */
+  readonly outlive: () => void;
 }
 
 function expectedCancellation(error: unknown): boolean {
@@ -35,8 +38,14 @@ export async function withinRequestDeadline<T>(
   }
   const expire = () => cancel(new RequestRefusal("deadline-passed"));
   // The sender hung up before the reply: it learns nothing, whatever is framed.
-  const disconnected = () =>
-    cancel(failedCheck("sender-left", "invalid-request"));
+  let outlives = false;
+  let left = false;
+  const disconnected = () => {
+    const gone = failedCheck("sender-left", "invalid-request");
+    if (!outlives) return cancel(gone);
+    left = true;
+    reject(gone);
+  };
   function check(): void {
     if (performance.now() >= deadlineAt) expire();
     signal.throwIfAborted();
@@ -50,8 +59,9 @@ export async function withinRequestDeadline<T>(
       deadline: { signal, deadlineAtMs },
       check,
       expire,
+      outlive: () => (outlives = true),
     }).catch((cause) => {
-      if (signal.aborted && !expectedCancellation(cause))
+      if ((signal.aborted || left) && !expectedCancellation(cause))
         reportLateDefect(cause);
       throw cause;
     });

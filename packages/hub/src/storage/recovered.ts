@@ -1,6 +1,7 @@
 import { askedRetryOperations } from "./asked-retries.ts";
 import { reviewerHealthOperations } from "./reviewer-health.ts";
 import { measureLoopWork, observeLoopPass } from "../adapters/loop-stalls.ts";
+import { inNoHurry, writeFirst, writerTurns } from "../adapters/writer-turn.ts";
 import { baseMergeabilityOperations } from "./base-mergeability.ts";
 import { mergePublisherOperations } from "./merge-publisher.ts";
 import { mergeWishOperations } from "./merge-wishes.ts";
@@ -48,6 +49,8 @@ import {
   type GatheredGroup,
   type GatheredPart,
   gathering,
+  gatheringWaiting,
+  nonceRecorder,
 } from "./gathered-decisions.ts";
 import { gcCandidateReads } from "./gc-candidates.ts";
 import { requestReasonOperations } from "./request-reason.ts";
@@ -63,11 +66,7 @@ import { recoveredReaders } from "./account-use-reader.ts";
 import { hostOperations } from "./host.ts";
 import { connectorWriter } from "./connector-write.ts";
 import { connectorScanOperations, inventoryOperations } from "./inventory.ts";
-import {
-  enrolledHostOperations,
-  insertNonce,
-  type RequestNonce,
-} from "./hosts.ts";
+import { enrolledHostOperations } from "./hosts.ts";
 import { joinOperations } from "./joins.ts";
 import { cycleUpkeep } from "./measurement/cycle-upkeep.ts";
 import { forgetDays } from "./measurement/day-pages.ts";
@@ -112,7 +111,7 @@ import {
   recoverDatabase,
 } from "./recover.ts";
 import { readPosition, recordDecisionTime } from "./recovery-position.ts";
-import { isPaused } from "./recovery-store.ts";
+import { isPaused, unsureCommit } from "./recovery-store.ts";
 import { rolloutFileOperations } from "./rollout-files.ts";
 import { rolloutHandoverOperations } from "./rollout-handover.ts";
 import { rolloutHostOperations } from "./rollout-switch.ts";
@@ -189,13 +188,12 @@ function coordinatorWriter(
   const { run: file, writes } = store;
   const listeners = new Set<() => void>();
   let keysOf = options.pushTransitionKeys;
-  let turn = Promise.resolve();
+  const turns = writerTurns();
   let pending = 0;
   let paused = false;
   let disposed = false;
   // Kept here, because another Hub on the same database writes its own there.
   let recorded = appliedEntry(db);
-
   const { close } = store;
 
   function finish() {
@@ -209,19 +207,17 @@ function coordinatorWriter(
     }
   }
 
-  /** Decisions and signatures take the one writer in arrival order. A caller
-   * that waited sees the outcome of everything ahead of it, including a pause. */
-  async function exclusively<T>(run: () => Promise<T>): Promise<T> {
-    const previous = turn;
-    const next = Promise.withResolvers<void>();
-    turn = next.promise;
+  /** Decisions and signatures take the one writer by turns. A caller that
+   * waited sees the outcome of everything ahead of it, including a pause. Only
+   * deliveries, renewals, nonces, page snapshots and signatures are harmless. */
+  async function exclusively<T>(run: () => Promise<T>, harmless?: boolean) {
     pending += 1;
-    await previous;
+    const end = await turns.take(harmless);
     try {
       return await measureLoopWork(run);
     } finally {
       finish();
-      next.resolve();
+      end();
     }
   }
 
@@ -266,6 +262,7 @@ function coordinatorWriter(
       /** Names the entry to report if the write fails from here on. */
       beginDurableWrite: (entry: FailureContext | undefined) => void,
     ) => Promise<Result>,
+    harmless?: boolean,
   ): Promise<Result | Refused> {
     return exclusively<Result | Refused>(async () => {
       if (paused || disposed) return refuse("recovery-paused");
@@ -280,7 +277,8 @@ function coordinatorWriter(
       } catch (error) {
         // Once the independent store may have changed, close before releasing
         // the local lock. A new coordinator must verify the outcome.
-        if (durable) return pause(error, durable.entry);
+        const unsure = unsureCommit(error, durable);
+        if (unsure) return pause(error, unsure.entry);
         // "Try again" is only true of a decision that left nothing.
         try {
           if (store.isOpen) store.rollback();
@@ -292,7 +290,7 @@ function coordinatorWriter(
         if (blocked) return blocked;
         throw storageFailure(error);
       }
-    });
+    }, harmless);
   }
 
   /** The transition keys to keep with a decision. They are read before the
@@ -323,6 +321,7 @@ function coordinatorWriter(
     decide: (db: Queries, opId: string) => Result,
     config: MutationConfig | undefined,
     discarded: () => bigint,
+    harmless?: boolean,
   ) =>
     write(async (position, beginDurableWrite) => {
       const local = lockedHead(db, partition, alsoLock);
@@ -348,8 +347,6 @@ function coordinatorWriter(
       // Read the Push transition keys while the decision's rows are still
       // uncommitted and before the log holds it. A failure rolls the decision
       // back, so no later edit can move a transition's first position.
-      // Without Push nothing is read and nothing awaited: the append stays in
-      // the caller's synchronous turn, where the loop-stall monitor counts it.
       const keys =
         inspect && feedChange
           ? await transitionsAt(inspect, feedChange, atMs, entry)
@@ -381,20 +378,21 @@ function coordinatorWriter(
         disposed
       )
         return pause("unverified-append", entry);
-      return measureLoopWork(() => {
+      await measureLoopWork(() => {
         advanceHead(db, partition, confirmed.value, opId);
         db.run(
           sql`UPDATE recovery_position SET serial=${serial},op_id=${opId} WHERE singleton=1`,
         );
         recordFeedChange(db, serial, feedChange);
         recordPushTransitions(db, serial, keys);
-        file.commit();
-        cycles.committed(written);
-        recorded = entry;
-        for (const decided of listeners) decided();
-        return outcome;
+        return file.commitServing(() => {
+          cycles.committed(written);
+          recorded = entry;
+        });
       });
-    });
+      for (const decided of listeners) inNoHurry(decided);
+      return outcome;
+    }, harmless);
 
   const mutate: RecoveryMutation = (partition, alsoLock, decide, config) =>
     decision(partition, alsoLock, decide, config, () => 0n);
@@ -406,7 +404,7 @@ function coordinatorWriter(
    * its own outcome, so a part that refuses, changes nothing or throws leaves
    * the rest as they would stand alone. The decision is refused, or fails, for
    * all of them at once. */
-  async function decideGathered(group: GatheredGroup) {
+  async function decideGathered(group: GatheredGroup, harmless?: boolean) {
     const outcomes = new Map<GatheredPart, Decision | { error: unknown }>();
     let discarded = 0n;
     const count = () =>
@@ -417,6 +415,7 @@ function coordinatorWriter(
         group.partition,
         group.locks,
         (db) => {
+          group.close();
           outcomes.clear();
           discarded = 0n;
           let kept = false;
@@ -443,7 +442,9 @@ function coordinatorWriter(
         },
         undefined,
         () => discarded,
+        harmless,
       );
+      group.close();
       for (const part of group.parts) {
         const outcome = outcomes.get(part);
         if (!decided.ok || outcome === undefined) part.answer.resolve(decided);
@@ -452,17 +453,22 @@ function coordinatorWriter(
         else part.answer.resolve(outcome);
       }
     } catch (error) {
+      group.close();
       for (const part of group.parts) part.answer.reject(error);
     }
   }
 
   const together = gathering(mutate, (group) => void decideGathered(group));
+  const gathered = gatheringWaiting(turns, (group) => {
+    void decideGathered(group, true);
+  });
 
   function sign<T>(
     emit: () => T,
     host?: Omit<CheckedHost, "nowMs">,
   ): Promise<RecoveryResult<T> | typeof grantStale> {
-    return exclusively<RecoveryResult<T> | typeof grantStale>(async () => {
+    // An answer has a reader who waits, and signing it costs no flush.
+    const signed = async () => {
       if (paused || disposed) return failure("unavailable");
       try {
         store.begin();
@@ -470,13 +476,7 @@ function coordinatorWriter(
         const frame = await options.log.withCurrentFence(fence, () => {
           if (!file.unchanged()) pause("database-replaced");
           if (paused || disposed) return failure("unavailable");
-          if (
-            host &&
-            !hostGrantMatches(db, "work", {
-              ...host,
-              nowMs: now(),
-            })
-          )
+          if (host && !hostGrantMatches(db, "work", { ...host, nowMs: now() }))
             return grantStale;
           return measureLoopWork(() => synchronousValue(emit));
         });
@@ -486,7 +486,10 @@ function coordinatorWriter(
         diagnose(options.onFailure, error, recorded);
         return failure("unavailable");
       }
-    });
+    };
+    return writeFirst(() =>
+      exclusively<RecoveryResult<T> | typeof grantStale>(signed, true),
+    );
   }
 
   /** Whether this writer can still decide: it was not paused or disposed, its
@@ -506,7 +509,7 @@ function coordinatorWriter(
       if (blocked && isPaused(blocked)) pause(error);
       return false;
     }
-    const held = await options.log.withCurrentFence(fence, () => true);
+    const held = await options.log.withCurrentFence(fence, () => true, "check");
     if (!held.ok) pauseForGood(held.code);
     return held.ok && !paused && !disposed;
   }
@@ -524,10 +527,9 @@ function coordinatorWriter(
       if (!erased.ok) return pause(erased.code, entry);
       if (disposed) return pause();
       applyPurgeMarkers(db, [marker]);
-      file.commit();
-      cycles.reset();
       forgetDays(db);
-      for (const decided of listeners) decided();
+      await file.commitServing(cycles.reset);
+      for (const decided of listeners) inNoHurry(decided);
       return changed;
     });
 
@@ -548,34 +550,23 @@ function coordinatorWriter(
       if (!added.ok) return pause(added.code, entry);
       if (disposed) return pause();
       insertPartition(db, partition);
-      file.commit();
+      await file.commitServing();
       return changed;
     });
   }
 
-  /** Commit a request nonce before the request may act. */
-  async function recordNonce(
-    nonce: RequestNonce,
-  ): Promise<"recorded" | "reused" | "unavailable"> {
-    const stored = await write<Decision>(async () => {
-      if (!insertNonce(db, nonce, now())) return unchanged;
-      file.commit();
-      return changed;
-    });
-    if (!stored.ok) return "unavailable";
-    return stored.changed ? "recorded" : "reused";
-  }
+  const recordNonce = nonceRecorder(db, now, write, file, turns);
 
-  /** Commit rows that follow from what is decided, after every decision ahead
-   * of them. The log does not hold them, and a restore does not need them. */
+  /** Commit the rows of a page snapshot, after every decision ahead of them.
+   * The log does not hold them, and a restore does not need them. */
   async function keepDerived<T>(
     run: (db: Queries) => T,
   ): Promise<{ ok: true; changed: true; value: T } | Refused> {
     return await write(async () => {
       const value = run(db);
-      file.commit();
+      await file.commitServing();
       return { ok: true, changed: true, value };
-    });
+    }, true);
   }
 
   /** Let the Push reader yield while it captures a boundary, then store the
@@ -602,7 +593,7 @@ function coordinatorWriter(
         const captured = await capture(at);
         if (!captured || paused || disposed) return;
         measureLoopWork(() => writePushSeedCapture(db, captured));
-        file.commit();
+        await file.commitServing();
         return captured;
       } catch (error) {
         // A restart can take the same boundary only if no later decision
@@ -620,7 +611,7 @@ function coordinatorWriter(
     if (paused || disposed) return;
     await write(async () => {
       if (signal?.aborted || !clearPushSeedCapture(db)) return unchanged;
-      file.commit();
+      await file.commitServing();
       return changed;
     });
   }
@@ -644,7 +635,8 @@ function coordinatorWriter(
       try {
         store.begin();
         if (!ownsPosition()) return;
-        const ended = await options.log.recordRun(fence, file.commit());
+        const commits = await file.commitServing();
+        const ended = await options.log.recordRun(fence, commits);
         if (!ended.ok) pause(ended.code);
       } catch (error) {
         pause(error);
@@ -672,6 +664,7 @@ function coordinatorWriter(
   return {
     mutate,
     together,
+    gathered,
     sign,
     purge,
     addPartition,
@@ -686,6 +679,7 @@ function coordinatorWriter(
       keysOf = inspect;
     },
     serving: () => !paused && !disposed,
+    isWriting: () => pending > 0,
     ready,
     stop,
     [Symbol.dispose]: dispose,
@@ -734,7 +728,11 @@ export async function recoverStorage(
     const intake = Object.assign(
       directory,
       Object.assign(
-        sourceOperations(read, mutate),
+        {
+          ...sourceOperations(read, mutate),
+          recordWebhookDelivery: sourceOperations(read, writer.gathered)
+            .recordWebhookDelivery,
+        },
         baseMergeabilityOperations(read, mutate),
         deliveryRepairOperations(read, mutate, now),
         Object.assign(
@@ -796,8 +794,13 @@ export async function recoverStorage(
             priorityFactOperations(read, now),
           ),
           Object.assign(
-            leaseOperations(writer.mutate, now),
-            ownerLeaseOperations(writer.mutate, now, WORK_LEASE_MS),
+            leaseOperations(writer.mutate, now, writer.gathered),
+            ownerLeaseOperations(
+              writer.mutate,
+              now,
+              WORK_LEASE_MS,
+              writer.gathered,
+            ),
             lapseOperations(writer.mutate, now),
           ),
         ),
@@ -965,6 +968,7 @@ export async function recoverStorage(
             },
             addPartition: writer.addPartition,
             serving: writer.serving,
+            isWriting: writer.isWriting,
             partitionHead: (partition: string) => readHead(read, partition),
             /** The committed quarantine state at the storage clock. */
             quarantine: () => readQuery(() => quarantineState(read, now())),

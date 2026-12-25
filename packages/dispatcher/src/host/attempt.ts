@@ -452,6 +452,7 @@ export function hostAttempts(
           snapshot: delivery,
           execution: orderExecution(clock, runner, FOLLOWUP_PROCEDURE),
           publicationMode: "proposal-only",
+          ...questionsOf(offer),
         },
       }),
     };

@@ -3,6 +3,7 @@ import {
   measureLoopWork,
   observeLoopPass,
 } from "../adapters/loop-stalls.ts";
+import { writeFirst } from "../adapters/writer-turn.ts";
 import { computerBrowser } from "./computer-browser.ts";
 import { randomUUID } from "node:crypto";
 import {
@@ -490,6 +491,9 @@ async function authenticateRequest(
     releaseUpload,
   );
   scope.check();
+  // A forge sends a delivery once. A complete one is kept, also when its sender
+  // has stopped waiting for the answer.
+  if (route.lane === "webhooks") scope.outlive();
   checkedInstance(headers, context.instanceId);
   const request = {
     ...scope.deadline,
@@ -562,7 +566,11 @@ async function authenticateRequest(
         )
       : undefined;
   scope.check();
-  const releaseAuth = context.lanes.authentication(route.lane);
+  const releaseAuth = await context.lanes.authentication(
+    route.lane,
+    scope.deadline.signal,
+    rawBody.byteLength,
+  );
   try {
     if (prepared) {
       await checkChallenge(
@@ -610,59 +618,67 @@ async function runRequest(
 ): Promise<HubReply> {
   const timeoutMs =
     PATH_DEADLINE_MS[route.target.path] ?? REQUEST_DEADLINE_MS[route.lane];
-  return await withinRequestDeadline(
-    raw.socket,
-    context.now(),
-    timeoutMs,
-    async (scope) => {
-      correlation.deadlineAtMs = scope.deadline.deadlineAtMs;
-      const { request, prepared } = await observeLoopPass(
-        "request.authenticate",
-        () =>
-          authenticateRequest(
-            context,
-            listener,
-            raw,
-            headers,
-            route,
-            correlation,
-            scope,
-          ),
-      );
-      scope.check();
-      const leave = context.lanes.execution(route.lane);
-      try {
-        if (request.principal.kind === "challenge") {
-          context.challengeQuota(
-            request.path,
-            request.remoteAddress,
-            context.now(),
-          );
-        }
-        await checkRate(context, request);
-        scope.check();
-        const selected =
-          prepared ??
-          observeLoopPass("request.decode", () =>
-            prepareRequest(context, request, route.candidates, correlation),
-          );
-        scope.check();
-        return await observeLoopPass(`request.${selected.route.name}`, () =>
-          dispatchMessage(context, selected, correlation),
+  const answer = () =>
+    withinRequestDeadline(
+      raw.socket,
+      context.now(),
+      timeoutMs,
+      async (scope) => {
+        correlation.deadlineAtMs = scope.deadline.deadlineAtMs;
+        const { request, prepared } = await observeLoopPass(
+          "request.authenticate",
+          () =>
+            authenticateRequest(
+              context,
+              listener,
+              raw,
+              headers,
+              route,
+              correlation,
+              scope,
+            ),
         );
-      } finally {
-        // Reclaim capacity when the cooperative hook or handler settles.
-        leave();
-      }
-    },
-    (cause) =>
-      reportDefect(context.onDefect, {
-        phase: "request",
-        listener,
-        traceId: replyTraceId(correlation),
-        cause,
-      }),
-  );
+        scope.check();
+        const leave = await context.lanes.execution(
+          route.lane,
+          scope.deadline.signal,
+          request.rawBody.byteLength,
+        );
+        try {
+          if (request.principal.kind === "challenge") {
+            context.challengeQuota(
+              request.path,
+              request.remoteAddress,
+              context.now(),
+            );
+          }
+          await checkRate(context, request);
+          scope.check();
+          const selected =
+            prepared ??
+            observeLoopPass("request.decode", () =>
+              prepareRequest(context, request, route.candidates, correlation),
+            );
+          scope.check();
+          return await observeLoopPass(`request.${selected.route.name}`, () =>
+            dispatchMessage(context, selected, correlation),
+          );
+        } finally {
+          // Reclaim capacity when the cooperative hook or handler settles.
+          leave();
+        }
+      },
+      (cause) =>
+        reportDefect(context.onDefect, {
+          phase: "request",
+          listener,
+          traceId: replyTraceId(correlation),
+          cause,
+        }),
+    );
+  // A renewal has two seconds and passes a burst of deliveries. Every other
+  // request keeps its place in the writer's queue.
+  return await (route.lane === "renew" ? writeFirst(answer) : answer());
 }
 
 export async function dispatch(

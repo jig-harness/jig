@@ -135,6 +135,18 @@ async function mine(hub: TestHub, id: string) {
 
 const decisions = (hub: TestHub) => hub.hub.partitionHead(PARTITION)?.sequence;
 
+/** The same once the Hub has followed up on what it read, which goes on for a
+ * moment after its start. */
+async function settledDecisions(hub: TestHub) {
+  for (let seen = decisions(hub), quiet = 0; ; ) {
+    await Bun.sleep(20);
+    const now = decisions(hub);
+    quiet = now === seen && !hub.hub.isWriting() ? quiet + 1 : 0;
+    seen = now;
+    if (quiet === 10) return now;
+  }
+}
+
 test("a start settles the ids an older release left behind, and only once", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openLinear(scratch);
@@ -162,7 +174,7 @@ test("a start settles the ids an older release left behind, and only once", asyn
   expect(await mine(hub, "bob-id")).toEqual([given]);
   expect((await mine(hub, "alice-id")).sort()).toEqual([same, current]);
 
-  const settled = decisions(hub);
+  const settled = await settledDecisions(hub);
   await hub.restart();
   expect(decisions(hub)).toBe(settled);
 });
@@ -178,7 +190,7 @@ test("a start keeps an id that a later read gave without a name", async () => {
   await read(hub, cleared, now, ALICE);
   await readByOlderRelease(hub, cleared, now + 1, BOB);
   await read(hub, cleared, now + 2, { assigneeId: "carol-id" });
-  const before = decisions(hub);
+  const before = await settledDecisions(hub);
 
   await hub.restart();
   expect(idOf(hub, given)).toBe("bob-id");
@@ -297,7 +309,7 @@ test("a start writes nothing when a newer assignee read agrees with the stored i
   await read(hub, workId, now, ALICE);
   await readByOlderRelease(hub, workId, now + 1, ALICE);
   const before = stored(hub, workId);
-  const head = decisions(hub);
+  const head = await settledDecisions(hub);
 
   await hub.restart();
 

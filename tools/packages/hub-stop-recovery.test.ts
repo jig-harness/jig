@@ -359,8 +359,8 @@ async function recoveryOf(on: Line, ending: string, isLaunched: boolean) {
     expect(isTold(on, on.workId)).toBe(false);
     if (isLaunched) recordLaunch(on, lease, on.workflow);
     await end(on, lease, ending);
-    // Only an issue's agent can ask. Any other question is a failure.
-    const isRefused = ending === "asked" && on.workflow !== "pickup";
+    // The agent of a repair round cannot ask, so its question is a failure.
+    const isRefused = ending === "asked" && on.workflow === "ci.repair";
     expect(attemptOf(on, on.workId)).toMatchObject({
       number: lease.attempt,
       terminal: isRefused ? "failed" : ending,
