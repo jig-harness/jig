@@ -633,10 +633,12 @@ through the scheduling port.
   delivery for an issue outside every served queue is dropped before it is
   admitted, counted as filtered, unless the hub already holds that issue:
   then it is admitted, the move out of every queue is applied as a
-  departure, and the issue's content is purged. On Jira it is the read credential of a
-  [service account](../GLOSSARY.md#service-account) limited to the served
-  projects, which the change probe's small question reads with; the
-  account's read-and-write credential is the dispatcher's alone
+  departure, and the issue's content is purged. On Jira it is the read credential of an
+  account made for the hub and limited to the served projects, signed in
+  through a [3LO app](../GLOSSARY.md#3lo-app) or as a
+  [service account](../GLOSSARY.md#service-account), which the change
+  probe's small question reads with; the account's read-and-write credential
+  is the dispatcher's alone
   ([Jira as a source](hub-jira.md)). Provision the account when a team asks
   the hub to serve its Jira queue. Jira's webhooks can be verified; the hub
   polls first and may take them later. The hub writes nothing on the forge or the tracker:

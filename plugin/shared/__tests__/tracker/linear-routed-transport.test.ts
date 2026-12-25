@@ -36,6 +36,7 @@ import {
   routedTransport,
 } from "../../../../packages/harness/src/shared/tracker/linear-routed-transport.ts";
 import type { LinearAppSettings } from "../../tracker/linear-settings.ts";
+import { trackerConfigFromBranch } from "../../tracker/config.ts";
 import {
   defaultTransport,
   dispatchCredential,
@@ -617,6 +618,67 @@ describe("the transport a repository's configuration builds", () => {
       ["TrackerUpdate", PERSONAL_KEY],
     ]);
     expect(configured.minted).toBe(0);
+  });
+
+  it("routes the tracker settings a branch builds with the user layer's application", async () => {
+    const root = scratch();
+    const home = scratch();
+    const script = `const r = process.argv.at(-1); process.stdout.write(r.endsWith("client-id") ? ${JSON.stringify(CLIENT_ID)} : ${JSON.stringify(SECRET)})`;
+    writeFileSync(
+      join(home, "dispatch.yaml"),
+      `credential_command: ${JSON.stringify([process.execPath, "-e", script])}\n`,
+    );
+    writeFileSync(
+      join(home, "jig.yaml"),
+      "issue_tracker:\n  linear:\n    app:\n      client_id: op://vault/linear-app/client-id\n      client_secret: op://vault/linear-app/client-secret\n",
+    );
+    const env = {
+      LINEAR_API_KEY: PERSONAL,
+      JIG_HOME: home,
+      PATH: process.env.PATH ?? "",
+    };
+    const config = trackerConfigFromBranch(
+      root,
+      "issue_tracker:\n  adapter: linear\n  team: ENG\n",
+      env,
+    );
+    expect(config.team).toBe("ENG");
+    expect(config.linear?.app).toEqual(SETTINGS);
+    const linear = fakeLinear();
+    const records: CallRecord[] = [];
+    const transport = configuredTransport({
+      team: config.team,
+      app: config.linear?.app ?? null,
+      env,
+      governor: governor(),
+      fetchImpl: linear.fetchImpl,
+    });
+    await withLedgerWriter(
+      (event) => records.push(event),
+      async () => {
+        await transport(QUEUE, {});
+        await transport(VIEWER, {});
+        await transport(UPDATE, {});
+      },
+    );
+    expect(
+      linear.sent.map((s) => [
+        s.operation,
+        s.auth.startsWith("Bearer ") ? "application" : s.auth,
+      ]),
+    ).toEqual([
+      [TEAM_VISIBLE_OPERATION, "application"],
+      ["TrackerQueue", "application"],
+      ["TrackerViewer", PERSONAL],
+      ["TrackerUpdate", PERSONAL],
+    ]);
+    expect(byCredential(records)).toEqual([
+      [TOKEN_OPERATION, "application"],
+      [TEAM_VISIBLE_OPERATION, "application"],
+      ["TrackerQueue", "application"],
+      ["TrackerViewer", "personal"],
+      ["TrackerUpdate", "personal"],
+    ]);
   });
 
   it("resolves the application through the machine file's credential command and reads on its token", async () => {

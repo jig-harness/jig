@@ -8,6 +8,7 @@ import type { RecoveredHubStorage } from "../storage/index.ts";
 import type { PullOfferTerms } from "../storage/pull-offer.ts";
 import {
   hostChoice,
+  HOSTS_OUTDATED,
   hostFor,
   NO_ALLOWED_RUNNER,
   offerToHost,
@@ -61,7 +62,7 @@ interface PullWork {
 async function offerPull(
   options: PullOfferOptions,
   { stage, reread, offer }: PullWork,
-  repo: string,
+  { repo, repositoryId }: { repo: string; repositoryId: string },
   workId: string,
   allowedProviders: AllowedProviders | null | undefined,
   signal: AbortSignal,
@@ -101,6 +102,14 @@ async function offerPull(
   const result = await (reread ? afterRead(reread) : toHost());
   if (result === "provider-not-allowed")
     await keepWorkProviderRefusal(storage, workId, NO_ALLOWED_RUNNER);
+  if (result === "hosts-outdated")
+    await keepWorkProviderRefusal(storage, workId, HOSTS_OUTDATED);
+  // It can wait for another reason once a machine has its update.
+  else if (
+    storage.workItem(workId, [repositoryId])?.order?.baseRefusal ===
+    HOSTS_OUTDATED
+  )
+    await keepWorkProviderRefusal(storage, workId, "");
 }
 
 /** The due work by repository. A retry that a person asked for goes first,
@@ -162,7 +171,10 @@ async function offerPullWork(
       await offerPull(
         options,
         pull,
-        repoName(repository),
+        {
+          repo: repoName(repository),
+          repositoryId: repository.repositoryId,
+        },
         workId,
         policy.providers,
         signal,

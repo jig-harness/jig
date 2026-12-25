@@ -142,7 +142,7 @@ describe("how an agent is told to work", () => {
       expect(prompt).toContain("If the repository has no CI");
       expect(prompt).toContain("name each required check you left to CI");
       expect(prompt).toContain("long enough for the command to finish");
-      expect(prompt).toContain("timeout --kill-after=10s 300s");
+      expect(prompt).toContain("timeout --kill-after=10s 240s");
     },
   );
 

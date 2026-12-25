@@ -31,7 +31,7 @@ export interface HubConfigDocument {
   readonly compatiblePackageDigests: readonly string[];
   readonly expectedRelayDigest: string;
   readonly relayPath: string;
-  readonly authMode: "front";
+  readonly authMode: "front" | "both";
   readonly dashboardOrigin: string;
   readonly frontSecretFile: string;
   readonly listeners: {
@@ -41,7 +41,10 @@ export interface HubConfigDocument {
     };
     readonly host: { readonly hostname: "127.0.0.1"; readonly port: number };
     readonly feed: { readonly path: string };
+    readonly auth?: { readonly path: string };
   };
+  /** How the company's people sign in, once that is turned on. */
+  readonly oidc?: Readonly<Record<string, unknown>>;
   readonly shutdownMs: number;
 }
 
@@ -49,6 +52,7 @@ export interface FrontConfigDocument {
   readonly [key: string]: unknown;
   readonly hubUrl: string;
   readonly hubSocketPath: string;
+  readonly hubAuthSocketPath?: string;
   readonly dashboardOrigin: string;
   readonly frontSecretFile: string;
   readonly socketPath: string;
@@ -134,8 +138,9 @@ export function hubConfigDocument(input: {
   readonly digests: InstallDigests;
   readonly ports: ListenerPorts;
   readonly dashboardOrigin: string;
+  readonly oidc?: Readonly<Record<string, unknown>> | undefined;
 }): HubConfigDocument {
-  const { installed, paths, digests, ports, dashboardOrigin } = input;
+  const { installed, paths, digests, ports, dashboardOrigin, oidc } = input;
   return {
     instanceId: "hub",
     generation: 1,
@@ -147,14 +152,16 @@ export function hubConfigDocument(input: {
     compatiblePackageDigests: [digests.dispatcher],
     expectedRelayDigest: digests.relay,
     relayPath: `${installed}/app`,
-    authMode: "front",
+    authMode: oidc ? "both" : "front",
     dashboardOrigin,
     frontSecretFile: paths.frontSecret,
     listeners: {
       webhooks: { hostname: "127.0.0.1", port: ports.webhooks },
       host: { hostname: "127.0.0.1", port: ports.host },
       feed: { path: paths.feedSocket },
+      ...(oidc ? { auth: { path: paths.authSocket } } : {}),
     },
+    ...(oidc ? { oidc } : {}),
     shutdownMs: 10_000,
   };
 }
@@ -162,10 +169,14 @@ export function hubConfigDocument(input: {
 export function frontConfigDocument(input: {
   readonly paths: HubInstallPaths;
   readonly dashboardOrigin: string;
+  readonly companySignIn?: boolean;
 }): FrontConfigDocument {
   return {
     hubUrl: "http://127.0.0.1:8082",
     hubSocketPath: input.paths.feedSocket,
+    ...(input.companySignIn
+      ? { hubAuthSocketPath: input.paths.authSocket }
+      : {}),
     dashboardOrigin: input.dashboardOrigin,
     frontSecretFile: input.paths.frontSecret,
     socketPath: input.paths.frontSocket,
@@ -203,6 +214,21 @@ export function checkFrontConfig(
     throw new HubInstallError(
       "Existing front configuration does not match this installation",
     );
+}
+
+/** The existing document with company sign-in turned on, or undefined when it
+ * has it or is not what this installer wrote. Everything else in it stays,
+ * such as the sources of a later step. */
+export function turnedOn(
+  existing: unknown,
+  before: HubConfigDocument | FrontConfigDocument,
+  after: HubConfigDocument | FrontConfigDocument,
+): Record<string, unknown> | undefined {
+  if (!isRecord(existing) || matchesOwned(existing, after)) return undefined;
+  const added = Object.keys(after).filter((key) => !(key in before));
+  if (!matchesOwned(existing, before) || added.some((key) => key in existing))
+    return undefined;
+  return { ...existing, ...after };
 }
 
 export function writeConfigFile(

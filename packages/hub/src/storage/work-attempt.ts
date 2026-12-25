@@ -24,7 +24,12 @@ import {
   publicationOf,
 } from "./publication.ts";
 import { proposalRecord } from "./publication-record.ts";
-import { ASKED, openQuestion, type StoredQuestion } from "./questions.ts";
+import { ASKED } from "./question-record.ts";
+import {
+  answeredNext,
+  openQuestion,
+  type StoredQuestion,
+} from "./questions.ts";
 import { parseStoredJson } from "./records.ts";
 import { RELEASED_BEFORE_START } from "./unstarted.ts";
 
@@ -58,6 +63,8 @@ export interface WorkAttempt {
     readonly occurrenceId: string;
     readonly question: StoredQuestion;
   };
+  /** What a person's answer to it leads to. */
+  readonly answeredNext?: "pass" | "hold" | "person";
   /** Absent without proof that its agent started. */
   readonly agentRun?: AgentRun;
   /** Absent until it has a result. */
@@ -77,6 +84,12 @@ const unstartedField = (unstarted: bigint) =>
 
 const noReasonField = (proposal: string | null) =>
   proposalRecord(proposal)?.gaveNoReason ? { gaveNoReason: true as const } : {};
+
+function answeredField(proposal: string | null) {
+  const question = proposalRecord(proposal)?.question;
+  const next = question && answeredNext(question);
+  return next ? { answeredNext: next } : {};
+}
 
 function writesField(stored: string | null) {
   const lines = parseStoredJson(stored ?? "[]");
@@ -231,7 +244,7 @@ function readNewestAttempt(
         ? { followupSummary: row.followup_summary }
         : {}),
       ...writesField(row.followup_writes),
-      ...(question ? { question } : {}),
+      ...(question ? { question } : answeredField(row.proposal)),
       ...(agentRun ? { agentRun } : {}),
       ...(publication ? { publication } : {}),
     },

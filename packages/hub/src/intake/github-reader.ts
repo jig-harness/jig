@@ -1,11 +1,6 @@
 // Scope: the trusted GitHub reader (OP-SRC-03): pull requests, issues and the
 // checks of a commit, each bound to the repository's stable ID.
 import {
-  MAX_PULL_READ_REQUESTS,
-  PULL_CHECK_REPLAY_OPERATION,
-  pullCheckReplay,
-} from "@jig/protocol/merge-readiness";
-import {
   type ChangedFiles,
   changedFiles,
   COMPARE_OPERATION,
@@ -35,7 +30,6 @@ import {
 } from "./github-pull-batch.ts";
 import { object } from "../server/wire.ts";
 import { repoPartition, trackerPartition } from "../storage/records.ts";
-import type { CoverageGapReason } from "../storage/source-model.ts";
 import {
   checksOf,
   commitFacts,
@@ -78,11 +72,15 @@ import {
   comparisonMoved,
   reviewEvidence,
 } from "./github-readiness.ts";
+import { type PullRead, pullComparison } from "./github-pull-pages.ts";
 import {
-  type PageCursors,
-  PullRead,
-  pullComparison,
-} from "./github-pull-pages.ts";
+  createPullParts,
+  gatherPull,
+  type PullAsk,
+  type PullParts,
+  pullReadFailure,
+} from "./github-pull-parts.ts";
+import { RETRY_PAGE } from "./issue-listing.ts";
 import { createReviewPermissionCache } from "./github-review-permission.ts";
 import type {
   GithubEpicChildren,
@@ -140,6 +138,7 @@ interface Session {
   readonly isTakenOver: (number: number) => boolean;
   readonly comparisons: Map<string, ChangedFiles>;
   readonly catalogs: CatalogCache;
+  readonly parts: PullParts<Found>;
 }
 
 const address = ({ owner, name }: GithubRepository) => ({ owner, name });
@@ -170,16 +169,6 @@ function factContext(
     partial,
     observedAtMs: pages.startedAtMs,
   };
-}
-
-function pullReadFailure(reason: CoverageGapReason, managed: boolean) {
-  const answer = unread(reason);
-  return reason === "source-moved" && managed
-    ? {
-        ...answer,
-        failure: { ...answer.failure, retireReadiness: true as const },
-      }
-    : answer;
 }
 
 async function withFileModes(
@@ -394,94 +383,47 @@ async function finishPullFacts(
   return ok({ ...answer.value, pullReadiness: { ...readiness, ...evidence } });
 }
 
-async function gatherPullContinuations(
-  read: PullRead<Found>,
-  seekPage: (cursors: PageCursors) => Promise<ReadOutcome<Located>>,
-  managed: boolean,
-): Promise<ReadOutcome<number>> {
-  let next = read.nextRequest();
-  let requests = 1;
-  for (; requests < MAX_PULL_READ_REQUESTS && next; requests += 1) {
-    const located = await seekPage(next);
-    if (!located.ok) return located;
-    // A pull that disappears between two pages settles nothing.
-    if (located.value.kind === "absent")
-      return pullReadFailure("source-moved", managed);
-    const broken = read.take(located.value, next);
-    if (broken) return pullReadFailure(broken, managed);
-    next = read.nextRequest();
-  }
-  return next ? unread("incomplete-read") : ok(requests);
-}
-
-async function verifyPullChecks(
-  session: Session,
-  number: number,
-  found: Found,
-  read: PullRead<Found>,
-  requests: number,
-): Promise<ReadOutcome<void>> {
-  const pages = read.checkPages();
-  if (!pages.length) return ok(undefined);
-  if (requests >= MAX_PULL_READ_REQUESTS) return unread("incomplete-read");
-  const replay = pullCheckReplay(found.item, pages);
-  const answer = await session.pages.page({
-    operation: PULL_CHECK_REPLAY_OPERATION,
-    query: replay.query,
-    variables: { ...address(session.repository), number, ...replay.variables },
-  });
-  if (!answer.ok) return answer;
-  const queryFailure = pullQueryFailure(answer.value, "pullRequest");
-  if (queryFailure) return queryFailure;
-  const repository = visibleRepository(answer.value, session.repository);
-  if (answerErrors(answer.value).length > 0) return unread("incomplete-read");
-  switch (replay.compare(repository?.pullRequest)) {
-    case "same":
-      return ok(undefined);
-    case "changed":
-      return pullReadFailure("source-moved", true);
-    case "incomplete":
-      return unread("incomplete-read");
-  }
-}
-
-async function gatherPull(
+async function readPullPages(
   session: Session,
   number: number,
   managed: boolean,
   firstPage?: ReadOutcome<Located>,
 ): Promise<ReadOutcome<TargetAnswer>> {
+  const { pages, repository } = session;
   const operation = managed ? "JigPullReadiness" : "JigPull";
   const query = managed ? PULL_READINESS_QUERY : PULL_QUERY;
   const sought = { field: "pullRequest", id: "number", value: number } as const;
-  const read = new PullRead<Found>(managed);
-  const seekPage = (cursors: PageCursors) =>
-    seek(
-      session,
-      { operation, query, variables: { number, ...cursors } },
-      sought,
-    );
-  const start = read.firstRequest();
-  const first = firstPage ?? (await seekPage(start));
-  if (!first.ok) return first;
-  if (first.value.kind === "absent") return ok(first.value);
-  const firstProblem = read.take(first.value, start);
-  if (firstProblem) return pullReadFailure(firstProblem, managed);
-
-  const complete = await gatherPullContinuations(read, seekPage, managed);
-  if (!complete.ok) return complete;
-  const found = read.first;
-  if (!found) return unread("incomplete-read");
-  const verified = await verifyPullChecks(
-    session,
-    number,
-    found,
-    read,
-    complete.value,
-  );
-  return verified.ok
-    ? await finishPull(session, number, found, read)
-    : verified;
+  const ask: PullAsk<Found> = {
+    key: `${repository.repositoryId}:${number}:${managed}`,
+    managed,
+    page: (cursors) =>
+      seek(
+        session,
+        { operation, query, variables: { number, ...cursors } },
+        sought,
+      ),
+    async replay(request) {
+      const variables = {
+        ...address(repository),
+        number,
+        ...request.variables,
+      };
+      const answer = await pages.page({ ...request, variables });
+      if (!answer.ok) return answer;
+      const failure = pullQueryFailure(answer.value, sought.field);
+      if (failure) return failure;
+      const enclosing = visibleRepository(answer.value, repository);
+      return answerErrors(answer.value).length > 0
+        ? unread("incomplete-read")
+        : ok(enclosing?.pullRequest);
+    },
+    finish: (found, read) => finishPull(session, number, found, read),
+    generation: () => pages.authorityGeneration,
+    isCutShort: (answer) =>
+      pages.deadline.expired() ||
+      (!answer.ok && RETRY_PAGE.includes(answer.failure.code)),
+  };
+  return await gatherPull(ask, session.parts, firstPage);
 }
 
 async function readPull(
@@ -490,7 +432,7 @@ async function readPull(
   managed: boolean,
   firstPage?: ReadOutcome<Located>,
 ): Promise<ReadOutcome<TargetAnswer>> {
-  const answer = await gatherPull(session, number, managed, firstPage);
+  const answer = await readPullPages(session, number, managed, firstPage);
   return withPullSendEvidence(answer, session.pages.lastSentAtMs, managed);
 }
 
@@ -687,6 +629,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
 
   const comparisons: Session["comparisons"] = new Map();
   const catalogs: CatalogCache = new Map();
+  const parts = createPullParts<Found>(governed.clock.wallMs);
   const holdCache = createHoldLabelCache();
   const permissions = createReviewPermissionCache(governed.clock.wallMs);
   const open = (
@@ -734,6 +677,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       isTakenOver(repository.repositoryId, number),
     comparisons,
     catalogs,
+    parts,
     permissions,
     epicChildren: options.readEpicChildFacts ?? scopedEpicChildren,
   });

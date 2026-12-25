@@ -359,8 +359,8 @@ async function recoveryOf(on: Line, ending: string, isLaunched: boolean) {
     expect(isTold(on, on.workId)).toBe(false);
     if (isLaunched) recordLaunch(on, lease, on.workflow);
     await end(on, lease, ending);
-    // Only an issue's agent can ask. Any other question is a failure.
-    const isRefused = ending === "asked" && on.workflow !== "pickup";
+    // The agent of a repair round cannot ask, so its question is a failure.
+    const isRefused = ending === "asked" && on.workflow === "ci.repair";
     expect(attemptOf(on, on.workId)).toMatchObject({
       number: lease.attempt,
       terminal: isRefused ? "failed" : ending,
@@ -394,20 +394,11 @@ test.each(cases)(
   SLOW,
 );
 
-// The one case that reaches nobody yet. Once it is repaired, it leaves
-// the README's paragraph and this test.
 test.each(cases)(
-  "$name leaves a dispatched issue without the label as the README says",
+  "$name recovers a dispatched issue without the label as the README says",
   async ({ ending, cells: [, recovery = ""], launched }) => {
     await using on = await issueLine(false);
-    const isStranded =
-      recovery !== "a person" && ending !== "released:host-shutdown";
-    expect(await recoveryOf(on, ending, launched)).toBe(
-      isStranded ? "nobody" : recovery,
-    );
-    if (!isStranded) return;
-    await on.dispatch();
-    expect(await on.next()).toMatchObject({ attempt: 2 });
+    expect(await recoveryOf(on, ending, launched)).toBe(recovery);
   },
   SLOW,
 );

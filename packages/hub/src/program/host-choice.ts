@@ -42,6 +42,10 @@ export type NoHost =
 export const NO_ALLOWED_RUNNER =
   "No runner allowed by dispatch.allowed_providers serves this work.";
 
+/** Why pull request work waits that no connected host can take as it is. */
+export const HOSTS_OUTDATED =
+  "Every machine that serves this repository needs an update before it can take this.";
+
 export const noTestPostgres = (major: number) =>
   `No eligible host provides PostgreSQL ${major} for this pickup.`;
 
@@ -173,7 +177,7 @@ export function hostChoice(storage: Storage, nowMs: number) {
     const ready = connected.filter(
       ({ hostId, grantRevision }) =>
         (!takenOver || storage.takesOverPulls(hostId, grantRevision)) &&
-        (!answers || storage.carriesQuestions(hostId)),
+        (!answers || storage.carriesQuestions(hostId, workId)),
     );
     if (!ready.length) return { why: "hosts-outdated" };
     const capability = capableHosts(

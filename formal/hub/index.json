@@ -1641,10 +1641,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "23648b5ad41ea8c26780c7bcd6bb047e82ea7b440c501d8e1da721f3e19f072f",
+      "specSha256": "5a0e37345d2ce05b0f60e965a27d70a9e3651f8688ccefe0e877ada7e75400aa",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "The bounded models have no escalated state, and they treat a proof as valid or not: which names a valid one compares, and whose word ends the effects of a revoked host, also once it is enrolled again, are below them. The Lean admission model, which has the state, lets an administrator end any launch, so it proves more than the Hub allows."
+      "unchangedReason": "The bounded models have no escalated state, and they treat a proof as valid or not: which names a valid one compares, and whose word ends the effects of a revoked host, also once it is enrolled again, are below them. The Lean admission model, which has the state, lets an administrator end any launch, so it proves more than the Hub allows. That the Hub itself or a dashboard operator may name the outcome of a write uses the same operator decision, so no modeled rule reads who decides."
     },
     {
       "id": "OP-EFF-05",
@@ -1692,10 +1692,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "fbdaecbfb243ca5d9cca5e236723b4655115dff4a3105d45530a9b682542985c",
+      "specSha256": "bca34c061e0a2ad21b3141b857d46119ee9f65298673c2c279e0fb651bc58859",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "The existing escalation is unchanged; its section now ends before the new hosted merge operation."
+      "unchangedReason": "The existing escalation is unchanged. The section only stops naming the server command as the one way to an operator decision, and the model has no escalated state."
     },
     {
       "id": "OP-EFF-10",
@@ -1929,7 +1929,7 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "8bfd5a605b22f29126a1ec802244f7f4c033bcf4747bb3d104e6cb01f94dd39f",
+      "specSha256": "dd7b5ee8d06477ab163ead07db694ca5858a176bdfc45fdc5383ad0f9299f7c3",
       "disposition": "modeled",
       "rules": [
         "instance-boundary",
@@ -1937,7 +1937,7 @@
         "decisions",
         "source-intake"
       ],
-      "unchangedReason": "A host states that it takes work on pull requests that Jig did not open. This narrows which hosts an offer goes to. Offer ordering and grant fencing stay the same. A host that carries questions gets optional offer fields, and an answered item is withheld from other hosts. Eligibility, generations and offers keep their transitions. The negotiated follow-up fields describe the labels the publisher can remove. Offer eligibility, offer order, claims and grants keep their existing transitions."
+      "unchangedReason": "A host states that it takes work on pull requests that Jig did not open. This narrows which hosts an offer goes to. Offer ordering and grant fencing stay the same. A host that carries questions gets optional offer fields, and an answered item is withheld from other hosts; the same holds for a follow-up and the hosts that carry its questions. Eligibility, generations and offers keep their transitions. The negotiated follow-up fields describe the labels the publisher can remove. Offer eligibility, offer order, claims and grants keep their existing transitions."
     },
     {
       "id": "OP-HOST-02",
@@ -2001,10 +2001,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "39c1679fc90609353cd7b9eecd8cba07fb6057eff05d3f4dc8e5acaae6fa9553",
+      "specSha256": "e3dd5da6408174548debcafa6d4c36b1c9f87184eeb3f37cb99b5824056d5906",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "Execution place, calls, turns and long cache writes are optional measurement data, and an older Hub gets the same result without them. A stopped attempt reports its usage after its lease is back, as any late result. Follow-up approval is host policy. Result ownership, replay and publication transitions stay the same. A question closes its attempt through the same terminal transition and then adds a hold; the hold and its answer are the deferred obligation of OP-VIEW-22."
+      "unchangedReason": "Execution place, calls, turns and long cache writes are optional measurement data, and an older Hub gets the same result without them. A stopped attempt reports its usage after its lease is back, as any late result. Follow-up approval is host policy. Result ownership, replay and publication transitions stay the same. A question, also that of a follow-up, closes its attempt through the same terminal transition and then adds a hold; the hold and its answer are the deferred obligation of OP-VIEW-22."
     },
     {
       "id": "OP-HOST-08",
@@ -2391,10 +2391,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "d366f10ab3ad69041269f6117e92c0a9cbcd1728e55186331f55a5528f12e79f",
+      "specSha256": "e1ab1d205f0fa10141b7612ff9440c960b17d8311a97890e93f3189734895029",
       "disposition": "modeled",
       "rules": ["source-intake"],
-      "unchangedReason": "Optional viewer fields and HTTP opt-ins, including the change areas read from the repository's catalog at a pinned base commit, and what a pull row says of outside work and of its ready wait, leave source-binding models unchanged. The catalog section now also states that intake.inventory stays allowed during quarantine-active and a long recovery hold because it records or reconciles observations only and admits no work, grant, lease or effect. The source-intake model does not model quarantine or recovery holds."
+      "unchangedReason": "Optional viewer fields and HTTP opt-ins, including the change areas read from the repository's catalog at a pinned base commit, and what a pull row says of outside work and of its ready wait, leave source-binding models unchanged. The catalog section now also states that intake.inventory stays allowed during quarantine-active and a long recovery hold because it records or reconciles observations only and admits no work, grant, lease or effect. The source-intake model does not model quarantine or recovery holds. An Inbox question can name a merged pull request as what it is about. This is a view of the hold that the question placed."
     },
     {
       "id": "OP-VIEW-01",
@@ -2640,12 +2640,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "af1a91f8c91b7ca42140af63337414f9aa09f53ef76ead0915831756b58e2cfd",
+      "specSha256": "498e4f232bec94695f6908f09d46d91ca2ce1c7929e13dbdcce7f8f85666ae90",
       "disposition": "deferred",
       "rules": [],
       "reason": "The scheduling model covers holds, offers and replay. A person's answer to an agent's question is exercised through the real viewer and host routes and contract cases and still owes a dedicated formal transition.",
       "issue": "#4443",
-      "unchangedReason": "The new answer transition is recorded as a deferred formal obligation in #4443."
+      "unchangedReason": "The new answer transition is recorded as a deferred formal obligation in #4443. The question of a follow-up takes the same transition; only what the answer is about differs."
     },
     {
       "id": "OP-WORK-01",
@@ -2653,11 +2653,11 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "f78d5900cff612ca1c6eeadfe0429d76948bdb920a1370fa8b1e59e76287bd74",
+      "specSha256": "bbecdd8b338f4fcfdbc8a3f4e53a940fc606d0b241fe809de9512c493579b791",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Local boundary, telemetry or removed route: no multi-step authority; the matrix requires subprocess and hostile-input tests, not a model.",
-      "unchangedReason": "The request and the reply can say that an agent may ask a person. This is a local read of the harness with no authority."
+      "unchangedReason": "The request and the reply can say that an agent may ask a person, on an issue or in a follow-up. This is a local read of the harness with no authority."
     },
     {
       "id": "OP-WORK-02",
@@ -2707,9 +2707,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "7ddd8579ebfa55a9f0d1529306aac1451d723ca2a6a57acfebd6d16ad9ec2a08",
+      "specSha256": "bbd79089dd273f63d8867b0680ffc90518da8f2aaabc60f26fc8cf2066b0f6b7",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": ["publication"],
+      "unchangedReason": "A question ends the attempt without a proposal, so nothing of it is published, and an answer is data for the agent."
     },
     {
       "id": "OP-WORK-07",

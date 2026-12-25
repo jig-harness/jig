@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { encodeIdentity, ownIdentity } from "../plugin/shared/liveness.ts";
 import { exclusiveGcLock } from "../packages/harness/src/shared/gc-lock.ts";
+import { SCRATCH_OWNER_FILE } from "../packages/harness/src/shared/scratch-owner.ts";
 import { expectSpawnExit } from "./test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "./test-helpers/fake-program.ts";
 import { skipsOnWindows } from "./test-helpers/windows-skip.ts";
@@ -332,6 +333,57 @@ process.env.JIG_TEST_FIXTURE_NODE = ${JSON.stringify(randomUUID())};
   expect(run.stderr).not.toContain("report-only");
   expect(left(m)).toEqual([]);
 }, 60_000);
+
+// The documented limit (gc README, fixture registry): a run inside another
+// scope keeps its refusal under a held lock, since a collection may be moving
+// the tree it would join.
+test.each([
+  [
+    "a child that inherits a registration",
+    (m: Machine, registry: string) => ({
+      preamble: `process.env.JIG_TEST_FIXTURE_REGISTRY = ${JSON.stringify(registry)};
+process.env.JIG_TEST_FIXTURE_NODE = ${JSON.stringify(randomUUID())};
+`,
+      parent: m.scratch,
+      left: [] as string[],
+    }),
+  ],
+  [
+    "a scope under another scope's root",
+    (m: Machine) => {
+      const outer = join(m.scratch, "outer");
+      mkdirSync(outer);
+      writeFileSync(join(outer, SCRATCH_OWNER_FILE), "{}");
+      return {
+        preamble: `${FRESH}process.env.TMPDIR = process.env.TMP = process.env.TEMP = ${JSON.stringify(outer)};
+`,
+        parent: outer,
+        left: [SCRATCH_OWNER_FILE],
+      };
+    },
+  ],
+] as const)(
+  "a run inside another scope beside a collector that keeps the lock refuses rather than going on report-only: %s",
+  async (_kind, membership) => {
+    const m = machine();
+    const registry = join(m.store, randomUUID());
+    mkdirSync(join(registry, "nodes"), { recursive: true });
+    const { preamble, parent, left } = membership(m, registry);
+    const run = await exclusiveGcLock(
+      "scratch",
+      () => ended(start(m, `console.log("open"); scope.release();`, preamble)),
+      join(m.state, "gc-locks"),
+    );
+    expectSpawnExit(run, 1);
+    expect(run.stdout).not.toContain("open");
+    expect(run.stderr).toContain("collection in progress");
+    expect(run.stderr).toContain("retry creation");
+    expect(run.stderr).not.toContain("report-only");
+    expect(readdirSync(registry)).toEqual(["nodes"]);
+    expect(readdirSync(parent)).toEqual(left);
+  },
+  60_000,
+);
 
 test.skipIf(process.platform === "win32")(
   "a run releases a registration it made before its own start time could be read",

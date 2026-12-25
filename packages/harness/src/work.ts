@@ -39,7 +39,7 @@ import { prepare, type Prepared, type Session } from "./prepare.ts";
 import { correctionPrompt, orderPrompt } from "./prompt.ts";
 import { proposalOf } from "./proposal.ts";
 import { newId, type Order, readIncoming, replyBody } from "./protocol.ts";
-import { ASKED_REPLY } from "./question.ts";
+import { askedReply } from "./question.ts";
 import { keepRefusedHandIn, type RefusedHandIn } from "./refused-handin.ts";
 import { resetText } from "./codex-sign-in.ts";
 import type { ClaudeAccountRefusal } from "./claude-refusal.ts";
@@ -366,10 +366,11 @@ async function answerOf(
       payload
     );
   const asks = "question" in payload.value;
-  const kind = asks ? ASKED_REPLY : ORDER_KINDS[order.kind].reply;
+  const kind =
+    (asks ? askedReply(order) : undefined) ?? ORDER_KINDS[order.kind].reply;
   const body = replyBody(order.kind, kind, order.id, payload.value);
   if (!body.ok) return body;
-  // A question changes nothing, and the Hub checks whether its issue still
+  // A question changes nothing, and the Hub checks whether its work still
   // stands, also when a person answers.
   const ending = asks
     ? undefined

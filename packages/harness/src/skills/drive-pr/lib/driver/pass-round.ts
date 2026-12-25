@@ -226,13 +226,17 @@ export function prepareRoundPass(
   if (!installed.ok) {
     // Fail closed: a guarded POSIX pass whose process-boundary shims cannot
     // be installed is never spawned with the guard silently disarmed — no
-    // signal says whether the pass's runtime armed a pre-tool hook.
+    // signal says whether the pass's runtime armed a pre-tool hook. Report
+    // the refusal to stderr here, matching `preparePassSpawn`, so callers
+    // that stop before spawning still surface why the pass could not start.
+    const message = `drive pass guard: refusing to spawn the pass — ${installed.reason}`;
+    console.error(message);
     return {
       ok: false,
       result: {
         code: 2,
         stdout: "",
-        stderr: `drive pass guard: refusing to spawn the pass — ${installed.reason}\n`,
+        stderr: `${message}\n`,
         stderrTail: "",
         timedOut: false,
         spawnFailed: true,
