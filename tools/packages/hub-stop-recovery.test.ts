@@ -18,6 +18,7 @@ import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.t
 import {
   LAPSE_GRACE_MS,
   LAPSED,
+  PUBLISHED,
 } from "../../packages/hub/src/storage/lapse.ts";
 import { hostPart2 } from "../../packages/protocol/src/contract/definitions/host-2.ts";
 import type { Scratch, TestHub } from "./hub-enrollment-fixture.ts";
@@ -453,6 +454,46 @@ test(
       expect(await on.next()).toBeUndefined();
       expect(isTold(on, workId)).toBe(false);
     }
+  },
+  SLOW,
+);
+
+test(
+  "an attempt whose pull request is open ends an hour after its lease, and nobody is told",
+  async () => {
+    await using on = await issueLine();
+    const lease = await on.next();
+    assert(lease);
+    recordLaunch(on, lease, on.workflow);
+    await report(on, lease, PROPOSED);
+    storeWork(on.hub, (db) =>
+      db.run(
+        `INSERT INTO effect VALUES ('work','opened',?,?,?,'forge.write',?,'digest',1,
+          'confirmed-applied',?,1)`,
+        [
+          on.workId,
+          lease.attempt,
+          "e".repeat(32),
+          JSON.stringify({ action: "pr-open", repo: REPO }),
+          JSON.stringify({ appliedProof: { forgeRecordId: "7" } }),
+        ],
+      ),
+    );
+    const leaseEndsAtMs = attemptOf(on, on.workId)?.leaseExpiresAtMs;
+    assert(leaseEndsAtMs !== undefined);
+    on.scratch.advance(leaseEndsAtMs + HOUR - 1 - on.scratch.clock.now());
+    expect(await on.hub.hub.lapseAttempts()).toMatchObject({ value: [] });
+    on.scratch.advance(1);
+    expect(await on.hub.hub.lapseAttempts()).toMatchObject({
+      value: [{ workId: on.workId }],
+    });
+    expect(attemptOf(on, on.workId)?.terminal).toBe(PUBLISHED);
+    expect(isTold(on, on.workId)).toBe(false);
+    expect(await on.next()).toBeUndefined();
+    // The README names it as an end of finished work, not as a stop.
+    expect(readme).toContain(
+      `\`completed\` and \`released:completed\` end finished work, and so does \`${PUBLISHED}\``,
+    );
   },
   SLOW,
 );

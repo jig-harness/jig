@@ -381,7 +381,7 @@ test("the card leaves when the pull request is closed at its source", async () =
   expect(cardsOf(on)).toEqual([]);
 });
 
-test("an attempt whose pull request is open holds nothing back, so it has no card", async () => {
+test("the Hub itself ends an attempt whose pull request is open, so it has no card", async () => {
   await using on = await issueLine();
   await heldBy(on);
   stayAway(on);
@@ -410,6 +410,20 @@ test("an attempt whose pull request is open holds nothing back, so it has no car
   expect(said(false)).toStartWith(
     "The lease of attempt 1 ended, and the attempt is still open.",
   );
+
+  expect(await on.hub.hub.lapseAttempts()).toMatchObject({
+    value: [{ workId: on.workId, givenBack: false, targetsFreed: true }],
+  });
+  const ended = on.hub.hub.workItem(on.workId, [String(REPO_ID)]);
+  assert(ended);
+  expect(ended.attempt?.terminal).toBe("published");
+  expect(attemptText(ended, on.scratch.clock.now(), true).join(" ")).toContain(
+    "Attempt 1 opened draft pull request #7.",
+  );
+  expect(attemptText(ended, on.scratch.clock.now(), false).join(" ")).toBe(
+    "Attempt 1 ended.",
+  );
+  expect(await on.next()).toBeUndefined();
 });
 
 test("an attempt without a result has no card, however late the Hub ends it", async () => {
