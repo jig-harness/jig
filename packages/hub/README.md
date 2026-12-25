@@ -3,7 +3,9 @@
 A webhook must never reach a host operation, even when a proxy forwards it
 to the wrong socket. The Hub binds a separate server for each audience and
 selects routes from the [protocol bindings](../protocol/src/bindings/).
-The existing plugin remains the production writer.
+The installed dispatcher's publisher (`packages/dispatcher`) pushes the
+branches and opens the pull requests ([publish what an attempt
+made](#publish-what-an-attempt-made)).
 
 ## Run the installed Hub
 
@@ -842,6 +844,20 @@ pull request's last attempt, or of the attempt that opened it, and otherwise
 the host with the most free room for that stage. It chooses in the same turn as it records
 the offer, so two offers never take one slot.
 
+A retry that a person asked for, of an issue or of the follow-up of a merged
+pull request, goes before all automatic work, and an earlier one before a later
+one. While no host can take it, it stays queued, Work says that it waits, and
+other work leaves it the next slot that it could use. It keeps no slot while
+something else holds it back, such as `jig:hold`. Automatic work waits up to a
+minute for the Hub's first look at such a retry, also after a restart. When no
+host could take it for four hours without a break, the Hub logs
+`hub.retry-waiting` once, with the work ID and the start of the wait. It does
+so again only if it stopped before it kept that it had. When the issue is
+closed, a pull request for it comes first, or the follow-up is done elsewhere,
+Work says that the retry was overtaken. A retry that a service asked for, or
+that a Hub recorded before this order existed, keeps its turn among the
+automatic work.
+
 A host renews its five-minute lease every minute. If it cannot renew, it stops a
 running agent 30 seconds before the lease ends to allow time for cleanup. The
 host logs `hub-disconnected` when it loses contact and `hub-reconnected` when
@@ -883,10 +899,20 @@ keeps back no other round, follow-up or retry: an isolated agent reaches no
 forge, and the ended attempt can reserve no push, pull request or tracker
 write. A host that returns finds the attempt closed. An attempt whose result
 waits for its owner is not ended this way, because only its own host holds
-the change: a pull request is therefore published once, by that host. If that
-host never returns, stop the work. The Hub then ends the attempt as
-`released:stopped` within the same time, and the issue can be tried again once
-you release the stop.
+the change: a pull request is therefore published once, by that host. The Hub
+starts no other attempt meanwhile, however long the host stays away.
+
+Once the lease of such a result has been over for an hour, for an issue, a
+repair round or a follow-up, one Inbox card says that its machine is away. It
+names the work, and the machine to viewers who may see it. It goes away when the
+host renews the lease or publishes the result, and when a person stops the work.
+If a write of the attempt has an unknown outcome, a viewer who sees the card for
+that write gets only that one until it is settled. After the Hub itself was down
+for longer than an hour, such a card can show until the host renews its lease.
+Only the dispatcher process that still holds the result can renew a lease that
+has ended. If that process or its host never returns, stop the work. The Hub
+then ends the attempt as `released:stopped` with its next look, and the work can
+be tried again once you release the stop.
 
 Relay can approve results only while `dashboardApprovalHosts` names every
 active dispatcher host. Until a new host's ID is added there, the results of
@@ -1170,8 +1196,10 @@ last one may have done. It never continues an agent: it ends what is left of
 each attempt and gives the leases back. Those attempts are spent, except one
 whose draft was [already on its way](#publish-what-an-attempt-made), and one
 whose result the dispatcher had already saved: of an issue, a repair round or a
-follow-up. A result is saved as soon as the agent has ended, so one whose agent
-ended in the last moment before the restart may be lost with it. Such a result keeps waiting for its approval, which you can give
+follow-up. The result of a round or a follow-up is saved the moment the harness
+hands it over, before the agent's session has ended. The new dispatcher then
+first makes sure that nothing of the agent still runs. If it cannot tell within
+30 seconds, it publishes nothing and the attempt is spent. A saved result keeps waiting for its approval, which you can give
 before, during or after the restart, and the new dispatcher makes each write
 that is not made yet, once. A round whose pull request's branch moved meanwhile
 pushes nothing, and Work says why. The new dispatcher has to run within five
@@ -2509,9 +2537,10 @@ person releases the stop.
 The column "An issue" also holds for an issue that a person dispatched and that
 has no pickup label.
 
-One case reaches nobody yet: an attempt that handed in its result keeps its work
-until its machine publishes the result. When that machine stays away, Work says
-that the lease ended. Nothing else happens until a person stops the work.
+An attempt that handed in its result has not ended: it keeps its work until its
+machine publishes the result. When that machine stays away, the Inbox tells a
+person an hour after the lease ended. Nothing else starts until a person stops
+the work and releases the stop.
 
 ### What a repair round can wait for
 
@@ -2744,9 +2773,13 @@ and each further field narrows the list. The Hub judges the rows as the viewer
 reads them: a host the viewer may not see matches nothing, and a fact that the
 source never stated sorts last. `query` finds part of a title or an issue key,
 or, for a number such as `42` or `app#42`, that pull request or issue.
-`includeRecentlyDone` adds what closed at its source in the last 14 days. With
-more than 10,000 open items, the Hub answers a filter or an order with
-`hub-busy`, unless a search by text, issue key or epic leaves fewer.
+`includeRecentlyDone` adds what closed at its source in the last 14 days.
+
+The list has no limit on open items: `nextCursor` leads through all of them, in
+any order but that of `driveState`, and within one repository or group. The
+other filters, and an order by `driveState`, make the Hub judge every row. With
+more than 10,000 open items it answers those with `hub-busy`, unless a search
+by text, issue key or epic leaves fewer.
 
 | Work ID | Names |
 | --- | --- |
@@ -2821,13 +2854,33 @@ told and does not end the wait.
 
 | Limit | Value |
 | --- | --- |
-| Rows of one snapshot | 10,000, in pages of 50, or `limit` up to 200. The Hub answers `hub-busy` rather than cut the list. |
-| Pages of one snapshot | Kept for 5 minutes, for the newest four snapshots of each viewer. An item that leaves one of the repositories a snapshot covers ends it. |
+| Rows of one page | 50, or `limit` up to 200. |
+| Rows read at once | 10,000. A longer snapshot comes in [parts](#a-snapshot-of-more-than-10000-rows). |
+| Pages of one part | Kept for 5 minutes, for the newest four parts of each viewer. An item that leaves one of the repositories a snapshot covers ends it. |
 | Parts of one batch | 200 changes each, kept for one minute, for the newest four batches of each viewer. A lost part gives `hub-busy`, and the reader starts again from its cursor. |
 | Changes since a cursor | 2,000 that the viewer may see. More end the cursor with `cursor-expired`. |
 | Waiting polls | 8 for each viewer and 96 in all. |
 
 `inbox` is always empty.
+
+#### A snapshot of more than 10,000 rows
+
+Running work comes first in a snapshot, however long nothing about it changed,
+and then the newest change first. So the first page shows what is running.
+
+The Hub reads at most 10,000 rows at once. A longer snapshot comes in parts,
+and a reader notices nothing of it: `nextCursor` leads from the last page of a
+part to the next part, and all pages have one `cursor`, `streamSeq` and
+`watermarkRevision`. Running work is in the first part, and the rest follows by
+work ID, with the order above within each part. No row comes twice.
+
+Each part is read at its own moment. The `cursor` names the moment of the
+first, so `viewer.changes` then tells everything that changed in between. A
+page cursor ends with `cursor-invalid`, and the reader starts again, five
+minutes after its part was read, when an item has left the repositories since
+the first part, or when the Hub started again and no longer knows which running
+work or which members of a dashboard came first. `totalEstimate` counts the rows of the
+parts read and the items still to come, all of them the viewer's to see.
 
 #### Which items a viewer sees
 
@@ -3040,6 +3093,16 @@ the Hub reads only the other.
   and the protected paths match.
   A batch that times out, is cut short or hits a server fault can fall back to
   individual queries.
+  Repositories of one owner share that owner's allowance. So before the Hub
+  reads a managed pull request again, those of the owner that never had a full
+  read get theirs, in whichever repository they are, the longest wait first. A
+  read that lacks a part of the verdict is not a full one.
+  Each is still charged to its own repository's share, or to the reserve when a
+  delivery made it due. Such a turn begins no other batch after 20 reads. While others
+  still wait, the delivery pass goes on with what is not a pull request, and
+  its pull requests follow in a later pass. One that gets no full read waits
+  3 minutes before it goes ahead again, twice as long after each further try
+  and at most an hour, and holds up no other.
   An individual pull that still fails after one repeat waits before its next
   poll while its neighbors continue. An outage that any other read meets
   holds these reads too. A stand-in reading 40 unchanged open

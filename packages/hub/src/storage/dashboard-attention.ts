@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm/sql";
 import { followupWaitDeadlinesAfter } from "./followup-waits.ts";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { controlInForce } from "./controls-in-force.ts";
+import { resultAwayDeadlinesAfter } from "./lapse.ts";
 import { waitingDispatch } from "./offers.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { managedPullRoster } from "./followup.ts";
@@ -143,6 +144,7 @@ export function dashboardDeadline(db: Queries, nowMs: number): number {
     sql`
     SELECT min(at) AS at FROM (
       SELECT min(expires_ms) AS at FROM attempt WHERE p='work' AND terminal IS NULL AND expires_ms>${nowMs}
+      UNION ALL SELECT min(at) FROM (${resultAwayDeadlinesAfter(nowMs)})
       UNION ALL SELECT min(expires_ms) FROM effect WHERE p='work' AND status='reserved' AND expires_ms>${nowMs}
       UNION ALL SELECT min(expires_ms) FROM offer WHERE p='work' AND status='pending' AND expires_ms>${nowMs}
       UNION ALL SELECT min(readiness_expires) FROM source_item WHERE p>='repo:' AND p<'repo;' AND readiness_expires>${nowMs}

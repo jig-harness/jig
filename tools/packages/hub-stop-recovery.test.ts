@@ -402,7 +402,7 @@ test.each(cases)(
 );
 
 test(
-  "a result whose machine stays away reaches nobody until a person stops the work",
+  "a result whose machine stays away reaches a person an hour after its lease ended",
   async () => {
     await using issue = await issueLine();
     await using round = await pullLine("offerRound");
@@ -414,12 +414,18 @@ test(
       recordLaunch(on, lease, on.workflow);
       await report(on, lease, PROPOSED);
       const terminal = () => attemptOf(on, workId)?.terminal;
+      const leaseEndsAtMs = attemptOf(on, workId)?.leaseExpiresAtMs;
+      assert(leaseEndsAtMs !== undefined);
+      on.scratch.advance(leaseEndsAtMs + HOUR - 1 - on.scratch.clock.now());
+      expect(isTold(on, workId)).toBe(false);
+      on.scratch.advance(1);
+      expect(isTold(on, workId)).toBe(true);
       for (let days = 0; days < 3; days += 1) {
         on.scratch.advance(DAY);
         expect(await on.hub.hub.lapseAttempts()).toMatchObject({ value: [] });
         expect(await on.next()).toBeUndefined();
         expect(terminal()).toBeNull();
-        expect(isTold(on, workId)).toBe(false);
+        expect(isTold(on, workId)).toBe(true);
       }
       expect(
         await on.hub.hub.recordWorkControl({

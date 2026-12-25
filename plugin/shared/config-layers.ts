@@ -91,6 +91,7 @@ export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
   "pull_requests.merge.identity.app_id",
   "pull_requests.merge.identity.installation_id",
   "pull_requests.merge.protected_paths",
+  "pull_requests.merge.when_ready",
   "pull_requests.merge.classes",
   // The dispatcher reads its section from the default branch alone.
   "priorities.start_policy.unallocated",

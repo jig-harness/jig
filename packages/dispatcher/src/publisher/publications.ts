@@ -415,8 +415,9 @@ export function openPublications(root: string) {
       return undefined;
     const finished = publication.prepared();
     if (finished) return finished;
-    // An attempt can end with nothing to publish, as with a question.
-    if (publication.ended()) return undefined;
+    // An attempt can end with nothing to publish, as with a question, and the
+    // result of a round or a follow-up is kept before it is prepared.
+    if (publication.ended() || publication.kept()) return undefined;
     throw person(
       "record-missing",
       `This host's record of the publication is missing at ${join(publication.folder, "prepared.json")}`,

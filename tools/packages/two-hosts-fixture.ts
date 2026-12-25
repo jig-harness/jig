@@ -72,6 +72,16 @@ export interface Host extends Unit {
   readonly connect: (connected: boolean) => void;
 }
 
+/** An attempt of this host that it claimed, and whose result is not there. */
+const isAtWork = (host: Host) => {
+  const working = new Set<unknown>();
+  for (const { event, workId } of host.events()) {
+    if (event === "claimed") working.add(workId);
+    if (event === "waiting" || event === "released") working.delete(workId);
+  }
+  return working.size > 0;
+};
+
 export interface TwoHosts {
   readonly world: FirstRun;
   readonly hosts: readonly [Host, Host];
@@ -81,7 +91,8 @@ export interface TwoHosts {
   readonly advance: (ms: number) => void;
   readonly now: () => number;
   /** Wait while a few minutes pass, so that what is tried again only after a
-   * minute is. They are fewer than a lease has. */
+   * minute is. They are fewer than a lease has. No minute passes between a
+   * claim and its result: it would end the deadlines of the agent's start. */
   readonly inMinutes: <T>(awaited: Promise<T>) => Promise<T>;
   /** Run the Hub on its stored data during `walk`, then stop or kill it. */
   readonly serve: (
@@ -133,12 +144,14 @@ export const withTwoHosts = (
         const over = awaited.finally(() => {
           isOver = true;
         });
-        for (let minute = 0; minute < 4; minute += 1) {
+        for (let minutes = 0; minutes < 4; ) {
           // Time for a host to ask for its feed again: the Hub offers nothing
           // to one that it has not heard for two minutes.
           await Promise.race([over, Bun.sleep(8_000)]);
           if (isOver) break;
+          if (hosts.some(isAtWork)) continue;
           advance(60_000);
+          minutes += 1;
         }
         return await over;
       },
