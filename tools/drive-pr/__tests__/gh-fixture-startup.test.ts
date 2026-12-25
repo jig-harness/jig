@@ -1,6 +1,5 @@
 import { expect, it } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
@@ -9,6 +8,7 @@ import {
   HEAD,
   gitCleanEnv,
   scratchClean,
+  tmpRoot,
   useDrivePrSuite,
   writeFixture,
 } from "./drive-pr-harness.ts";
@@ -21,7 +21,7 @@ const MOST_STARTS = 5;
 /** Runs the gh fixture with a `jq` in front that counts its starts, then starts the first `jq` on `path`. */
 async function runCounted(args: readonly string[], path: string) {
   const { dir, stateDir } = writeFixture({}, scratchClean.dir);
-  const tools = mkdtempSync(join(tmpdir(), "fixture-query-count-"));
+  const tools = mkdtempSync(join(tmpRoot, "fixture-query-count-"));
   const log = join(tools, "queries");
   const jq = Bun.which("jq", { PATH: path });
   expect(jq).not.toBeNull();
@@ -100,7 +100,7 @@ it.each([
 });
 
 it("a jq that searches PATH again, as a version manager's shim does, never finds the counting jq", async () => {
-  const shims = mkdtempSync(join(tmpdir(), "fixture-query-shim-"));
+  const shims = mkdtempSync(join(tmpRoot, "fixture-query-shim-"));
   // Searches the PATH it is given past its own directory, so a red run loops
   // through the counting jq, which stops at MOST_STARTS.
   writeFakeProgram(
