@@ -31,13 +31,13 @@ const HUB_NARROWED = new Set([
 const planOf = (files: string[], narrowed?: ReadonlySet<string>) =>
   planChange(files, jig, tracked, read, narrowed);
 
-test("the whole suite takes more test legs than a narrowed run may", () => {
+test("a narrowed run may take as many test legs as the whole suite, and no more", () => {
   const legs = fullMatrix().include.filter((leg) => leg.part === "tests");
   expect(legs).toHaveLength(FULL_SHARDS);
   expect(legs.map((leg) => leg.shard)).toEqual(
     Array.from({ length: FULL_SHARDS }, (_, i) => `${i + 1}/${FULL_SHARDS}`),
   );
-  expect(FULL_SHARDS).toBeGreaterThan(MAX_SHARDS);
+  expect(MAX_SHARDS).toBe(FULL_SHARDS);
 });
 
 test("on Jig's catalog a narrowed lockfile or catalog change runs what it reaches, not the whole suite", () => {
@@ -126,4 +126,12 @@ test("an overlapping directory requires its separate suite under both CI seed po
   // An implication from a seed retained by the narrowed policy covers the overlap.
   website.impliedBy.push("gates");
   expect(catalogProblems(catalog)).toEqual([]);
+});
+
+test("on Jig's catalog a narrowed run that reaches the package suites takes as many legs as the whole suite", () => {
+  const plan = planOf(["packages/hub/src/main.ts"]);
+  expect(runsWholeSuite(plan.matrix)).toBe(false);
+  const legs = plan.matrix.include.filter((leg) => leg.part === "tests");
+  expect(legs[0]?.paths).toContain("./tools/packages/");
+  expect(legs).toHaveLength(FULL_SHARDS);
 });
