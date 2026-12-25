@@ -3,7 +3,7 @@
 import { type MessagePort, workerData } from "node:worker_threads";
 import { PostgresFailure } from "./failure.ts";
 import { type PostgresServer, serverOf } from "./server.ts";
-import { heldValue, storedRow } from "./values.ts";
+import { heldValue, storedAnswer } from "./values.ts";
 
 export interface SessionRequest {
   readonly text: string;
@@ -45,10 +45,8 @@ port.on("message", async ({ text, params }: SessionRequest) => {
   try {
     const connection = await connecting;
     const query = connection.unsafe(text, params.map(heldValue));
-    const rows: Record<string, unknown>[] = await (params.length
-      ? query
-      : query.simple());
-    answer({ rows: rows.map(storedRow) });
+    const rows = await (params.length ? query : query.simple());
+    answer({ rows: storedAnswer(rows, rows.columns ?? []) });
   } catch (error) {
     answer(failed(error));
   }

@@ -160,6 +160,7 @@ async function handedOver(f: Fixture) {
   let requests = 0;
   let offers = 0;
   return {
+    now,
     readPull,
     due: (kind: "round" | "followup") =>
       kind === "round"
@@ -203,7 +204,7 @@ async function handedOver(f: Fixture) {
     },
     /** What a person asks for the issue in Work. */
     async ask(
-      action: "stop" | "release",
+      action: "hold" | "stop" | "release",
       args: Readonly<Record<string, unknown>>,
     ) {
       requests += 1;
@@ -272,3 +273,21 @@ test.each([
     expect(await on.claim()).toMatchObject({ ok: true });
   },
 );
+
+test("Work can show since when a hold and a stop stand, and when the hold ends", async () => {
+  using f = recoveryFixture();
+  using on = await handedOver(f);
+  const untilAtMs = on.now() + MINUTE;
+  await on.ask("hold", { holdUntilAtMs: untilAtMs });
+  await on.ask("stop", { scope: "drive" });
+  const placed = { placedBy: "viewer", placedAtMs: on.now() };
+  for (const restarted of [false, true]) {
+    if (restarted) await on.restart();
+    // The page gets them as JSON, which has no bigint.
+    const shown = JSON.parse(JSON.stringify(on.holds()));
+    expect(shown).toEqual([
+      { holdId: expect.any(String), kind: "hold", ...placed, untilAtMs },
+      { holdId: expect.any(String), kind: "stop", ...placed },
+    ]);
+  }
+});
