@@ -115,7 +115,17 @@ describe("the trusted policy remote", () => {
     [
       "a remote's address with a password in place of its name",
       [ORIGIN, key("https://me:hunter2@example.com/app.git")],
-      `${KEY} names "https://…@example.com/app.git", which is not a remote of this clone (remotes: origin)`,
+      `${KEY} names "https://…", which is not a remote of this clone (remotes: origin)`,
+    ],
+    [
+      "a remote's address with a token in its query",
+      [ORIGIN, key("https://example.com/app.git?access_token=hunter2")],
+      `${KEY} names "https://…", which is not a remote of this clone (remotes: origin)`,
+    ],
+    [
+      "a token in place of the remote's name",
+      [ORIGIN, key(`ghp_${"a1B2".repeat(9)}`)],
+      `${KEY} names "[redacted]", which is not a remote of this clone (remotes: origin)`,
     ],
     [
       "a key starting with a dash",

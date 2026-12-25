@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_REMOTE } from "../../../../../plugin/shared/consumer.ts";
+import { maskCredentials } from "../../../../../plugin/shared/credentials.ts";
 import {
   failed,
   ok,
@@ -11,9 +12,11 @@ import { git, gitIdentityEnv } from "../../../../../plugin/shared/proc.ts";
 const REMOTE_KEY = "jig.policyRemote";
 const NO_REMOTE = { name: DEFAULT_REMOTE, url: null };
 
-/** A value as a refusal shows it: on one line, without a URL's user and password. */
+/** A value as a refusal shows it: on one line, an address cut after its `//`, a credential masked. */
 const shown = (value: string) =>
-  JSON.stringify(value.replace(/\/\/.*@/s, "//…@"));
+  JSON.stringify(
+    maskCredentials(value.replace(/\/\/.*/s, "//…"), "[redacted]"),
+  );
 
 /** Why the clone's `values` of the key select none of its `remotes`. */
 function refusalCause(values: string[], remotes: string[]): string {
