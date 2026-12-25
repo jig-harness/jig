@@ -49,6 +49,9 @@ type Kind = keyof typeof KINDS;
 const isKind = (value: unknown): value is Kind =>
   typeof value === "string" && Object.hasOwn(KINDS, value);
 const MOST_SLOTS = 200;
+/** Git has five minutes for a checkout (workspace.ts), and these let it write
+ * about 3 GiB in them. */
+const LEAST_MIB_PER_SECOND = 10;
 /** More than any disk takes, so that a host can have no pace in effect. */
 const MOST_MIB_PER_SECOND = 100_000;
 const STAGES = ["pickup", "repair", "followup", "review"] as const;
@@ -273,11 +276,11 @@ function readRegistries(
   );
 }
 
-/** A whole number from 1 to `most`. */
-function count(from: Fields, name: string, most: number): number {
+/** A whole number from `least` to `most`. */
+function count(from: Fields, name: string, most: number, least = 1): number {
   const value = from[name];
-  if (!Number.isInteger(value) || Number(value) < 1 || Number(value) > most)
-    throw invalid(`"${name}" is a whole number from 1 to ${most}`);
+  if (!Number.isInteger(value) || Number(value) < least || Number(value) > most)
+    throw invalid(`"${name}" is a whole number from ${least} to ${most}`);
   return Number(value);
 }
 
@@ -722,7 +725,12 @@ export function parseHostConfig(value: unknown): HostConfig {
     preparationMiBPerSecond:
       config.preparationMiBPerSecond === undefined
         ? DEFAULT_MIB_PER_SECOND
-        : count(config, "preparationMiBPerSecond", MOST_MIB_PER_SECOND),
+        : count(
+            config,
+            "preparationMiBPerSecond",
+            MOST_MIB_PER_SECOND,
+            LEAST_MIB_PER_SECOND,
+          ),
     ...(config.memory === undefined
       ? {}
       : { memory: readMemorySettings(config.memory) }),

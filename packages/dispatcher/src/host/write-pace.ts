@@ -40,10 +40,9 @@ export function writeBudget(bytesPerSecond: number, startMs: number) {
   };
 }
 
-/** What a process or a group that ended says. The kernel also refuses the
- * count of a process for the moment in which it ends. */
-const GONE = ["ENOENT", "ESRCH", "ENODEV", "EACCES"];
+const GONE = ["ENOENT", "ESRCH", "ENODEV"];
 
+/** Nothing when the process or its group ended meanwhile. */
 function readIfThere(path: string): string {
   try {
     return readFileSync(path, "utf8");
@@ -59,11 +58,22 @@ const writtenBy = (pid: string): number | undefined => {
   return said ? Number(said[1]) : undefined;
 };
 
+/** The kernel refuses the count of a process for the moment in which it ends.
+ * One that refuses it for this many looks goes on and is not counted. */
+const REFUSED_LOOKS = 100;
+
 /** What the processes of a group wrote since the last call. A process that
  * ends leaves its count to the parent that waits for it, so what counts is
- * the sum of all, which falls for a moment in between. */
-function writesOf(group: string): () => number {
+ * the sum of all, which falls for a moment in between. Only what the first
+ * process of the group writes after the last look before its end is missed.
+ * `uncounted` hears why a process that goes on cannot be counted. */
+export function writesOf(
+  group: string,
+  uncounted: (error: unknown) => void,
+  countOf: (pid: string) => number | undefined = writtenBy,
+): () => number {
   let known = new Set<string>();
+  let refused = new Map<string, number>();
   let most = 0;
   return () => {
     const pids = readIfThere(join(group, "cgroup.procs"))
@@ -72,7 +82,17 @@ function writesOf(group: string): () => number {
     // The next program of a preparation starts its count anew.
     if (!pids.some((pid) => known.has(pid))) most = 0;
     known = new Set(pids);
-    const sum = pids.reduce((all, pid) => all + (writtenBy(pid) ?? 0), 0);
+    const refusing = new Map<string, number>();
+    let sum = 0;
+    for (const pid of pids)
+      try {
+        sum += countOf(pid) ?? 0;
+      } catch (error) {
+        const looks = (refused.get(pid) ?? 0) + 1;
+        refusing.set(pid, looks);
+        if (looks === REFUSED_LOOKS) uncounted(error);
+      }
+    refused = refusing;
     const bytes = Math.max(0, sum - most);
     most = Math.max(most, sum);
     return bytes;
@@ -80,13 +100,13 @@ function writesOf(group: string): () => number {
 }
 
 /** Stop and start a group so that `spend` allows what it writes, until the
- * answer is called. `failed` hears once why that ended early. */
+ * answer is called. `failed` hears why some or all of it is not held. */
 function hold(
   group: string,
   spend: ReturnType<typeof writeBudget>,
   failed: (error: unknown) => void,
 ): () => void {
-  const writes = writesOf(group);
+  const writes = writesOf(group, failed);
   let isStopped = false;
   const stop = (stops: boolean) => {
     if (stops !== isStopped)

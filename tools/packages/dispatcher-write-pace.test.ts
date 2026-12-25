@@ -1,12 +1,15 @@
 // How fast a host writes while it prepares workspaces: one rate for all its
 // preparations together, held by stopping their control groups for a moment.
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { parseHostConfig } from "../../packages/dispatcher/src/host/config.ts";
 import {
   pacedGroups,
   writeBudget,
+  writesOf,
 } from "../../packages/dispatcher/src/host/write-pace.ts";
 import { hasUserManager } from "./dispatcher-host-fixture.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
@@ -32,6 +35,60 @@ describe("a budget of writes", () => {
     expect(spend(0, 1_000)).toBe(1_000);
     expect(spend(0, 5_000)).toBe(0);
   });
+});
+
+describe("what a group wrote", () => {
+  const counted = (
+    run: (group: string, procs: (text: string) => void) => void,
+  ) => {
+    const group = mkdtempSync(join(tmpdir(), "jig-write-count-"));
+    try {
+      run(group, (text) => writeFileSync(join(group, "cgroup.procs"), text));
+    } finally {
+      rmSync(group, { recursive: true, force: true });
+    }
+  };
+
+  test("counts a child once, before and after its parent takes its count", () =>
+    counted((group, procs) => {
+      const count: Record<string, number> = { "1": 10, "2": 500 };
+      const writes = writesOf(
+        group,
+        () => expect.unreachable(),
+        (pid) => count[pid],
+      );
+      procs("1\n2\n");
+      expect(writes()).toBe(510);
+      procs("1\n");
+      expect(writes()).toBe(0);
+      count["1"] = 530;
+      expect(writes()).toBe(20);
+      procs("3\n");
+      count["3"] = 40;
+      expect(writes()).toBe(40);
+    }));
+
+  test("names a process that never shows its count, not one that ends", () =>
+    counted((group, procs) => {
+      const reasons: unknown[] = [];
+      const refusal = new Error("EACCES");
+      const writes = writesOf(
+        group,
+        (error) => reasons.push(error),
+        (pid) => {
+          if (pid === "1") return 5;
+          throw refusal;
+        },
+      );
+      for (let look = 0; look < 300; look += 1) {
+        procs(`1\n${1_000 + Math.floor(look / 50)}\n`);
+        writes();
+      }
+      expect(reasons).toEqual([]);
+      procs("1\n2\n");
+      for (let look = 0; look < 300; look += 1) writes();
+      expect(reasons).toEqual([refusal]);
+    }));
 });
 
 test("a host without control groups prepares unpaced and says so once", () => {
@@ -73,9 +130,9 @@ describe("the rate in the host's configuration", () => {
     expect(rate(200)).toBe(200);
   });
 
-  test.each([0, -1, 1.5, 100_001, "60", null])("is not %p", (value) => {
+  test.each([0, -1, 9, 10.5, 100_001, "60", null])("is not %p", (value) => {
     expect(() => rate(value)).toThrow(
-      '"preparationMiBPerSecond" is a whole number from 1 to 100000',
+      '"preparationMiBPerSecond" is a whole number from 10 to 100000',
     );
   });
 });

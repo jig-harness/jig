@@ -1258,7 +1258,7 @@ agent, with a number of slots:
 | `repositoryStages` | Kinds of work this runner serves in a repository, in place of `stages` there, for example `{"owner/name": ["repair"]}`. Each repository is one of the host's and of the runner's `repositories`. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
 | `preparations` | How many workspaces the host [prepares](#the-workspace-of-an-attempt) at once. Without it, one. |
-| `preparationMiBPerSecond` | How fast all of the host's preparations together may write, from 1 to 100,000 MiB each second. Without it, [60](#how-fast-a-preparation-writes). |
+| `preparationMiBPerSecond` | About how fast all of the host's preparations together may write, from 10 to 100,000 MiB each second. Without it, [60](#how-fast-a-preparation-writes). |
 
 A new attempt takes the next eligible runner by weight, or in list order when
 no runner names a weight. The host keeps the weighted turn across restarts.
@@ -1630,10 +1630,11 @@ that may not be there.
 
 ### How fast a preparation writes
 
-All preparations of a host together write at most 60 MiB each second, the
-checkouts and the setup commands. When they are ahead of that, the dispatcher
-stops their processes for a moment. So a small write beside them, such as the
-Hub's, finds the disk's queue short. An attempt starts later for it: an
+All preparations of a host together write about 60 MiB each second on average,
+the checkouts and the setup commands. When they are ahead of that, the
+dispatcher stops their processes for a moment. It looks every few milliseconds,
+so a short burst can be faster, and this is no strict limit. A small write beside them, such as the
+Hub's, then mostly finds the disk's queue short. An attempt starts later for it: an
 install that writes 5 gigabytes takes about a minute and a half. The time limit of the
 setup counts the stops too, so a repository whose setup writes more than about
 15 gigabytes needs a longer `workspace.setup_timeout_minutes`.
