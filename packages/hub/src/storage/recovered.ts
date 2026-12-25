@@ -111,7 +111,7 @@ import {
   recoverDatabase,
 } from "./recover.ts";
 import { readPosition, recordDecisionTime } from "./recovery-position.ts";
-import { isPaused, unsureCommit } from "./recovery-store.ts";
+import { endRun, isPaused, unsureCommit } from "./recovery-store.ts";
 import { rolloutFileOperations } from "./rollout-files.ts";
 import { rolloutHandoverOperations } from "./rollout-handover.ts";
 import { rolloutHostOperations } from "./rollout-switch.ts";
@@ -635,8 +635,9 @@ function coordinatorWriter(
       try {
         store.begin();
         if (!ownsPosition()) return;
-        const commits = await file.commitServing();
-        const ended = await options.log.recordRun(fence, commits);
+        const ended = await endRun(file, (commits) =>
+          options.log.recordRun(fence, commits),
+        );
         if (!ended.ok) pause(ended.code);
       } catch (error) {
         pause(error);

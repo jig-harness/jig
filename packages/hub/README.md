@@ -402,6 +402,10 @@ removes. For any other copy the Hub compares contents:
   After a crash the database is at most one commit ahead of it.
 - The recovery log records which run serves. A clean stop commits once more and
   records the final count there, so every copy made during the run is behind.
+  A power cut during the stop can lose that last, empty commit of the database.
+  The `-run` file is then behind the recovery log as well, and the Hub starts.
+  An older release that doesn't know this case refuses that database as
+  `restore-required`. Its `restore` keeps every decision.
 - The database remembers what its last checkpoint moved into the main file. A
   main file that is older does not belong to the write-ahead log beside it.
   `restore` then drops that log, and replays the decisions from the recovery log.
@@ -423,7 +427,13 @@ and its `-run` file, taken while the Hub runs and put back after that same run
 crashed or could not record its stop, looks like the crash itself. It starts
 only when it misses at most one decision, which is then replayed. Always run
 `restore` after you put back a snapshot. A copy taken after a clean stop and
-put back before the next start is the same database, and it starts.
+put back before the next start is the same database, and it starts. So does a
+snapshot of the database and its `-run` file that was taken after the run's last
+change: it misses nothing.
+
+A stop leaves the write-ahead logs beside both files, and the next start moves
+them in. Whoever copies `hub.sqlite` or the recovery log of a stopped Hub by hand
+must copy its `-wal` file too, or the copy misses the latest decisions.
 
 A restore refused as `recovery-unsafe` found a copy that does not belong to
 this recovery log, for example another installation's backup, or a log with an
@@ -577,7 +587,8 @@ release cannot repeat. Go on with this release or a newer one.
    stored item, let a viewer in and [follow the work](#follow-the-work).
 4. Send SIGTERM or press Ctrl+C. The Hub withdraws readiness, stops
    accepting requests and drains pending work within `shutdownMs` before
-   closing storage and flushing the log.
+   closing storage and flushing the log. Closing waits for about three disk
+   flushes.
 
 The [installed walkthrough](../../tools/packages/hub-program.test.ts) exercises
 these steps and restarts the same database, with the log in PostgreSQL. The

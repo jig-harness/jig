@@ -9,6 +9,7 @@ import { addedPartitionKind } from "../recovery-log/integrity.ts";
 import { openAlone } from "./alone.ts";
 import type { SpendCaps } from "./launch-spend.ts";
 import { requireHubSchema } from "./schema.ts";
+import { endStatements } from "./statements.ts";
 import { BACKUP_APPLICATION_ID } from "./version.ts";
 
 export interface ListenerStorageConfig {
@@ -516,6 +517,7 @@ export function connect(config: ListenerStorageConfig) {
   } catch (error) {
     throw databaseFailure(error);
   }
+  endStatements(sqlite);
   try {
     sqlite.exec(
       `PRAGMA busy_timeout=${openWaitMs}; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL`,
