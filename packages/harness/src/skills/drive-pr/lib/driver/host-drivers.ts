@@ -187,8 +187,13 @@ function claimOf(row: LockRow): Claim {
 function claimAlive(claim: Claim): boolean {
   const verdict = isAliveSync(claim);
   if (verdict.ok && verdict.value.state === "dead") return false;
+  const identified = verdict.ok && verdict.value.state === "alive";
   const age = currentMs() - parseMs(claim.renewedAt);
-  return claimLive({ ...claim, ageMs: Number.isFinite(age) ? age : null });
+  return claimLive({
+    ...claim,
+    ageMs: Number.isFinite(age) ? age : null,
+    identified,
+  });
 }
 
 function holderGone(claim: Claim): boolean {

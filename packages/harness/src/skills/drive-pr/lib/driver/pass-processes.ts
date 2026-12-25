@@ -270,6 +270,11 @@ function pendingTasksLinux({
  * `/proc` answers, by process group alone on another POSIX host.
  */
 async function scanPendingTasks(pass: PendingPass): Promise<PendingScan> {
+  if (process.platform === "win32")
+    return {
+      unknown:
+        "the pass's process tree is witnessed from its observation on Windows",
+    };
   const { pgid } = pass;
   const viaProc = pendingTasksLinux(pass);
   if (viaProc !== null)

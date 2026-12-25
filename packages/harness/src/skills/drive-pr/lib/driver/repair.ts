@@ -376,6 +376,21 @@ export async function runRepairPass(
   // A pass refused its account's sign-in did no work: it is reported as not
   // dispatched, so no caller charges its budget, and the drive parks on the
   // account rather than stopping on the pull request.
+  // A repair pass that left tasks running is scanned BEFORE any post-pass
+  // mailbox checkpoint, held push or not: a pause wait can run for minutes,
+  // and a stop signal during it releases the locks once the active pass is
+  // cleared — while a descendant this pass left would still write the tree.
+  // The scan stops or witnesses those tasks first, failing closed with the
+  // locks kept when they cannot be witnessed gone.
+  const pushHeld = repairPushHeld(stateDir, pr, round, res);
+  const heldTasksLeft = await unstoppedPassTasks(
+    spawned,
+    task,
+    res,
+    locks,
+    pushHeld,
+  );
+  if (heldTasksLeft !== null) return heldTasksLeft;
   const signedOut = await stopIfSignInRefused(
     res,
     task,
@@ -395,15 +410,6 @@ export async function runRepairPass(
   // null: the pass already ran, so the caller reports its real result either
   // way, once it has committed the budget this confirmed dispatch earned.
   const mailboxAfterRepairPass = await mailboxCheckpoint();
-  const pushHeld = repairPushHeld(stateDir, pr, round, res);
-  const heldTasksLeft = await unstoppedHeldTasks(
-    pushHeld,
-    spawned,
-    task,
-    res,
-    locks,
-  );
-  if (heldTasksLeft !== null) return heldTasksLeft;
   return {
     dispatched: true,
     code: res.code,
@@ -465,20 +471,22 @@ function repairPassIdentity(env: NodeJS.ProcessEnv): PendingPass {
 }
 
 /**
- * A held pass is retried, so what it left running is stopped, witnessed,
- * before the next pass can share the tree or a hold timeout drop the locks.
- * The dispatch to report when a task could not be witnessed gone (the locks
- * are kept, with the pass recorded for the next driver), or `null`.
+ * What a repair pass left running is stopped, witnessed, before any post-pass
+ * mailbox checkpoint, retry or lock release: a held pass retries, any pass may
+ * pause and be signalled while a descendant still writes the tree. The
+ * dispatch to report when a task could not be witnessed gone (the locks are
+ * kept, with the pass recorded for the next driver), or `null`.
  */
-async function unstoppedHeldTasks(
-  pushHeld: boolean,
+async function unstoppedPassTasks(
   spawned: PendingPass,
   task: string,
   res: RoundPassResult,
   locks: DriveLock[],
+  pushHeld: boolean,
 ): Promise<RepairDispatch | null> {
-  if (!pushHeld) return null;
-  const unstopped = await stopHeldPassTasks(spawned, task);
+  const unstopped = await stopHeldPassTasks(spawned, task, {
+    held: pushHeld,
+  });
   if (unstopped === null) return null;
   if ((await retainHeldPass(locks, spawned, unstopped)) === "gone") {
     console.error("  They are gone now.");

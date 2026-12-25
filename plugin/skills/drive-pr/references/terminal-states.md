@@ -1035,14 +1035,18 @@ the OS may hand its pid to any unrelated long-lived process, and `kill(pid, 0)`
 then reports that stranger as alive forever (a lock that recorded no start
 time cannot tell it apart). The owner therefore **refreshes** its lock's
 heartbeat, addressed by its own token, on a timer of its own — a sixth of the staleness
-window, capped at a minute — and a claim left unrefreshed longer than
+window, capped at a minute — and a claim whose refresh is older than
 `$DRIVE_PR_LOCK_HEARTBEAT_MIN` (default 6 hours, clamped to `[5, 10080]`
-minutes) is recoverable even though its pid answers. The timer, not the round
-boundary, is the mechanism: refreshing once per round made a claim only as
-fresh as the round was short, and a round that runs an agent pass, the full gate
-suite and a remote test box can outlast the window on its own — at which point another
-start retires the locks of a driver that is alive and working. A lease has
-to be renewed while the work happens.
+minutes) reads stale when its recorded process identity could not be verified.
+When the recorded identity is confirmed alive (same boot and start time), a
+recycled pid is ruled out and the lock stays live regardless of its heartbeat:
+a driver keeping its locks while it retries recording an unwitnessed pass
+cannot have them recovered beneath it even when its heartbeat writes fail. The
+timer, not the round boundary, is the mechanism: refreshing once per round
+made a claim only as fresh as the round was short, and a round that runs an
+agent pass, the full gate suite and a remote test box can outlast the window
+on its own — at which point another start retires the locks of a driver that
+is alive and working. A lease has to be renewed while the work happens.
 
 If a lock is recovered anyway, the owner finds out on its next refresh — the
 renewal finds no row carrying its token — and the drive **stops with [`SINGLE_INSTANCE_LOCK`](../../../protocol/drive-exits.md)** rather than continuing without the lock. It releases nothing a

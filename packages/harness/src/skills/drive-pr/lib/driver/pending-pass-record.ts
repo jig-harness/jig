@@ -199,6 +199,8 @@ export async function pendingPassFault(
   const pass = pendingPassOf(row) ?? fallback;
   if (pass === null) return null;
   if (pass === "unreadable") return "the retained pass identity is unreadable";
+  if (process.platform === "win32")
+    return "a retained pass cannot be witnessed gone on Windows";
   if (
     !samePidNamespace({
       host: row.host,

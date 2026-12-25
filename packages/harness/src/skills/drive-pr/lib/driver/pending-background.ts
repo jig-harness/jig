@@ -45,6 +45,10 @@ import {
   waitForTasks,
 } from "./pass-processes.ts";
 import { rememberPendingPass } from "./pending-pass-record.ts";
+import {
+  scanWindowsPassTasks,
+  stopWindowsPassTasks,
+} from "./pass-windows-tasks.ts";
 
 /** The notice the pass restarted after one that left a task running reads. */
 function backgroundNotice(
@@ -113,7 +117,6 @@ export async function restartAfterPendingTasks(
   cgroup?: string,
   cgroupNamespace?: string,
 ): Promise<number | "continue" | null> {
-  if (process.platform === "win32") return null;
   const pass = {
     token: passEnv[PASS_TOKEN_VARIABLE] ?? "",
     pgid,
@@ -122,6 +125,32 @@ export async function restartAfterPendingTasks(
     ...(cgroup === undefined ? {} : { cgroup }),
     ...(cgroupNamespace === undefined ? {} : { cgroupNamespace }),
   };
+  if (process.platform === "win32") {
+    const scanned = await scanWindowsPassTasks(pass);
+    if ("unknown" in scanned)
+      return stopOnUnreadablePass(context, round, pass, scanned.unknown);
+    const tasks = scanned.tasks;
+    if (tasks.length === 0) return null;
+    console.error(
+      `pass on round ${round} exited 0 with ${tasks.length} process(es) it started still running in the background; a headless pass has no next turn to receive their result:`,
+    );
+    for (const line of describeTasks(tasks)) console.error(line);
+    const unstopped = await stopWindowsPassTasks(tasks);
+    if (unstopped !== null) {
+      console.error(
+        `  They could NOT be witnessed gone (${unstopped}). NOT releasing this drive's locks: a live task under a released lock could go on writing the tree. Stop them, then re-arm.`,
+      );
+      context.held.length = 0;
+      driverRuntime.stopLeftWork = await measureStop();
+      return PERSON_STOP_EXIT;
+    }
+    console.error("  Stopped them.");
+    const mailbox = await context.mailboxCheckpoint();
+    if (typeof mailbox === "number") return mailbox;
+    const leftovers = await passLeftovers();
+    for (const line of describeLeftovers(leftovers)) console.error(`  ${line}`);
+    return await admitRestart(context, round, tasks, leftovers);
+  }
   // A process on its way out (a helper closing after its input ended) is
   // given the driver's kill grace before it counts as left running.
   const scan = await waitForTasks(pass, KILL_ESCALATE_MS);

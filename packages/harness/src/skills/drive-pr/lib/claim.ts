@@ -355,17 +355,28 @@ export function heartbeatStaleMs(): number {
  * unanswerable and counts as alive. `ageMs === null` — an age nothing can
  * read — stays alive, since an unreadable answer is not evidence of
  * abandonment.
+ *
+ * `identified` says the recorded holder's process identity (the boot and
+ * start time it was acquired with) was positively confirmed as the process
+ * still at `pid`. Then a recycled pid is already ruled out, and an aged
+ * heartbeat alone is not evidence of abandonment: fail closed, so a live
+ * driver whose heartbeat cannot be written — a retention loop keeping its
+ * locks while it retries recording an unwitnessed pass — cannot have them
+ * recovered beneath it.
  */
 export function claimLive(
   record: ClaimHost & {
     pid: number;
     platform?: string | null;
     ageMs: number | null;
+    identified?: boolean;
   },
 ): boolean {
   if (!samePidNamespace(record)) return true;
   return (
     pidAlive(record.pid, "") &&
-    (record.ageMs === null || record.ageMs <= heartbeatStaleMs())
+    (record.identified === true ||
+      record.ageMs === null ||
+      record.ageMs <= heartbeatStaleMs())
   );
 }

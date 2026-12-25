@@ -12,6 +12,10 @@ import {
 } from "./pass-processes.ts";
 import { rememberPendingPass } from "./pending-pass-record.ts";
 import { driverRuntime } from "./runtime.ts";
+import {
+  scanWindowsPassTasks,
+  stopWindowsPassTasks,
+} from "./pass-windows-tasks.ts";
 
 /**
  * Scan for processes the held pass started that are still running and stop
@@ -21,13 +25,32 @@ import { driverRuntime } from "./runtime.ts";
 export async function stopHeldPassTasks(
   pass: PendingPass,
   what: string,
+  options: { held?: boolean } = {},
 ): Promise<string | null> {
-  if (process.platform === "win32") return null;
+  const subject =
+    options.held === false
+      ? `the ${what} pass`
+      : `the ${what} whose push was held`;
+  if (process.platform === "win32") {
+    const scanned = await scanWindowsPassTasks(pass);
+    if ("unknown" in scanned) return scanned.unknown;
+    if (scanned.tasks.length === 0) return null;
+    console.error(
+      `${subject} left ${scanned.tasks.length} process(es) it started still running; stopping them before the round runs again:`,
+    );
+    for (const line of describeTasks(scanned.tasks)) console.error(line);
+    const unstopped = await stopWindowsPassTasks(scanned.tasks);
+    if (unstopped === null) {
+      console.error("  Stopped them.");
+      return null;
+    }
+    return unstopped;
+  }
   const scan = await waitForTasks(pass, KILL_ESCALATE_MS);
   if ("unknown" in scan) return scan.unknown;
   if (scan.tasks.length === 0) return null;
   console.error(
-    `the ${what} whose push was held left ${scan.tasks.length} process(es) it started still running; stopping them before the round runs again:`,
+    `${subject} left ${scan.tasks.length} process(es) it started still running; stopping them before the round runs again:`,
   );
   for (const line of describeTasks(scan.tasks)) console.error(line);
   const unstopped = await stopPendingTasks(pass);

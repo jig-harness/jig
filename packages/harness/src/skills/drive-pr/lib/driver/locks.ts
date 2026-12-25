@@ -141,6 +141,9 @@ export function claimAlive(claim: Claim): boolean {
     start: claim.start,
   });
   if (verdict.ok && verdict.value.state === "dead") return false;
+  // The recorded holder is the very process still at its pid: a recycled pid
+  // is ruled out, so an aged heartbeat cannot reopen a live driver's lock.
+  const identified = verdict.ok && verdict.value.state === "alive";
   const age = currentMs() - parseMs(claim.renewedAt);
   return claimLive({
     pid: claim.pid,
@@ -148,6 +151,7 @@ export function claimAlive(claim: Claim): boolean {
     hostId: claim.hostId,
     platform: claim.platform,
     ageMs: Number.isFinite(age) ? age : null,
+    identified,
   });
 }
 
