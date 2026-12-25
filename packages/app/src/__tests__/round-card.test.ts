@@ -61,7 +61,7 @@ test.each([
   ["The reviewer did not report in time — needs a person", "the reviewer of"],
   [
     "Jig did not get enough evidence in time — needs a person",
-    "could not read enough of this pull request from GitHub in time, so it cannot tell whether a repair is needed. The rounds stopped for that reason, not because a repair failed.",
+    "could not read enough of this pull request from GitHub in time, so it cannot tell whether a repair is needed until it reads the pull request again.",
   ],
   [
     "The failed check is outside the pull request's change and did not run again in time (“gates”) — needs a person",
@@ -78,7 +78,7 @@ test.each([
   );
 });
 
-test("a pull request that Jig could not read enough of says since when, and that no repair failed", async () => {
+test("a pull request that Jig could not read enough of says since when", async () => {
   const unread = {
     ...stopped,
     summary:
@@ -87,7 +87,7 @@ test("a pull request that Jig could not read enough of says since when, and that
   expect(titleOf(unread)).toBe("Read “Export report” again?");
   expect(labelOf(unread)).toBe("Not fully read from GitHub");
   expect(whyOf(unread)).toMatch(
-    /could not read enough of this pull request from GitHub since 2026-12-24 19:20 UTC, .*not because a repair failed\.$/,
+    /could not read enough of this pull request from GitHub since 2026-12-24 19:20 UTC, .*until it reads the pull request again\.$/,
   );
   const { view } = await inbox(OPERATE, unread, row);
   expect(buttons(view.detail)).toEqual(["One more round", "Stop here"]);
@@ -96,6 +96,34 @@ test("a pull request that Jig could not read enough of says since when, and that
   );
   view.dispose();
 });
+
+test.each([
+  "Jig did not get enough evidence in time",
+  "Jig could not read enough of it from GitHub since 2026-12-24T19:20:00Z",
+])(
+  "%s: the card claims nothing about earlier repairs, which may have failed",
+  async (lead) => {
+    // Two rounds had already failed when the reads began to lack evidence.
+    const { view } = await inbox(
+      OPERATE,
+      {
+        ...stopped,
+        summary: `${lead} — needs a person: PR #7 · Export report`,
+        attemptDecline: "outside-scope: The fix is elsewhere.",
+      },
+      {
+        ...row,
+        reason:
+          "Jig did not get enough evidence in time, so a person takes over.",
+      },
+    );
+    const text = view.detail.textContent ?? "";
+    expect(text).toContain("cannot tell whether a repair is needed until");
+    expect(text).toContain("The last round said: outside-scope");
+    expect(text).not.toMatch(/rounds stopped|repair failed|for that reason/i);
+    view.dispose();
+  },
+);
 
 test("one more round asks first, then names the commit and attempt shown", async () => {
   const { view, press, sent, set } = await inbox(OPERATE, stopped, row);
