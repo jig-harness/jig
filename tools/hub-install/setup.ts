@@ -5,19 +5,25 @@ import { setupHub } from "./hub.ts";
 import { HubInstallError } from "./staging.ts";
 
 const USAGE =
-  "usage: bun --no-env-file tools/hub-install/setup.ts --installed <path>";
+  "usage: bun --no-env-file tools/hub-install/setup.ts --installed <path> [--oidc-file path]";
 
 export async function setupCommand(args: readonly string[]) {
   const { values } = strictOptions(
     {
       args: [...args],
-      options: { installed: { type: "string" } },
+      options: {
+        installed: { type: "string" },
+        "oidc-file": { type: "string" },
+      },
     },
     USAGE,
   );
   if (!values.installed || process.getuid?.() !== 0)
     throw new HubInstallError(USAGE);
-  return await setupHub({ installed: values.installed });
+  return await setupHub({
+    installed: values.installed,
+    ...(values["oidc-file"] ? { oidcFile: values["oidc-file"] } : {}),
+  });
 }
 
 if (import.meta.main)

@@ -447,13 +447,13 @@ the proposal. It also refuses usage that names the value as a model.
 the harness keeps in it what the agent's program says it used: input without
 cached tokens, cache reads and writes, output with its reasoning, calls, turns
 and the model that answered. It also counts the calls that had *lost the
-cache*: the provider had to take in again at least half of what the
+cache*: the provider had to take in again more than half of what the
 conversation had sent before, because the call came later than the provider
 keeps a prompt, or because the start of the prompt had changed. A prompt that
-the program made shorter is no such call. For Claude Code, Codex and OpenCode it writes
-after each answer, so the file is there when the attempt fails, is stopped or
-is killed. Antigravity prints its count once, at its end or when it is
-stopped; one that is killed leaves no count. The dispatcher reports it with
+the program made shorter is no such call. For Claude Code, Codex and OpenCode
+it writes after each answer, so the file is there when the attempt fails, is
+stopped or is killed. Antigravity prints its count once, at its end or when it
+is stopped; one that is killed leaves no count. The dispatcher reports it with
 the attempt's results, or on its own once a stopped attempt's lease is back. A
 count that the program does not state is left out, never 0, and `coverage`
 says `partial` when something can be missing: the run was stopped, or OpenCode

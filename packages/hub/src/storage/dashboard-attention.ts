@@ -1,4 +1,7 @@
-import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
+import {
+  DEFAULT_HOLD_LABELS,
+  matchedHoldLabel,
+} from "@jig/protocol/hold-labels";
 import { sql } from "drizzle-orm/sql";
 import { followupWaitDeadlinesAfter } from "./followup-waits.ts";
 import { first, type Queries, storedInteger } from "./connection.ts";
@@ -88,6 +91,28 @@ function sourceRef(target: string): SourceItemRef | undefined {
     : undefined;
 }
 
+/** Every label name that the sources of these repositories carry. Each step
+ * seeks the next name in the index, so the items themselves are not read. */
+function labelNames(db: Queries, repositoryIds: readonly string[]) {
+  return db
+    .all<{ name: string }>(sql`
+    WITH RECURSIVE names(p,facet,name) AS (
+      SELECT h.p,h.facet,(SELECT min(f.value_text) FROM item_facet AS f
+        WHERE f.p=h.p AND f.facet=h.facet)
+      FROM (
+        SELECT p,'issue-label' AS facet FROM partition_head
+          WHERE p>='tracker:' AND p<'tracker;'
+        UNION ALL SELECT p,'pull-label' FROM partition_head
+          WHERE p>='repo:' AND p<'repo;' AND json_extract(substr(p,6),'$[1]')
+            IN (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))
+      ) AS h
+      UNION ALL SELECT n.p,n.facet,(SELECT min(f.value_text) FROM item_facet AS f
+        WHERE f.p=n.p AND f.facet=n.facet AND f.value_text>n.name)
+      FROM names AS n WHERE n.name IS NOT NULL
+    ) SELECT DISTINCT name FROM names WHERE name IS NOT NULL`)
+    .map(({ name }) => name);
+}
+
 function labelSubjects(db: Queries, repositoryIds: readonly WorkRepository[]) {
   const uniqueIds = [
     ...new Set(
@@ -96,8 +121,14 @@ function labelSubjects(db: Queries, repositoryIds: readonly WorkRepository[]) {
       ),
     ),
   ];
+  // Labels compare without case. SQLite's lower() folds ASCII letters only, so
+  // the spellings in use are matched here and the query looks them up exactly.
+  const names = labelNames(db, uniqueIds);
   const byRepo = JSON.stringify(
-    uniqueIds.map((id) => [id, repoHoldLabels(db, id) ?? DEFAULT_HOLD_LABELS]),
+    uniqueIds.map((id) => {
+      const holds = repoHoldLabels(db, id) ?? DEFAULT_HOLD_LABELS;
+      return [id, names.filter((name) => matchedHoldLabel([name], holds))];
+    }),
   );
   return db.all<SourceItemRef>(sql`
     SELECT i.p AS partition,i.item FROM json_each(${byRepo}) AS r
