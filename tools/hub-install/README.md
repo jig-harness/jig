@@ -52,6 +52,21 @@ an interrupted run. Other changes, such as another group, go into the hub's
 `/etc/jig/hub.json`, followed by a restart; the option refuses settings that
 differ from those there.
 
+Check the result, before and after the first person signs in:
+
+```sh
+sudo "$(bun -p process.execPath)" --no-env-file tools/hub-install/doctor.ts \
+  --installed "/opt/jig/$(git rev-parse HEAD)"
+```
+
+It runs the hub's own
+[`doctor`](../../packages/hub/README.md#people-of-the-companys-identity-provider)
+as the hub's account and adds a `host name` line. A browser sends the cookie of a
+signed-in person to every port of the dashboard's host name, so Tailscale Serve
+should have only the front there, on one port. The check reads Serve's own
+status. It does not see a program that listens on the machine's address by
+itself.
+
 ## Owner's chores on an installed single-machine host
 
 A fresh install joins without `--owner-eligible`. The owner role, which the
