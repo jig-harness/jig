@@ -2483,6 +2483,9 @@ down, and records once how it ended:
   request that was handed over, a person dispatches the issue.
 - **Closed without a merge.** Nothing more happens by itself. A person may grant
   another attempt with `jig hub work retry`, and then dispatch the issue again.
+  A retry pressed while the Hub still records the close waits for that, for up
+  to three seconds. After that it answers `hub-busy`, and the same press works
+  a moment later. A dispatch after a granted retry waits the same way.
 
 The issue and the pull request say so in Work and Merge, and where the follow-up
 stands.
