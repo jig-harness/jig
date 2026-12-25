@@ -31,6 +31,7 @@ import { as, helloFrame, openDirectDispatch } from "./hub-dispatch-fixture.ts";
 import { claim, REPO, TARGET, WORK_ID } from "./hub-offers-fixture.ts";
 import { baseAnswer, REPOSITORY } from "./hub-read-fixture.ts";
 import { frame, terms } from "./hub-viewer-requests.ts";
+import { storeWork } from "./hub-work-fixture.ts";
 
 const OTHER = {
   ...REPOSITORY,
@@ -50,7 +51,7 @@ const GITHUB = { partition: trackerPartition(FORGE), item: TARGET };
 const LINEAR = { partition: trackerPartition(WORKSPACE), item: LINEAR_TARGET };
 
 type Env = Awaited<ReturnType<typeof openDirectDispatch>>;
-type State = "open" | "closed";
+type State = "open" | "closed" | "merged";
 type Ask = (payload?: object) => Promise<string>;
 
 const pullTarget = (repositoryId: string, number: number): SourceTarget => ({
@@ -569,6 +570,57 @@ test("the row of an asked retry says no more than its reader may see", async () 
 
   await readsPull(on.env, { state: "closed" });
   expect(await on.one.reason()).toBe(queued);
+});
+
+/** The first attempt worked elsewhere, and opened this pull request there. */
+function openedElsewhere({ env }: Readers) {
+  storeWork(env.hub, (db) => {
+    const offer = db
+      .query<{ payload: string }, [string]>(
+        "SELECT payload FROM offer WHERE work_id=?",
+      )
+      .get(WORK_ID);
+    assert(offer);
+    const payload = JSON.parse(offer.payload) as {
+      targets: { kind: string; id: string }[];
+    };
+    const branch = payload.targets.find(({ kind }) => kind === "branch");
+    assert(branch);
+    branch.id = JSON.stringify([
+      FORGE,
+      OTHER.repositoryId,
+      ...(JSON.parse(branch.id) as string[]).slice(2),
+    ]);
+    db.run("UPDATE offer SET payload=? WHERE work_id=?", [
+      JSON.stringify(payload),
+      WORK_ID,
+    ]);
+    db.run(
+      `INSERT INTO effect VALUES ('work','opening',?,1,?,'forge.write',?,
+        'digest',1,'confirmed-applied',?,1)`,
+      [
+        WORK_ID,
+        "1".repeat(32),
+        JSON.stringify({ action: "pr-open", repo: OTHER_REPO }),
+        JSON.stringify({ appliedProof: { forgeRecordId: String(NUMBER) } }),
+      ],
+    );
+  });
+}
+
+test("the row of a retry that an attempt's own pull request overtook says no more than its reader may see", async () => {
+  await using on = await openReaders();
+  await on.failOnce();
+  expect(await on.one.retry()).toContain("request.recorded");
+  openedElsewhere(on);
+  await readsPull(on.env);
+  const waits = await on.one.reason();
+  expect(waits).toContain("waits: something else may finish the issue first.");
+  await readsPull(on.env, { state: "merged" });
+  expect(await on.both.reason()).toContain(
+    "was overtaken: a pull request for the issue came first.",
+  );
+  expect(await on.one.reason()).toBe(waits);
 });
 
 test("the row of a retry that a taken-over pull request overtook says no more than its reader may see", () => {

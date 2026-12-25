@@ -1,8 +1,10 @@
 // Scope: which pull requests may finish an issue before its asked retry, and in
 // which repository each is, so that a row tells its reader only of those that
 // they may see.
-import type { Queries } from "./connection.ts";
+import { sql } from "drizzle-orm/sql";
+import { first, type Queries } from "./connection.ts";
 import { type LinkedPull, linkedPullsInTheWay } from "./linked-pulls.ts";
+import { managedPulls } from "./publication.ts";
 import { coveringPulls } from "./pull-takeover.ts";
 import { sourceItemOf } from "./work-id.ts";
 
@@ -12,7 +14,8 @@ export type PullPlace = Pick<LinkedPull, "partition" | "repositoryId">;
 export interface RetryPulls {
   /** Each pull request that says it closes the issue and may still land. */
   readonly linked: readonly (PullPlace & Pick<LinkedPull, "current">)[];
-  /** Each one that was taken over for the issue, unless it was given up. */
+  /** Each one that was taken over for the issue, unless it was given up, and
+   * each merged one that an attempt opened. */
   readonly covering: readonly PullPlace[];
 }
 
@@ -24,7 +27,27 @@ function placeOf(pullId: string): readonly PullPlace[] {
     : [];
 }
 
+/** The merged pull requests that the Hub looks after for this issue. */
+function mergedPulls(db: Queries, workId: string): readonly string[] {
+  const issue = sourceItemOf(workId);
+  return (issue ? managedPulls(db, issue) : [])
+    .map(({ pullId }) => pullId)
+    .filter((pullId) => {
+      const ref = sourceItemOf(pullId);
+      return (
+        ref &&
+        first(
+          db,
+          sql`SELECT 1 FROM source_item WHERE p=${ref.partition} AND item=${ref.item}
+            AND source_state='merged'`,
+        )
+      );
+    });
+}
+
 export const retryPulls = (db: Queries, workId: string): RetryPulls => ({
   linked: linkedPullsInTheWay(db, workId),
-  covering: coveringPulls(db, workId).flatMap(placeOf),
+  covering: [...coveringPulls(db, workId), ...mergedPulls(db, workId)].flatMap(
+    placeOf,
+  ),
 });
