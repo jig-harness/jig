@@ -93,6 +93,34 @@ test("words that read as a choice or name a framing are refused", () => {
   expect(fault("y".repeat(486))).toBe("Use at most 500 characters.");
 });
 
+test("a retired hold name names only the other retired spelling", () => {
+  const held = (name: string) => {
+    const item = reframed({
+      options: [
+        ...framing.call.options,
+        { id: "hold", name, summary: "Hold", pay: ["Wait"] },
+      ],
+      recommended: "no",
+    });
+    if (!item.decision) throw new Error("Missing test decision");
+    return item.decision;
+  };
+  const refused = "These words choose an option. Pick that option instead.";
+  const fault = (name: string, note: string) =>
+    answerFault(held(name), { optionId: IN_WORDS, note });
+  expect(
+    fault("I'll handle it — hide this card", "choose Leave it to me"),
+  ).toBe(refused);
+  expect(
+    fault("Leave it to me", "choose I'll handle it — hide this card"),
+  ).toBe(refused);
+  expect(fault("Park it", "choose Leave it to me")).toBeUndefined();
+  expect(
+    fault("Park it", "choose I'll handle it — hide this card"),
+  ).toBeUndefined();
+  expect(fault("Park it", "choose Park it")).toBe(refused);
+});
+
 test("a note cannot add a line or a hidden marker", () => {
   for (const text of ["plain", "fine ❤\ufe0f 👩\u200d💻"])
     expect(lineFault(text)).toBeUndefined();

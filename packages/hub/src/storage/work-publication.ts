@@ -10,16 +10,27 @@ import {
   type SharedPullOpenings,
   startedRepairRounds,
 } from "./publication.ts";
-import { type Settlement, settlementOf } from "./pull-settlement.ts";
+import {
+  type Settlement,
+  SETTLEMENT_FAMILY,
+  settlementIn,
+} from "./pull-settlement.ts";
+import { hasRetrySlot } from "./retry-slot.ts";
+import { latestEvent } from "./source-events.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { standingUntil } from "./standing-merge.ts";
-import { sourceItemOf } from "./work-id.ts";
+import { sourceItemOf, workIdOf } from "./work-id.ts";
 
 export interface SettledPull {
   readonly prNumber: number;
   readonly settlement: Settlement;
   /** Only after a merge. */
   readonly followup?: FollowupState["kind"];
+  /** The newest attempt began after it had ended, so how that attempt ended is
+   * what counts now. */
+  readonly earlier?: true;
+  /** A person granted another attempt that nobody has claimed. */
+  readonly granted?: true;
   /** When a follow-up that waits for a request limit goes on. */
   readonly followupUntilMs?: number;
   /** Machines keep finding the issue held or closed, and the Hub does not. */
@@ -40,29 +51,50 @@ export interface PullState {
   };
 }
 
-function settledPullId(
+/** The pull request whose end counts for this item. The ones that were handed
+ * over come last whenever they ended, so one that an attempt opened counts
+ * instead when it was merged after the last of those had ended. */
+function countingEnd(
   db: Queries,
-  ref: SourceItemRef,
-  managed?: { readonly pullId: string },
-  sharedOpenings?: SharedPullOpenings,
-): string | undefined {
-  if (managed) return managed.pullId;
-  return managedPulls(db, ref, sharedOpenings?.pulls).at(-1)?.pullId;
+  pulls: readonly { readonly pullId: string; readonly hostId?: string }[],
+) {
+  const end = (pullId: string | undefined) => {
+    const pull = pullId === undefined ? undefined : sourceItemOf(pullId);
+    const event =
+      pull && latestEvent(db, pull.partition, SETTLEMENT_FAMILY, pull.item);
+    const settlement = settlementIn(event?.body);
+    return pullId && pull && event && settlement
+      ? { pullId, pull, event, settlement }
+      : undefined;
+  };
+  const last = pulls.at(-1);
+  const newest = end(last?.pullId);
+  if (!newest || last?.hostId !== undefined) return newest;
+  const own = end(pulls.findLast(({ hostId }) => hostId !== undefined)?.pullId);
+  return own?.settlement.outcome === "merged" &&
+    own.event.occurredAtMs > newest.event.occurredAtMs
+    ? own
+    : newest;
 }
 
 function settledPull(
   db: Queries,
   ref: SourceItemRef,
   nowMs: number,
-  managed?: { readonly pullId: string },
+  managed?: Parameters<typeof countingEnd>[1],
   sharedOpenings?: SharedPullOpenings,
+  grantedAtMs?: number,
 ): SettledPull | undefined {
-  const pullId = settledPullId(db, ref, managed, sharedOpenings);
-  if (!pullId) return undefined;
-  const pull = sourceItemOf(pullId);
-  if (!pull) return undefined;
-  const settlement = settlementOf(db, pull);
-  if (!settlement || settlement.outcome === "reopened") return undefined;
+  const counted = countingEnd(
+    db,
+    managed ?? managedPulls(db, ref, sharedOpenings?.pulls),
+  );
+  if (!counted || counted.settlement.outcome === "reopened") return undefined;
+  const { pullId, pull, event, settlement } = counted;
+  const earlier =
+    ref.item !== pull.item &&
+    grantedAtMs !== undefined &&
+    event.occurredAtMs <= grantedAtMs;
   const followup = followupState(
     db,
     pullId,
@@ -72,6 +104,10 @@ function settledPull(
   return {
     prNumber: Number(pullId.split(":").at(-1)),
     settlement,
+    ...(earlier ? { earlier } : {}),
+    ...(grantedAtMs !== undefined && hasRetrySlot(db, workIdOf(ref) ?? "")
+      ? { granted: true as const }
+      : {}),
     ...(followup ? { followup: followup.kind } : {}),
     ...(followup?.kind === "waiting"
       ? { followupUntilMs: followup.untilMs }
@@ -126,11 +162,11 @@ export function publicationFields(
   managed: PublicationLinks | undefined,
   sharedOpenings?: SharedPullOpenings,
   judgment?: Pick<PullJudgment, "headBranch">,
+  grantedAtMs?: number,
 ): PullState & { readonly settled?: SettledPull } {
   const links = managed ? (managed.get(workId) ?? []) : undefined;
-  const opened = links?.at(-1);
-  const settled = (links ? opened !== undefined : published)
-    ? settledPull(db, item, nowMs, opened, sharedOpenings)
+  const settled = (links ? links.length > 0 : published)
+    ? settledPull(db, item, nowMs, links, sharedOpenings, grantedAtMs)
     : undefined;
   return {
     ...(item.kind === "pull"
