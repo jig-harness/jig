@@ -739,6 +739,8 @@ test.skipIf(!postgres)(
           send(webhooks, delivery),
         );
         refused = replies.filter((status) => status !== 202).length;
+        // Busy, or an upload that a newer one cut off: nothing else is expected.
+        expect(new Set([202, 503, 504, ...replies]).size).toBe(3);
         expect(refused).toBeGreaterThan(0);
         for (const [index, delivery] of deliveries.entries())
           gitHub.add(delivery, replies[index] ?? 500);

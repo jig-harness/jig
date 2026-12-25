@@ -10,6 +10,7 @@ import {
 import { randomBytes, randomUUID } from "node:crypto";
 import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
+import { isUrgent } from "../../packages/hub/src/adapters/writer-turn.ts";
 import type { ViewerReadContext } from "../../packages/hub/src/core/viewer/ports.ts";
 import { hostChoice } from "../../packages/hub/src/program/host-choice.ts";
 import { reofferDispatches } from "../../packages/hub/src/program/dispatch.ts";
@@ -80,6 +81,22 @@ function schedule({ hub, scratch, source, inTurn }: Offers) {
     },
   });
 }
+
+test("a decline has two seconds, so it takes the writer before a feed read", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  const { offerId } = await offers.dispatch(ISSUE);
+  const { hub } = offers.hub;
+  const urgent: boolean[] = [];
+  const { recordNonce } = hub;
+  hub.recordNonce = (nonce) => {
+    urgent.push(isUrgent());
+    return recordNonce(nonce);
+  };
+  expect(await decline(offers, offerId)).toMatchObject({ status: 200 });
+  await offers.feed.poll(null);
+  expect(urgent).toEqual([true, false]);
+});
 
 test("a single policy decline survives retry, status and Hub restart", async () => {
   await using offers = await openOffers();

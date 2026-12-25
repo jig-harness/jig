@@ -674,7 +674,7 @@ async function runRequest(
           cause,
         }),
     );
-  return await (isUrgent(route.lane) ? writeFirst(answer) : answer());
+  return await (isUrgent(timeoutMs) ? writeFirst(answer) : answer());
 }
 
 export async function dispatch(
