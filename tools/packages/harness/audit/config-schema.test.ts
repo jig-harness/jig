@@ -232,7 +232,7 @@ function documentedFields(): Map<string, string[] | null> {
             .replace(/\([^)]*\)/g, "")
             .split(",")
             .map((s) => s.trim())
-            .filter(Boolean),
+            .filter((s) => s !== "" && s !== "none"),
     );
   }
   return rows;
@@ -305,8 +305,8 @@ describe("CONFIGURATION.md", () => {
 
   test("its complete example sets every active field and passes the schema and the skills", () => {
     const example = completeExample();
-    const findings = checkConfig(example, schema);
-    expect(findings.filter((f) => !f.id.startsWith("deprecated:"))).toEqual([]);
+    const ids = checkConfig(example, schema).map((f) => f.id);
+    expect(ids.filter((i) => !/^(deprecated|no-effect):/.test(i))).toEqual([]);
     expect(() => parsePrPolicy(example)).not.toThrow();
     expect(() => parseTrackerConfig(example)).not.toThrow();
     expect(() => readStatusPolling(example)).not.toThrow();

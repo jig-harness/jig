@@ -2,8 +2,11 @@
  * Whether the pull-request policy fits what the forge shows: the labels it
  * adds exist (`label-fit.ts`) and each base `pull_requests.base_rules` names
  * is a branch of the repository. And, offline, whether
- * `pull_requests.trusted_automation` can do anything in this configuration.
+ * `pull_requests.trusted_automation` can do anything in this configuration and
+ * whether the hosted Hub can use `pull_requests.merge.protected_paths`.
  */
+import { globProblem } from "@jig/hub/eligibility";
+import { protectionGlob } from "@jig/protocol/protected-paths";
 import { ghJson } from "../../../shared/detect.ts";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import { localSection } from "../../../shared/pickup/dispatch-section.ts";
@@ -116,33 +119,42 @@ function trustedFit(config: Config): Finding[] {
   return findings;
 }
 
-/** Delegated-merge keys accepted here that no component on the hosted Hub reads yet. */
-const UNREAD_MERGE_KEYS = [
-  "mode",
-  "identity.app_id",
-  "identity.installation_id",
-  "classes",
-] as const;
-
-function mergePolicyFindings(config: Config): Finding[] {
-  return UNREAD_MERGE_KEYS.flatMap((key) => {
-    const path = `pull_requests.merge.${key}`;
-    return at(config, path) === undefined
-      ? []
-      : [
-          {
-            id: `no-effect:${path}`,
-            severity: "warning" as const,
-            message: `${path} has no effect on the hosted Hub: delegated merge is not built there yet, so no component reads it; main's release still reads it`,
-          },
-        ];
-  });
-}
+/**
+ * Most entries the hosted Hub reads in `pull_requests.merge.protected_paths`.
+ * With more it drops the whole dashboard merge policy.
+ */
+const MOST_PROTECTED_GLOBS = 200;
 
 /**
- * The offline pull-request policy findings: trusted automation and the
- * delegated-merge keys no component on the hosted Hub reads.
+ * What the hosted Hub cannot use in `pull_requests.merge.protected_paths`:
+ * too long a list, or a glob it cannot compile. Either leaves the Hub unable to
+ * tell protected paths, so it offers no dashboard merge.
  */
+function protectedPathFindings(config: Config): Finding[] {
+  const field = "pull_requests.merge.protected_paths";
+  const globs = at(config, field);
+  if (!Array.isArray(globs)) return [];
+  const problems = globs.flatMap((glob: unknown, i) => {
+    if (typeof glob !== "string") return [];
+    const problem = glob.startsWith("!!")
+      ? "starts with more than one !"
+      : globProblem(protectionGlob(glob));
+    return problem === null
+      ? []
+      : [`${field}[${i}] ${JSON.stringify(glob)}: ${problem}`];
+  });
+  if (globs.length > MOST_PROTECTED_GLOBS)
+    problems.push(
+      `${field} lists ${globs.length} globs, more than the ${MOST_PROTECTED_GLOBS} the Hub reads`,
+    );
+  return problems.map((problem) => ({
+    id: `rule:${field}`,
+    severity: "error" as const,
+    message: `${problem}; the hosted Hub offers no dashboard merge while the base branch holds this`,
+  }));
+}
+
+/** The offline pull-request policy findings: trusted automation and protected paths. */
 export function offlinePolicyFindings(config: Config): Finding[] {
-  return [...trustedFit(config), ...mergePolicyFindings(config)];
+  return [...trustedFit(config), ...protectedPathFindings(config)];
 }
