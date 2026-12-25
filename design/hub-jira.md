@@ -470,12 +470,14 @@ each:
 - **Jira** (`api.atlassian.com`) is read by the setup checks and by the
   credential's holder, so a hold passes both ways, in two files without a secret
   beside the token: the command writes `<tokenFile>.setup-held.json`, the holder
-  `<tokenFile>.held.json`. Each holds only the time that Jira named. Both sides
+  `<tokenFile>.held.json`. Each holds the time that Jira named and the
+  time it was written. Both sides
   look at the other's file before every request to Jira and send nothing before
   that time; a setup that meets a hold ends and says until when. Root reads the
-  holder's file as it reads the token file: plain, small and no link. A file
-  that cannot be read holds nothing, and a time more than a day ahead counts as
-  one day, so a damaged file cannot stop a side for good.
+  holder's file as it reads the token file: plain, small and no link. A
+  hold ends at the time named, and at the latest a day after it was written. A
+  file that cannot be read, or was written in the future, holds nothing. So a
+  damaged file cannot stop a side for good.
 
 **Renewal.** `renew-tokens` keeps its lock, its deadline of 15 seconds, its
 start at half of the token's life and its way of writing. It sends
