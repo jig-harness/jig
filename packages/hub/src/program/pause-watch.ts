@@ -114,13 +114,23 @@ export function watchPause({
 
   /** Try once. A stop does not wait for it, and neither does the pause for one
    * that hangs. */
-  async function tryStart() {
+  async function tryStart(): Promise<{
+    needs: PauseReport["needs"] | "end";
+    problem?: string;
+  }> {
     const over = new AbortController();
     try {
       return await Promise.race([
-        proveStart().then(() => "proven" as const),
-        clock.sleep(LONGEST_PROOF_MS, AbortSignal.any([signal, over.signal])),
+        proveStart().then(() => ({ needs: "end" as const })),
+        clock
+          .sleep(LONGEST_PROOF_MS, AbortSignal.any([signal, over.signal]))
+          .then(() => ({
+            needs: "restart" as const,
+            problem: "proof-timeout",
+          })),
       ]);
+    } catch (error) {
+      return { needs: needsAfter(error), problem: problemOf(primary(error)) };
     } finally {
       over.abort();
     }
@@ -128,23 +138,18 @@ export function watchPause({
 
   async function settle({ sinceMs, reason }: WriterPause) {
     const cause = failureFields(reason).code;
-    const settles = SETTLES.has(cause);
-    tell({ sinceMs, cause, needs: settles ? "nothing" : "restart" });
+    if (!SETTLES.has(cause)) return tell({ sinceMs, cause, needs: "restart" });
+    tell({ sinceMs, cause, needs: "nothing" });
     const runMs = clock.monotonicMs() - startedAtMs;
     let waitMs: number = Math.max(WAITS_MS[0], LEAST_RUN_MS - runMs);
-    for (let tried = 1; settles && !signal.aborted; tried += 1) {
-      if ((await clock.sleep(waitMs, signal)) === "aborted") return;
-      try {
-        const outcome = await tryStart();
-        if (signal.aborted) return;
-        if (outcome === "proven") end(Refusal.pauseOver());
-        else tell({ sinceMs, cause, needs: "restart" }, "proof-timeout");
-        return;
-      } catch (error) {
-        const needs = needsAfter(error);
-        tell({ sinceMs, cause, needs }, problemOf(primary(error)));
-        if (needs === "restart") return;
-      }
+    for (let tried = 1; ; tried += 1) {
+      await clock.sleep(waitMs, signal);
+      if (signal.aborted) return;
+      const { needs, problem } = await tryStart();
+      if (signal.aborted) return;
+      if (needs === "end") return end(Refusal.pauseOver());
+      tell({ sinceMs, cause, needs }, problem);
+      if (needs === "restart") return;
       waitMs = WAITS_MS[Math.min(tried, WAITS_MS.length - 1)] ?? waitMs;
     }
   }

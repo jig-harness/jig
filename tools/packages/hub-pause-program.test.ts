@@ -92,6 +92,15 @@ async function told(feed: string) {
   return payload.details;
 }
 
+/** Wait until the Hub has looked and says what it needs. */
+async function toldNeeds(feed: string, needs: string | undefined) {
+  const end = performance.now() + 20_000;
+  while ((await told(feed)).pauseNeeds !== needs) {
+    if (performance.now() > end) throw new Error(`the Hub never said ${needs}`);
+    await Bun.sleep(50);
+  }
+}
+
 /** Break the next decision, and leave it broken for the Hub's first try. The
  * dispatcher asks again for what it got no answer to, so the grant has moved
  * by one, whether the log had the decision or not. */
@@ -107,11 +116,13 @@ async function breakAndSettle(
   clock.set(-360_000);
   clock.movesTimers();
   let port = 0;
+  let shown = "";
   let ended: { exitCode: unknown; stderr: string } | undefined;
   await serve(
     async ({ host, feed }) => {
       clock.set(0);
       port = Number(new URL(host).port);
+      shown = feed;
       const dispatcher = enrollment(host);
       await dispatcher.join();
       expect(await dispatcher.host("status")).toMatchObject({
@@ -135,11 +146,11 @@ async function breakAndSettle(
       async fault(child, stderr) {
         // Still broken at the first try, and well at the second.
         clock.set(LEAST_RUN_MS);
-        await Bun.sleep(1_500);
+        await toldNeeds(shown, fault.needs.at(-1));
         expect([child.exitCode, child.signalCode]).toEqual([null, null]);
         await fault.end();
         clock.set(LEAST_RUN_MS + 10_000);
-        const exitCode = await within(child.exited, 10_000);
+        const exitCode = await within(child.exited, 20_000);
         expect(exitCode).toBeDefined();
         ended = { exitCode, stderr: await stderr };
       },
@@ -269,9 +280,10 @@ test.each([
           rmSync(full);
           change(program);
           clock.set(LEAST_RUN_MS);
-          await Bun.sleep(1_500);
+          await toldNeeds(feed, "restart");
+          // It has given up, also when much time goes by.
           clock.set(3 * LEAST_RUN_MS);
-          await Bun.sleep(1_500);
+          await Bun.sleep(500);
           expect(await readiness(feed)).toBe(503);
         },
         { overrides, preload: join(cwd, "full.js"), env: { FULL_FILE: full } },
