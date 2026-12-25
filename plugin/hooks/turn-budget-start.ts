@@ -31,7 +31,8 @@ function refuse(error: unknown): void {
   if (refused) return;
   refused = true;
   process.exitCode = 2;
-  const cause = error instanceof Error ? error.message : String(error);
+  const message = error instanceof Error ? error.message : String(error);
+  const cause = message.replace(/[\s\p{Cc}]+/gu, " ");
   try {
     console.error(
       `drive pass guard: refusing this tool call, because the guard could not check it (${cause})`,

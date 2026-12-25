@@ -180,6 +180,17 @@ test("a working guard's own answers inside a drive pass stay as they are", () =>
   expect(uncounted.stderr).not.toContain(REFUSAL);
 });
 
+test("the reason is one line when the guard's error has several", () => {
+  const root = pluginCopy();
+  write(
+    GUARD,
+    'export async function runGuard() { throw new Error("first\\r\\n\\tsecond"); }',
+  )(root);
+  const result = run(registered(root), ALLOWED, true);
+  expectSpawnExit(result, 2);
+  expect(result.stderr).toBe(`${REFUSAL} (first second)\n`);
+});
+
 test("the start reads the drive-pass variable the guard names", () => {
   expect(START_PASS_GUARD_ENV).toBe(PASS_GUARD_ENV);
 });
