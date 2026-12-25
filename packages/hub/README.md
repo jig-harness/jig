@@ -2681,6 +2681,8 @@ For `base-red`, `unrelated-check` and `comparison-refused` the hour counts for
 one head, one base commit and one run of the check, and a change of any of them
 ends the wait and its card. A check that is red on a base branch gets one card,
 however many pull requests of the repository wait for it.
+The card says what waits and what ends the wait, and that nothing is wrong with
+the pull request itself as far as the Hub knows.
 
 A person is told only while Jig's last read still speaks for the pull request.
 While Jig cannot read it, the round stays with Jig and nobody is told. When its
