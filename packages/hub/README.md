@@ -2392,7 +2392,7 @@ repository has two answers there, and a service has none:
   the wait anew, and the card is back after an hour. A card of a wait that only
   a change from outside ends has no button: the failed check also fails on the
   base branch, it is outside the change, or a machine refused the head and base
-  as moved. Nor has a card while no round could start.
+  as moved. Any other card has it only while one more round could start.
 - **Stop here** stops the pull request. The Hub starts no more work on it and
   does not merge it. Work shows the stop, and a person releases it there. The
   release alone starts no round beyond the limits, also when somebody had asked
