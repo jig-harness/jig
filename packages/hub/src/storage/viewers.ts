@@ -483,7 +483,7 @@ function admitGroupSession(
 const SIGN_IN = "sign-in";
 const SETTINGS = "settings";
 
-interface StoredMapping {
+export interface StoredMapping {
   readonly version: 1;
   readonly digest: string;
   readonly grants: readonly GroupGrant[];
@@ -632,7 +632,7 @@ function mappingDecisions(mutate: RecoveryMutation, clock: () => number) {
     },
   };
 }
-const MAPPING = "oidc";
+export const MAPPING = "oidc";
 const EMPTY_MAPPING = digestBytes(new TextEncoder().encode(canonicalJson([])));
 
 function tokenDecisions(mutate: RecoveryMutation, clock: () => number) {

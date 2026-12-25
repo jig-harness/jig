@@ -13,6 +13,7 @@ import { join } from "node:path";
 
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { passEnv } from "../../../packages/harness/src/skills/drive-pr/lib/driver/repair.ts";
+import { hourCache } from "../../../packages/harness/src/skills/drive-pr/lib/pass-command.ts";
 import { CI_REPAIR_SPENT_EXIT } from "../../../packages/harness/src/skills/drive-pr/lib/driver/settings.ts";
 import {
   ciVerdictOf,
@@ -256,5 +257,38 @@ console.log(JSON.stringify([
     );
     expectSpawnExit(child, 0);
     expect(JSON.parse(child.stdout.toString())).toEqual([null, null, null]);
+  });
+
+  it("keeps a pass's prompt cache for an hour, unless its account says otherwise", () => {
+    expect(hourCache({})).toEqual({ CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" });
+    for (const chosen of [
+      { CLAUDE_CODE_PROMPT_CACHE_TTL: "5m" },
+      { FORCE_PROMPT_CACHING_5M: "1" },
+      { ENABLE_PROMPT_CACHING_1H: "1" },
+      { ANTHROPIC_BASE_URL: "https://models.example" },
+    ])
+      expect(hourCache(chosen)).toEqual({});
+    // The environment of this test may itself choose a lifetime.
+    const repair = join(
+      import.meta.dir,
+      "../../../packages/harness/src/skills/drive-pr/lib/driver/repair.ts",
+    );
+    const { PATH, HOME } = process.env;
+    const lifetimeOf = (chosen: Record<string, string>) => {
+      const child = Bun.spawnSync(
+        [
+          process.execPath,
+          "-e",
+          `import { passEnv } from ${JSON.stringify(repair)};
+console.log(passEnv().CLAUDE_CODE_PROMPT_CACHE_TTL ?? "unset");`,
+        ],
+        { env: { PATH, HOME, ...chosen }, stdout: "pipe", stderr: "pipe" },
+      );
+      expectSpawnExit(child, 0);
+      return child.stdout.toString().trim();
+    };
+    expect(lifetimeOf({})).toBe("1h");
+    expect(lifetimeOf({ CLAUDE_CODE_PROMPT_CACHE_TTL: "5m" })).toBe("5m");
+    expect(lifetimeOf({ FORCE_PROMPT_CACHING_5M: "1" })).toBe("unset");
   });
 });

@@ -15,6 +15,7 @@ import {
   openHub,
   ORIGIN,
   request,
+  type Scratch,
 } from "./hub-enrollment-fixture.ts";
 import { FORGE, REPO_ID, TEAM } from "./hub-intake-fixture.ts";
 import { feedOf, REPO, SCOPE, WORK_ID } from "./hub-offers-fixture.ts";
@@ -44,16 +45,23 @@ export const helloFrame = frame("viewer.hello", {
 });
 
 interface FixtureOptions {
+  /** The folder of a caller who needs one before the Hub is open. */
+  readonly scratch?: Scratch;
   readonly capacity?: number;
   readonly quarantine?: boolean;
   /** The repositories bound to the Hub, by ID and name. */
   readonly repositories?: readonly { repositoryId: string; repoId: string }[];
   readonly joinHost?: boolean;
+  /** Sign-in with a company's provider, and the socket it is served on. */
+  readonly signIn?: Pick<
+    NonNullable<Parameters<typeof openHub>[2]>,
+    "oidc" | "authSocket"
+  >;
 }
 
 export async function openDirectDispatch(options: FixtureOptions = {}) {
   const { capacity = 100, quarantine = false, joinHost = true } = options;
-  const scratch = enrollmentScratch();
+  const scratch = options.scratch ?? enrollmentScratch();
   const inTurn = takeTurns();
   let sourceRef: IssueSource | undefined;
   const hub = await openHub(scratch, INSTANCE_ID, {
@@ -64,6 +72,7 @@ export async function openDirectDispatch(options: FixtureOptions = {}) {
     dispatchSource: () => sourceRef,
     inTurn,
     quarantine,
+    ...options.signIn,
   });
   expect((await hub.hub.addPartition(PARTITION)).ok).toBe(true);
   // A restart opens the storage again: the readers follow it.

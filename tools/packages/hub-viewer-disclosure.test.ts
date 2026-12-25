@@ -5,12 +5,7 @@
 // does on which nothing happened to that work. A new route has to be added
 // here before this passes.
 import { strict as assert } from "node:assert";
-import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import {
-  type ListenerRoute,
-  mountedRoutes,
-} from "../../packages/hub/src/server/routes.ts";
 import {
   enrollmentScratch,
   FRONT_SECRET,
@@ -21,7 +16,15 @@ import {
   enrollHost,
   escalatePush,
 } from "./hub-viewer-inbox-fixture.ts";
-import { tool } from "./hub-viewer-fixture.ts";
+import {
+  ABSENT,
+  kept,
+  messageFor,
+  questionsAbout,
+  type Route,
+  ROUTES,
+  wayOf,
+} from "./hub-viewer-questions.ts";
 import {
   ask,
   bearer,
@@ -49,7 +52,6 @@ const RIGHTS = [
   "fleet.read",
 ] as const;
 const LEASE = "7".repeat(32);
-const DIGEST = `sha256:${"e".repeat(64)}`;
 
 /** What only the hidden repository's work says. */
 const FACTS = {
@@ -61,32 +63,6 @@ const FACTS = {
   holdReason: "Canary of the hidden hold",
   file: "canary/hidden.ts",
 };
-
-/** The names by which a caller asks about work. */
-interface Named {
-  readonly issue: string;
-  readonly pull: string;
-  readonly repository: string;
-  readonly requestId: string;
-  readonly holdId: string;
-  readonly inboxId: string;
-  /** Where the caller last read the changes. */
-  readonly cursor: string;
-}
-const ABSENT = {
-  issue: `issue:${FORGE}:9999:3`,
-  pull: `pull:${FORGE}:9999:9`,
-  repository: "sample/absent",
-  requestId: "00000000-0000-4000-8000-000000000000",
-  holdId: `hold:${"0".repeat(32)}`,
-  inboxId: "inbox-of-nothing",
-};
-
-const write = (workId: string) => ({
-  workId,
-  idempotencyKey: "from-outside",
-  expectedEvidenceRevision: 1,
-});
 
 /** Routes that take or tell nothing but the caller's own session or device. */
 const OWN = new Set([
@@ -155,118 +131,7 @@ const TOLD_IN_ONE_WAY: Readonly<Record<string, string>> = {
 /** The listener for signing in takes no token at all. */
 const NO_TOKENS = "401 unauthorized";
 
-/** What each route is asked about hidden work: once or in several forms. */
-const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
-  "viewer.hello": () => [{ clientKind: "browser", protocolVersions: [1] }],
-  "health.use": () => [{}],
-  "health.stall": () => [{}],
-  "health.totals": () => [{ days: 7 }],
-  "health.deliveries": () => [{ days: 7 }],
-  "priorities.status": () => [{}],
-  "rollout.status": () => [{}],
-  "host.capacity": () => [{}],
-  "push.config": () => [{}],
-  "viewer.token.list": () => [{}],
-  "viewer.token.issue": ({ repository }) => [
-    {
-      idempotencyKey: `wide-${repository}`,
-      label: "wide",
-      tokenClass: "human-cli",
-      capabilities: ["work.read"],
-      repositories: [repository],
-      ttlMs: 60_000,
-    },
-  ],
-  "viewer.token.refresh": () => [
-    { idempotencyKey: "other", tokenId: "f".repeat(32) },
-  ],
-  "viewer.token.revoke": () => [
-    { idempotencyKey: "other", tokenId: "f".repeat(32) },
-  ],
-  "viewer.snapshot": ({ repository }) => [
-    { views: ["work", "merge", "inbox", "health"] },
-    {
-      views: ["work", "merge", "inbox", "health"],
-      repoFilter: repository,
-    },
-  ],
-  "viewer.changes": ({ cursor }) => [{ cursor }],
-  "work.list": ({ repository }) => [
-    {},
-    { filter: { repoIds: [repository] } },
-    { filter: { group: "outside", repoIds: [repository] } },
-  ],
-  "work.show": ({ issue: one, pull }) => [{ workId: one }, { workId: pull }],
-  "work.diff": ({ pull }) => [{ workId: pull }],
-  "work.rounds": ({ pull }) => [{ workId: pull }],
-  "work.publication.show": ({ issue: one }) => [{ workId: one }],
-  "work.publication.decide": ({ issue: one }) => [
-    {
-      workId: one,
-      attempt: 1,
-      digest: DIGEST,
-      idempotencyKey: "from-outside",
-      action: "approve",
-    },
-  ],
-  "work.answer": ({ issue: one, inboxId }) => [
-    {
-      workId: one,
-      expectedOccurrenceId: inboxId,
-      questionDigest: DIGEST,
-      option: "A",
-      idempotencyKey: "from-outside",
-    },
-  ],
-  "work.dispatch": ({ issue: one }) => [write(one)],
-  "work.hold": ({ issue: one }) => [{ ...write(one), reason: "Mine" }],
-  "work.retry": ({ issue: one }) => [{ ...write(one), attempt: 1 }],
-  "work.release": ({ issue: one, holdId }) => [{ ...write(one), holdId }],
-  "work.stop": ({ issue: one }) => [
-    {
-      workId: one,
-      idempotencyKey: "from-outside",
-      scope: "drive",
-      reason: "Mine",
-    },
-  ],
-  "merge.show": ({ pull }) => [{ workIds: [pull] }],
-  "merge.wish": ({ pull }) => [
-    {
-      ...write(pull),
-      prNumber: 9,
-      mode: "merge",
-      expectedHeadSha: "a".repeat(40),
-      expectedBaseRef: "main",
-    },
-  ],
-  "merge.withdraw": ({ pull, requestId }) => [
-    { workId: pull, requestId, idempotencyKey: "from-outside" },
-  ],
-  "inbox.list": () => [{}],
-  "inbox.post": ({ repository, issue: one }) => [
-    {
-      repoId: repository,
-      workId: one,
-      kind: "message",
-      text: "From outside",
-      idempotencyKey: "from-outside",
-    },
-  ],
-  "request.show": ({ requestId }) => [{ requestId }],
-  "receipt.get": ({ issue: one }) => [{ workId: one, receiptId: "r1" }],
-  "thread.get": ({ pull }) => [{ workId: pull, threadId: "t1" }],
-};
-
-type Contract = Exclude<ListenerRoute, { audience: "native" }>;
 type Headers = Readonly<Record<string, Record<string, string>>>;
-
-/** Every route a viewer reaches, on both listeners. */
-const ROUTES = (["feed", "auth"] as const).flatMap((listener) =>
-  mountedRoutes(listener).flatMap(({ path, method, route }) =>
-    route.audience === "native" ? [] : [{ listener, path, method, route }],
-  ),
-);
 
 /** One viewer in every way they reach a listener, and where each has read to. */
 async function signedIn(hub: TestHub, person: string) {
@@ -308,14 +173,9 @@ async function signedIn(hub: TestHub, person: string) {
 }
 type Viewer = Awaited<ReturnType<typeof signedIn>>;
 
-type Route = (typeof ROUTES)[number];
-const wayOf = ({ listener, route }: Route) => `${listener} ${route.audience}`;
-
 /** Send one message as this viewer. */
 async function send(viewer: Viewer, at: Route, payload: object) {
-  const { listener, path, method, route } = at;
-  const { name, tool: mcpTool, contract } = route as Contract;
-  const message = { ...frame(name, payload), v: contract.version };
+  const { listener, path, method } = at;
   const response = await fetch(
     `${viewer.hub.listeners[listener]?.origin}${path}`,
     {
@@ -324,7 +184,7 @@ async function send(viewer: Viewer, at: Route, payload: object) {
         "Content-Type": "application/json",
         ...viewer.headers[wayOf(at)],
       },
-      body: JSON.stringify(mcpTool ? tool(mcpTool, message) : message),
+      body: JSON.stringify(messageFor(at, payload)),
     },
   );
   const body = await response.text();
@@ -460,25 +320,12 @@ async function openHidden(fleetScope: "none" | "all", busy: boolean) {
   return { scratch, hub, alice, olga, named, host: runner.hostId };
 }
 
-const ORDER = Object.keys(ASKS);
-
-/** Every message this table has for the routes, in the table's order: a write
- * changes what a later read shows. */
 const asked = (named: typeof ABSENT, viewer: Viewer) =>
-  ROUTES.filter(({ route }) => !OWN.has(route.name))
-    .toSorted(
-      (a, b) => ORDER.indexOf(a.route.name) - ORDER.indexOf(b.route.name),
-    )
-    .flatMap((at) => {
-      const payloads = ASKS[at.route.name];
-      assert(payloads, `${at.route.name} has no question about hidden work`);
-      const cursor = viewer.cursors[wayOf(at)] ?? "";
-      return payloads({ ...named, cursor }).map((payload, index) => ({
-        at,
-        payload,
-        label: `${wayOf(at)} ${at.route.name} ${index}`,
-      }));
-    });
+  questionsAbout(
+    named,
+    viewer.cursors,
+    ROUTES.filter(({ route }) => !OWN.has(route.name)),
+  );
 
 /** A reply without what is new in every reply and without the names. A list
  * of tokens has them in the order of their random ids. */
@@ -494,19 +341,6 @@ function shape(body: string, named: typeof ABSENT, host: string) {
       )
       // Who may read the fleet sees how busy a machine is, but not with what.
       .replace(/"(activeAttemptCount|unresolvedEffectCount)":\d+/g, '"$1":0')
-  );
-}
-
-/** Everything the Hub keeps, by table. */
-function kept({ config }: TestHub) {
-  using db = new Database(config.databasePath, { readonly: true });
-  return Object.fromEntries(
-    db
-      .query<{ name: string }, []>(
-        "SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name",
-      )
-      .all()
-      .map(({ name }) => [name, db.query(`SELECT * FROM "${name}"`).values()]),
   );
 }
 
