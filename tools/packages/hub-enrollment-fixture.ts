@@ -264,6 +264,8 @@ export async function openHub(
     readonly githubParking?: HubIdentityOptions["githubParking"];
     readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
     readonly providerRefusal?: HubIdentityOptions["providerRefusal"];
+    /** A private Unix socket for the `auth` listener, as behind a front. */
+    readonly authSocket?: string;
     /** The address people open, when a test needs another than `ORIGIN`. */
     readonly dashboardOrigin?: string;
     readonly merge?: Omit<
@@ -342,6 +344,8 @@ export async function openHub(
     const { "work.decline": _, ...earlierHost } = handlers;
     return options.withoutDeclines ? earlierHost : handlers;
   }
+
+  const authListener = (path?: string) => (path ? { path } : listener);
 
   async function start(
     port = 0,
@@ -502,7 +506,7 @@ export async function openHub(
         host: { ...listener, port },
         webhooks: listener,
         feed: listener,
-        auth: listener,
+        auth: authListener(options.authSocket),
       },
       authMode: "both",
       dashboardOrigin,
