@@ -4,7 +4,12 @@
 import type { ViewerInboxItem } from "@jig/protocol/contract";
 import { words } from "./dom.ts";
 import { asksHub, workOf } from "./hub-question.ts";
-import { isUnread, roundNext, roundsStopped } from "./round-card.ts";
+import {
+  isUnread,
+  roundNext,
+  roundsStopped,
+  roundTitle,
+} from "./round-card.ts";
 import { namedWork, standingWaitOf } from "./standing-wait-card.ts";
 
 /** Each kind of item, told apart by its category, its ID and its summary. */
@@ -84,8 +89,8 @@ const lowerFirst = (text: string) =>
 
 const texts: Readonly<
   Record<Exclude<Kind, "question" | "round">, Words> & {
-    /** Its other words depend on the item: round-card.ts. */
-    round: Pick<Words, "label" | "ask">;
+    /** Its title and other words depend on the item: round-card.ts. */
+    round: Pick<Words, "label">;
   }
 > = {
   "unknown-merge": {
@@ -149,7 +154,6 @@ const texts: Readonly<
   },
   round: {
     label: "Repair handed off",
-    ask: (name) => `Take over ${name}?`,
   },
   // standing-wait-card.ts names the check and the branch where it can.
   "base-red": {
@@ -234,18 +238,20 @@ export const refusalOf = (item: ViewerInboxItem): string | undefined =>
       )?.[1]
     : undefined;
 
-export function titleOf(item: ViewerInboxItem): string {
+export function titleOf(
+  item: ViewerInboxItem,
+  options?: { readonly ask?: boolean },
+): string {
   const kind = kindOf(item);
   if (kind === "question")
     return item.decision?.framing.call.question ?? item.summary;
-  const wait = standingWaitOf(item);
+  const wait = standingWaitOf(item, options);
   if (wait) return wait.title;
   const read = parts(item.summary);
-  if (read && isUnread(item))
-    return `Read ${read.title ? `“${read.title}”` : read.ref} again?`;
-  return read
-    ? texts[kind].ask(read.title ? `“${read.title}”` : read.ref, read.lead)
-    : item.summary;
+  if (!read) return item.summary;
+  const name = read.title ? `“${read.title}”` : read.ref;
+  if (kind === "round") return roundTitle(item, name, options?.ask ?? true);
+  return texts[kind].ask(name, read.lead);
 }
 
 const LABEL_MAX = 60;

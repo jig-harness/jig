@@ -126,6 +126,7 @@ export async function inbox(
     preview = previewOf({ ...content, ...over });
   };
   let reply: Promise<unknown> | undefined;
+  let requestState = "recorded";
   const viewer = {
     get state() {
       return fixture.state;
@@ -142,6 +143,10 @@ export async function inbox(
       await reply;
       return { requestId: "req-1", state: "recorded", recordedAtMs: NOW };
     },
+    request: async (requestId: string) => ({
+      requestId,
+      state: requestState,
+    }),
     merge: async (workId: string) => {
       asked.push(`merge.show ${workId}`);
       return { items: merges, truncated: false };
@@ -192,6 +197,9 @@ export async function inbox(
     status,
     merges,
     holdReply,
+    setOutcome: (next: string) => {
+      requestState = next;
+    },
     revise,
     github: fixture.github,
   };

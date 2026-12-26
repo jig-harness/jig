@@ -38,6 +38,8 @@ type StopScope = "drive" | "attempt" | "pickup" | "followup" | "steward";
 interface Settles {
   readonly verb: "retry" | "release" | "round";
   readonly inboxId: string;
+  /** The occurrence of a stopped-repair item that a request belongs to. */
+  readonly occurrence?: string;
   /** The hold a refused item stands for: a release lifts this one alone. */
   readonly holdId?: string;
   /** What a request for one more round names, while one could start. */
@@ -51,6 +53,8 @@ interface Intent {
   readonly holdId?: string;
   /** What the pressed button of a stopped pull request's card said. */
   readonly round?: string;
+  /** The stopped-repair occurrence this request belongs to while still listed. */
+  readonly occurrence?: string;
   readonly send: (signal: AbortSignal) => Promise<{
     requestId: string;
     state: string;
@@ -321,11 +325,18 @@ export class HubActions {
   #painted = "";
 
   readonly #recorded: Recorded | undefined;
+  readonly #onPaint: () => void;
 
-  /** `recorded` hears of each request the Hub has recorded. */
-  constructor(viewer: LiveViewer, recorded?: Recorded) {
+  /** `recorded` hears of each request the Hub has recorded, `painted` of each
+   * change of what stands here. */
+  constructor(
+    viewer: LiveViewer,
+    recorded?: Recorded,
+    painted: () => void = () => undefined,
+  ) {
     this.#viewer = viewer;
     this.#recorded = recorded;
+    this.#onPaint = painted;
     for (const [verb, label] of Object.entries(labels))
       this.#verb.append(choice(verb, label));
     for (const [scope, label] of Object.entries(scopes))
@@ -385,6 +396,7 @@ export class HubActions {
       this.#epoch = state.scopeEpoch;
       this.#intents.clear();
     }
+    this.#pruneRoundIntents(state);
     this.#turnTo(row, settles);
     this.#refreshConfirmation(row, settles);
     this.#row = row;
@@ -392,8 +404,10 @@ export class HubActions {
     this.#human = state.authority?.principalKind === "human";
     this.#describe();
     const asked = row && this.#intent;
-    if (asked && asked.state !== "sending" && isShown(asked, row))
-      this.#intents.delete(asked.key);
+    if (asked && asked.state !== "sending" && isShown(asked, row)) {
+      if (asked.round) asked.state = "applied";
+      else this.#intents.delete(asked.key);
+    }
     this.#more.hidden = settles !== undefined;
     this.root.hidden = !row || !mayOperate(state, row.repoId);
     const recorded = this.#intent?.state === "recorded";
@@ -455,6 +469,37 @@ export class HubActions {
 
   get busy(): boolean {
     return this.#task.busy;
+  }
+
+  /** The state of a request for `key` at `occurrence`, if one stands on this
+   * card. */
+  requestStateFor(
+    key: string,
+    occurrence?: string,
+  ): "pending" | "settled" | undefined {
+    const intent = this.#intents.get(key);
+    if (!intent) return undefined;
+    if (occurrence !== undefined && intent.occurrence !== occurrence)
+      return undefined;
+    return intent.state === "sending" ||
+      intent.state === "unknown" ||
+      intent.state === "recorded"
+      ? "pending"
+      : "settled";
+  }
+
+  /** Drop stopped-repair intents once their item leaves the Inbox or moves to
+   * a newer occurrence. */
+  #pruneRoundIntents(state: LiveState): void {
+    const inbox = state.view?.inbox;
+    if (!inbox || state.kept) return;
+    for (const [key, intent] of this.#intents) {
+      if (intent.occurrence === undefined || intent.state === "sending")
+        continue;
+      const item = inbox.get(key);
+      if (!item || (item.occurrenceId ?? item.inboxId) !== intent.occurrence)
+        this.#intents.delete(key);
+    }
   }
 
   dispose(): void {
@@ -590,6 +635,7 @@ export class HubActions {
       workId,
       verb,
       ...(round ? { round } : {}),
+      ...(settles?.occurrence ? { occurrence: settles.occurrence } : {}),
       ...named,
       send,
       state: "sending",
@@ -611,8 +657,10 @@ export class HubActions {
         this.#recorded?.(intent.workId, intent.verb, intent.round);
         this.#reason.value = "";
         this.#quickReason.value = "";
-        if (this.#row && isShown(intent, this.#row))
-          this.#intents.delete(intent.key);
+        if (this.#row && isShown(intent, this.#row)) {
+          if (intent.round) intent.state = "applied";
+          else this.#intents.delete(intent.key);
+        }
       } catch (error) {
         // A refused first request recorded nothing. The Hub looks a repeat's
         // key up before the revision, so a stale one was never recorded either;
@@ -661,7 +709,7 @@ export class HubActions {
     const nothing = this.#unnamed !== undefined;
     this.#submit.disabled = !live || this.#task.busy || waiting || nothing;
     const early = !this.#settles && this.#earlyRetry(this.#row?.workId);
-    this.#paintQuick((live || early) && !this.#task.busy && !waiting, early);
+    this.#syncQuick((live || early) && !this.#task.busy && !waiting, early);
     const { message, busy } = this.#task;
     const overtaken = this.#overtaken;
     const painted = JSON.stringify([live, busy, message, intent, overtaken]);
@@ -672,6 +720,7 @@ export class HubActions {
     if (overtaken) content.push(h("p", "", OTHER_COMMIT));
     if (intent) content.push(...this.#describeIntent(intent, live));
     replaceWithFocus(this.#status, ...content);
+    this.#onPaint();
   }
 
   /** Work shows that something holds it, on a Hub that does not say what. */
@@ -704,6 +753,26 @@ export class HubActions {
         : undefined;
     if (row && isRestOpen(row)) return REST_PRESS;
     return row && isSpent(row) ? RETRY_PRESS : undefined;
+  }
+
+  #roundSuppressed(): boolean {
+    if (this.#settles?.verb !== "round") return false;
+    if (this.#viewer.state.pause) return true;
+    return (
+      this.requestStateFor(this.#settles.inboxId, this.#settles.occurrence) !==
+      undefined
+    );
+  }
+
+  #syncQuick(ready: boolean, early: boolean): void {
+    if (this.#roundSuppressed()) {
+      if (this.#quickKey === "round-suppressed") return;
+      this.#quickKey = "round-suppressed";
+      this.#quick.hidden = true;
+      replaceWithFocus(this.#quick);
+      return;
+    }
+    this.#paintQuick(ready, early);
   }
 
   /** The buttons, or the question one of them asks before it sends. */
