@@ -119,6 +119,7 @@ export function createRestTransport(given: RestTransportOptions): {
         budgetKey,
         priority,
         isolated,
+        isolateQuota,
         singleAttempt,
         onSend,
       } = call;
@@ -141,7 +142,7 @@ export function createRestTransport(given: RestTransportOptions): {
             request(url, deadline, { budgetKey, priority, onSend }),
             faults,
           ),
-        isolated,
+        isolateQuota,
       );
       return answer.kind === "success"
         ? { kind: "success", value: { data: answer.value.body } }

@@ -50,9 +50,10 @@ export interface PageCall {
   readonly deadline: Deadline;
   readonly budgetKey?: string | undefined;
   readonly priority?: boolean | undefined;
-  /** A failure speaks for this page only. It opens no circuit breaker, and a
-   * refusal for a spent quota that names no end holds nothing else back. */
+  /** A failure speaks for this page only: it opens no circuit breaker. */
   readonly isolated?: boolean | undefined;
+  /** A refusal for a spent quota that names no end holds nothing else back. */
+  readonly isolateQuota?: boolean | undefined;
   /** Send at most one attempt without repeating on outage. */
   readonly singleAttempt?: boolean | undefined;
   /** A transport that tracks sends first reports null, then timestamps each send. */
@@ -339,6 +340,7 @@ export function startRead<Page = PageRequest>(
       readonly budgetKey: string | undefined;
       readonly priority: boolean | undefined;
       readonly isolated: boolean | undefined;
+      readonly isolateQuota: boolean | undefined;
       readonly singleAttempt: boolean | undefined;
       readonly timeoutMs: number;
       readonly opensBreaker: boolean;
@@ -366,6 +368,9 @@ export function startRead<Page = PageRequest>(
           budgetKey: input.budgetKey,
           priority: input.priority,
           isolated: input.isolated,
+          ...(input.isolateQuota === undefined
+            ? {}
+            : { isolateQuota: input.isolateQuota }),
           ...(input.singleAttempt === undefined
             ? {}
             : { singleAttempt: input.singleAttempt }),
@@ -436,6 +441,7 @@ export function startRead<Page = PageRequest>(
             budgetKey,
             priority,
             isolated,
+            isolateQuota: source.isolated,
             singleAttempt,
             timeoutMs,
             opensBreaker: timeoutOpensBreaker === true && !isolated,
@@ -449,6 +455,9 @@ export function startRead<Page = PageRequest>(
             budgetKey,
             priority,
             isolated,
+            ...(source.isolated === undefined
+              ? {}
+              : { isolateQuota: source.isolated }),
             ...(singleAttempt === undefined ? {} : { singleAttempt }),
             deadline: callDeadline,
             onSend,
