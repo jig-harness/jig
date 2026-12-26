@@ -1,6 +1,6 @@
 // Scope: a first start that a kill or a power failure cut off, told apart from
 // a store that a Hub has served from.
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import { openSqliteRecoveryCoordinator } from "../recovery-log/sqlite.ts";
 import { isCutOffUnused } from "../storage/origin.ts";
 import type { ProvisionConfig } from "./config.ts";
@@ -11,8 +11,12 @@ type Store = Pick<
   "storage" | "recoveryLogPath" | "recoveryCopyPath"
 >;
 
+/** Unlike `existsSync`, this throws for a path that it may not look at. */
+const isAbsent = (path: string) =>
+  statSync(path, { throwIfNoEntry: false }) === undefined;
+
 /** Whether a log in a file, if there is one, says that no Hub ever served. A
- * run enters the log before it decides anything. */
+ * run enters the log, and its synchronous copy, before it decides anything. */
 async function isUnusedLog({
   storage,
   recoveryLogPath,
@@ -21,18 +25,34 @@ async function isUnusedLog({
   // A log on a server outlives these files. Should it hold a run, the next
   // start after the step asks for a restore, which repeats every decision.
   if (recoveryLogPath === undefined) return true;
-  if (!existsSync(recoveryLogPath))
-    return recoveryCopyPath === undefined || !existsSync(recoveryCopyPath);
-  using coordinator = openSqliteRecoveryCoordinator(recoveryLogPath);
+  const copyPath =
+    recoveryCopyPath === undefined || isAbsent(recoveryCopyPath)
+      ? undefined
+      : recoveryCopyPath;
+  if (isAbsent(recoveryLogPath))
+    return (
+      copyPath === undefined &&
+      ["-wal", "-note"].every((name) => isAbsent(recoveryLogPath + name))
+    );
+  // Opened together, a log that is behind its copy or not its own is refused.
+  using coordinator = openSqliteRecoveryCoordinator(
+    recoveryLogPath,
+    copyPath === undefined ? {} : { copyPath },
+  );
   const run = await coordinator.readRun(storage.instance.instanceId);
   return run.ok && run.value === undefined;
 }
 
-async function neverServed(store: Store): Promise<boolean> {
+/** When no Hub ever served, as far as the files tell: the log and the copy that
+ * are configured and absent. Provisioning makes them last, but their disk may
+ * also not be mounted, so the refusal names them. */
+async function neverServed(store: Store): Promise<string[] | undefined> {
   const { databasePath, postgres } = store.storage;
-  return (
-    !postgres && isCutOffUnused(databasePath) && (await isUnusedLog(store))
-  );
+  if (postgres || !isCutOffUnused(databasePath) || !(await isUnusedLog(store)))
+    return undefined;
+  return [store.recoveryLogPath, store.recoveryCopyPath].filter(
+    (path) => path !== undefined && isAbsent(path),
+  ) as string[];
 }
 
 /** Run a step of a start or of provisioning. When it fails because the first
@@ -44,9 +64,10 @@ export async function explainingCutOff<T>(
   try {
     return await step();
   } catch (error) {
-    const [unused] = await Promise.allSettled([neverServed(store)]);
+    const [absent] = await Promise.allSettled([neverServed(store)]);
     // In doubt, also when the log cannot be read, the refusal stays as it is.
-    if (unused.status === "rejected" || !unused.value) throw error;
-    throw Refusal.unfinishedStart(store.storage.databasePath, error);
+    if (absent.status === "rejected" || !absent.value) throw error;
+    const { databasePath } = store.storage;
+    throw Refusal.unfinishedStart(databasePath, absent.value, error);
   }
 }

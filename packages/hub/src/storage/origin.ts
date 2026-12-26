@@ -219,13 +219,18 @@ export function isCutOffUnused(databasePath: string): boolean {
       const id = Number(db.query("PRAGMA application_id").values()[0]?.[0]);
       if (id === BACKUP_APPLICATION_ID) return true;
       if (readOrigin(db).progress.fence > 0) return true;
+      const heads = db
+        .query("SELECT 1 FROM main.sqlite_schema WHERE name='partition_head'")
+        .get();
       return Boolean(
-        db.query("SELECT 1 FROM partition_head WHERE applied_seq>0").get(),
+        heads &&
+          db.query("SELECT 1 FROM partition_head WHERE applied_seq>0").get(),
       );
     }),
   );
-  // Pages that do not fit each other yet are what provisioning leaves.
-  return "error" in used ? used.error instanceof SQLiteError : !used.value;
+  // Pages that do not fit each other yet are what provisioning leaves. Any
+  // other error, such as one of the disk, proves nothing.
+  return "error" in used ? unreadable(used.error) : !used.value;
 }
 
 /** Make the main file of a copy a database of its own. The caller holds a new

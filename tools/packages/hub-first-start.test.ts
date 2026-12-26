@@ -74,10 +74,11 @@ function opened(program: Program, anchored: boolean) {
     ? {}
     : {
         recoveryLogPath: at("recovery-log.sqlite"),
+        recoveryCopyPath: at("recovery-copy.sqlite"),
         recoveryUrlFile: undefined,
         recoveryOperatorUrlFile: undefined,
       };
-  const store = /^(hub|recovery-log)\.sqlite/;
+  const store = /^(hub|recovery-(log|copy))\.sqlite/;
   const stored = () =>
     Object.fromEntries(
       readdirSync(cwd, { withFileTypes: true })
@@ -246,13 +247,23 @@ for (const { log, anchored } of logs) {
           expect(hub.stored()).toEqual(before);
           for (const name of away) renameSync(at(`kept-${name}`), at(name));
         };
+        const refusedAsUsed = () => {
+          for (const action of ["start", "provision"])
+            expect(hub.refused(action, "storage-unavailable")).not.toContain(
+              "unfinished-first-start",
+            );
+        };
         refusedWithout([]);
         refusedWithout(["hub.sqlite-run"]);
         refusedWithout(["hub.sqlite-run", "hub.sqlite-wal"]);
         // The database is cut short too, and the count of its commits is gone.
-        truncateSync(at("hub.sqlite"), 20_000);
-        rmSync(at("hub.sqlite-run"));
-        rmSync(at("hub.sqlite-wal"), { force: true });
+        const damage = () => {
+          truncateSync(at("hub.sqlite"), 20_000);
+          for (const name of ["hub.sqlite-run", "hub.sqlite-wal"])
+            rmSync(at(name), { force: true });
+          journal.place("journal");
+        };
+        damage();
         if (anchored) {
           // Only the log's server knows that this Hub served. The step is safe
           // all the same: the new database is refused until a restore.
@@ -260,20 +271,37 @@ for (const { log, anchored } of logs) {
           hub.refused("start", "restore-required");
           hub.restore();
         } else {
-          hub.refused("start", "storage-unavailable");
-          hub.refused("provision", "storage-unavailable");
+          refusedAsUsed();
+          // The log lost its last writes, and only its copy has the run.
+          const wal = at("recovery-log.sqlite-wal");
+          renameSync(wal, at("kept-wal"));
+          refusedAsUsed();
+          rmSync(at("recovery-log.sqlite-shm"), { force: true });
+          renameSync(at("kept-wal"), wal);
           rmSync(at("hub.sqlite-journal"));
           for (const [name, bytes] of kept)
             if (name.startsWith("hub.")) writeFileSync(at(name), bytes);
         }
         await hub.serves();
+        if (anchored) return;
         // A log that was moved is refused from then on, so this comes last.
-        if (!anchored)
-          refusedWithout(
-            ["", "-wal", "-note"]
-              .map((suffix) => `recovery-log.sqlite${suffix}`)
-              .concat("hub.sqlite-run"),
-          );
+        const logs = readdirSync(at(".")).filter((name) =>
+          name.startsWith("recovery-"),
+        );
+        refusedWithout(
+          logs
+            .filter((name) => name.startsWith("recovery-log"))
+            .concat("hub.sqlite-run"),
+        );
+        // The disk of the log and its copy is not mounted: that comes first.
+        damage();
+        for (const name of logs) renameSync(at(name), at(`kept-${name}`));
+        const output = hub.refused("start", "unfinished-first-start");
+        for (const name of ["recovery-log.sqlite", "recovery-copy.sqlite"])
+          expect(output).toContain(at(name));
+        expect(output).toContain("first mount its disk");
+        for (const name of logs) renameSync(at(`kept-${name}`), at(name));
+        refusedAsUsed();
       });
     },
     60_000,
