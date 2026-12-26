@@ -6,7 +6,11 @@ import type { LogInput } from "../core/log-record.ts";
 import { subjectKey } from "../core/source-bindings/subjects.ts";
 import { writeBackup } from "../storage/backup.ts";
 import { databaseOf } from "../storage/database.ts";
-import { contention, type Queries } from "../storage/connection.ts";
+import {
+  contention,
+  DamagedDatabase,
+  type Queries,
+} from "../storage/connection.ts";
 import { sourceBindingReads } from "../storage/source-bindings.ts";
 import { measurePackage } from "./artifacts.ts";
 import { type Config, type ProvisionConfig, readConfig } from "./config.ts";
@@ -45,9 +49,11 @@ function isBackupContention(error: unknown): boolean {
   return contention(failure) !== undefined;
 }
 
-function mapBackupFailure(error: unknown): Refusal {
+function mapBackupFailure(error: unknown, databasePath: string): Refusal {
   if (isBackupContention(error)) return Refusal.busy(error);
   const failure = primary(error);
+  if (failure instanceof DamagedDatabase)
+    return Refusal.damaged(databasePath, failure);
   return failure instanceof Refusal
     ? failure
     : new Refusal("storage-unavailable", error);
@@ -63,7 +69,7 @@ async function tryWriteBackup(
     );
     return undefined;
   } catch (error) {
-    const failure = mapBackupFailure(error);
+    const failure = mapBackupFailure(error, config.storage.databasePath);
     if (failure.code !== "hub-busy") throw failure;
     return failure;
   }
