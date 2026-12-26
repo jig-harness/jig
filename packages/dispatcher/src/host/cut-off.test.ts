@@ -1,6 +1,8 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
-import { refusesWork } from "./hub.ts";
+import { refusedEnd } from "./cut-off.ts";
+import { type Grant, refusesWork } from "./hub.ts";
+import type { Slot } from "./slot.ts";
 
 test.each([
   ["stale-revision", true],
@@ -20,3 +22,25 @@ test.each([
 test("an error that is no refusal is about no work", () => {
   expect(refusesWork(new TypeError("A mistake"))).toBe(false);
 });
+
+test.each([
+  ["work-stopped", "stopped"],
+  ["lease-lost", "refused-before-launch"],
+] as const)(
+  "a refusal after %s gives the lease back as %s",
+  (why, releaseReason) => {
+    const grant = { workId: "pull:1", attempt: 2 } as Grant;
+    const slot = { read: () => undefined } as unknown as Slot;
+    const log = mock();
+    const refusal = new HubRefusal("stale-revision", "It moved");
+    expect(
+      refusedEnd({ slot, grant }, refusal, AbortSignal.abort(why), log),
+    ).toBe(releaseReason);
+    expect(log).toHaveBeenCalledWith("attempt-refused", {
+      workId: "pull:1",
+      attempt: 2,
+      code: "stale-revision",
+      reason: "It moved",
+    });
+  },
+);

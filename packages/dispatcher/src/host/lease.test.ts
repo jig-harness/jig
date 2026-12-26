@@ -72,6 +72,17 @@ test("evidence that the Hub refuses is not asked for again", async () => {
   expect(read).toHaveBeenCalledTimes(1);
 });
 
+test("evidence is asked for again after an expired signature", async () => {
+  const deadline = new AbortController();
+  const read = mock(async () => {
+    setTimeout(() => deadline.abort(), 10);
+    throw new HubRefusal("signature-expired", "Too late");
+  });
+  await expect(
+    untilHubRead(read, new AbortController().signal, deadline.signal),
+  ).rejects.toThrow(new ProgramFailed("The Hub evidence read timed out"));
+});
+
 test("a refusal of evidence for a lease that has ended leaves its end as it is", async () => {
   const cutoff = new AbortController();
   const read = mock(async () => {
