@@ -25,6 +25,7 @@ const PAGES: Readonly<Record<string, number>> = {
   "/factory/line/": 1,
   "/factory/unattended/": 2,
   "/factory/architecture/": 3,
+  "/security/": 2,
   "/adopt/": 3,
 };
 const WINDOWS = [

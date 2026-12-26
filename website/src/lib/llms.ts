@@ -89,6 +89,11 @@ const ROOT_PAGES: readonly Link[] = [
     note: "what a team does in the hub's dashboard, with a live version on sample data for a browser",
   },
   {
+    title: "Security",
+    route: "/security/",
+    note: "for a head of information security: where code, credentials and records go, what an agent can reach, what happens with hostile text in an issue, and what is missing",
+  },
+  {
     title: "Docs",
     route: "/docs/",
     note: "every document by what you want to do, and the reference by kind",
