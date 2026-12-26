@@ -92,8 +92,8 @@ import {
 } from "./source-binding-commands.ts";
 import {
   breakerRegistry,
-  jiraKey,
-  jiraKeys,
+  jiraGovernance,
+  jiraHealthKeys,
   KEYS,
   PROBE_LEASE_MS,
 } from "./source-breakers.ts";
@@ -189,7 +189,6 @@ const LINEAR_KEYS = {
   delivery: KEYS.linearDelivery,
   polling: KEYS.linearPolling,
 } as const;
-const jiraOf = (c: SourcesConfig) => (c.jira ? { jira: jiraKey(c.jira) } : {});
 const HOUR_MS = 3_600_000;
 /** GitHub takes 5,000 requests an hour from one token. */
 const REGISTRY_CALLS_PER_HOUR = 4_500;
@@ -221,15 +220,14 @@ export function governance({
 }): GovernedDependencies {
   const registry = breakerRegistry(config);
   const trust = createTimeTrust(clock, TIME_TRUST);
-  const outbound = kept && { ...kept, clock, registry };
+  const { legacyKeys, ...jira } = jiraGovernance(config);
+  const outbound = kept && { ...kept, clock, registry, legacyKeys };
   const github = githubBudgetLimits(config);
   const linear = trackerBudget(LINEAR_KEYS, trackerShares(config.linear));
-  const site = config.jira;
-  const jira = site && trackerBudget(jiraKeys(site), trackerShares(site));
   const parents = new Map([
     ...github.parents,
     ...linear.parents,
-    ...(jira?.parents ?? []),
+    ...jira.parents,
   ]);
   return {
     clock,
@@ -253,7 +251,7 @@ export function governance({
         ...github.limits,
         [KEYS.deliveries]: 600,
         ...linear.perHour,
-        ...(jira?.perHour ?? {}),
+        ...jira.perHour,
       },
     }),
   };
@@ -855,7 +853,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       storage,
       perOwner: [KEYS.registry, KEYS.github],
       linear: KEYS.linear,
-      ...jiraOf(config),
+      ...jiraHealthKeys(config),
       sources,
       short: () => schedule?.short() ?? [],
       nowMs,

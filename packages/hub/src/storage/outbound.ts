@@ -34,6 +34,8 @@ const WORK = "work";
 export interface OutboundKey {
   readonly key: string;
   readonly destination: string;
+  /** Earlier unscoped key whose records for the same destination carry over. */
+  readonly legacyKey?: string | undefined;
 }
 
 type OutboundFamily = "breaker" | "outbound-budget";
@@ -58,6 +60,24 @@ function latest(
   );
   if (!row) return undefined;
   if (row.binding !== destination) invalid("outbound registration");
+  return decodeEvent(row);
+}
+
+/** Latest entry of an optional legacy key when written for the same destination.
+ * An entry for another destination belongs to a different site and is ignored. */
+function latestLegacy(
+  db: Queries,
+  family: OutboundFamily,
+  { key, destination, legacyKey }: OutboundKey,
+): SourceEvent | undefined {
+  if (legacyKey === undefined || legacyKey === key) return undefined;
+  const row = first<StoredEvent & { readonly binding: string }>(
+    db,
+    sql`SELECT revision,binding,occurred_ms,body FROM event_record
+      WHERE p=${WORK} AND family=${family} AND entity=${identifier(legacyKey)}
+      ORDER BY revision DESC LIMIT 1`,
+  );
+  if (!row || row.binding !== destination) return undefined;
   return decodeEvent(row);
 }
 
@@ -153,21 +173,105 @@ function decodeState(state: unknown): HoldFields {
   };
 }
 
-function breakerRecord(
-  db: Queries,
-  target: OutboundKey,
-): BreakerRecord | undefined {
-  const event = latest(db, "breaker", target);
-  if (!event) return undefined;
+function decodeBreaker(
+  key: string,
+  event: SourceEvent,
+  revision = event.revision,
+): BreakerRecord {
   const { recoveryEpoch, probeGeneration, backoffStep, state } = event.body;
   return {
-    key: target.key,
-    revision: event.revision,
+    key,
+    revision,
     recoveryEpoch: storedInteger(recoveryEpoch, "breaker recovery epoch"),
     probeGeneration: storedInteger(probeGeneration, "probe generation"),
     failures: storedInteger(backoffStep, "backoff step"),
     ...decodeState(state),
   };
+}
+
+const earlierTime = (a: number | null, b: number | null): number | null =>
+  a === null ? b : b === null ? a : Math.min(a, b);
+
+const dueTime = (record: BreakerRecord) =>
+  Math.max(record.nextProbeAtMs ?? 0, record.probe?.expiresAtMs ?? 0);
+
+type SharedCounters = Pick<
+  BreakerRecord,
+  "key" | "revision" | "recoveryEpoch" | "probeGeneration" | "failures"
+>;
+
+function mergeAutomaticHolds(
+  base: SharedCounters,
+  current: BreakerRecord,
+  legacy: BreakerRecord,
+): BreakerRecord {
+  const heldSinceAtMs = earlierTime(
+    current.heldSinceAtMs,
+    legacy.heldSinceAtMs,
+  );
+  const currentDue = dueTime(current);
+  const legacyDue = dueTime(legacy);
+  const nextProbeAtMs = Math.max(
+    current.nextProbeAtMs ?? 0,
+    legacy.nextProbeAtMs ?? 0,
+  );
+  const winner = currentDue >= legacyDue ? current : legacy;
+  if (winner.state === "half-open" && winner.probe)
+    return { ...winner, ...base, heldSinceAtMs, nextProbeAtMs };
+  return {
+    ...base,
+    state: "open",
+    cause: current.cause ?? legacy.cause,
+    heldSinceAtMs,
+    nextProbeAtMs: Math.max(currentDue, legacyDue),
+    probe: null,
+  };
+}
+
+/** Merge a scoped record with a same-destination legacy record without losing a
+ * hold: operator holds beat automatic holds, and holds beat closed records. */
+function mergeBreaker(
+  current: BreakerRecord,
+  legacy: BreakerRecord,
+): BreakerRecord {
+  const base: SharedCounters = {
+    key: current.key,
+    revision: current.revision,
+    recoveryEpoch: Math.max(current.recoveryEpoch, legacy.recoveryEpoch),
+    probeGeneration: Math.max(current.probeGeneration, legacy.probeGeneration),
+    failures: Math.max(current.failures, legacy.failures),
+  };
+  if (current.state === "operator" || legacy.state === "operator") {
+    const primary = current.state === "operator" ? current : legacy;
+    return {
+      ...base,
+      state: "operator",
+      cause: primary.cause,
+      heldSinceAtMs: earlierTime(current.heldSinceAtMs, legacy.heldSinceAtMs),
+      nextProbeAtMs: null,
+      probe: null,
+    };
+  }
+  if (current.state === "closed" && legacy.state === "closed")
+    return { ...base, failures: 0, ...CLOSED };
+  if (current.state === "closed") return { ...legacy, ...base };
+  if (legacy.state === "closed") return { ...current, ...base };
+  return mergeAutomaticHolds(base, current, legacy);
+}
+
+function breakerRecord(
+  db: Queries,
+  target: OutboundKey,
+): BreakerRecord | undefined {
+  const currentEvent = latest(db, "breaker", target);
+  const legacyEvent = latestLegacy(db, "breaker", target);
+  if (!currentEvent)
+    return legacyEvent ? decodeBreaker(target.key, legacyEvent, 0) : undefined;
+  if (!legacyEvent) return decodeBreaker(target.key, currentEvent);
+  return mergeBreaker(
+    decodeBreaker(target.key, currentEvent),
+    decodeBreaker(target.key, legacyEvent),
+  );
 }
 
 /** One block of requests to grant from a key's allowance for an hour. */
@@ -182,19 +286,35 @@ export interface OutboundGrant extends OutboundKey {
   readonly block: number;
   readonly nowMs: number;
   /** A shared ceiling debited in the same decision as this share. */
-  readonly parent?: Pick<OutboundGrantFields, "key" | "limit"> & {
+  readonly parent?: Pick<OutboundGrantFields, "key" | "legacyKey" | "limit"> & {
     /** A sibling share whose ungranted units this one must leave. */
-    readonly reserve?: Pick<OutboundGrantFields, "key" | "limit">;
+    readonly reserve?: Pick<OutboundGrantFields, "key" | "legacyKey" | "limit">;
   };
 }
 
-type OutboundGrantFields = Pick<OutboundGrant, "key" | "destination" | "limit">;
+type OutboundGrantFields = Pick<
+  OutboundGrant,
+  "key" | "destination" | "legacyKey" | "limit"
+>;
 
 export type OutboundGrantAnswer =
   | { readonly kind: "granted"; readonly units: number }
   | { readonly kind: "spent" }
   /** The next hour was already opened, before the clock went back. */
   | { readonly kind: "ahead"; readonly windowStartAtMs: number };
+
+function eventBalance(event: SourceEvent | undefined, windowStartAtMs: number) {
+  if (!event) return { granted: 0, ahead: 0 };
+  const stored = storedInteger(event.body.windowStartAtMs, "budget window");
+  const units = storedInteger(event.body.grantedUnits, "granted requests");
+  return {
+    granted: stored === windowStartAtMs ? units : 0,
+    ahead:
+      stored > windowStartAtMs && stored < windowStartAtMs + FAR_AHEAD_MS
+        ? stored
+        : 0,
+  };
+}
 
 function grantBalance(
   db: Queries,
@@ -203,15 +323,28 @@ function grantBalance(
 ) {
   const limit = safeInteger(target.limit, "outbound limit");
   const event = latest(db, "outbound-budget", target);
-  if (!event) return { event, granted: 0, left: limit, ahead: 0 };
-  const stored = storedInteger(event.body.windowStartAtMs, "budget window");
-  const units = storedInteger(event.body.grantedUnits, "granted requests");
-  const granted = stored === windowStartAtMs ? units : 0;
-  const ahead =
-    stored > windowStartAtMs && stored < windowStartAtMs + FAR_AHEAD_MS
-      ? stored
-      : 0;
-  return { event, granted, left: limit - granted, ahead };
+  const legacyEvent = latestLegacy(db, "outbound-budget", target);
+  const current = eventBalance(event, windowStartAtMs);
+  const legacy = eventBalance(legacyEvent, windowStartAtMs);
+  const granted = current.granted + legacy.granted;
+  return {
+    event,
+    legacyEvent,
+    granted,
+    left: limit - granted,
+    ahead: Math.max(current.ahead, legacy.ahead),
+  };
+}
+
+function pruneBudget(
+  db: Queries,
+  entity: string | undefined,
+  event: SourceEvent | undefined,
+) {
+  if (!entity || !event) return;
+  db.run(sql`DELETE FROM event_record WHERE p=${WORK}
+    AND family='outbound-budget' AND entity=${entity}
+    AND revision<=${event.revision}`);
 }
 
 function grantUnits(db: Queries, request: OutboundGrant): OutboundGrantAnswer {
@@ -241,16 +374,14 @@ function grantUnits(db: Queries, request: OutboundGrant): OutboundGrantAnswer {
     ),
   );
   if (units < atLeast) return { kind: "spent" };
-  for (const { target, event, granted } of balances) {
+  for (const { target, event, legacyEvent, granted } of balances) {
     append(db, "outbound-budget", target, request.nowMs, {
       windowStartAtMs,
       grantedUnits: granted + units,
     });
     // The log keeps each grant, but only the latest count decides admission.
-    if (event)
-      db.run(sql`DELETE FROM event_record WHERE p=${WORK}
-        AND family='outbound-budget' AND entity=${target.key}
-        AND revision<=${event.revision}`);
+    pruneBudget(db, target.key, event);
+    pruneBudget(db, target.legacyKey, legacyEvent);
   }
   return { kind: "granted", units };
 }
@@ -305,13 +436,33 @@ export function outboundOperations(db: Queries, mutate: Writer) {
         mutate,
         (tx) => {
           const { next, answer } = decision(breakerRecord(tx, target));
-          if (next !== null)
-            append(tx, "breaker", target, nowMs(), {
+          if (next !== null) {
+            const atMs = nowMs();
+            append(tx, "breaker", target, atMs, {
               recoveryEpoch: next.recoveryEpoch,
               probeGeneration: next.probeGeneration,
               backoffStep: next.failures,
               state: holdState(next),
             });
+            const legacyEvent = latestLegacy(tx, "breaker", target);
+            if (
+              legacyEvent &&
+              target.legacyKey !== undefined &&
+              decodeBreaker(target.key, legacyEvent).state !== "closed"
+            )
+              append(
+                tx,
+                "breaker",
+                { key: target.legacyKey, destination: target.destination },
+                atMs,
+                {
+                  recoveryEpoch: next.recoveryEpoch,
+                  probeGeneration: next.probeGeneration,
+                  backoffStep: 0,
+                  state: { kind: "closed" },
+                },
+              );
+          }
           return { wrote: next !== null, answer };
         },
         signal,

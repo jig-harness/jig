@@ -37,6 +37,7 @@ export interface SourceHealthOptions {
   /** The key that every request to each tracker takes. */
   readonly linear: string;
   readonly jira?: string;
+  readonly legacyKeys?: ReadonlyMap<string, string>;
   readonly sources: readonly ConfiguredSource[];
   /** The sources that are not read now. They leave no gap of their own. */
   readonly short: () => readonly ConfiguredSource[];
@@ -57,6 +58,7 @@ export function sourceHealth({
   perOwner,
   linear,
   jira,
+  legacyKeys,
   sources,
   short,
   nowMs = () => Temporal.Now.instant().epochMilliseconds,
@@ -96,7 +98,12 @@ export function sourceHealth({
     for (const { key, destination } of registry.list()) {
       if (!readWith(key).some((id) => seen.has(id))) continue;
       try {
-        const record = storage.breakerRecord({ key, destination });
+        const legacyKey = legacyKeys?.get(key);
+        const record = storage.breakerRecord(
+          legacyKey === undefined
+            ? { key, destination }
+            : { key, destination, legacyKey },
+        );
         if (record) records.push(record);
       } catch (error) {
         if (!(error instanceof HubStorageError)) throw error;

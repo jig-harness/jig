@@ -8,6 +8,7 @@ import {
 import { GITHUB_READS } from "./github-source-budget.ts";
 import { Refusal } from "./failure.ts";
 import { ownerKeys } from "./source-owners.ts";
+import { trackerBudget, trackerShares } from "./tracker-shares.ts";
 import {
   CLOUD_ID,
   jiraBase,
@@ -41,6 +42,37 @@ export const jiraKeys = (site: JiraSite) => {
     polling: `${all}.polling`,
   } as const;
 };
+
+/** Maps each scoped Jira breaker or budget key to its legacy unscoped key. */
+function jiraLegacyKeys(
+  config: Pick<SourcesConfig, "jira">,
+): ReadonlyMap<string, string> {
+  if (!config.jira) return new Map();
+  const keys = jiraKeys(config.jira);
+  return new Map([
+    [keys.all, KEYS.jira],
+    [keys.background, `${KEYS.jira}.background`],
+    [keys.delivery, `${KEYS.jira}.delivery`],
+    [keys.polling, `${KEYS.jira}.polling`],
+  ]);
+}
+
+/** Optional Jira health and legacy-key options, omitted when Jira is off. */
+export const jiraHealthKeys = (config: Pick<SourcesConfig, "jira">) =>
+  config.jira
+    ? { jira: jiraKey(config.jira), legacyKeys: jiraLegacyKeys(config) }
+    : {};
+
+/** Jira budget shares and legacy key mapping for governance. */
+export function jiraGovernance(config: Pick<SourcesConfig, "jira">) {
+  const site = config.jira;
+  const budget = site && trackerBudget(jiraKeys(site), trackerShares(site));
+  return {
+    legacyKeys: jiraLegacyKeys(config),
+    parents: budget?.parents ?? [],
+    perHour: budget?.perHour ?? {},
+  };
+}
 
 export const PROBE_LEASE_MS = 15_000;
 const BACKOFF = { baseMs: 30_000, capMs: 900_000 } as const;
