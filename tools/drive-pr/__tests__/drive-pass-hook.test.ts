@@ -44,6 +44,7 @@ interface Hook {
   onFailure?: string;
 }
 interface Settings {
+  disableAllHooks?: boolean;
   env?: Record<string, string>;
   hooks: { PreToolUse: { matcher?: string; hooks: Hook[] }[] };
 }
@@ -289,6 +290,42 @@ describe.skipIf(
       expect(pass.said).toContain("--settings");
     },
   );
+
+  it("keeps hooks on and its own mark set, whatever other settings say", async () => {
+    const h = host();
+    const off = ["--settings", '{"disableAllHooks":true}'];
+    for (const words of [[], off]) {
+      const settings = settingsOf((await startPass(h, words)).started);
+      expect(settings.disableAllHooks).toBe(false);
+      const env = { ...h.env, [PASS_GUARD_ENV]: "0" };
+      expect(runHook(h, passHook(settings), "git push origin main", env)).toBe(
+        2,
+      );
+    }
+  });
+
+  it("keeps a settings file's path rules on the folder that file is in", () => {
+    const h = host();
+    const conf = join(h.dir, "conf [a]");
+    mkdirSync(conf);
+    const kept = ["Read(//etc/x)", "Read(~/x)", "Edit(x)", "Bash(/bin/ls)"];
+    const deny = ["Read(/secret/**)", "Edit(/x)", ...kept];
+    writeFileSync(
+      join(conf, "own.json"),
+      JSON.stringify({ permissions: { deny, defaultMode: "plan" } }),
+    );
+    const guarded = guardClaudePass(
+      [h.claude, "--settings", join(conf, "own.json"), "-p", "x"],
+      { env: h.env, cwd: h.cwd, directory: h.dir },
+    );
+    if (!guarded.ok) throw new Error(guarded.failure.reason);
+    const merged = JSON.parse(readFileSync(guarded.value[2] as string, "utf8"));
+    const folder = `/${h.dir}/conf \\[a\\]`;
+    expect(merged.permissions).toEqual({
+      deny: [`Read(${folder}/secret/**)`, `Edit(${folder}/x)`, ...kept],
+      defaultMode: "plan",
+    });
+  });
 
   it("reads no option out of another option's value", async () => {
     const h = host();

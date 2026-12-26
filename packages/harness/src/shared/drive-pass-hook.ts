@@ -23,8 +23,9 @@
  */
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { VALUE_OPTIONS } from "../../../../plugin/shared/drive/overlay.ts";
+import { PASS_GUARD_ENV } from "../../../../plugin/shared/drive-pass-guard.ts";
 import { swallow } from "../../../../plugin/shared/errors.ts";
 import { isRecord } from "../../../../plugin/shared/guards.ts";
 import {
@@ -126,7 +127,7 @@ function guardCommand(root: string): Outcome<string, "guard"> {
   return command === undefined
     ? failed("guard", `${file} is missing or does not register the guard`)
     : ok(
-        `plugin=${shellQuote(root)}; export JIG_TURN_BUDGET=0; exec ${command.replaceAll(/\$\{CLAUDE_PLUGIN_ROOT\}/g, "$plugin")}`,
+        `plugin=${shellQuote(root)}; export JIG_TURN_BUDGET=0 ${PASS_GUARD_ENV}=1; exec ${command.replaceAll(/\$\{CLAUDE_PLUGIN_ROOT\}/g, "$plugin")}`,
       );
 }
 
@@ -156,7 +157,33 @@ function answers(command: string, place: PassPlace): Outcome<void, "guard"> {
   );
 }
 
-/** `settings` with the pass's own hook after its others, or null when they hold no list to add it to. */
+/**
+ * A settings file's permission rules as the merged file needs them. Claude Code
+ * reads `Read(/x)` from the folder of the file that holds it, and the merged
+ * file lies elsewhere, so such a path is written out from the root (`//`).
+ */
+function rulesFrom(
+  settings: Record<string, unknown>,
+  file: string,
+): Record<string, unknown> {
+  const { permissions } = settings;
+  if (!isRecord(permissions)) return settings;
+  const folder = join(dirname(file), "/").replaceAll(/[*?[\]\\]/g, "\\$&");
+  const written = (rule: unknown): unknown =>
+    typeof rule === "string"
+      ? rule.replace(
+          /^(Read|Edit)\(\/(?!\/)/,
+          (_, tool) => `${tool}(/${folder}`,
+        )
+      : rule;
+  const rules = Object.entries(permissions).map(([key, value]) => [
+    key,
+    Array.isArray(value) ? value.map(written) : value,
+  ]);
+  return { ...settings, permissions: Object.fromEntries(rules) };
+}
+
+/** `settings` with hooks on and the pass's own after the others, or null when they hold no list to add it to. */
 function withHook(
   settings: Record<string, unknown>,
   command: string,
@@ -172,6 +199,7 @@ function withHook(
   };
   return {
     ...settings,
+    disableAllHooks: false,
     hooks: { ...hooks, PreToolUse: [...before, { hooks: [hook] }] },
   };
 }
@@ -195,10 +223,12 @@ function withPassHook(
       ...argv.slice(1),
     ]);
   const inline = given.value.trimStart().startsWith("{");
-  const settings = inline
-    ? parsed(given.value)
-    : read(resolve(cwd, given.value));
-  const merged = settings === null ? null : withHook(settings, command);
+  const from = resolve(cwd, given.value);
+  const settings = inline ? parsed(given.value) : read(from);
+  const merged =
+    settings === null
+      ? null
+      : withHook(inline ? settings : rulesFrom(settings, from), command);
   if (merged === null)
     return failed(
       "settings",
