@@ -39,6 +39,7 @@ import {
 import {
   approvalFacts,
   blockersOf,
+  type IssueSites,
   isOpenPull,
   linkTo,
   mergeSentences,
@@ -61,6 +62,8 @@ export interface BoundRepository {
   readonly repoId: string;
   readonly workPartition?: string;
   readonly trackerWork?: boolean;
+  /** Where people open the issues of the trackers that name no link. */
+  readonly issueSites?: IssueSites;
 }
 
 const MAX_REASON = 256;
@@ -503,6 +506,10 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
   );
   const nameOf = repositoryNameOf(repositories);
+  const sites: IssueSites = Object.assign(
+    {},
+    ...repositories.map(({ issueSites }) => issueSites),
+  );
   // Tracker relationships name native repositories. Connector bindings may
   // share their numeric IDs.
   const trackerNames = new Map(
@@ -587,7 +594,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       ...(work.pullJudgment
         ? { ciStatus: work.pullJudgment.checks ?? "unknown" }
         : {}),
-      ...linkTo(work.workId, repoId),
+      ...linkTo(work.workId, repoId, item, sites),
       ...linkFacts(
         item,
         linked,
@@ -595,6 +602,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
         (peerRepoId, hostId) =>
           visibleHostIds.includes(hostId) &&
           hostsOn(access, peerRepoId).includes(hostId),
+        sites,
       ),
       ...timesOf(work, linked, repoId, visibleHostIds, nowMs),
       ...runFactsOf(work, repoId, hostVisible),

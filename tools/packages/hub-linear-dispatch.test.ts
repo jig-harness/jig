@@ -270,6 +270,59 @@ test("a claimed Linear pickup cannot replace a fresh read of GitHub provider pol
   expect((await env.feed.poll(served.cursor)).events).toEqual([]);
 });
 
+test("a dispatch from Work offers nothing while the tracker refuses the Hub's other reads", async () => {
+  const { env, workId, seed } = await openLinearDispatch(true);
+  await using _env = env;
+  const payload = { workId, expectedEvidenceRevision: await seed("backlog") };
+  let isReadable = false;
+  Object.assign(env.source.linear ?? {}, { isReadable: () => isReadable });
+  // The tracker still says that this one issue may start.
+  expect(await codeOf(await env.dispatchRequest(payload))).toBe(
+    "dependency-unavailable",
+  );
+  expect((await env.feed.poll(null)).events).toEqual([]);
+  isReadable = true;
+  expect((await env.dispatchRequest(payload)).status).toBe(200);
+});
+
+type LinearEnv = Awaited<ReturnType<typeof openLinearDispatch>>["env"];
+
+/** The tracker refuses the Hub during its `nth` read of the repository's base,
+ * the last read before an offer is written. */
+function refuseDuringBase(env: LinearEnv, nth: number) {
+  const tracker = { isReadable: true, baseReads: 0 };
+  const { base } = env.source.reader;
+  Object.assign(env.source.linear ?? {}, {
+    isReadable: () => tracker.isReadable,
+  });
+  Object.assign(env.source, {
+    reader: {
+      ...env.source.reader,
+      async base(...asked: Parameters<typeof base>) {
+        const answer = await base(...asked);
+        tracker.baseReads += 1;
+        if (tracker.baseReads === nth) tracker.isReadable = false;
+        return answer;
+      },
+    },
+  });
+  return tracker;
+}
+
+test("a dispatch from Work writes no offer when the tracker refuses the Hub during its last read", async () => {
+  const { env, workId, seed } = await openLinearDispatch(true);
+  await using _env = env;
+  const payload = { workId, expectedEvidenceRevision: await seed("backlog") };
+  const tracker = refuseDuringBase(env, 1);
+  expect(await codeOf(await env.dispatchRequest(payload))).toBe(
+    "dependency-unavailable",
+  );
+  expect(tracker.baseReads).toBe(1);
+  expect((await env.feed.poll(null)).events).toEqual([]);
+  tracker.isReadable = true;
+  expect((await env.dispatchRequest(payload)).status).toBe(200);
+});
+
 test.each([true, false])(
   "a mapped Linear issue has one claimable offer (write permission: %s)",
   async (canWrite) => {
@@ -560,6 +613,55 @@ test("a repeated dispatch gives its receipt back after a label names another rep
   ).toBe("not-found");
 });
 
+const reofferAll = (env: LinearEnv, signal: AbortSignal) =>
+  reofferDispatches(
+    {
+      storage: env.hub.hub,
+      inTurn: env.inTurn,
+      random: randomBytes,
+      clock: { wallMs: env.scratch.clock.now },
+    },
+    env.source,
+    signal,
+  );
+
+test.each([
+  ["offered again", 1],
+  ["rebuilt after the issue changed", 2],
+] as const)(
+  "a declined dispatch is not %s when the tracker refuses the Hub during its last read",
+  async (_name, nth) => {
+    const { env, workId, seed } = await openLinearDispatch();
+    await using _env = env;
+    const expectedEvidenceRevision = await seed("backlog");
+    const answer = await env.dispatchRequest({
+      workId,
+      expectedEvidenceRevision,
+    });
+    expect(answer.status).toBe(200);
+    const [event] = (await env.feed.poll(null)).events;
+    if (event?.kind !== "work.offered") throw new Error("Missing first offer");
+    const signal = new AbortController().signal;
+    const host = hostHub(env.host.state, env.scratch.clock);
+    expect(await host.decline(event.payload, "policy-refused", signal)).toBe(
+      true,
+    );
+    // Either lets the host that declined be offered it again.
+    if (nth === 2) await seed("unstarted");
+    else await env.host.restart();
+    await env.feed.poll(null);
+    const tracker = refuseDuringBase(env, nth);
+    const offers = async () =>
+      (await env.feed.poll(null)).events.map(({ kind }) => kind);
+    await reofferAll(env, signal);
+    expect(tracker.baseReads).toBe(nth);
+    expect(await offers()).not.toContain("work.offered");
+    tracker.isReadable = true;
+    await reofferAll(env, signal);
+    expect(await offers()).toContain("work.offered");
+  },
+);
+
 test("an explicit Linear dispatch can be rebuilt after a decline and an issue change", async () => {
   const { env, workId, seed } = await openLinearDispatch();
   await using _env = env;
@@ -578,16 +680,7 @@ test("an explicit Linear dispatch can be rebuilt after a decline and an issue ch
     true,
   );
   await seed("unstarted");
-  await reofferDispatches(
-    {
-      storage: env.hub.hub,
-      inTurn: env.inTurn,
-      random: randomBytes,
-      clock: { wallMs: env.scratch.clock.now },
-    },
-    env.source,
-    signal,
-  );
+  await reofferAll(env, signal);
   const next = await env.feed.poll(null);
   expect(next.events[0]?.payload).toMatchObject({
     workId,
@@ -596,7 +689,7 @@ test("an explicit Linear dispatch can be rebuilt after a decline and an issue ch
 });
 
 /** The administrator's `dispatch` command on the same Hub. */
-function command(env: Awaited<ReturnType<typeof openLinearDispatch>>["env"]) {
+function command(env: LinearEnv) {
   return createDispatch({
     storage: env.storage,
     clock: { wallMs: env.scratch.clock.now },

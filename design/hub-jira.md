@@ -1,14 +1,14 @@
 # Jira Cloud as a source of the hosted Hub: design
 
-**What problem this solves.** The hosted Hub reads issues from GitHub and
-Linear only. A team that tracks its work in Jira Cloud cannot have the Hub
+**What problem this solves.** The hosted Hub reads issues from GitHub,
+Linear and Jira Cloud, and starts work on those of GitHub and Linear only. A team that tracks its work in Jira Cloud cannot have the Hub
 pick up its issues, claim them and report back on them. The skills and the
 local dispatcher already have a Jira Cloud adapter, but the Hub and its
 dispatcher cannot use it. With this built, a team keeps its code on GitHub
 and its issues in Jira Cloud, and the Hub serves those issues as it serves
 Linear's.
 
-This is the design of [plan.md](plan.md) item 65. Steps 1 to 3 of its
+This is the design of [plan.md](plan.md) item 65. Steps 1 to 4 of its
 [build order](#build-order) are built.
 
 ## What it starts from
@@ -20,7 +20,7 @@ from the source instance's ID in one place
 ([`source-kind.ts`](../packages/protocol/src/source-kind.ts)): a Jira site's
 is `jira.<cloudId>`. The dispatcher refuses an issue of a kind it has no
 tracker for. In the Hub, the settings file keeps one entry per kind
-(`sources.github`, `sources.linear`). The subjects the Hub serves and the
+(`sources.github`, `sources.linear`, `sources.jira`). The subjects the Hub serves and the
 pickup labels come from one list of typed sources
 ([`sources-config.ts`](../packages/hub/src/program/sources-config.ts)), and
 the breaker keys, the tracker's lister and the webhook's route and signature
@@ -30,7 +30,13 @@ files, its webhook handler and how its issues map to a repository. A new
 kind brings its own. A source with a REST API reads through
 [`rest-transport.ts`](../packages/hub/src/adapters/sources/rest-transport.ts),
 which shares the breaker, the budget and the quota wait with the GraphQL
-sources. Only GitHub and Linear are configured kinds so far.
+sources.
+
+**The Hub has a small Jira reader of its own**
+([`jira-reader.ts`](../packages/hub/src/intake/jira-reader.ts)). The harness
+package depends on the Hub's, so the Hub cannot import the Jira core from it.
+A project is known by its numeric ID, and an issue by its own, because both
+stay when somebody renames the project's key. People see the key.
 
 **The pure Jira core is separate from the harness's runtime.** It sits under
 [`packages/harness/src/shared/tracker/jira/core/`](../packages/harness/src/shared/tracker/jira/core/)
@@ -96,7 +102,7 @@ credential's Jira profile, so the Hub writes the cursor in that zone and
 the margin covers a clock change. The cursor moves only once every page of
 a pass is read. An update that the index shows later than the overlap is
 found by a sweep that lists every open issue of the project, as the Hub's
-regular sweep does for the other sources. Jira's search index can lag a
+regular sweep does for the other sources, and those changed in the last day. Jira's search index can lag a
 write by "[a few seconds to
 minutes](https://developer.atlassian.com/cloud/jira/platform/search-and-reconcile/)",
 so a decision is never made from a search result. After its own writes the
@@ -444,8 +450,8 @@ webhook costs time, never an issue.
 
 ## Build order
 
-Each step is one pull request. Until step 4, a running Hub serves GitHub
-and Linear issues as before.
+Each step is one pull request. Without `sources.jira`, a running Hub
+serves GitHub and Linear issues as before.
 
 1. **Room for a third source in identity.** A source kind replaces the
    "GitHub, else Linear" tests; the tracker-assignment claim key includes
