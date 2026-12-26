@@ -4,6 +4,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -16,6 +17,8 @@ import {
   spawnSync,
   withoutLeakyGitEnv,
 } from "../../plugin/shared/guarded-git-spawn.ts";
+import { load } from "../../plugin/shared/vendor/js-yaml.mjs";
+import { protectedPaths } from "../../packages/hub/src/work/merge-controls.ts";
 import { writeWorkingArtifact } from "./artifact.ts";
 
 /** The harness run from its sources: none is installed here. */
@@ -49,14 +52,15 @@ beforeAll(() => {
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-function copiedPreToolHook(): string {
+/** The arguments the copy's registration gives to Bun. */
+function copiedPreToolHook(): string[] {
   const registration = JSON.parse(
     readFileSync(join(cache, "hooks", "hooks.json"), "utf8"),
   ) as { hooks: { PreToolUse: { hooks: { command: string }[] }[] } };
   const command = registration.hooks.PreToolUse[0]?.hooks[0]?.command ?? "";
-  const relative = /\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)"/.exec(command)?.[1];
-  expect(relative).toBeDefined();
-  return join(cache, relative ?? "missing");
+  const files = [...command.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)"/g)];
+  expect(files).not.toEqual([]);
+  return files.map((match) => join(cache, match[1] ?? "missing"));
 }
 
 test.each([false, true])(
@@ -92,7 +96,7 @@ test.each([false, true])(
       );
       expectSpawnExit({ ...directive, exitCode: directive.status }, 0);
     }
-    const result = spawnSync(process.execPath, [copiedPreToolHook()], {
+    const result = spawnSync(process.execPath, copiedPreToolHook(), {
       cwd: scratch,
       env: passEnv,
       encoding: "utf8",
@@ -165,3 +169,27 @@ try {
     expect(out.mergeErr).toContain("refusing direct forge merge");
   },
 );
+
+test("a merge that touches the drive-pass rule or its start needs a person", () => {
+  const repo = join(import.meta.dir, "..", "..");
+  const config = load(
+    readFileSync(join(repo, ".config", "jig.yaml"), "utf8"),
+  ) as { pull_requests: { merge: { protected_paths: string[] } } };
+  const rule = readdirSync(join(repo, "plugin", "shared"))
+    .filter((name) => /^drive-pass-.*\.ts$/.test(name))
+    .map((name) => `plugin/shared/${name}`);
+  expect(rule).toContain("plugin/shared/drive-pass-guard.ts");
+  const paths = [
+    "plugin/hooks/hooks.json",
+    "plugin/hooks/turn-budget-guard.ts",
+    "plugin/runtime/drive-pass-start.ts",
+    ...rule,
+  ];
+  const found = protectedPaths({
+    paths,
+    regularPaths: paths,
+    checkRequired: false,
+    protectedGlobs: config.pull_requests.merge.protected_paths,
+  });
+  expect(found?.paths).toEqual(paths.toSorted());
+});

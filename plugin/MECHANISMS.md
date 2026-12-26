@@ -581,7 +581,10 @@ its own records (ledger, lease, mailbox), described below.
 - **Reasoned.** Every session, which the guard acts on; the session decides
   how to write its handoff.
 - **If it fails.** The session sees a hook error and the call goes through.
-  A defect is a Jig change.
+  Inside a drive pass on Claude Code, where the guard also refuses direct
+  pushes and merges, `runtime/drive-pass-start.ts` refuses the call when the
+  guard ends without an answer or gives none within 7 seconds. A defect is a
+  Jig change.
 
 ### The audit: probes and judgement
 
