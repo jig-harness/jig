@@ -29,10 +29,13 @@ import { countedFor } from "./other-report.ts";
 import { horizons } from "./periods.ts";
 import { progressOf } from "./publish.ts";
 import { checkDigest, isDisputed } from "./samples.ts";
+import { nextOldWork, oldWorkGoes } from "./old-work.ts";
 
 /** How many facts one decision removes. Each takes several writes, and nothing
  * else is answered meanwhile. */
 const BATCH = 40;
+/** How many batches of old work one decision looks at while all of it stays. */
+const LOOKS = 5;
 
 interface Remains {
   readonly partition: string;
@@ -64,6 +67,7 @@ function remember(tx: Queries, fact: Remains) {
 /** Delete a fact with its earlier revisions. The rows that belong to it go
  * first, because replay applies every deletion on its own. */
 export function removeFact(tx: Queries, fact: Evidence) {
+  if (fact.partition === "work") oldWorkGoes(tx, fact);
   const rows = sql`p=${fact.partition} AND source=${fact.source} AND event_id=${fact.eventId}
     AND revision IN (SELECT revision FROM observation WHERE p=${fact.partition} AND source=${fact.source}
       AND event_id=${fact.eventId} AND run_id IS ${fact.runId} AND revision<=${fact.revision})`;
@@ -141,6 +145,7 @@ function trimFacts(
   tx: Queries,
   { partition, beforeMs, dailyMs }: Cut,
   boundaries: BoundaryReader,
+  range = sql`${countedSql}<${beforeMs}`,
 ) {
   const kept =
     partition === "work"
@@ -148,7 +153,7 @@ function trimFacts(
       : sql`(${OPEN_ITEM} OR ${NEWEST_SCOPE})`;
   const old = readEvidence(
     tx,
-    sql`o.p=${partition} AND o.source NOT IN ('tracker','forge','ci') AND ${countedSql}<${beforeMs}
+    sql`o.p=${partition} AND o.source NOT IN ('tracker','forge','ci') AND ${range}
       AND ${newestSql} AND NOT ${kept} ${countedOrder} LIMIT ${BATCH}`,
   );
   const going = new Set(old.map(factKey));
@@ -176,6 +181,22 @@ function trimFacts(
       });
     removeFact(tx, fact);
   }
+  return old;
+}
+
+/** Remove the next batch of old work. Rows that have to stay are looked at
+ * once. Answers true while there may be more to look at. */
+function trimWork(tx: Queries, cut: Cut, boundaries: BoundaryReader) {
+  for (let look = 0; look < LOOKS; look++) {
+    const next = nextOldWork(tx, cut.beforeMs, BATCH);
+    if (!next) return false;
+    const gone = trimFacts(tx, cut, boundaries, next.range);
+    // The next step looks at this batch again, since the decision may be undone.
+    if (gone.length > 0) return true;
+    next.stay();
+    if (next.isLast) return false;
+  }
+  return true;
 }
 
 const LATER =
@@ -266,7 +287,7 @@ function trimCharges(
 }
 
 /** Remove one batch of evidence that has had its time. Nothing goes before the
- * totals of its day are stored. */
+ * totals of its day are stored. Answers true while old work is left to look at. */
 export function trimEvidence(tx: Queries, partition: string, nowMs: number) {
   const { evidenceMs, dailyMs } = horizons(nowMs);
   const { dayMs } = progressOf(tx, partition);
@@ -276,10 +297,16 @@ export function trimEvidence(tx: Queries, partition: string, nowMs: number) {
     dailyMs,
   };
   const boundaries = boundaryReader(tx);
+  if (partition === "work") {
+    // Work has no checks and no reports of a source.
+    const more = trimWork(tx, cut, boundaries);
+    trimCharges(tx, cut, boundaries);
+    return more;
+  }
   trimFacts(tx, cut, boundaries);
   trimChecks(tx, cut, boundaries);
   trimReports(tx, cut, evidenceMs);
-  if (partition === "work") trimCharges(tx, cut, boundaries);
+  return false;
 }
 
 const batchOf = (table: string, where: SQL) =>

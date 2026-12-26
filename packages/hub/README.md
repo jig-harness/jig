@@ -4904,6 +4904,11 @@ goes on ten minutes later, so a pass counts up to 100,000 checks or removes up
 to 20,000 reports of them. A Hub that was away for a month with 100,000 facts a
 day in one repository has its totals after about five hours.
 
+Old work that has to stay is looked at once, 200 rows in one decision, and not
+again at each step. The Hub keeps its place in memory. It goes back when old
+evidence arrives late, and starts again after a purge, on the next day and after
+a restart.
+
 ### Reading measurements
 
 `measurementRows` answers the single facts of one partition,

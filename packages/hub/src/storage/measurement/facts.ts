@@ -21,6 +21,7 @@ import {
   kindOf,
   readEvidence,
 } from "./model.ts";
+import { oldWorkAdded } from "./old-work.ts";
 import { type Change, changeOf, evidenceChanged } from "./publish.ts";
 
 export type Fact = Omit<
@@ -66,6 +67,7 @@ export function insertFact(tx: Queries, fact: Fact) {
       ${fact.observedAtMs},${fact.coverage},${fact.workId ?? null},${fact.attempt ?? null},${fact.generation ?? null},
       ${fact.hostId ?? null},${fact.runId ?? null},${fact.parentRunId ?? null},${fact.externalActorId ?? null},NULL,
       ${boundary},${canonicalJson(fact.details)})`);
+  if (fact.partition === "work") oldWorkAdded(tx, countedAt(fact));
 }
 
 type Named = Pick<Fact, "partition" | "source" | "eventId">;
