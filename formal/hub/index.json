@@ -1692,10 +1692,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "39e634dd19edf579370d9c94556b7154d81417f253e37715df2566437feb9966",
+      "specSha256": "16e72123b3199843e366f0f6a6e54535fff5f64a03b61a1df9e645a903535bd6",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "Corrects the catalog failure-code note for effect.sent-text from lease-lost to reconciliation-proof-invalid and notes not-found for unknown or unowned reservations; no Hub transition, state, owner or lock changes."
+      "unchangedReason": "Clarifies effect.sent-text coded failure mode wording to match the HTTP handler (reconciliation-proof-invalid for settled effects or invocationId mismatch, not-found for unknown or unowned reservations, never lease-lost); OP-EFF-09 behavior and models are unchanged."
     },
     {
       "id": "OP-EFF-10",

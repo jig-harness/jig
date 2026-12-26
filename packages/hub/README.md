@@ -654,19 +654,54 @@ leave the database as it is.
 Releases before this one did not do that. A power failure during the start after
 such an error could leave a database whose pages or indexes do not fit each
 other. No start looks for that, since the check reads the whole file: a Hub can
-serve from a damaged index. `backup` finds it and refuses. To look yourself, or
-to repair it:
+serve from a damaged index. `backup` refuses when the damage is in the data or
+its indexes. It checks its copy, which leaves unused pages out, so damage in
+those shows only in step 2.
+
+After a write error the log can hold a commit that is on no disk. Any program
+that opens the database to write, such as `sqlite3` without `-readonly`, moves
+that commit into the database when it closes, and a power failure then damages
+it. So do these steps in this order, as the service account. They need the
+`sqlite3` program (on Debian and Ubuntu the package `sqlite3`); if you can't
+install it, do step 1 and then step 6, which needs none:
 
 1. Stop the Hub, keep it from starting again by itself, and keep a copy of the
    database with its `-wal` and `-run` files.
-2. As the service account, make every index again and check the result:
+2. Look at the whole file without changing it:
+
+   ```sh
+   sqlite3 -readonly /var/lib/hub/hub.sqlite 'PRAGMA integrity_check;'
+   ```
+
+   If the answer is `ok`, there is nothing to repair: start the Hub.
+3. Put a copy of the log that is on the disk in its place. Without a `-wal`
+   file, go on with step 4. Only if the last line is `done` is the copy on the
+   disk. Otherwise the disk still refuses: repair or replace it, mount its file
+   system again if it became read-only, and begin this step again.
+
+   ```sh
+   cd /var/lib/hub &&
+     cp -p hub.sqlite-wal hub.sqlite-wal.new &&
+     dd if=hub.sqlite-wal of=hub.sqlite-wal.new bs=1M conv=notrunc,fsync &&
+     mv hub.sqlite-wal.new hub.sqlite-wal &&
+     dd if=/dev/null of=hub.sqlite-wal conv=notrunc,fsync &&
+     echo done
+   ```
+
+   The second `dd` writes nothing into the log. It makes the disk take the new
+   name, and reports an error. This was tried on ext4; other file systems may
+   not promise it. Don't use `sync` instead: on some systems, such as Ubuntu
+   26.04, `sync` with a file name reports no error, and `sync -f` can report an
+   old one from before the disk was repaired.
+
+4. Make every index again and check the result:
 
    ```sh
    sqlite3 /var/lib/hub/hub.sqlite 'REINDEX; PRAGMA integrity_check;'
    ```
 
-3. If the answer is `ok`, start the Hub and take a new backup.
-4. With any other answer or an error, put back a backup made before the damage,
+5. If the answer is `ok`, start the Hub and take a new backup.
+6. With any other answer or an error, put back a backup made before the damage,
    or delete the database with its `-wal` and `-shm` files and `provision` a new
    one. Then run `restore`, which replays from the recovery log what is missing,
    as [Back up and restore](#back-up-and-restore) says.

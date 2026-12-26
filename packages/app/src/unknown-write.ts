@@ -161,8 +161,8 @@ export class UnknownWrite {
   }
 
   /** The text that was sent, as the characters it is, or that it is unknown. */
-  #text({ text }: WriteCheck): HTMLElement[] {
-    if (text === undefined) return [];
+  #text({ text, sentAtMs }: WriteCheck): HTMLElement[] {
+    if (text === undefined || (text === null && sentAtMs === null)) return [];
     if (text === null)
       return [h("p", "muted", "Jig does not know the text that was sent.")];
     const said = text.text ? revealProse(text.text) : "(no text)";

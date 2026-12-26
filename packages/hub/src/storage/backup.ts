@@ -3,6 +3,7 @@ import { closeSync, fsyncSync, linkSync, openSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import {
   DamagedDatabase,
+  HubStorageError,
   type ListenerStorageConfig,
   storageFailure,
   verifyStored,
@@ -26,6 +27,18 @@ function requireWhole(path: string) {
   if (found !== "ok") throw new DamagedDatabase(`integrity_check: ${found}`);
 }
 
+/** Refuse a database that no Hub may open. Rows seem to refer to nothing when an
+ * index misses a key, so look for damage before that is the answer. */
+function requireValid(config: ListenerStorageConfig) {
+  try {
+    verifyStored(config);
+  } catch (error) {
+    if (error instanceof HubStorageError && error.code === "invalid-database")
+      requireWhole(config.databasePath);
+    throw error;
+  }
+}
+
 /** Copy the committed state to a new file that `check` accepts. The Hub may
  * keep serving. */
 export async function writeBackup(
@@ -33,14 +46,14 @@ export async function writeBackup(
   target: string,
   check: (copy: ListenerStorageConfig) => Promise<unknown>,
 ) {
-  verifyStored(config);
   const partial = `${target}.${randomUUID()}.partial`;
   try {
     const copy = { ...config, databasePath: partial };
     try {
+      requireValid(config);
       copyDatabase(config.databasePath, partial);
-      verifyStored(copy);
       requireWhole(partial);
+      verifyStored(copy);
     } catch (error) {
       // SQLite can refuse a damaged page before anything reports it.
       throw storageFailure(error);

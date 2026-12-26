@@ -233,13 +233,23 @@ test("backup refuses a database with a damaged index until the documented repair
     const whole = at("whole.sqlite");
     copyFileSync(database, whole);
     const backup = at("backup.sqlite");
-    for (const header of ["unreadable", "empty"] as const) {
-      copyFileSync(whole, database);
-      damageIndex(database, header);
-      run("backup", overrides, 'section "After the database is damaged"', [
-        backup,
-      ]);
-      expect(readdirSync(dirname(backup)).join()).not.toContain("backup");
+    for (const referred of [false, true]) {
+      if (referred) {
+        // A row that refers to one whose key the empty index lacks. Without it
+        // only the check of the finished copy finds that damage.
+        using db = new Database(whole, { readwrite: true });
+        db.run(
+          "INSERT INTO replay (caller,operation,retry_key,p,payload_digest,op_id,outcome,received_ms) VALUES ('a','b','c','work','d','e','f',0)",
+        );
+      }
+      for (const header of ["unreadable", "empty"] as const) {
+        copyFileSync(whole, database);
+        damageIndex(database, header);
+        run("backup", overrides, 'section "After the database is damaged"', [
+          backup,
+        ]);
+        expect(readdirSync(dirname(backup)).join()).not.toContain("backup");
+      }
     }
     expect(integrity(database)).not.toBe("ok");
     {
@@ -414,7 +424,12 @@ test("each refusal of the log says in one line what happened, where and what to 
     refused("restore", "log-missing", log, provisionAgain);
     expect(existsSync(log)).toBe(false);
     writeFileSync(`${log}-wal`, "entries of a lost log");
-    refused("provision", "log-leftovers", `${log}-wal`, provisionAgain);
+    refused(
+      "provision",
+      "log-leftovers",
+      `${log}-wal`,
+      "run the command again",
+    );
     rmSync(`${log}-wal`);
     run("provision", logAt(log));
 
@@ -556,6 +571,14 @@ test("rebuild-log makes a lost log from its copy under a new recovery epoch", as
     for (const suffix of ["", "-wal", "-shm", "-note"])
       rmSync(log + suffix, { force: true });
     expect(existsSync(log)).toBe(false);
+    writeFileSync(`${log}-note`, "leftover note");
+    const leftover = run("rebuild-log", overrides, "log-leftovers").trimEnd();
+    expect(leftover.split("\n").at(-1) ?? "").toStartWith(
+      `log-leftovers: ${log}-note: `,
+    );
+    expect(leftover).toContain("run the command again");
+    expect(leftover).not.toContain("main.js provision");
+    rmSync(`${log}-note`);
     const output = run("rebuild-log", overrides);
     const rebuilt = JSON.parse(output.trim()) as {
       rebuilt: { coordinatorFenceToken: number; recoveryEpoch: number };

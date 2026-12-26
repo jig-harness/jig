@@ -1,11 +1,11 @@
 // Scope: what the report of a Linear test that stands still says.
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HubRequest } from "../../packages/hub/src/server/types.ts";
 import { openTrace } from "./hub-linear-e2e-trace.ts";
-import { approveWaitingLine } from "./hub-linear-e2e-world.ts";
+import { approveWaitingLine, openE2eWorld } from "./hub-linear-e2e-world.ts";
 
 const REQUEST = {} as HubRequest;
 let stateDir = "";
@@ -95,13 +95,39 @@ test("a report that is not due yet holds no process open", () => {
   expect(timers.map((timer) => timer.hasRef())).toEqual([false]);
 });
 
-test("a report comes at its time, and none once disposed", async () => {
-  const told = Promise.withResolvers<string>();
-  using errors = spyOn(console, "error").mockImplementation((text: string) =>
-    told.resolve(text),
-  );
-  trace.tellAt(0)[Symbol.dispose]();
-  using _ = trace.tellAt(1);
-  expect(await told.promise).toContain("the test world opens");
-  expect(errors).toHaveBeenCalledTimes(1);
+test("a report comes at its time and pending reports are canceled", () => {
+  jest.useFakeTimers();
+  try {
+    using errors = spyOn(console, "error").mockImplementation(() => undefined);
+    {
+      using _reports = trace.tellAt(10, 20, 30);
+      jest.advanceTimersByTime(10);
+      expect(errors).toHaveBeenCalledTimes(1);
+      expect(errors).toHaveBeenCalledWith(
+        expect.stringContaining("the test world opens"),
+      );
+    }
+
+    jest.advanceTimersByTime(20);
+    expect(errors).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test("a setup error cancels pending reports", async () => {
+  jest.useFakeTimers();
+  try {
+    using errors = spyOn(console, "error").mockImplementation(() => undefined);
+    const failure = new Error("Linear fixture setup failed");
+    using _serve = spyOn(Bun, "serve").mockImplementationOnce(() => {
+      throw failure;
+    });
+
+    await expect(openE2eWorld(false, [10, 20])).rejects.toBe(failure);
+    jest.advanceTimersByTime(20);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
 });
