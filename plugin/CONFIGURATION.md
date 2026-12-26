@@ -915,10 +915,11 @@ pass for. Three checks per tool, `pass:<tool>:places`, `:network` and
 - **could not be tested**: the probe had no answer, a folder cannot be listed
   but may still give a file by name, a place, or a folder a link to it leads through, is closed only by a mode that this
   account owns and can change, a variable names a proxy where no direct
-  connection opens, or a Codex sandbox can hold a pass's commands (Codex
+  connection opens, a Codex sandbox can hold a pass's commands (Codex
   without `drive.codex_bypass` and without `danger-full-access` as the
-  effective sandbox in `drive.codex_pass_args`), which the doctor cannot look
-  into.
+  effective sandbox in accepted `drive.codex_pass_args`), or
+  `drive.codex_pass_args` carries arguments Codex rejects or the doctor
+  cannot resolve.
 
 To ask about the network, each run opens one connection to `1.1.1.1`, port 443,
 sends nothing and closes it. With `jig doctor --offline`, Jig opens no
