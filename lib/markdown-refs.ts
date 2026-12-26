@@ -14,8 +14,23 @@ export const FENCE_LINE = new RegExp(
 // quoted block still separates the prose around it.
 export const QUOTE_MARKERS = /^(?:[ \t]*>)*/;
 const DEF_PREFIX = new RegExp(`^(${CONTAINERS} {0,3})\\[`);
+const CONTAINER_MARKERS = /^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t])))*/;
+const LIST_MARKER_END = /(?:^|[ \t>])(?:[-+*]|\d{1,9}[.)])$/;
+const INTERRUPT_LIST_END = /(?:^|[ \t>])(?:[-+*]|1[.)])$/;
 const ATX_OR_RULE =
   /^[ \t]*(?:#{1,6}(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
+const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
+const INDENTED_CODE = /^(?: {4}|\t)/;
+const HTML_BLOCKS: readonly [RegExp, RegExp][] = [
+  [
+    /^ {0,3}<(?:pre|script|style|textarea)(?:[\s>]|$)/i,
+    /<\/(?:pre|script|style|textarea)>/i,
+  ],
+  [/^ {0,3}<!--/, /-->/],
+  [/^ {0,3}<\?/, /\?>/],
+  [/^ {0,3}<![A-Za-z]/, />/],
+  [/^ {0,3}<!\[CDATA\[/, /\]\]>/],
+];
 const LABEL_LINE_BREAK = /\r?\n|\r/g;
 const STRIP_LINE_CONTAINERS = new RegExp(`^${CONTAINERS}`);
 export const MAX_LABEL_LEN = 999;
@@ -113,12 +128,17 @@ interface RefCandidate {
 
 interface DefScanState {
   openFence: FenceOpen | undefined;
+  htmlEnd: RegExp | undefined;
+  htmlQuoteDepth: number;
   canStartDef: boolean;
+  quoteDepth: number;
+  inList: boolean;
 }
 
 interface FenceOpen {
   mark: string;
   start: number;
+  quoteDepth: number;
 }
 
 interface RefHit {
@@ -151,7 +171,7 @@ export function flattenLabel(label: string): string {
   return label
     .replace(LABEL_LINE_BREAK, "\n")
     .split("\n")
-    .map((line, i) => (i === 0 ? line : line.replace(/^[ \t]*>[ \t]?/, "")))
+    .map((line, i) => (i === 0 ? line : line.replace(QUOTE_MARKERS, "")))
     .join(" ")
     .replace(/[ \t\r\n]+/g, " ")
     .trim();
@@ -171,10 +191,28 @@ function skipHorizSpace(text: string, from: number): number {
   return i;
 }
 
-export function isClosingFenceLine(text: string, openMark: string): boolean {
+function countQuotes(text: string, end = text.length): number {
+  let depth = 0;
+  for (let i = 0; i < end; i++) if (text[i] === ">") depth += 1;
+  return depth;
+}
+
+export function fenceQuoteDepth(text: string): number {
+  const match = FENCE_LINE.exec(text);
+  if (!match?.[1]) return 0;
+  return countQuotes(text, text.indexOf(match[1]));
+}
+
+export function isClosingFenceLine(
+  text: string,
+  openMark: string,
+  openQuoteDepth?: number,
+): boolean {
   const match = FENCE_LINE.exec(text);
   if (!match) return false;
   const [, mark = "", rest = ""] = match;
+  if (openQuoteDepth !== undefined && fenceQuoteDepth(text) !== openQuoteDepth)
+    return false;
   return (
     mark[0] === openMark[0] &&
     mark.length >= openMark.length &&
@@ -483,7 +521,38 @@ function fenceOpener(line: SourceLine): FenceOpen | undefined {
   if (fence?.[1] === undefined) return undefined;
   const info = fence[2] ?? "";
   if (fence[1][0] === "`" && info.includes("`")) return undefined;
-  return { mark: fence[1], start: line.start };
+  return {
+    mark: fence[1],
+    start: line.start,
+    quoteDepth: fenceQuoteDepth(line.text),
+  };
+}
+
+function lineStructure(text: string): {
+  prefix: string;
+  after: string;
+  quoteDepth: number;
+  hasList: boolean;
+  interruptsWithList: boolean;
+} {
+  const prefix = CONTAINER_MARKERS.exec(text)?.[0] ?? "";
+  const sep =
+    prefix.length > 0 &&
+    (text[prefix.length] === " " || text[prefix.length] === "\t")
+      ? 1
+      : 0;
+  return {
+    prefix,
+    after: text.slice(prefix.length + sep),
+    quoteDepth: countQuotes(prefix),
+    hasList: LIST_MARKER_END.test(prefix),
+    interruptsWithList: INTERRUPT_LIST_END.test(prefix),
+  };
+}
+
+function htmlBlockEnd(after: string): RegExp | undefined {
+  for (const [start, end] of HTML_BLOCKS) if (start.test(after)) return end;
+  return undefined;
 }
 
 function isDefBoundary(text: string): boolean {
@@ -510,6 +579,80 @@ function registerDef(
   scan.defLabels.push([parsed.def.labelStart, parsed.def.labelEnd]);
 }
 
+function stepHtmlBlock(
+  line: SourceLine,
+  info: ReturnType<typeof lineStructure>,
+  state: DefScanState,
+): boolean {
+  if (state.htmlEnd !== undefined) {
+    if (info.quoteDepth < state.htmlQuoteDepth) {
+      state.htmlEnd = undefined;
+      state.canStartDef = true;
+    } else {
+      if (state.htmlEnd.test(line.text)) {
+        state.htmlEnd = undefined;
+        state.canStartDef = true;
+      }
+      state.quoteDepth = info.quoteDepth;
+      return true;
+    }
+  }
+  const endRe = htmlBlockEnd(info.after);
+  if (endRe === undefined) return false;
+  if (endRe.test(info.after)) state.canStartDef = true;
+  else {
+    state.htmlEnd = endRe;
+    state.htmlQuoteDepth = info.quoteDepth;
+    state.canStartDef = false;
+  }
+  state.quoteDepth = info.quoteDepth;
+  return true;
+}
+
+function stepBoundaryLine(
+  line: SourceLine,
+  info: ReturnType<typeof lineStructure>,
+  state: DefScanState,
+): boolean {
+  const opener = fenceOpener(line);
+  if (opener !== undefined) {
+    state.openFence = opener;
+    state.quoteDepth = info.quoteDepth;
+    return true;
+  }
+  if (isDefBoundary(line.text)) {
+    state.canStartDef = true;
+    state.quoteDepth = info.quoteDepth;
+    if (isBlankRest(line.text)) state.inList = false;
+    return true;
+  }
+  if (
+    !state.canStartDef &&
+    info.quoteDepth === state.quoteDepth &&
+    SETEXT_UNDERLINE.test(info.after)
+  ) {
+    state.canStartDef = true;
+    return true;
+  }
+  return false;
+}
+
+function updateContainerState(
+  line: SourceLine,
+  info: ReturnType<typeof lineStructure>,
+  state: DefScanState,
+): void {
+  const startsQuote = info.quoteDepth > state.quoteDepth;
+  const startsList =
+    info.hasList &&
+    (state.canStartDef || state.inList || info.interruptsWithList);
+  if (startsQuote || startsList) state.canStartDef = true;
+  state.quoteDepth = info.quoteDepth;
+  if (info.hasList) state.inList = true;
+  else if (info.prefix === "" && !/^[ \t]/.test(line.text))
+    state.inList = false;
+}
+
 function stepDefLine(
   content: string,
   lines: SourceLine[],
@@ -518,16 +661,11 @@ function stepDefLine(
   scan: DefScan,
 ): number {
   const line = lines[i] as SourceLine;
-  const opener = fenceOpener(line);
-  if (opener !== undefined) {
-    state.openFence = opener;
+  const info = lineStructure(line.text);
+  if (stepHtmlBlock(line, info, state) || stepBoundaryLine(line, info, state))
     return i;
-  }
-  if (isDefBoundary(line.text)) {
-    state.canStartDef = true;
-    return i;
-  }
-  if (!state.canStartDef) return i;
+  updateContainerState(line, info, state);
+  if (!state.canStartDef || INDENTED_CODE.test(info.after)) return i;
   const parsed = parseLinkDefAt(content, lines, i);
   if (parsed === undefined) {
     state.canStartDef = false;
@@ -535,7 +673,37 @@ function stepDefLine(
   }
   registerDef(content, parsed, scan, lines);
   state.canStartDef = true;
+  state.quoteDepth = lineStructure(
+    (lines[parsed.endLine] as SourceLine).text,
+  ).quoteDepth;
   return parsed.endLine;
+}
+
+/** Advance an open fenced block; returns true when line `i` was consumed by it. */
+function stepOpenFence(
+  lines: SourceLine[],
+  i: number,
+  state: DefScanState,
+  scan: DefScan,
+): boolean {
+  const fence = state.openFence;
+  if (fence === undefined) return false;
+  const line = lines[i] as SourceLine;
+  const depth = lineStructure(line.text).quoteDepth;
+  if (depth < fence.quoteDepth) {
+    const prevEnd = i > 0 ? (lines[i - 1] as SourceLine).end : fence.start;
+    scan.fencedRanges.push([fence.start, prevEnd]);
+    state.openFence = undefined;
+    state.canStartDef = true;
+    return false;
+  }
+  if (isClosingFenceLine(line.text, fence.mark, fence.quoteDepth)) {
+    scan.fencedRanges.push([fence.start, line.end]);
+    state.openFence = undefined;
+    state.canStartDef = true;
+    state.quoteDepth = depth;
+  }
+  return true;
 }
 
 function scanDefBlocks(content: string, lines: SourceLine[]): DefScan {
@@ -546,19 +714,17 @@ function scanDefBlocks(content: string, lines: SourceLine[]): DefScan {
     fencedRanges: [],
     defRanges: [],
   };
-  const state: DefScanState = { openFence: undefined, canStartDef: true };
+  const state: DefScanState = {
+    openFence: undefined,
+    htmlEnd: undefined,
+    htmlQuoteDepth: 0,
+    canStartDef: true,
+    quoteDepth: 0,
+    inList: false,
+  };
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] as SourceLine;
-    const fence = state.openFence;
-    if (fence === undefined) {
-      i = stepDefLine(content, lines, i, state, scan);
-      continue;
-    }
-    if (isClosingFenceLine(line.text, fence.mark)) {
-      scan.fencedRanges.push([fence.start, line.end]);
-      state.openFence = undefined;
-      state.canStartDef = true;
-    }
+    if (stepOpenFence(lines, i, state, scan)) continue;
+    i = stepDefLine(content, lines, i, state, scan);
   }
   if (state.openFence !== undefined)
     scan.fencedRanges.push([state.openFence.start, content.length]);
@@ -588,32 +754,17 @@ function refLabelAt(
   if (content[i] !== "[" || isEscaped(content, i)) return undefined;
   const close = scanLinkLabel(content, lines, i);
   if (close === undefined) return undefined;
-  const after = content[close + 1];
-  if (after === "(") return undefined;
-  if (after === "[" && content[close + 2] !== "]") {
-    const refClose = scanLinkLabel(content, lines, close + 1);
-    if (refClose === undefined) return { next: close + 1 };
-    const refRaw = content.slice(close + 2, refClose);
-    if (!refRaw.includes("`")) return { next: close + 1 };
-    return {
-      candidate: {
-        labelStart: close + 2,
-        labelEnd: refClose,
-        key: normalizeLabel(refRaw),
-        fullRef: true,
-      },
-      next: refClose + 1,
-    };
-  }
+  const fullRef = i > 0 && content[i - 1] === "]" && !isEscaped(content, i - 1);
+  if (!fullRef && content[close + 1] === "(") return { next: close + 1 };
   const labelStart = i + 1;
   const raw = content.slice(labelStart, close);
-  if (!raw.includes("`")) return undefined;
+  if (!raw.includes("`")) return { next: close + 1 };
   return {
     candidate: {
       labelStart,
       labelEnd: close,
       key: normalizeLabel(raw),
-      fullRef: false,
+      fullRef,
     },
     next: close + 1,
   };
@@ -719,7 +870,7 @@ function resolveCandidates(
       def,
     };
     if (candidate.fullRef) fullRefLabels.push(entry);
-    else labels.push(entry);
+    labels.push(entry);
   }
   return { labels, fullRefLabels };
 }
@@ -760,142 +911,6 @@ function resolveCandidateDefs(
     if (def !== undefined) resolved.set(candidate, def);
   }
   return resolved;
-}
-
-export interface TrimRange {
-  start: number;
-  end: number;
-}
-
-function codePointSpan(text: string, index: number): [number, number] {
-  const cp = text.codePointAt(index) ?? 0;
-  return [index, index + (cp > 0xffff ? 2 : 1)];
-}
-
-function inBacktickSpan(text: string): boolean[] {
-  const inside = new Array<boolean>(text.length).fill(false);
-  const runs = [...text.matchAll(/`+/g)].map((m) => [
-    m.index,
-    m.index + m[0].length,
-  ]);
-  for (let i = 0; i < runs.length; i++) {
-    const [openStart, openEnd] = runs[i] as [number, number];
-    const len = openEnd - openStart;
-    for (let j = i + 1; j < runs.length; j++) {
-      const [closeStart, closeEnd] = runs[j] as [number, number];
-      if (closeEnd - closeStart === len) {
-        for (let k = openEnd; k < closeStart; k++) inside[k] = true;
-        i = j;
-        break;
-      }
-    }
-  }
-  return inside;
-}
-
-const ALNUM = /[A-Za-z0-9]/;
-const LETTER = /\p{L}/u;
-const UNSAFE_NEIGHBOR = /[&;:@<>/.~_*\\`[\]]/;
-
-interface LabelChar {
-  start: number;
-  end: number;
-  ch: string;
-  prev: string;
-  next: string;
-  /** Neither neighbour is a character that could change the label's syntax. */
-  safe: boolean;
-}
-
-function* labelChars(text: string): Generator<LabelChar> {
-  for (let i = 0; i < text.length; ) {
-    const [start, end] = codePointSpan(text, i);
-    const prev = i > 0 ? (text[i - 1] ?? "") : "";
-    const next = end < text.length ? (text[end] ?? "") : "";
-    const safe = !UNSAFE_NEIGHBOR.test(prev) && !UNSAFE_NEIGHBOR.test(next);
-    yield { start, end, ch: text.slice(start, end), prev, next, safe };
-    i = end;
-  }
-}
-
-/** Which trim tier an ASCII letter or digit falls in, if any. */
-function alnumTier(c: LabelChar, inCode: boolean): 1 | 2 | 3 | undefined {
-  if (!ALNUM.test(c.ch)) return undefined;
-  const flanked = ALNUM.test(c.prev) && ALNUM.test(c.next);
-  if (inCode) return flanked ? 2 : undefined;
-  if (!c.safe) return undefined;
-  return flanked ? 1 : 3;
-}
-
-function pushInteriorAlnum(
-  text: string,
-  inside: boolean[],
-  tier1: TrimRange[],
-  tier2: TrimRange[],
-  tier3: TrimRange[],
-): void {
-  const tiers = { 1: tier1, 2: tier2, 3: tier3 };
-  for (const c of labelChars(text)) {
-    const tier = alnumTier(c, inside[c.start] === true);
-    if (tier !== undefined) tiers[tier].push({ start: c.start, end: c.end });
-  }
-}
-
-function pushFallbackChars(
-  text: string,
-  inside: boolean[],
-  target: TrimRange[],
-): void {
-  for (const c of labelChars(text)) {
-    const trimmable =
-      inside[c.start] === true
-        ? c.ch !== "`" && !/\s/.test(c.ch)
-        : LETTER.test(c.ch) && c.safe;
-    if (trimmable) target.push({ start: c.start, end: c.end });
-  }
-}
-
-/**
- * Choose non-overlapping character ranges inside `[labelStart, labelEnd)` whose
- * removal frees at least `deficit` UTF-8 bytes so a marked label stays within
- * CommonMark's 999-byte limit without altering backticks, brackets, escapes,
- * whitespace, or delimiter neighbors.
- */
-export function planLabelTrims(
-  content: string,
-  labelStart: number,
-  labelEnd: number,
-  deficit: number,
-): TrimRange[] | undefined {
-  if (deficit <= 0) return [];
-  const text = content.slice(labelStart, labelEnd);
-  const inside = inBacktickSpan(text);
-  const tier1: TrimRange[] = [];
-  const tier2: TrimRange[] = [];
-  const tier3: TrimRange[] = [];
-  pushInteriorAlnum(text, inside, tier1, tier2, tier3);
-  const fallback: TrimRange[] = [];
-  pushFallbackChars(text, inside, fallback);
-  const candidates = [...tier1, ...tier2, ...tier3, ...fallback];
-
-  const chosen: TrimRange[] = [];
-  const used = new Set<number>();
-  let freed = 0;
-  for (const range of candidates) {
-    if (used.has(range.start)) continue;
-    used.add(range.start);
-    chosen.push({
-      start: labelStart + range.start,
-      end: labelStart + range.end,
-    });
-    freed += utf8Bytes(
-      content.slice(labelStart + range.start, labelStart + range.end),
-    );
-    if (freed >= deficit) {
-      return chosen.sort((a, b) => a.start - b.start);
-    }
-  }
-  return undefined;
 }
 
 export function collectLinkRefs(
