@@ -38,7 +38,8 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
 Without `--reply`, each prints what it would do and the confirmation line a
 person posts on the epic: `Confirm <mode> <KEY> sha256:<digest>`, where the
 digest binds the mode, the epic, the verdict comment's link, the scope
-input, and the children and operator steps the mode moves. A person with
+input, the children and operator steps the mode moves, and the standing list
+that receives person checks and operator steps. A person with
 tracker write authority posts a reply on the epic whose last line is that
 line, after the verdict. Run the command again with `--reply "<the reply's
 URL>"`; an edited reply, one on another issue, one posted before the verdict
@@ -57,22 +58,50 @@ or one naming another digest is refused.
 - **`--settle-followups`** closes only an `ACCEPT-WITH-FOLLOWUPS` that still
   matches the epic, on one confirmation and with no second review. File the
   bugs and follow-ups the person approved first, `related` to the epic and
-  outside it, and name them in the scope input's `remainder`: the command
-  checks and prints them. Unlike a waiver's remainder, one may already be
-  started or done. The command then:
+  outside it. Every proposal in the verdict's report needs an answer in the
+  scope input, by the title the report gave it: `remainder` with its issue
+  when it was filed, or `declined` when the person turned it down or filed it
+  under another title (name that issue in `remainder` too). The command
+  checks and prints both. Unlike a waiver's remainder, a filed one may already
+  be started or done.
+
+  ```json
+  {
+    "scopes": [
+      {
+        "epic": "#123",
+        "plan": null,
+        "roadmap": null,
+        "remainder": [{"title": "Export drops the last row", "issue": "#456"}],
+        "declined": ["Tidy the export dialog"]
+      }
+    ]
+  }
+  ```
+
+  The command then:
   1. moves each person check to the standing `issue_tracker.person_checks`
      list, and each ordinary tail and open ordinary child out of the epic,
-     linked to it by a `related` relation. A child that has not started goes
-     to the backlog; an open ordinary child under way keeps its state;
+     linked to it by a `related` relation. An ordinary child that has not
+     started goes to the backlog; one under way keeps its state. A new
+     verdict, or a confirmation edited or removed, stops the remaining moves;
   2. records the epic's operator steps on the standing list once, and refuses
      a checklist it cannot read;
-  3. reads the epic again and closes it when the verdict still stands and no
-     child was added, reopened or finished meanwhile. Otherwise the epic
-     stays open and needs a fresh `/jig:accept-epic`.
+  3. reads the epic again and closes it when the verdict, the confirmation
+     and the filed follow-ups still stand, the epic's title, description,
+     labels and state are the confirmed ones, and no child was added,
+     reopened or finished meanwhile. Otherwise the epic stays open and the
+     message says what changed.
+
+  When a run is interrupted, repeat it with the same `--reply`: it recognizes
+  the children it already moved by the comment it left on each, and finishes
+  the rest without writing anything twice.
 
   A status-page entry still on the integration branch does not block: the
   output (`statusLeftovers`) and the closing comment name it, for a pull
-  request to remove.
+  request to remove. When the epic mentions a status page and neither its
+  title nor the scope input names an entry (`statusSource` is `ambiguous`),
+  nothing was checked, and the closing comment says so.
 
 On a host where an unattended pass shares the person's tracker login, the
 confirmation reply is process evidence, not proof that a person wrote it; a

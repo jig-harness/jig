@@ -283,8 +283,21 @@ describe("the other outcomes ignore the acceptance", () => {
     const r = reconcileParentStatus(finished({ children: [DONE, tail] }));
     expect(r.reason).toContain("/jig:accept-epic");
     expect(r.reason).toContain("epic-sweep.ts --settle-followups");
-    expect(r.reason).toContain("on a person's confirmation");
+    expect(r.reason).toContain("Now: leave the epic open.");
     expect(r.reason).toContain("--accept");
+  });
+
+  it("mentions the settlement an epic with open work may take on its verdict", () => {
+    const reason = (acceptance: EpicAcceptanceFact, child = active) =>
+      reconcileParentStatus(finished({ children: [DONE, child], acceptance }))
+        .reason;
+    const followups = fact("ACCEPT-WITH-FOLLOWUPS");
+    expect(reason(followups)).toContain("epic-sweep.ts --settle-followups");
+    expect(reason(followups, parked)).toContain("--settle-followups");
+    expect(reason(fact("REJECT"))).not.toContain("--settle-followups");
+    expect(reason({ ...followups, unread: true })).not.toContain(
+      "--settle-followups",
+    );
   });
 
   it("keeps the manual-ops and post-merge sentences of the tails' reason", () => {

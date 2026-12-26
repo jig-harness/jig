@@ -201,7 +201,7 @@ verdict or an invalid one, and the reconciler never applies it to an
 sweep's `--accept` refuses every epic with a verdict: only the verdict's own
 mode checks it against the epic as it stands.
 
-An epic closes by one of three sweep modes, each on a person's confirmation
+An epic closes through a sweep mode, each on a person's confirmation
 ([Close on an acceptance verdict](epic-sweep.md#close-on-an-acceptance-verdict)):
 a clean `ACCEPT` through the sweep's `--close-accepted`, an
 `ACCEPT-WITH-FOLLOWUPS` through its `--settle-followups`, which moves what is

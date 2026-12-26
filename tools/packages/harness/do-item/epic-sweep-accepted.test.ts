@@ -10,7 +10,10 @@ import {
   settleFollowups,
 } from "../../../../packages/harness/src/skills/do-item/lib/epic-sweep-accepted.ts";
 import type { ScopeAssessment } from "../../../../packages/harness/src/shared/pickup/epic-sweep-plan.ts";
-import { prepareSweepTracker } from "../../../../packages/harness/src/skills/do-item/lib/epic-sweep-tracker.ts";
+import {
+  prepareSweepTracker,
+  validateSweepRemainder,
+} from "../../../../packages/harness/src/skills/do-item/lib/epic-sweep-tracker.ts";
 import {
   issue,
   world,
@@ -26,6 +29,7 @@ async function recordVerdict(
   w: World,
   verdict: EpicVerdict,
   fields: Parameters<World["addComment"]>[2] = {},
+  report = "## Report\n\nMet.",
 ): Promise<string> {
   const { snapshot } = await readAcceptance(w.tracker, "#1", {
     ...w.options,
@@ -33,7 +37,7 @@ async function recordVerdict(
   });
   return w.addComment(
     "#1",
-    formatVerdictComment(snapshot, verdict, "## Report\n\nMet.", WRITER, AT),
+    formatVerdictComment(snapshot, verdict, report, WRITER, AT),
     fields,
   );
 }
@@ -59,16 +63,70 @@ function finished(options: Parameters<typeof world>[0] = {}): World {
   return w;
 }
 
-/** Dry-run the mode, then confirm with the printed line and run it. */
-async function confirmed(
+type Run = typeof closeAccepted;
+
+/** Dry-run the mode and post the printed line as a person; the reply's link. */
+async function confirm(
   w: World,
-  run: typeof closeAccepted,
+  run: Run,
   scope?: ScopeAssessment,
-) {
+): Promise<string> {
   const dry = await run(context(w, scope), "#1", undefined);
-  const reply = w.reply("#1", `Looks right.\n${String(dry.confirmation)}`);
+  return w.reply("#1", `Looks right.\n${String(dry.confirmation)}`);
+}
+
+/** Dry-run the mode, then confirm with the printed line and run it. */
+async function confirmed(w: World, run: Run, scope?: ScopeAssessment) {
+  const reply = await confirm(w, run, scope);
   return run(context(w, scope), "#1", reply);
 }
+
+type Method = Exclude<
+  {
+    [K in keyof World["tracker"]]: World["tracker"][K] extends (
+      ...args: never[]
+    ) => Promise<unknown>
+      ? K
+      : never;
+  }[keyof World["tracker"]],
+  undefined
+>;
+
+/** Run `act` around every call of a tracker method, before it or after it. */
+function around(
+  w: World,
+  method: Method,
+  when: "before" | "after",
+  act: (key: string, calls: number) => unknown,
+): void {
+  const tracker = w.tracker as unknown as Record<
+    string,
+    (...args: unknown[]) => Promise<unknown>
+  >;
+  const original = tracker[method] as (typeof tracker)[string];
+  let calls = 0;
+  tracker[method] = async (...args) => {
+    calls += 1;
+    const key = String(args[0]);
+    if (when === "before") await act(key, calls);
+    const result = await original(...args);
+    if (when === "after") await act(key, calls);
+    return result;
+  };
+}
+
+/** Fail the first call of a tracker method that names `key`. */
+function failOnce(w: World, method: Method, key: string): void {
+  let failed = false;
+  around(w, method, "before", (called) => {
+    if (failed || called !== key) return;
+    failed = true;
+    throw new Error("transient");
+  });
+}
+
+const count = (w: World, action: string) =>
+  w.actions.filter((entry) => entry === action).length;
 
 describe("--close-accepted", () => {
   test("closes a clean ACCEPT once a person confirms the printed binding", async () => {
@@ -163,14 +221,11 @@ describe("--close-accepted", () => {
   test("reads the epic again after the confirmation and refuses what changed", async () => {
     const w = finished();
     await recordVerdict(w, "ACCEPT");
-    const dry = await closeAccepted(context(w), "#1", undefined);
-    const reply = w.reply("#1", String(dry.confirmation));
-    const issueComments = w.tracker.issueComments;
+    const reply = await confirm(w, closeAccepted);
     let reads = 0;
-    w.tracker.issueComments = async (key) => {
+    around(w, "issueComments", "before", (key) => {
       if (key === "#1" && ++reads === 2) w.addChild("#8", "in_progress");
-      return issueComments(key);
-    };
+    });
     await expect(closeAccepted(context(w), "#1", reply)).rejects.toThrow(
       "children changed",
     );
@@ -360,13 +415,10 @@ describe("--settle-followups", () => {
   test("moves what was confirmed but does not close when a child joins meanwhile", async () => {
     const w = withFollowups();
     await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
-    const dry = await settleFollowups(context(w), "#1", undefined);
-    const reply = w.reply("#1", String(dry.confirmation));
-    const updateIssue = w.tracker.updateIssue;
-    w.tracker.updateIssue = async (key, patch) => {
-      await updateIssue(key, patch);
+    const reply = await confirm(w, settleFollowups);
+    around(w, "updateIssue", "after", (key) => {
       if (key === "#6") w.addChild("#8", "done");
-    };
+    });
     await expect(settleFollowups(context(w), "#1", reply)).rejects.toThrow(
       "children changed while its follow-ups were moved",
     );
@@ -376,53 +428,111 @@ describe("--settle-followups", () => {
   test("does not close when a newer verdict lands while the children move", async () => {
     const w = withFollowups();
     await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
-    const dry = await settleFollowups(context(w), "#1", undefined);
-    const reply = w.reply("#1", String(dry.confirmation));
-    const updateIssue = w.tracker.updateIssue;
-    w.tracker.updateIssue = async (key, patch) => {
-      await updateIssue(key, patch);
-      if (key === "#6") await recordVerdict(w, "REJECT");
-    };
+    const reply = await confirm(w, settleFollowups);
+    around(w, "updateIssue", "after", (key) =>
+      key === "#6" ? recordVerdict(w, "REJECT") : undefined,
+    );
     await expect(settleFollowups(context(w), "#1", reply)).rejects.toThrow(
       "verdict changed since the confirmation",
     );
     expect(w.epic.state.type).toBe("started");
   });
 
-  test("records the operator steps once when a settlement is repeated", async () => {
+  test("stops moving children when a rejection lands between two of them", async () => {
     const w = withFollowups();
     await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
-    const dry = await settleFollowups(context(w), "#1", undefined);
-    const reply = w.reply("#1", String(dry.confirmation));
-    const relate = w.tracker.relate;
-    let failOnce = true;
-    w.tracker.relate = async (...args) => {
-      if (failOnce) {
-        failOnce = false;
-        throw new Error("transient");
-      }
-      return relate(...args);
-    };
+    const reply = await confirm(w, settleFollowups);
+    around(w, "updateIssue", "after", (key) =>
+      key === "#5" ? recordVerdict(w, "REJECT") : undefined,
+    );
     await expect(settleFollowups(context(w), "#1", reply)).rejects.toThrow(
-      "transient",
+      "rejecting acceptance verdict",
     );
-    await settleFollowups(context(w), "#1", reply);
-    expect(w.comments.get("#9")).toHaveLength(1);
-    expect(w.actions.filter((action) => action === "comment #9")).toHaveLength(
-      1,
+    expect(w.issues.get("#6")?.parent).toEqual({ identifier: "#1" });
+    expect(count(w, "comment #6")).toBe(0);
+  });
+
+  test("keeps a started ordinary tail in its state", async () => {
+    const w = finished();
+    w.addChild("#6", "in_progress", ["pr-followup"]);
+    await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
+    expect(await confirmed(w, settleFollowups)).toMatchObject({ closed: true });
+    expect(w.issues.get("#6")).toMatchObject({
+      parent: null,
+      state: { type: "started" },
+    });
+  });
+
+  test("names in the closing comment a status page it could not check", async () => {
+    const w = finished({
+      title: "Deliver the feature",
+      description: "## Goal\n\nShip it. See ROADMAP.md.",
+    });
+    await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
+    const dry = await settleFollowups(context(w), "#1", undefined);
+    expect(dry).toMatchObject({ statusSource: "ambiguous" });
+    expect(await confirmed(w, settleFollowups)).toMatchObject({ closed: true });
+    expect(w.comments.get("#1")?.at(-1)?.body).toContain(
+      "mentions a status page without naming its own entry",
     );
+  });
+
+  test("a confirmation names the standing list the person checks go to", async () => {
+    const w = withFollowups();
+    w.issues.set("#10", issue("#10", { title: "Another list" }));
+    await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
+    const reply = await confirm(w, settleFollowups);
+    await expect(
+      settleFollowups({ ...context(w), personChecks: "#10" }, "#1", reply),
+    ).rejects.toThrow("last line");
+    expect(w.actions).toEqual([]);
+  });
+
+  const changes: [string, Partial<World["epic"]>][] = [
+    ["title", { title: "Deliver something else" }],
+    ["labels", { labels: ["epic", "manual-ops"] }],
+    ["state", { state: { name: "Paused", type: "unstarted" } }],
+  ];
+  for (const [what, change] of changes)
+    test(`does not close when the epic's ${what} changes while the children move`, async () => {
+      const w = finished();
+      w.addChild("#6", "todo");
+      await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
+      const reply = await confirm(w, settleFollowups);
+      around(w, "transition", "after", (key) =>
+        key === "#6" ? Object.assign(w.epic, change) : undefined,
+      );
+      await expect(settleFollowups(context(w), "#1", reply)).rejects.toThrow(
+        "the epic changed since the confirmation",
+      );
+      expect(count(w, "state #1 done")).toBe(0);
+    });
+
+  test("reports an epic someone else closed meanwhile only when it matches", async () => {
+    for (const joined of [false, true]) {
+      const w = finished();
+      w.addChild("#6", "todo");
+      await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
+      const reply = await confirm(w, settleFollowups);
+      around(w, "transition", "after", (key) => {
+        if (key !== "#6") return;
+        w.epic.state = { name: "Done", type: "completed" };
+        if (joined) w.addChild("#8", "todo");
+      });
+      const run = settleFollowups(context(w), "#1", reply);
+      if (joined)
+        await expect(run).rejects.toThrow("cannot be reported as settled");
+      else expect(await run).toMatchObject({ alreadyClosed: true });
+    }
   });
 
   test("refuses, rather than reporting success, when the epic closes mid-settlement", async () => {
     const w = withFollowups();
     await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
-    const dry = await settleFollowups(context(w), "#1", undefined);
-    const reply = w.reply("#1", String(dry.confirmation));
-    const getIssue = w.tracker.getIssue;
-    w.tracker.getIssue = async (key) => {
+    const reply = await confirm(w, settleFollowups);
+    around(w, "getIssue", "before", (key) => {
       if (key === "#9") w.epic.state = { name: "Done", type: "completed" };
-      return getIssue(key);
-    };
+    });
     await expect(settleFollowups(context(w), "#1", reply)).rejects.toThrow(
       "closed before its follow-ups were settled",
     );
@@ -469,7 +579,178 @@ describe("--settle-followups", () => {
   });
 });
 
+describe("what may change before the epic closes", () => {
+  const modes = [
+    ["ACCEPT", closeAccepted],
+    ["ACCEPT-WITH-FOLLOWUPS", settleFollowups],
+  ] as const;
+  /** Act on the epic just as the closing comment lands, after every other check. */
+  const atTheEnd = (w: World, act: () => unknown) =>
+    around(w, "postComment", "after", (key) =>
+      key === "#1" ? act() : undefined,
+    );
+  for (const [verdict, run] of modes) {
+    test(`${verdict}: a rejection just before the close stops it`, async () => {
+      const w = finished();
+      await recordVerdict(w, verdict);
+      const reply = await confirm(w, run);
+      atTheEnd(w, () => recordVerdict(w, "REJECT"));
+      await expect(run(context(w), "#1", reply)).rejects.toThrow(
+        "verdict changed since the confirmation",
+      );
+      expect(w.epic.state.type).toBe("started");
+    });
+
+    test(`${verdict}: a confirmation edited or removed before the close stops it`, async () => {
+      for (const [withdraw, reason] of [
+        [
+          (comment: { editedAt?: string | null }) => {
+            comment.editedAt = AT;
+            return true;
+          },
+          "edited",
+        ],
+        [() => false, "confirmation was removed"],
+      ] as const) {
+        const w = finished();
+        await recordVerdict(w, verdict);
+        const reply = await confirm(w, run);
+        atTheEnd(w, () =>
+          w.comments.set(
+            "#1",
+            (w.comments.get("#1") ?? []).filter(
+              (comment) => comment.url !== reply || withdraw(comment),
+            ),
+          ),
+        );
+        await expect(run(context(w), "#1", reply)).rejects.toThrow(reason);
+        expect(w.epic.state.type).toBe("started");
+      }
+    });
+  }
+});
+
+describe("the follow-ups the verdict proposes", () => {
+  const TITLE = "Export drops the last row";
+  const REPORT = `## Report\n\nMet.\n\n## Proposed follow-ups\n\n1. **${TITLE}**: small gap.`;
+
+  function proposed(): Promise<World> {
+    const w = finished();
+    w.issues.set(
+      "#20",
+      issue("#20", {
+        title: TITLE,
+        state: { name: "In Progress", type: "started" },
+      }),
+    );
+    w.relations.set("#20", [{ type: "related", issue: "#1" }]);
+    return recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS", {}, REPORT).then(() => w);
+  }
+
+  test("must each be filed or declined", async () => {
+    const w = await proposed();
+    await expect(settleFollowups(context(w), "#1", undefined)).rejects.toThrow(
+      `the verdict proposes "${TITLE}"`,
+    );
+    await expect(
+      settleFollowups(
+        context(w, w.scope({ declined: [TITLE, "Unheard of"] })),
+        "#1",
+        undefined,
+      ),
+    ).rejects.toThrow('declined names "Unheard of"');
+    const filed = w.scope({ remainder: [{ title: TITLE, issue: "#20" }] });
+    const declined = w.scope({ declined: [TITLE] });
+    const confirmation = async (scope: ScopeAssessment) =>
+      (await settleFollowups(context(w, scope), "#1", undefined)).confirmation;
+    expect(await confirmation(filed)).not.toBe(await confirmation(declined));
+    expect(await confirmed(w, settleFollowups, declined)).toMatchObject({
+      closed: true,
+      declined: [TITLE],
+    });
+  });
+
+  test("keep the epic open when one is canceled while the children move", async () => {
+    const w = await proposed();
+    const scope = w.scope({ remainder: [{ title: TITLE, issue: "#20" }] });
+    const reply = await confirm(w, settleFollowups, scope);
+    let reads = 0;
+    around(w, "issueComments", "before", (key) => {
+      if (key === "#1" && ++reads === 4)
+        w.issues.set("#20", {
+          ...(w.issues.get("#20") as ReturnType<typeof issue>),
+          state: { name: "Canceled", type: "canceled" },
+        });
+    });
+    await expect(
+      settleFollowups(context(w, scope), "#1", reply),
+    ).rejects.toThrow("not canceled");
+    expect(w.epic.state.type).toBe("started");
+  });
+});
+
+describe("an interrupted settlement", () => {
+  const interruptions: [string, Method, string][] = [
+    ["before the first link", "relate", "#5"],
+    ["before a child leaves the epic", "updateIssue", "#5"],
+    ["after one child moved out", "relate", "#6"],
+    ["between leaving the epic and entering the backlog", "transition", "#6"],
+    ["before the closing comment", "postComment", "#1"],
+    ["before the epic closes", "transition", "#1"],
+  ];
+  for (const [when, method, key] of interruptions)
+    test(`${when} is finished by the same confirmation, writing nothing twice`, async () => {
+      const w = withFollowups();
+      await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
+      const reply = await confirm(w, settleFollowups);
+      failOnce(w, method, key);
+      await expect(settleFollowups(context(w), "#1", reply)).rejects.toThrow(
+        "transient",
+      );
+      expect(await settleFollowups(context(w), "#1", reply)).toMatchObject({
+        closed: true,
+      });
+      expect([...w.actions].sort()).toEqual([
+        "comment #1",
+        "comment #5",
+        "comment #6",
+        "comment #9",
+        "link #5 #1",
+        "link #6 #1",
+        "parent #5 #9",
+        "parent #6 null",
+        "state #1 done",
+        "state #6 backlog",
+      ]);
+    });
+
+  test("does not count a child someone else moved out as its own", async () => {
+    const w = withFollowups();
+    await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
+    const reply = await confirm(w, settleFollowups);
+    (w.issues.get("#6") as ReturnType<typeof issue>).parent = null;
+    await expect(settleFollowups(context(w), "#1", reply)).rejects.toThrow(
+      "children changed since the verdict",
+    );
+    expect(w.actions).toEqual([]);
+  });
+});
+
 describe("the waiver sweep beside the verdict modes", () => {
+  test("takes no closed issue as remaining backlog work, whatever its state is called", async () => {
+    const w = finished();
+    w.relations.set("#20", [{ type: "related", issue: "#1" }]);
+    const check = (type: "backlog" | "canceled" | "completed") => {
+      w.issues.set("#20", issue("#20", { state: { name: "Backlog", type } }));
+      return validateSweepRemainder(w.tracker, w.epic, [
+        { title: "Issue #20", issue: "#20" },
+      ]);
+    };
+    await check("backlog");
+    for (const type of ["canceled", "completed"] as const)
+      await expect(check(type)).rejects.toThrow("in backlog");
+  });
+
   const replyUrl =
     "https://github.com/example/project/issues/1#issuecomment-99";
   for (const [name, fields] of [

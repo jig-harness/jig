@@ -411,24 +411,24 @@ export const statusLeftovers = (snapshot: AcceptanceSnapshot) =>
   ) as CheckedEntry[];
 
 /**
- * Why the deterministic facts contradict the verdict, or an empty list. An
- * accepting verdict needs an epic with children. A clean `ACCEPT` also needs
- * every child finished, no status-page leftover, a derivable status page and
- * no operator check; an `ACCEPT-WITH-FOLLOWUPS` records whatever of those is
- * left. Whether an open child is the epic's main promise unbuilt is the
- * reviewer's judgment, so it never forces `REJECT`, which is always
- * consistent.
+ * Why the deterministic facts contradict the verdict, or an empty list. A
+ * clean `ACCEPT` needs an epic with children, every child finished, no
+ * status-page leftover, a derivable status page and no operator check; an
+ * `ACCEPT-WITH-FOLLOWUPS` records whatever of those is left. Whether an open
+ * or missing child is the epic's main promise unbuilt is the reviewer's
+ * judgment, so it never forces `REJECT`, which is always consistent.
  */
 export function verdictConflicts(
   snapshot: AcceptanceSnapshot,
   verdict: EpicVerdict,
 ): string[] {
-  if (verdict === "REJECT") return [];
+  if (verdict !== "ACCEPT") return [];
   const conflicts: string[] = [];
   const { children } = snapshot;
   if (snapshot.childDetail.length === 0)
-    conflicts.push("the epic has no children to accept");
-  if (verdict === "ACCEPT-WITH-FOLLOWUPS") return conflicts;
+    conflicts.push(
+      "the epic has no children to accept: record ACCEPT-WITH-FOLLOWUPS when its main promise works, REJECT when it does not",
+    );
   if (children.open.length > 0)
     conflicts.push(
       `ordinary children are still open (${children.open.join(", ")}): record ACCEPT-WITH-FOLLOWUPS when the main promise works without them, REJECT when it does not`,
@@ -536,6 +536,8 @@ export interface ClosureBinding {
   /** Open ordinary children an accepting verdict moves out of the epic. */
   openChildren: string[];
   operatorSteps: string[];
+  /** The standing issue that receives person checks and operator steps, when any move. */
+  personChecks: string | null;
 }
 
 const sha256 = (text: string) =>
@@ -549,6 +551,7 @@ export function scopeDigest(scope: ScopeAssessment): string {
       plan: scope.plan,
       roadmap: scope.roadmap,
       remainder: scope.remainder,
+      declined: scope.declined ?? [],
     }),
   );
 }
@@ -565,6 +568,7 @@ function bindingDigest(binding: ClosureBinding): string {
       ordinaryTails: binding.ordinaryTails,
       openChildren: binding.openChildren,
       operatorSteps: binding.operatorSteps,
+      personChecks: binding.personChecks,
     }),
   );
 }

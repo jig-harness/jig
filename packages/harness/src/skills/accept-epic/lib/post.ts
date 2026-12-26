@@ -24,6 +24,7 @@ import {
   staleSince,
   verdictConflicts,
 } from "../../../shared/pickup/epic-acceptance.ts";
+import { reportProposals } from "../../../shared/pickup/epic-proposals.ts";
 import { EpicSweepError } from "../../../shared/pickup/epic-sweep-plan.ts";
 import type { Tracker } from "../../../../../../plugin/shared/tracker/port.ts";
 
@@ -86,6 +87,25 @@ function reviewedSnapshot(raw: unknown, key: string): Reviewed {
   return raw;
 }
 
+/**
+ * Closing on the verdict asks a person to file or decline every proposal by
+ * its title, so each one needs a title, and a clean `ACCEPT` has none.
+ */
+function refuseProposals(verdict: EpicVerdict, report: string): void {
+  if (verdict === "REJECT") return;
+  const { titles, unnamed } = reportProposals(report);
+  if (unnamed.length > 0)
+    throw new EpicSweepError(
+      `the report proposes work without a title (${unnamed.join("; ")}): write each proposal as \`1. **<title>**: …\`, or leave the section out`,
+    );
+  if (new Set(titles).size !== titles.length)
+    throw new EpicSweepError("the report's proposals need distinct titles");
+  if (verdict === "ACCEPT" && titles.length > 0)
+    throw new EpicSweepError(
+      "the report proposes work that is left: record ACCEPT-WITH-FOLLOWUPS",
+    );
+}
+
 /** Post the verdict and read it back; throws without posting on any refusal. */
 export async function postVerdict(
   tracker: PostTracker,
@@ -108,6 +128,7 @@ export async function postVerdict(
     throw new EpicSweepError(
       `${input.verdict} contradicts ${epic}'s deterministic facts: ${conflicts.join("; ")}`,
     );
+  refuseProposals(input.verdict, input.report);
   const body = formatVerdictComment(
     snapshot,
     input.verdict,

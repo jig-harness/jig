@@ -10,6 +10,7 @@ import {
   readAcceptance,
   statusPlan,
 } from "../../../../packages/harness/src/shared/pickup/epic-acceptance.ts";
+import { reportProposals } from "../../../../packages/harness/src/shared/pickup/epic-proposals.ts";
 import { containsEntry } from "../../../../packages/harness/src/shared/pickup/epic-sweep-plan.ts";
 import {
   parseVerdict,
@@ -255,12 +256,66 @@ describe("posting a verdict", () => {
     }
   });
 
-  test("an epic without children takes no accepting verdict", async () => {
-    for (const verdict of ["ACCEPT", "ACCEPT-WITH-FOLLOWUPS"] as const) {
-      const w = world();
-      await expect(post(w, verdict)).rejects.toThrow("no children to accept");
+  test("an epic without children takes ACCEPT-WITH-FOLLOWUPS, not a clean ACCEPT", async () => {
+    const w = world();
+    await expect(post(w, "ACCEPT")).rejects.toThrow("no children to accept");
+    expect(w.actions).toEqual([]);
+    expect(await post(w, "ACCEPT-WITH-FOLLOWUPS")).toMatchObject({
+      verdict: "ACCEPT-WITH-FOLLOWUPS",
+    });
+  });
+
+  test("refuses proposals nobody could answer by title", async () => {
+    const section = (items: string) =>
+      `## Acceptance\n\nMet.\n\n## Proposed follow-ups\n\n${items}`;
+    const named = section("1. **Export drops the last row**: small gap.");
+    const cases = [
+      ["ACCEPT-WITH-FOLLOWUPS", section("Tidy the export."), "without a title"],
+      ["ACCEPT-WITH-FOLLOWUPS", section(""), "without a title"],
+      [
+        "ACCEPT-WITH-FOLLOWUPS",
+        section("1. **Same**: one.\n2. **Same**: two."),
+        "distinct titles",
+      ],
+      ["ACCEPT", named, "record ACCEPT-WITH-FOLLOWUPS"],
+    ] as const;
+    for (const [verdict, report, reason] of cases) {
+      const w = finished();
+      await expect(post(w, verdict, report)).rejects.toThrow(reason);
       expect(w.actions).toEqual([]);
     }
+    await post(finished(), "ACCEPT-WITH-FOLLOWUPS", named);
+    await post(finished(), "REJECT", section("Tidy the export."));
+  });
+
+  test("reads the titles under the proposal headings and nothing else", () => {
+    expect(
+      reportProposals(
+        [
+          "## Proposed bugs",
+          "",
+          "1. **Import loses a file**: high.",
+          "   - Evidence: **not a title**",
+          "",
+          "### Proposed follow-ups (2)",
+          "",
+          "1. **Trailing colon:** small.",
+          "2) **Second**",
+          "",
+          "## Evidence",
+          "",
+          "1. **Not proposed**",
+          "",
+          "```",
+          "## Proposed bugs",
+          "1. **Quoted**",
+          "```",
+        ].join("\n"),
+      ),
+    ).toEqual({
+      titles: ["Import loses a file", "Trailing colon", "Second"],
+      unnamed: [],
+    });
   });
 
   test("refuses a stale snapshot, a malformed one and a report carrying a marker", async () => {

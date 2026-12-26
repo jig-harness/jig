@@ -87,7 +87,7 @@ where no dispatcher runs:
 | Child execution | `jig dispatch` admits ready children in parallel (`tracker.ts start <epic>` or served assignment), batches eligible small items, monitors drives, and launches follow-ups | `/jig:do-epic` reads ready children through `select_execution_issue.ts` and batch candidates through `packages/harness/src/skills/work-batch/candidates.ts "<EPIC>"`, guides local single-child `/jig:do-item` or `/jig:work-batch` runs, hands merges to the person, runs `/jig:followup`, and points to `jig dispatch` for parallel unattended execution |
 | Epic state view | `jig ask --epic <KEY>` joins live tracker state with the local `LineSnapshot` (sessions, queue, needs, ready-to-merge, idle slots) | `jig ask --epic <KEY>` returns the live tracker, execution-plan, and acceptance-verdict state with `dispatcher: { available: false, reason }` and an explicit `unread` note explaining that no local line snapshot exists |
 | Acceptance trigger | The owner host's dispatcher tick detects finished-but-open and tail-only epics and launches a fresh headless `/jig:accept-epic` pass (or raises a need if the stage is off) | `reconcile_parent_status.ts` and `/jig:followup` direct the person (or `/jig:do-epic`) to run `/jig:accept-epic <KEY>` once children settle |
-| Closure | Wave 1: a framed need — a dispatcher wait card carrying structured options a person answers in one command or click — hands closure of an accepting verdict to a person via `/jig:do-epic` or `epic-sweep.ts` (`--close-accepted` for a clean `ACCEPT`, `--settle-followups` for an `ACCEPT-WITH-FOLLOWUPS`). Post-credential-isolation opt-in: deterministic tick auto-close on clean `ACCEPT` once pass credentials are isolated or closure reads an attested human confirmation a pass cannot create | Person confirms closure of an accepting verdict via `/jig:do-epic` or `epic-sweep.ts` |
+| Closure | Available now: a person closes on an accepting verdict through `epic-sweep.ts` (`--close-accepted` for a clean `ACCEPT`, `--settle-followups` for an `ACCEPT-WITH-FOLLOWUPS`). Planned for Wave 1: a framed need — a dispatcher wait card carrying structured options a person answers in one command or click — hands them that closure, also through `/jig:do-epic`. Post-credential-isolation opt-in: deterministic tick auto-close on clean `ACCEPT` once pass credentials are isolated or closure reads an attested human confirmation a pass cannot create | Person confirms closure of an accepting verdict via `epic-sweep.ts`, and via `/jig:do-epic` once it is built |
 
 ### Trust, watermarks, and tamper-evident comment reads
 
@@ -375,21 +375,25 @@ each re-checked from fresh reads:
 
 1. **File what the person approved.** The proposed bugs and bundled
    follow-ups are filed outside the epic, `related` to it, and named in the
-   scope input's `remainder`.
+   scope input's `remainder`; the ones turned down are named in `declined`,
+   and the sweep refuses a proposal in neither.
 2. **Settle.** `epic-sweep.ts --settle-followups --epic "<KEY>"
    --input "<scope.json>" --reply "<comment-url>"` requires the newest verdict
    to be a valid `ACCEPT-WITH-FOLLOWUPS` matching the current `epicDescHash`
    and `childWatermark`, and `<comment-url>` to be an operator confirmation
    bound to the scope-input digest, epic, verdict comment URL, the lists of
-   tails and open children to move, and operator-step list. It then moves
+   tails and open children to move, operator-step list and the standing list
+   that receives them. It then moves
    those children (person checks to the standing
    `issue_tracker.person_checks` list; ordinary tails and open ordinary
    children out of the epic, linked to it by a `related` relation, with work
    already started keeping its state) and records the bound operator steps
-   idempotently, the way the existing `--accept` sweep does.
+   idempotently, the way the existing `--accept` sweep does. The verdict and
+   the confirmation are checked again before each move, and the same
+   `--reply` finishes an interrupted run.
 3. **Close.** The same run reads the epic again and closes it when the verdict
-   still stands and the children left are exactly the reviewed ones that did
-   not move. Any other change leaves the epic open for a fresh acceptance
+   and the confirmation still stand, the epic itself is unchanged and the
+   children left are exactly the reviewed ones that did not move. Any other change leaves the epic open for a fresh acceptance
    pass. A plan/roadmap entry still present does not block: the closing
    comment names it for a pull request to remove.
 

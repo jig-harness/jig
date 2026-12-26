@@ -1,6 +1,6 @@
 ---
 name: accept-epic
-description: "Review a finished epic against its designed scope with fresh context and record its acceptance verdict. Never closes the epic. Not for planning (plan-epic) or for closing it (do-item's epic sweep)."
+description: "Judge with fresh context whether an epic's main promise works, open children or not, and record its acceptance verdict. Never closes the epic. Not for planning (plan-epic) or for closing it (do-item's epic sweep)."
 disable-model-invocation: true
 argument-hint: "<epic-key>"
 allowed-tools: "Read Grep Glob Write Bash(bun *) Bash(git *)"
@@ -99,8 +99,15 @@ and pass `--scope <file>` to every command here.
 From the epic's description take its goal and each acceptance criterion.
 Write the main promise as one sentence: the outcome the goal states, in the
 epic's own terms. Fix it before you look at the delivered work, and neither
-narrow it to fit what shipped nor widen it with a criterion. A
-child moved out of the epic by an approved scope move (a `related` relation
+narrow it to fit what shipped nor widen it with a criterion.
+
+When the epic states no goal, or one that can be read as different outcomes,
+ask its owner to write or clarify it in the epic's description before you
+judge anything, then start again from Step 1. Never choose the main promise
+yourself. In a headless pass, post no verdict and end by reporting what the
+goal leaves open.
+
+A child moved out of the epic by an approved scope move (a `related` relation
 and the move comment on the epic) is outside the designed scope: do not count
 it as missing. A criterion the epic never stated is not scope.
 
@@ -130,7 +137,8 @@ without it.
 - **`REJECT`** only when the main promise does not work. An open child is a
   reason only when it is the main promise unbuilt.
 - **`ACCEPT`** when the main promise and every criterion are met with
-  evidence and nothing is left: no serious defect, no open child,
+  evidence and nothing is left: at least one child, nothing proposed, no open
+  child,
   `personTails` and `ordinaryTails` empty, no status-page entry `present`,
   `statusSource` not `ambiguous` and `manualOps` false.
 - **`ACCEPT-WITH-FOLLOWUPS`** in every other case: the main promise works, or
@@ -179,6 +187,9 @@ Write the report to `.context/scratch/accept-epic-report.md`:
 1. **<title>**: <scope>. The main promise needs it because <reason>. Evidence: <what is missing>.
 ```
 
+Closing the epic asks a person to file or decline each proposed bug and
+follow-up by its title, so write every one as a numbered item opening with its
+own bold title, as above; the script refuses an accepting report that does not.
 Leave out the sections that do not apply, but never "Unmet or unproven" when
 a criterion or the main promise is. Gap sub-issues belong to `REJECT` and
 hold only what the main promise needs; the other gaps stay proposed bugs and
@@ -199,6 +210,8 @@ children and the status-page entries still match the reviewed snapshot and
 the verdict agrees with the facts. It reads the comment back as the newest
 valid verdict and prints its link. On exit `1`:
 
+- **proposes work** (without a title, with a repeated one, or beside an
+  `ACCEPT`): fix the report's proposal sections or the verdict, and post again.
 - **changed since the reviewed snapshot**: take a fresh snapshot and review
   again from Step 1.
 - **contradicts the deterministic facts**: reconsider the verdict; never
@@ -226,7 +239,9 @@ Report the verdict, its link and the next step:
 
 - **`ACCEPT-WITH-FOLLOWUPS`**: a person approves the proposed bugs and
   follow-ups, filed through `/jig:file-issue` outside the epic and `related`
-  to it, and names them in the scope input's `remainder`. They then run the
+  to it, and names each in the scope input's `remainder` by the title the
+  report gave it. A proposal they turn down, or file under another title, goes
+  in `declined`; the sweep refuses one in neither list. They then run the
   same command with `--settle-followups` in place of `--close-accepted`: one
   confirmation moves the open children and operator steps out and closes the
   epic, with no second review. A status-page entry still present does not
