@@ -1,13 +1,6 @@
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import {
-  closeSync,
-  existsSync,
-  linkSync,
-  openSync,
-  realpathSync,
-  rmSync,
-} from "node:fs";
+import { closeSync, existsSync, openSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import anchorSchema from "./anchor.sql" with { type: "text" };
 import {
@@ -27,6 +20,7 @@ import {
   type RecoveryFence,
   type RecoveryResult,
 } from "./port.ts";
+import { dropDraft, placeDraft, settleDraft } from "./sqlite-draft.ts";
 import { validCopySuffix } from "./sqlite-entries.ts";
 import fileSchema from "./sqlite.sql" with { type: "text" };
 import {
@@ -907,20 +901,7 @@ function writeDraftCopy(
     db.run("INSERT INTO log_home VALUES (1,?,?,0)", [targetPath, file]);
     copyStateIntoTarget(sourceDb, db, coordinator, targetChanges);
   }).immediate();
-}
-
-function publishDraft(draft: string, targetPath: string, support: CopySupport) {
-  try {
-    linkSync(draft, targetPath);
-  } catch (error) {
-    if (existsSync(targetPath))
-      throw new RecoveryLogFault("log-exists", targetPath, error);
-    throw error;
-  }
-  rmSync(draft);
-  syncDirectory(targetPath);
-  noteChanged(targetPath);
-  support.connect(targetPath).close();
+  settleDraft(db, draft);
 }
 
 /** Build and atomically publish a copy of `sourceGiven` at `targetGiven`.
@@ -983,13 +964,20 @@ export function buildCopyFromSource(
     rollbackQuietly(source.db);
     source.close();
     source = undefined;
-    publishDraft(draft, targetPath, support);
+    placeDraft(draft, targetPath, targetChanges);
+    syncDirectory(targetPath);
+    // Another process may open the file by now, so this note is written like
+    // each later one.
+    const placed = support.connect(targetPath);
+    try {
+      placed.db.transaction(() => noteChanged(targetPath)).immediate();
+    } finally {
+      placed.close();
+    }
     draft = undefined;
     return success(targetFence);
   } catch (error) {
-    if (draft)
-      for (const suffix of ["", "-wal", "-shm"])
-        rmSync(draft + suffix, { force: true });
+    if (draft) dropDraft(draft);
     throw faultOf(error, faultPath);
   } finally {
     if (source) {
