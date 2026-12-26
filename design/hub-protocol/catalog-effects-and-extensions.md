@@ -193,6 +193,11 @@ hold the account to a cap.
 - **Transport / Route & Proof:** `POST /v1/effect/escalate` on `host` (allowed during `quarantine-active`) · Layer 1 `RFC 9421`; hub-signed reply (`effect.escalated`)
 - **Limits, Timeouts & Retries:** Body max 32 KiB; 5s deadline; idempotent by `(reservationId, invocationId, idempotencyKey)`
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `not-found`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `recovery-paused`, `hub-busy`, `internal-defect`
+- **Beside the frozen contract — `effect.sent-text` (`v: 1`):** `POST /v1/effect/sent-text` on `host`, Layer 1 `RFC 9421`, hub-signed reply, allowed during `quarantine-active`. The limits and failure codes above are those of `effect.escalate`; this message has its own:
+  - **What it carries:** Right before it escalates a `pr-open` or a `reply-thread`, the host may hand over `sent: { title | null, text, cut }` for its own `(reservationId, invocationId)`: at most 256 characters of the title and 2,000 of the text
+  - **What the Hub does with it:** It takes the text only while the effect is `possibly-sent` or `escalated`. A title or a text that does not match its reserved digest must be marked as cut and reach its bound. It keeps the first one as evidence revision 1 of the effect: its bytes in the independent store, its digest in the log and the database. `write.check` returns it as `text` to a page that asks with `x-jig-write-text`, or `null` when it is not known. The Hub purges it once the effect is settled
+  - **Limits, Timeouts & Retries:** Body max 16 KiB; the host waits at most 3s and does not retry; sending the same text again changes nothing
+  - **Coded failure modes:** `reconciliation-proof-invalid` (another text than the reserved or the kept one, or one that was purged), `lease-lost` (the effect is settled or not this attempt's), `grant-stale`, and those of any signed host request. After each of them, and after the `not-found` of a Hub without this route, the host escalates all the same
 
 ### `OP-EFF-10` — `merge.send` (`v: 1`)
 
