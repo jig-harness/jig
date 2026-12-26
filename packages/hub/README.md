@@ -4950,10 +4950,10 @@ request it also shows the text that was sent: the title and at most the first
 2,000 characters, without hidden HTML comments. The host hands the text over
 right before it escalates the write. The Hub keeps it in the independent
 evidence store, with only its digest in the database and the recovery log, shows
-it to nobody else, and removes it about a minute after the write is settled. When the
-host or the Hub was of an earlier release at that moment, or the host has no
-record of the text any more, the card says that the text is not known. The card
-takes one of two answers:
+it to nobody else, and removes it about a minute after the write is settled.
+When the host or the Hub was of an earlier release at that moment, or the host
+has no record of the text any more, the card says that the text is not known.
+The card takes one of two answers:
 
 - **It arrived** is possible only while GitHub shows something that can be the
   write.

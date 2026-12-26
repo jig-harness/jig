@@ -3,7 +3,12 @@
 // in the independent store, from which they can be removed, and the log and the
 // database keep their digest. It is the first evidence of its effect, before
 // the words of whoever decides it, and it goes once nobody has to be asked.
-import { SENT_TEXT, type SentText } from "@jig/protocol/sent-text";
+import {
+  SENT_TEXT,
+  SENT_TEXT_LENGTH,
+  SENT_TITLE_LENGTH,
+  type SentText,
+} from "@jig/protocol/sent-text";
 import type { EffectTarget } from "@jig/protocol/contract";
 import { type SQL, sql } from "drizzle-orm/sql";
 import { digestBytes } from "../recovery-log/integrity.ts";
@@ -51,15 +56,25 @@ function reservedText({ effect_kind, target_body }: Effect) {
     : undefined;
 }
 
-/** Whether the effect sends such a text, and this one as far as it tells. */
+/** Whether the effect sends such a text, and this one as far as it tells: a
+ * part that is not the reserved one must be cut, and so reach its bound. */
 function isTextOf(effect: Effect, { title, text, cut }: SentText) {
   const reserved = reservedText(effect);
   if (!reserved || (title === null) !== (reserved.titleDigest === undefined))
     return false;
-  const isWhole =
-    digestOf(text) === reserved.bodyDigest &&
-    (title === null || digestOf(title) === reserved.titleDigest);
-  return cut || isWhole;
+  const shortened = [
+    { part: text, digest: reserved.bodyDigest, bound: SENT_TEXT_LENGTH },
+    {
+      part: title ?? "",
+      digest: reserved.titleDigest ?? digestOf(""),
+      bound: SENT_TITLE_LENGTH,
+    },
+  ].filter(({ part, digest }) => digestOf(part) !== digest);
+  // One less than the bound, where half of a character would have ended it.
+  return (
+    cut === shortened.length > 0 &&
+    shortened.every(({ part, bound }) => part.length >= bound - 1)
+  );
 }
 
 /** The writes that are settled and whose text is still there. The words of a
@@ -131,31 +146,35 @@ export function effectEvidenceOperations(
       );
     },
 
-    /** The text of a write that still waits, or undefined when none is known. */
-    async readSentText(reservationId: string): Promise<SentText | undefined> {
+    /** The text of a write that still waits: null when it is not known, and
+     * undefined for a write that has none. */
+    async readSentText(
+      reservationId: string,
+    ): Promise<SentText | null | undefined> {
       const id = identifier(reservationId);
       if (!serving()) return undefined;
       const digest = readQuery(() => {
         const effect = storedEffect(db, id);
-        return effect && isOpen(effect)
-          ? first<{ digest: string }>(
-              db,
-              sql`SELECT digest FROM effect_evidence WHERE p='work' AND reservation=${id} AND revision=${REVISION}`,
-            )?.digest
-          : undefined;
+        if (!effect || !isOpen(effect) || !reservedText(effect))
+          return undefined;
+        const kept = first<{ digest: string }>(
+          db,
+          sql`SELECT digest FROM effect_evidence WHERE p='work' AND reservation=${id} AND revision=${REVISION}`,
+        );
+        return kept?.digest ?? null;
       });
-      if (digest === undefined) return undefined;
+      if (!digest) return digest === null ? null : undefined;
       const read = await readVerifiedEvidence(db, log, fence, serving, {
         objectId: evidenceObject(id),
         revision: REVISION,
         digest,
       });
-      if (!read.ok || !read.value) return undefined;
+      if (!read.ok || !read.value) return null;
       const sent = SENT_TEXT(
         parseStoredJson(new TextDecoder().decode(read.value)),
         "sent text",
       );
-      return sent.ok ? sent.value : undefined;
+      return sent.ok ? sent.value : null;
     },
 
     /** Remove the texts of writes that are settled. */

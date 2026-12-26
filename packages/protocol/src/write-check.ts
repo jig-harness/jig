@@ -71,9 +71,10 @@ const CHECK_REPLY = closed({
       machineRevoked: bool,
     },
     {
-      /** An excerpt of the reply or the pull request that was sent. Left out
-       * when nobody asked for it or the Hub does not know it. */
-      text: SENT_TEXT,
+      /** An excerpt of the reply or the pull request that was sent, or null when
+       * the Hub does not know it. Left out of any other write, and when nobody
+       * asked for it. */
+      text: nullable(SENT_TEXT),
     },
   ),
 });

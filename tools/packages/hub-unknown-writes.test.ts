@@ -475,3 +475,38 @@ test("however many writes wait, each gets its look", async () => {
   await loop[Symbol.asyncDispose]();
   expect([...looks.keys()].toSorted()).toEqual(waiting.toSorted());
 });
+
+test("a text that cannot be removed keeps no write from its look, nor the other way round", async () => {
+  const done: string[] = [];
+  const passes = Promise.withResolvers<void>();
+  const loop = startUnknownWrites({
+    storage: {
+      escalatedEffects: () => ["write-1"],
+      forgetSettledTexts: async () => {
+        done.push("removal");
+        throw new Error("the store is away");
+      },
+    },
+    writes: {
+      again: async () => {
+        done.push("look");
+        throw new Error("the look failed");
+      },
+    },
+    clock: {
+      monotonicMs: () => 0,
+      async sleep(_, signal) {
+        passes.resolve();
+        await new Promise((resolve) =>
+          signal?.addEventListener("abort", resolve, { once: true }),
+        );
+        return "aborted";
+      },
+    },
+    onFound: () => assert.fail("nothing was found"),
+    onDefect: () => done.push("defect"),
+  });
+  await passes.promise;
+  await loop[Symbol.asyncDispose]();
+  expect(done).toEqual(["look", "defect", "removal", "defect"]);
+});

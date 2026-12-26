@@ -15,10 +15,6 @@ const SAID: Readonly<Record<WriteAnswer, string>> = {
   "did-not-arrive": "It did not arrive",
 };
 
-/** The sent lines of a write that has a text of its own. A Hub that does not
- * know the text says the same. */
-const HAS_TEXT = /^A (?:reply to a review thread|draft pull request) /;
-
 /** How long an item stays open before the Hub is asked to look: the keyboard
  * passes many on its way to one. */
 const STEADY_MS = 150;
@@ -165,11 +161,10 @@ export class UnknownWrite {
   }
 
   /** The text that was sent, as the characters it is, or that it is unknown. */
-  #text({ sent, text }: WriteCheck): HTMLElement[] {
-    if (!text)
-      return HAS_TEXT.test(sent[0] ?? "")
-        ? [h("p", "muted", "Jig does not know the text that was sent.")]
-        : [];
+  #text({ text }: WriteCheck): HTMLElement[] {
+    if (text === undefined) return [];
+    if (text === null)
+      return [h("p", "muted", "Jig does not know the text that was sent.")];
     const said = text.text ? revealProse(text.text) : "(no text)";
     const quote = h("blockquote", "unknown-write-text", said);
     // A long text scrolls, also from the keyboard.

@@ -4,7 +4,10 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { digestBytes } from "../../packages/hub/src/recovery-log/integrity.ts";
 import * as storage from "../../packages/hub/src/storage/index.ts";
-import { excerptOf } from "../../packages/protocol/src/sent-text.ts";
+import {
+  excerptOf,
+  SENT_TEXT_LENGTH,
+} from "../../packages/protocol/src/sent-text.ts";
 import {
   open,
   recoveryFixture,
@@ -20,16 +23,18 @@ const reply = JSON.stringify({
   bodyDigest: digestOf(sent.text),
 });
 
+const resolution = JSON.stringify({ action: "resolve-thread" });
+
 /** A consumed effect, turned into a reply to a review thread. */
 async function sentReply(f: ReturnType<typeof recoveryFixture>) {
   const hub = await open(f);
   const consume = await reserveLaunch(hub);
   expect(await hub.consumeEffect(consume)).toMatchObject({ ok: true });
   const invocationId = hub.effectStatus(reservationId)?.invocationId ?? "";
-  const become = (status: string) =>
+  const become = (status: string, target = reply) =>
     f.db.run(
       "UPDATE effect SET effect_kind='forge.write',target_body=?,status=? WHERE reservation=?",
-      [reply, status, reservationId],
+      [target, status, reservationId],
     );
   become("possibly-sent");
   const { hostId, boot, grantRevision, nowMs, workId, attempt } = consume;
@@ -53,7 +58,11 @@ test("a text is kept once, under the grant of its host, and read while the write
       ok: false,
     },
   );
+  // It has a text that nobody told. A resolved thread has none.
+  expect(await hub.readSentText(reservationId)).toBeNull();
+  become("possibly-sent", resolution);
   expect(await hub.readSentText(reservationId)).toBeUndefined();
+  become("possibly-sent");
   expect(await hub.recordSentText(input)).toMatchObject({ changed: true });
   expect(await hub.recordSentText(input)).toMatchObject({
     ok: true,
@@ -72,6 +81,9 @@ test("only the text that was reserved is taken, and only while the write waits",
   for (const other of [
     excerptOf(null, "Something else."),
     excerptOf("A title", sent.text),
+    { ...sent, cut: true },
+    { ...sent, text: "z".repeat(SENT_TEXT_LENGTH - 2), cut: true },
+    { ...sent, text: "z".repeat(SENT_TEXT_LENGTH), cut: false },
   ])
     expect(await hub.recordSentText({ ...input, sent: other })).toMatchObject(
       refused,
@@ -82,7 +94,15 @@ test("only the text that was reserved is taken, and only while the write waits",
     code: "lease-lost",
   });
   become("escalated");
-  expect(await hub.recordSentText(input)).toMatchObject({ changed: true });
+  // Half of a character may have ended it, so one less than the bound is cut.
+  const cut = {
+    title: null,
+    text: "z".repeat(SENT_TEXT_LENGTH - 1),
+    cut: true,
+  };
+  expect(await hub.recordSentText({ ...input, sent: cut })).toMatchObject({
+    changed: true,
+  });
 });
 
 test("a settled write loses its text for good, also in a restored backup", async () => {
@@ -113,7 +133,7 @@ test("a settled write loses its text for good, also in a restored backup", async
   using restored = next.value;
   // The backup is of the time when the write still waited.
   expect(restored.effectStatus(reservationId)?.state).toBe("possibly-sent");
-  expect(await restored.readSentText(reservationId)).toBeUndefined();
+  expect(await restored.readSentText(reservationId)).toBeNull();
   expect(await restored.readEffectEvidence(reservationId, 1)).toEqual({
     ok: true,
     value: undefined,

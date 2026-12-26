@@ -57,8 +57,6 @@ export function startUnknownWrites({
   const waits = new Map<string, { atMs: number; waitMs: number }>();
 
   async function pass(): Promise<void> {
-    // Nobody has to compare a text any more once its write is settled.
-    await storage.forgetSettledTexts();
     const waiting = storage.escalatedEffects();
     const open = new Set(waiting);
     for (const id of waits.keys()) if (!open.has(id)) waits.delete(id);
@@ -84,6 +82,13 @@ export function startUnknownWrites({
     while (!signal.aborted) {
       try {
         await observeLoopPass("unknown-writes", pass);
+      } catch {
+        if (!signal.aborted) onDefect();
+      }
+      try {
+        // Nobody has to compare a text any more once its write is settled. A
+        // failure here keeps no write from its look, and no look from this.
+        if (!signal.aborted) await storage.forgetSettledTexts();
       } catch {
         if (!signal.aborted) onDefect();
       }

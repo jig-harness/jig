@@ -201,6 +201,7 @@ export interface LedgerParts {
   readonly observe?: (effect: EffectTry) => Observation;
   /** The text that an effect sent, as the publisher tells it. */
   readonly sentText?: LedgerOptions["sentText"];
+  readonly onTextLost?: LedgerOptions["onTextLost"];
   /** The machine itself, instead of its stand-in. */
   readonly runtime?: Runtime;
   readonly isolatedModels?: ReadonlySet<string>;
@@ -217,6 +218,7 @@ export function openLedger(
     runtime = machine(directory).runtime,
     isolatedModels,
     sentText,
+    onTextLost,
   }: LedgerParts = {},
 ) {
   const enrollment = openEnrollmentState(directory, instanceId).current();
@@ -243,6 +245,7 @@ export function openLedger(
     runtime,
     ...(isolatedModels ? { isolatedModels } : {}),
     ...(sentText ? { sentText } : {}),
+    ...(onTextLost ? { onTextLost } : {}),
   });
   return {
     ...ledger,

@@ -88,11 +88,13 @@ async function lostPull({
     completedAtMs: scratch.clock.now(),
     patchDigest: PATCH,
   });
+  const lost: unknown[] = [];
+  const onTextLost = (_: unknown, error: unknown) => lost.push(error);
   const ledger = openLedger(
     join(scratch.directory, "host"),
     "hub",
     scratch.clock.now,
-    { sentText, ...(wrap ? { wrap } : {}) },
+    { sentText, onTextLost, ...(wrap ? { wrap } : {}) },
   );
   const lease = {
     workId: ISSUE,
@@ -137,10 +139,12 @@ async function lostPull({
     scratch,
     hub,
     allow,
+    /** Why the host could not hand its text over. */
+    lost,
     reservationId,
     look,
     text: async () =>
-      ((await look()).payload as unknown as { text?: SentText }).text,
+      ((await look()).payload as unknown as { text?: SentText | null }).text,
     /** Send a text again, as the host of the write. */
     tell: (again: SentText) =>
       ledger.hub.sentText({ reservationId, invocationId, sent: again }),
@@ -221,6 +225,9 @@ test("the first text of a write stays, and only a text that fits it is taken", a
     excerptOf("Another title", BODY),
     excerptOf(null, BODY),
     { ...excerptOf(TITLE, BODY), cut: true },
+    // Only what reaches its bound can have been cut.
+    { title: TITLE, text: "Something else.", cut: true },
+    { title: "Another title", text: "z".repeat(SENT_TEXT_LENGTH), cut: true },
   ])
     await expect(on.tell(other)).rejects.toMatchObject(refused);
   expect(await on.text()).toMatchObject({ title: TITLE, cut: false });
@@ -253,7 +260,8 @@ test("the text goes once the write is settled, and the words of the decision sta
 
 test("the words of a decision on a write without a text are no text", async () => {
   await using on = await lostPull({ sentText: () => undefined });
-  expect(await on.text()).toBeUndefined();
+  expect(await on.text()).toBeNull();
+  expect(on.lost).toEqual([]);
   await on.settle();
   await on.hub.hub.forgetSettledTexts();
   expect(
@@ -279,24 +287,32 @@ test("a damaged record of the text keeps no write from its escalation", async ()
       throw new Error("the record is damaged");
     },
   });
-  expect((await on.look()).payload).toMatchObject({ state: "waiting" });
-  expect(await on.text()).toBeUndefined();
+  expect((await on.look()).payload).toMatchObject({
+    state: "waiting",
+    text: null,
+  });
+  expect(on.lost).toMatchObject([{ message: "the record is damaged" }]);
 });
 
-test.each(["not-found", "hub-busy", "reconciliation-proof-invalid"])(
-  "a Hub that answers a text with %s still gets the escalation",
-  async (code) => {
+test.each([
+  new HubRefusal("not-found", "refused"),
+  new HubRefusal("hub-busy", "refused"),
+  new HubRefusal("reconciliation-proof-invalid", "refused"),
+  new TypeError("a defect"),
+])(
+  "a text that ends in %s keeps no write from its escalation",
+  async (error) => {
     await using on = await lostPull({
       wrap: (hub) => ({
         ...hub,
         sentText: async () => {
-          throw new HubRefusal(code, "refused");
+          throw error;
         },
       }),
     });
     const { payload } = await on.look();
-    expect(payload).toMatchObject({ state: "waiting" });
-    expect(payload).not.toHaveProperty("text");
+    expect(payload).toMatchObject({ state: "waiting", text: null });
+    expect(on.lost).toEqual([error]);
   },
 );
 
@@ -325,6 +341,7 @@ test("the answer with a text is one that the page takes, and an odd one is not",
   });
   expect(check(reply({}))).toBe(true);
   expect(check(reply({ text: excerptOf(TITLE, "") }))).toBe(true);
+  expect(check(reply({ text: null }))).toBe(true);
   expect(check(reply({ text: { title: TITLE } }))).toBe(false);
   expect(isSentTextReply({ kind: "effect.sent-text" })).toBe(false);
   expect(SENT_TEXT_PATH).toStartWith("/v1/effect/");

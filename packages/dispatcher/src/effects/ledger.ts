@@ -123,8 +123,9 @@ export interface LedgerOptions {
   /** Look at the destination of an effect this host may have handed over. If
    * it throws, it has seen nothing. */
   readonly observe: (effect: EffectTry) => Promise<Observation>;
-  /** An excerpt of the text that this effect sent, if this host has one. */
+  /** An excerpt of the text this effect sent, and who hears that it is lost. */
   readonly sentText?: (effect: EffectTry) => SentText | undefined;
+  readonly onTextLost?: (effect: EffectTry, error: unknown) => void;
   /** What the machine knows of its own restarts and the service's. A launch
    * must start its worker as a child of this process, or they prove nothing. */
   readonly runtime?: Runtime;
@@ -349,13 +350,12 @@ export function effectLedger(options: LedgerOptions) {
 
   /** Tell the hub what the write said. A person can be asked without it. */
   async function tellText(effect: EffectTry, names: ReturnType<typeof named>) {
-    let sent: SentText | undefined;
     try {
-      sent = options.sentText?.(effect);
-    } catch {
-      return;
+      const sent = options.sentText?.(effect);
+      if (sent) await hub.sentText({ ...names, sent });
+    } catch (error) {
+      options.onTextLost?.(effect, error);
     }
-    if (sent) await hub.sentText({ ...names, sent }).catch(hubCode);
   }
 
   /** Hand an effect that nothing settles to the owner, once, and take over

@@ -1692,7 +1692,7 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "f73ce98c04b08ae117ae501f410daafb68d2411ed9a6c399142ac0e3a277b1b6",
+      "specSha256": "ce05dace0051c7851a0a1245d491c356452087e6c96a676d69c56d9e6397947e",
       "disposition": "modeled",
       "rules": ["publication"],
       "unchangedReason": "The new message carries only a text for a person. It changes no state, owner or lock of an effect, and an escalation goes on without it."

@@ -62,16 +62,13 @@ export function writeActions({
   }
 
   /** What was sent, as GitHub shows it: without the marks hidden in it. */
-  async function textOf(reservationId: string): Promise<{ text?: SentText }> {
+  async function textOf(
+    reservationId: string,
+  ): Promise<{ text?: SentText | null }> {
     const sent = await hub.readSentText(reservationId);
-    return sent
-      ? {
-          text: {
-            ...sent,
-            text: sent.text.replace(/<!--[\s\S]*?(-->|$)/g, "").trim(),
-          },
-        }
-      : {};
+    if (!sent) return sent === null ? { text: null } : {};
+    const text = sent.text.replace(/<!--[\s\S]*?(-->|$)/g, "").trim();
+    return { text: { ...sent, text } };
   }
 
   const replied = (

@@ -3,7 +3,10 @@
 // go through ONE ledger with one journal, so each is made at most once whatever
 // ends this process.
 import type { WorkPublicationApprovedEvent } from "@jig/protocol/contract";
-import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "@jig/protocol/enrollment-failure";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { hubEffects } from "../effects/hub.ts";
@@ -219,6 +222,13 @@ export function hostEffects(
       request.effectKind === "forge.write"
         ? publisher.sentText({ request } as Published)
         : undefined,
+    /** Only the code, because a message can quote the text. */
+    onTextLost({ request: { workId, attempt } }, error) {
+      const isCoded =
+        error instanceof HubRefusal || error instanceof EnrollmentFailure;
+      const reason = isCoded ? error.code : "unreadable-record";
+      log("sent-text-unknown", { workId, attempt, reason });
+    },
   });
   /** An effect whose end could not be looked for is named, and the others go
    * on. */
