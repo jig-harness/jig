@@ -169,7 +169,7 @@ function rulesFrom(
   const { permissions } = settings;
   if (!isRecord(permissions)) return settings;
   const folder = join(dirname(file), "/").replaceAll(/[*?[\]\\]/g, "\\$&");
-  const written = (rule: unknown): unknown =>
+  const rooted = (rule: unknown): unknown =>
     typeof rule === "string"
       ? rule.replace(
           /^(Read|Edit)\(\/(?!\/)/,
@@ -178,7 +178,7 @@ function rulesFrom(
       : rule;
   const rules = Object.entries(permissions).map(([key, value]) => [
     key,
-    Array.isArray(value) ? value.map(written) : value,
+    Array.isArray(value) ? value.map(rooted) : value,
   ]);
   return { ...settings, permissions: Object.fromEntries(rules) };
 }
@@ -219,6 +219,28 @@ function hooksOff(
   ].find((file) => read(file)?.disableAllHooks === true);
 }
 
+const isInline = (value: string): boolean => value.trimStart().startsWith("{");
+
+/** The settings a `--settings` value holds or names, or null when it is neither. */
+function settingsOf(
+  value: string,
+  cwd: string,
+): Record<string, unknown> | null {
+  if (isInline(value)) return parsed(value);
+  const file = resolve(cwd, value);
+  const settings = read(file);
+  return settings === null ? null : rulesFrom(settings, file);
+}
+
+/** `settings` in a private file of the pass, by its name. */
+function written(text: string, directory: string): Outcome<string, "settings"> {
+  const file = join(directory, "pass-settings.json");
+  return attempt("settings", `${file} cannot be written`, () => {
+    writeFileSync(file, text, { mode: 0o600 });
+    return file;
+  });
+}
+
 /**
  * `argv` with the hook in its `--settings`. Claude Code reads the last
  * `--settings` alone, so the hook joins that one. Settings a file holds stay
@@ -229,45 +251,28 @@ function withPassHook(
   command: string,
   place: PassPlace,
 ): Outcome<string[], "settings"> {
-  const { cwd, directory } = place;
   const given = optionValues(argv, "--settings").at(-1);
-  const inline = given?.value.trimStart().startsWith("{") ?? true;
-  const from = resolve(cwd, given?.value ?? "");
-  const settings = inline ? parsed(given?.value ?? "{}") : read(from);
+  const value = given?.value ?? "{}";
+  const settings = settingsOf(value, place.cwd);
   const off = hooksOff(settings, place);
   if (off !== undefined)
     return failed(
       "settings",
       `${off} turns hooks off (disableAllHooks), the turn-budget guard with them; a pass does not run without it`,
     );
-  if (given === undefined)
-    return ok([
-      argv[0] ?? "",
-      "--settings",
-      JSON.stringify(withHook({}, command)),
-      ...argv.slice(1),
-    ]);
-  const merged =
-    settings === null
-      ? null
-      : withHook(inline ? settings : rulesFrom(settings, from), command);
+  const merged = settings === null ? null : withHook(settings, command);
   if (merged === null)
     return failed(
       "settings",
-      `the pass's --settings ${inline ? "are" : `file ${given.value} is`} not settings the guard can be added to`,
+      `the pass's --settings ${isInline(value) ? "are" : `file ${value} is`} not settings the guard can be added to`,
     );
-  let value = JSON.stringify(merged);
-  if (!inline) {
-    const file = join(directory, "pass-settings.json");
-    const text = value;
-    const wrote = attempt("settings", `${file} cannot be written`, () =>
-      writeFileSync(file, text, { mode: 0o600 }),
-    );
-    if (!wrote.ok) return wrote;
-    value = file;
-  }
+  const text = JSON.stringify(merged);
+  if (given === undefined)
+    return ok([argv[0] ?? "", "--settings", text, ...argv.slice(1)]);
+  const word = isInline(value) ? ok(text) : written(text, place.directory);
+  if (!word.ok) return word;
   const out = [...argv];
-  out[given.at] = given.joined ? `--settings=${value}` : value;
+  out[given.at] = given.joined ? `--settings=${word.value}` : word.value;
   return ok(out);
 }
 
