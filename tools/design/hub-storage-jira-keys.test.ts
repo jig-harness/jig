@@ -291,7 +291,7 @@ for (const state of STATES) {
           async (url) => {
             const href = String(url);
             sentUrls.push(href);
-            return href.includes("atlassian.com")
+            return new URL(href).hostname === "api.atlassian.com"
               ? readyJiraResponse()
               : readyLinearResponse();
           },
@@ -310,9 +310,9 @@ for (const state of STATES) {
             new AbortController().signal,
           );
           expect(start).toBe("ready");
-          expect(sentUrls.filter((u) => u.includes("atlassian.com"))).toEqual(
-            [],
-          );
+          expect(
+            sentUrls.filter((u) => new URL(u).hostname === "api.atlassian.com"),
+          ).toEqual([]);
           expect(sentUrls).toHaveLength(1);
           expect(intake.sourceHealth([REPO_ID]).hubCircuitBreakers).toEqual({
             complete: true,
@@ -566,12 +566,15 @@ test("changed cloudId: old site under jira-reads never blocks new site, while ne
   }
 });
 
-test("same cloudId: automatic hold carried over from old key clears cleanly once a recovery probe succeeds", async () => {
+async function assertAutomaticHoldRecovers(
+  written: "old" | "both",
+  opts: { bothNewClosed?: boolean } = {},
+): Promise<void> {
   using f = recoveryFixture();
   const clock = createScriptedClock({ wallMs: NOW_MS });
   {
     using seedProc = await startOutbound(f, clock);
-    await seedOutbound(seedProc.hub, "automatic", "old", clock);
+    await seedOutbound(seedProc.hub, "automatic", written, clock, opts);
   }
   const config = buildConfig(f.dir, "same");
   let sent = 0;
@@ -581,7 +584,7 @@ test("same cloudId: automatic hold carried over from old key clears cleanly once
     config,
     async (url) => {
       sent += 1;
-      return String(url).includes("/myself")
+      return new URL(String(url)).pathname.endsWith("/myself")
         ? new Response(JSON.stringify({ timeZone: "UTC" }), {
             status: 200,
             headers: { "content-type": "application/json" },
@@ -591,7 +594,10 @@ test("same cloudId: automatic hold carried over from old key clears cleanly once
   );
   using _proc = process;
 
-  // Held initially: start check sends nothing.
+  expect(intake.sourceHealth([REPO_ID]).hubCircuitBreakers).toMatchObject({
+    complete: true,
+    holds: [{ scopeId: NEW_KEY_A, recovery: { state: "open" } }],
+  });
   expect(
     await intake.issues?.jira?.startOf?.(
       PROJECT_ID,
@@ -600,17 +606,15 @@ test("same cloudId: automatic hold carried over from old key clears cleanly once
     ),
   ).toBeUndefined();
   expect(sent).toBe(0);
-  expect(intake.sourceHealth([REPO_ID]).hubCircuitBreakers.holds).toHaveLength(
-    1,
-  );
 
-  // Advance past nextProbeAtMs so the Hub probe scheduler recovers the site.
   await using _running = intake.start();
-  for (let step = 0; step < 40; step += 1) {
-    await clock.advance(5_000);
-    await Bun.sleep(5);
-    if (intake.sourceHealth([REPO_ID]).hubCircuitBreakers.holds.length === 0)
-      break;
+  const deadline = Date.now() + 10_000;
+  while (
+    intake.sourceHealth([REPO_ID]).hubCircuitBreakers.holds.length > 0 &&
+    Date.now() < deadline
+  ) {
+    await Bun.sleep(20);
+    await clock.advance(30_000);
   }
   expect(intake.sourceHealth([REPO_ID]).hubCircuitBreakers).toEqual({
     complete: true,
@@ -626,6 +630,10 @@ test("same cloudId: automatic hold carried over from old key clears cleanly once
     ),
   ).toBe("ready");
   expect(sent).toBe(beforeStart + 1);
+}
+
+test("same cloudId: automatic hold carried over from old key clears cleanly once a recovery probe succeeds", async () => {
+  await assertAutomaticHoldRecovers("old");
 });
 
 test("Jira off: Linear alone writes only linear-reads outbound rows and identical calls to main", async () => {
@@ -669,56 +677,7 @@ test("Jira off: Linear alone writes only linear-reads outbound rows and identica
 });
 
 test("same cloudId: automatic hold under old key beats a closed record under new key and recovers cleanly", async () => {
-  using f = recoveryFixture();
-  const clock = createScriptedClock({ wallMs: NOW_MS });
-  {
-    using seedProc = await startOutbound(f, clock);
-    await seedOutbound(seedProc.hub, "automatic", "both", clock, {
-      bothNewClosed: true,
-    });
-  }
-  const config = buildConfig(f.dir, "same");
-  let sent = 0;
-  const { process, intake } = await openConnected(
-    f,
-    clock,
-    config,
-    async (url) => {
-      sent += 1;
-      return String(url).includes("/myself")
-        ? new Response(JSON.stringify({ timeZone: "UTC" }), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          })
-        : readyJiraResponse();
-    },
-  );
-  using _proc = process;
-
-  expect(intake.sourceHealth([REPO_ID]).hubCircuitBreakers).toMatchObject({
-    complete: true,
-    holds: [{ scopeId: NEW_KEY_A, recovery: { state: "open" } }],
-  });
-  expect(
-    await intake.issues?.jira?.startOf?.(
-      PROJECT_ID,
-      ISSUE_ID,
-      new AbortController().signal,
-    ),
-  ).toBeUndefined();
-  expect(sent).toBe(0);
-
-  await using _running = intake.start();
-  for (let step = 0; step < 40; step += 1) {
-    await clock.advance(5_000);
-    await Bun.sleep(5);
-    if (intake.sourceHealth([REPO_ID]).hubCircuitBreakers.holds.length === 0)
-      break;
-  }
-  expect(intake.sourceHealth([REPO_ID]).hubCircuitBreakers).toEqual({
-    complete: true,
-    holds: [],
-  });
+  await assertAutomaticHoldRecovers("both", { bothNewClosed: true });
 });
 
 test("same cloudId: child share grants under jira-reads.background carry over to the scoped share", async () => {
