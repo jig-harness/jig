@@ -496,10 +496,15 @@ is opened, not only at the start:
   file beside it, which must not exist yet and is not reached through a link.
   It is synced and moved over the old one. This is how the token, the status,
   the hold and `sign-in.json` are written.
-- **Each output has one owner.** The token, status, hold, lock and sign-in files
-  of a configuration all differ. The status file names the sign-in directory it
-  belongs to, and a token file whose status names another one is refused. So two
-  configurations cannot hand one reader the other's token.
+- **Each path has one owner on the machine.** The directory
+  `/var/lib/jig-jira-sign-ins`, which only root can enter, is the same for all
+  Jira sign-ins of a machine, of both kinds. A list there names every path that
+  a sign-in uses: the sign-in, token, status and lock files, both hold files, and
+  the new file beside each. Setup refuses a path that stands there for another
+  sign-in, or twice for its own, and enters its paths under the list's lock.
+  Every write and removal looks there first. So no configuration can replace or
+  remove a file of another. A sign-in that moves gives its old paths free when
+  its setup succeeds, and one whose sign-in directory is gone holds none.
 
 If one of these fails, nothing is sent, and nothing is written or removed there.
 The token that lies there ends within the hour. On the Hub's machine the program
@@ -531,12 +536,14 @@ after the exchange have 30 seconds together.
 **One allowance.** All sign-ins of a machine have 240 requests an hour, whoever
 starts them, and each is taken from it before it is sent. On the Hub's machine
 the allowance is part of the Hub's outbound budget, which is asked over the
-administration socket. Root's own record, with the shared library's budget and
-cost ledger (`plugin/shared/outbound/`) in the sign-in directory, counts them
-too: it names each call with its time and result, under a hash of the client ID.
-It alone counts on a dispatcher's machine and while the Hub is stopped. When the
-allowance is spent, nothing is sent until the next hour, and the status says
-`waiting`.
+administration socket. Root's own record counts every request too. It is one
+database for the machine, beside the list of paths above, with the shared
+library's budget and cost ledger (`plugin/shared/outbound/`). The allowance has
+one key there that all sign-ins draw on, so two that run at once cannot spend
+more together. The ledger names each call with its time and result, under a hash
+of the client ID. On a dispatcher's machine and while the Hub is stopped this
+record alone holds the limit. When the allowance is spent, nothing is sent until
+the next hour, and the status says `waiting`.
 
 **How long a run waits** after one that did not succeed:
 
@@ -549,11 +556,12 @@ allowance is spent, nothing is sent until the next hour, and the status says
 
 A time that Atlassian names in a 429 or a 503 is kept when it is longer. The
 waits are in `sign-in.json`, so a restart does not shorten them. The operator
-need not wait: `sign-in-jira` asks at once.
+need not wait: `sign-in-jira` asks at once, unless a hold stands.
 
 **Holds.** A 429 ends the run and holds the later calls to that system until the
-time it names, or for one minute if it names none. The two systems have a hold
-each:
+time it names. If it names none, the hold is 15 minutes, as in the Jira core and
+the shared library, and both sides take the time from the core. The two systems
+have a hold each:
 
 - **Atlassian's sign-in** (`auth.atlassian.com`: the exchange and introspection)
   is asked with this credential by nobody else, so root's record is the only
@@ -562,10 +570,9 @@ each:
   credential's holder, so a hold passes both ways, in two files without a secret
   beside the token: root's programs write `<tokenFile>.setup-held.json`, the holder
   `<tokenFile>.held.json`. Each is replaced whole and holds the time until which
-  nothing is sent, which is the one minute when Jira named none, and the time it
-  was written. Both sides look at the other's file before every request to Jira
-  and send nothing before that time; one request may already be under way when
-  the hold appears. A setup that meets a hold ends and says until when. Root reads
+  nothing is sent, also when Jira named none, and the time it was written. Both
+  sides look at the other's file before every request to Jira and send nothing
+  before that time; one request may already be under way when the hold appears. A setup that meets a hold ends and says until when. Root reads
   the holder's file as it reads the token file: plain, small and no link. A
   hold ends at the time named, and at the latest a day after it was written. A
   file that cannot be read, or was written in the future, holds nothing. So a
@@ -646,7 +653,8 @@ dispatcher reports its own as for a 3LO app.
 | Refused by the exchange or introspection | "Jira refused the service account's credential", with the time, and the end if it has passed | One, at once. It closes when a renewal comes through. |
 | Refused by another check, or the projects have changed | "The Jira sign-in no longer passes its checks", with the check and the time | One, at once. It closes when a renewal or a setup comes through. |
 | Withdrawn on the machine | "The Jira sign-in was withdrawn", with the time | One, until a new credential is in |
-| Waiting without an answer, or for the allowance | "Jira does not answer" once the token has ended, or that the allowance is spent | None |
+| Waiting without an answer | "Jira does not answer" once the token has ended | None |
+| Waiting for the allowance | "The Jira sign-in has used its requests for this hour" | One, once the token has less than ten minutes left |
 | Waiting because of the machine's own files | "The Jira sign-in cannot be renewed", with the reason | One, at once, or as [above](#where-root-writes) for a dispatcher's directory |
 | Signed in, but the token has less than ten minutes left | "Nothing renews the Jira sign-in", as when the timer is off or a lock does not end | One, until a renewal comes through |
 
@@ -782,8 +790,10 @@ and Linear issues as before.
    a renewal, with the access file gone and one card after the second; a
    changed list of projects; a directory that the reader can exchange, at each
    write; the number of requests in every row of
-   [the table of costs](#the-calls-and-what-they-cost); and planted secrets that
-   appear in no log, error or status file.
+   [the table of costs](#the-calls-and-what-they-cost); one allowance for two
+   sign-ins that run at once, with the Hub running and stopped; a hold in each
+   direction, with a time and without; two configurations that share any path;
+   and planted secrets that appear in no log, error or status file.
    - It shares with step 5 the lock and the replacing of files, the setup
      check's requests, the status file, the unit and the fake server. Step 5's
      first part brings these and goes in first; step 8 can be built on that
