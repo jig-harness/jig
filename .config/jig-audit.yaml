@@ -1121,19 +1121,65 @@ criteria:
   M15/migration-discipline-written:   # lite, requires convention
     # Where the repository has database migrations, the discipline is written beside them or in the instruction file: a merged migration is never edited, renamed or deleted and is corrected by a new one, a migration changes structure only, each migration's ledger entry lands with it, and a migration's commit carries a review marker (expected-absent where the repository has no database migrations).
     score: absent
-    evidence: "Jig has database migrations: the drive's and the budget's SQLite stores migrate through ordered in-code lists that plugin/shared/records/db.ts applies (packages/harness/src/skills/drive-pr/lib/state/db.ts and plugin/shared/outbound/schema.ts). Of the discipline, db.ts's header writes that an entry a released plugin ran is never edited and a change adds an entry; nothing writes that a migration changes structure only, that its ledger entry (PRAGMA user_version) lands with it, or that its commit carries a review marker, and no instruction file states the discipline"
+    evidence: >-
+      packages/harness/src/skills/drive-pr/lib/state/db.ts and
+      plugin/shared/outbound/schema.ts define the drive's and budget's ordered
+      inline SQLite migrations. The runner in plugin/shared/records/db.ts says
+      that a change adds an entry and never edits one a released plugin ran.
+      Hub schema.ts says an upgrade adds a new file under
+      packages/hub/src/storage/migrations/ and leaves earlier files alone.
+      PostgreSQL's schema.ts also says to preserve released steps.
+      changes/README.md requires the change note to say whether the Hub can go
+      back after serving. These conventions do not state a structure-only rule,
+      require a ledger entry in the same change, or require a review marker on
+      the migration commit.
   M15/applied-migrations-immutable:   # standard, requires mechanical
     # A gate in CI fails a change that modifies, renames or deletes a migration file the base branch already holds, allowing only a restoration to content the file held before on that branch, and the migration runner records each file's hash when it applies it and refuses to run while an applied file's hash differs or the file is gone (expected-absent where the repository has no database migrations).
     score: absent
-    evidence: "The migrations are inline SQL lists in plugin/shared/records/db.ts consumers (packages/harness/src/skills/drive-pr/lib/state/db.ts and plugin/shared/outbound/schema.ts); no gate fails a change that edits, reorders or removes an entry a base branch already holds, but the runner stores each entry's SHA-256 digest in db_migrations (plugin/shared/records/migrations.ts) and refuses a database whose recorded digest for an entry it still declares differs, unless a declared equivalent history matches; openDatabase accepts a complete history that is longer than its own list only when every entry past its list was additive (openKnownColumns, which no consumer calls, may still use such a database unmigrated while it holds every column its caller names), so removing the last entry is not refused when that entry was additive"
+    evidence: >-
+      The shared SQLite runner stores a SHA-256 digest of the SQL and additive
+      flag for each applied inline entry in db_migrations. A recorded mismatch
+      for a declared entry is refused unless a declared equivalent history
+      matches and passes its schema check. openDatabase can read a newer
+      database with a complete verified history and a compatible recorded
+      minimum reader. Shortening the list by dropping trailing additive
+      entries can therefore leave such a database readable. The
+      openKnownColumns fallback, used only in tests, verifies the history and
+      checks that every named column exists before using the newer database
+      without migrating it. The Hub imports SQL files from
+      packages/hub/src/storage/migrations/ in schema.ts. migrateHub checks the
+      application ID and PRAGMA user_version of an existing database, compares
+      its non-internal sqlite_schema definitions with a replay in memory for
+      that version, then checks the final definitions before stamping the new
+      version. PostgreSQL derives its steps from the same files and checks
+      existing definitions against a replay at the recorded version. The Hub
+      stores no per-file hash. CI has no base-branch comparison that bars
+      editing, renaming or deleting existing migration files or editing,
+      reordering or removing existing inline entries.
   M15/migration-ledger-integrity:   # standard, requires mechanical
     # A check in CI holds the migration ledger and the files one to one, in strictly increasing order with no gap in the sequence and every field the runner reads explicit on each entry, so no migration is skipped silently or left without an entry (expected-absent where the repository has no database migrations).
     score: absent
-    evidence: "The ledger is PRAGMA user_version, which the runner sets to the number of entries applied; no CI check holds a list and its version one to one, in order, with every field the runner reads explicit"
+    evidence: >-
+      The drive and budget runner stamps PRAGMA user_version with the applied
+      count and records each new inline step in db_migrations in the same
+      transaction. For the Hub, the migrations array in schema.ts defines
+      SQLite step order and PRAGMA user_version records the applied count.
+      PostgreSQL derives its steps in that order and records its version in
+      hub_schema. Its translation table is type-checked for length against
+      HUB_SCHEMA_VERSION, and tools/packages/hub-postgres-schema.test.ts checks
+      both engines' step counts against that version. CI has no check that
+      pairs every numbered file with its position, rejects sequence gaps and
+      verifies that every field the runner reads is explicit.
   M15/migrations-structure-only:   # strict, requires mechanical
     # A check in CI parses each migration with the database's grammar and blocks on a data statement (insert, update, delete, merge) anywhere in the statement tree, a procedural block or a function body included, fails a file whose dynamic statements it cannot read, and takes its exceptions from an allowlist outside the migration files that names each statement by identity under a reviewer's reason (expected-absent where the repository has no database migrations).
     score: absent
-    evidence: "No CI check parses the inline migration SQL for a data statement; the drive's and the budget's lists happen to hold structure only"
+    evidence: >-
+      The drive and budget inline lists hold structure changes. Hub migrations
+      also contain data statements. 0006_revoked_effects.sql uses INSERT to
+      copy rows back into rebuilt tables and 0013_head_changes.sql uses INSERT
+      to backfill rows and INSERT and DELETE inside triggers. CI has no
+      structure-only check that parses the migration SQL and checks data
+      statements against an external allowlist.
   M15/interface-policy-written:   # lite, requires convention
     # Where the repository serves an interface (HTTP, RPC, GraphQL), the interface policy is written beside the contract or in the instruction file: an operation is internal unless a named external consumer justifies publishing it, a change that publishes one names its consumer, every request input declares a bound, and an operation declares every failure status its code can produce (expected-absent where the repository serves no interface).
     score: expected-absent
