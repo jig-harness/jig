@@ -5,7 +5,6 @@ import { holdsWork } from "./lapse.ts";
 import { linkedPullOpen } from "./linked-pulls.ts";
 import {
   adoptedRestMayStart,
-  mergesBeforeRetry,
   restMayStart,
   takeoverInTheWay,
 } from "./merged-rest.ts";
@@ -14,7 +13,7 @@ import { sql } from "drizzle-orm/sql";
 import { first, type Queries, refuse, storedInteger } from "./connection.ts";
 import { canonicalJson, repoPartition } from "./records.ts";
 import { repoHoldLabels } from "./repo-hold-labels.ts";
-import { hasRetrySlot } from "./retry-slot.ts";
+import { hasRetrySlot, restIsWanted } from "./retry-slot.ts";
 import { readUpToDate } from "./source-reads.ts";
 import { retryInboxId, sourceItemOf, workIdOf } from "./work-id.ts";
 
@@ -152,16 +151,11 @@ function publicationStanding(
     : { published };
 }
 
-/** What keeps a granted retry from starting now. */
 export const retryPublicationObstacle = (
   tx: Queries,
   workId: string,
   nowMs: number,
-): PublicationObstacle | undefined =>
-  publicationStanding(tx, workId, nowMs).obstacle ??
-  (mergesBeforeRetry(tx, workId, nowMs).length > 0
-    ? { code: "already-published", merged: true }
-    : undefined);
+) => publicationStanding(tx, workId, nowMs).obstacle;
 
 /** A retry offer can wait for refreshed publication evidence. */
 export function retrySlotObstacle(tx: Queries, workId: string, nowMs: number) {
@@ -191,37 +185,32 @@ function unshownAttempt(
     : refuse("stale-revision");
 }
 
-/** Who asks for a retry, and when. */
-interface Asking {
-  readonly isPerson: boolean;
-  readonly nowMs: number;
-}
-
-/** Whether an attempt that is still available leaves nothing to grant. A host
- * can give one back unspent. After a pull request, that starts nothing until a
- * person asks again, once. */
-function availableSuffices(
+/** After a listed author's merge the available attempt starts like any other, so
+ * a person's request grants nothing and only says that the rest is wanted. */
+const wishForRest = (
   tx: Queries,
   workId: string,
-  published: boolean,
-  { isPerson, nowMs }: Asking,
-): boolean {
-  if (hasRetrySlot(tx, workId)) return true;
-  return !(published || (isPerson && adoptedRestMayStart(tx, workId, nowMs)));
-}
-
-/** Whether a granted retry stands on a listed author's merge alone. Nothing else
- * but an earlier pull request lets one go past an available attempt. */
-const restsOnAdoptedMerge = (remaining: bigint, published: boolean) =>
-  remaining !== 0n && !published;
+  newest: number,
+  asked: {
+    readonly isPerson: boolean;
+    readonly published: boolean;
+    readonly nowMs: number;
+  },
+) =>
+  !asked.isPerson ||
+  asked.published ||
+  hasRetrySlot(tx, workId) ||
+  restIsWanted(tx, workId) ||
+  !adoptedRestMayStart(tx, workId, asked.nowMs)
+    ? refuse("retry-slot-available")
+    : ({ ok: true, attempt: null, restAfterAttempt: newest } as const);
 
 export function grantRetrySlot(
   tx: Queries,
   workId: string,
   named: NamedAttempt,
-  asking: Asking,
+  { isPerson, nowMs }: { readonly isPerson: boolean; readonly nowMs: number },
 ) {
-  const { isPerson, nowMs } = asking;
   const attempt = first<{
     attempt_no: bigint;
     terminal: string | null;
@@ -258,17 +247,15 @@ export function grantRetrySlot(
   if (obstacle) return refuse(obstacle.code);
   if (mergedPart && !isPerson) return refuse("person-required");
   if (linkedPullOpen(tx, workId)) return refuse("pull-open");
-  if (
-    attempt.remaining !== 0n &&
-    availableSuffices(tx, workId, published, asking)
-  )
-    return refuse("retry-slot-available");
+  // A host can give a retried attempt back unspent. After a pull request, that
+  // starts nothing until a person asks again.
+  if (attempt.remaining !== 0n && !(published && !hasRetrySlot(tx, workId)))
+    return wishForRest(tx, workId, number, { isPerson, published, nowMs });
   tx.run(
     sql`UPDATE work_order SET remaining=1 WHERE p='work' AND work_id=${workId}`,
   );
   return {
     ok: true,
     attempt: number,
-    afterAdoptedMerge: restsOnAdoptedMerge(attempt.remaining, published),
   } as const;
 }

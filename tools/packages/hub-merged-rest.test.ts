@@ -55,6 +55,7 @@ import {
 const LABEL = "pickup";
 const RESUME = "The rest of the issue is still open.";
 const GRANTED = "Another attempt is available.";
+const NEXT_STEP = "Choose Dispatch to start it.";
 const CLOSES = {
   closingIssuesReferences: list([
     { number: 12, repository: { databaseId: REPO_ID } },
@@ -509,96 +510,153 @@ test("a person resumes the rest after a listed author's merge when the earlier a
 });
 
 const SECOND_PULL = PULL_WORK.replace(/:7$/, ":8");
+type Adopted = Awaited<ReturnType<typeof mergedByAuthor>>;
 
-/** Another listed author's merge for the same issue, not followed up yet. */
-async function mergedAgain(on: Awaited<ReturnType<typeof mergedByAuthor>>) {
+/** The Hub reads another listed author's merge for the same issue whole, and
+ * has not adopted it yet. */
+async function readsSecondMerge(on: Adopted) {
   on.scratch.advance(300_000);
   listsMerge(on, {
     ...botMerge(on.at()),
     ...CLOSES,
     number: 8,
+    databaseId: 7_008,
     url: "https://forge.example/example-owner/sample/pull/8",
     updatedAt: on.at(),
   });
+  const second = { ...PULL, target: '["pull",8]' };
+  await on.reads.refresher.refresh(second);
+  on.scratch.advance(1_000);
+  expect(await on.reads.refresher.refresh(second)).toEqual(REFRESHED);
+  const [, forgeId = "", repositoryId = ""] = PULL_WORK.split(":");
+  expect(
+    on.store().mergedPullsToAdopt(forgeId, repositoryId, "main"),
+  ).toMatchObject([{ number: 8, issue: ISSUE_WORK }]);
+}
+
+/** Another listed author's merge for the same issue, not followed up yet. */
+async function mergedAgain(on: Adopted) {
+  await readsSecondMerge(on);
   await on.look();
   expect(on.followups()).toEqual([SECOND_PULL]);
 }
 
-test("a merge that comes after the retry is followed up first, also after a restart", async () => {
-  await using on = await mergedByAuthor(AUTHORS);
-  await followedUp(on);
-  const headers = await browser(on.hub);
-  expect((await retry(on, headers, "resume")).status).toBe(200);
-  await mergedAgain(on);
-  await on.restart();
-  expect(on.store().askedRetries()).toEqual([]);
-  const turns = createRetryTurns({
+async function resume(on: On, key = "resume") {
+  expect((await retry(on, await browser(on.hub), key)).status).toBe(200);
+}
+
+/** Whether a follow-up lets a retry that a person asked for go first. */
+const followupWaits = (on: On) =>
+  createRetryTurns({
     storage: on.store(),
     clock: { wallMs: on.scratch.clock.now },
     onLongWait: () => undefined,
-  });
-  expect(
-    turns.defers({ repo: REPO, workId: SECOND_PULL, stage: "followup" }),
-  ).toBe(false);
-  const dispatch = () => on.dispatch(undefined, {}, on.store());
-  await expect(dispatch()).rejects.toEqual(refusal("already-published"));
-  await pickUp(on);
-  expect(await on.claim(ISSUE_WORK)).toBe("not offered");
-  const { reason } = await rowOf(on);
-  expect(reason).toContain("a pull request for the issue came first.");
-  expect(reason).not.toContain(GRANTED);
-  // The same retry goes on once that merge is followed up, and only once.
-  await followedUp(on, SECOND_PULL);
-  expect(on.store().askedRetries()).toMatchObject([
-    { workId: ISSUE_WORK, attempt: 1 },
-  ]);
-  expect((await rowOf(on)).reason).toContain(GRANTED);
-  await dispatch();
-  expect(await claimed(on)).toMatchObject({ attempt: 2 });
-  expect(on.store().askedRetries()).toEqual([]);
-});
+  }).defers({ repo: REPO, workId: SECOND_PULL, stage: "followup" });
 
-/** A host has the offer of the resumed attempt. The answer claims it. */
-async function servedResume(on: On) {
-  expect((await retry(on, await browser(on.hub), "resume")).status).toBe(200);
-  await on.dispatch();
-  const { events } = await on.feed.poll(null, { takenOverPulls: true });
-  const offer = events
-    .flatMap((event) => (event.kind === "work.offered" ? [event.payload] : []))
-    .find(({ workId }) => workId === ISSUE_WORK);
-  assert(offer);
-  return () => {
-    const nowMs = on.scratch.clock.now();
-    return on.store().claimWork({
-      ...on.host(),
-      workId: ISSUE_WORK,
-      offerId: offer.offerId,
-      expectedEvidenceRevision: offer.evidenceRevision,
-      evaluationGeneration: offer.evaluationGeneration,
-      authorityGeneration: 1,
-      id: "claim-resumed",
-      leaseId: randomBytes(16).toString("hex"),
-      nowMs,
-      expiresAtMs: nowMs + 600_000,
-    });
+const offersOf = async (on: On, cursor: string | null) => {
+  const served = await on.feed.poll(cursor, { takenOverPulls: true });
+  return {
+    cursor: served.cursor,
+    offered: served.events.flatMap((event) =>
+      event.kind === "work.offered" ? [event.payload.workId] : [],
+    ),
   };
-}
+};
 
-test("a resumed attempt that is already offered cannot be claimed before the follow-up of a newer merge", async () => {
+test("resuming the rest after a listed author's merge starts nothing and takes no turn", async () => {
   await using on = await mergedByAuthor(AUTHORS);
   await followedUp(on);
-  const claim = await servedResume(on);
-  await mergedAgain(on);
-  expect(await claim()).toMatchObject({ ok: false, code: "work-unavailable" });
-  // The offer stands again once that merge is followed up.
+  await resume(on);
+  expect(await on.claim(ISSUE_WORK)).toBe("not offered");
+  expect(on.store().askedRetries()).toEqual([]);
+  expect((await rowOf(on)).reason).not.toContain("is queued.");
+  await on.restart();
+  expect(await on.claim(ISSUE_WORK)).toBe("not offered");
+  expect((await rowOf(on)).reason).toContain(`${GRANTED} ${NEXT_STEP}`);
+  // The pickup label starts the attempt, as it does without the request.
+  await pickUp(on);
+  expect(await claimed(on)).toMatchObject({ attempt: 2 });
+});
+
+for (const [when, arrives] of [
+  ["read but not adopted", readsSecondMerge],
+  ["adopted", mergedAgain],
+] as const)
+  for (const isPressedFirst of [true, false])
+    test(`a merge that is ${when} ${isPressedFirst ? "after" : "before"} the press gets its follow-up first, also after a restart`, async () => {
+      await using on = await mergedByAuthor(AUTHORS);
+      await followedUp(on);
+      if (isPressedFirst) await resume(on);
+      await arrives(on);
+      if (!isPressedFirst)
+        await retry(on, await browser(on.hub), "after-merge");
+      await on.restart();
+      expect(on.store().askedRetries()).toEqual([]);
+      expect(followupWaits(on)).toBe(false);
+      expect(await on.claim(ISSUE_WORK)).toBe("not offered");
+      await on.look();
+      expect(on.followups()).toEqual([SECOND_PULL]);
+      expect((await rowOf(on)).reason).not.toContain(GRANTED);
+      await followedUp(on, SECOND_PULL);
+      // The wish outlives the follow-up, and the one attempt is still there.
+      const { reason } = await rowOf(on);
+      expect(reason).toContain(
+        isPressedFirst || arrives === readsSecondMerge ? GRANTED : RESUME,
+      );
+      await on.dispatch(undefined, {}, on.store());
+      expect(await claimed(on)).toMatchObject({ attempt: 2 });
+    });
+
+test("a request for the rest leaves the offer of a newer merge's follow-up alone", async () => {
+  await using on = await mergedByAuthor(AUTHORS);
+  await followedUp(on);
+  await readsSecondMerge(on);
+  await resume(on);
+  await on.look();
   await followedUp(on, SECOND_PULL);
-  expect(await claim()).toMatchObject({ ok: true, value: { attempt: 2 } });
+  expect(on.followups()).toEqual([]);
+});
+
+test("a feed cursor never passes the offer of a resumed attempt while a newer merge is followed up", async () => {
+  await using on = await mergedByAuthor(AUTHORS);
+  await followedUp(on);
+  await resume(on);
+  const { cursor } = await offersOf(on, null);
+  await on.dispatch();
+  await mergedAgain(on);
+  // Its follow-up is due and nobody has claimed anything yet.
+  expect((await offersOf(on, cursor)).offered).toEqual([ISSUE_WORK]);
+  await followedUp(on, SECOND_PULL);
+  expect(await claimed(on)).toMatchObject({ attempt: 2 });
+});
+
+test("a request for the rest keeps an offer that a dispatch already made", async () => {
+  await using on = await mergedByAuthor(AUTHORS);
+  await followedUp(on);
+  await on.dispatch();
+  await resume(on);
+  expect(await claimed(on)).toMatchObject({ attempt: 2 });
+});
+
+test("a resumed attempt that its host gave back unused can be resumed again after a listed author's merge", async () => {
+  await using on = await mergedByAuthor(AUTHORS);
+  await followedUp(on);
+  await resume(on);
+  await on.dispatch();
+  expect(await on.end(await claimed(on), "host-shutdown")).toMatchObject({
+    ok: true,
+  });
+  // The earlier wish was for the attempt that ended, so a person asks again.
+  expect((await rowOf(on)).reason).not.toContain(GRANTED);
+  await resume(on, "again");
+  expect((await rowOf(on)).reason).toContain(GRANTED);
+  await on.dispatch();
+  expect(await claimed(on)).toMatchObject({ attempt: 3 });
 });
 
 test("a retry after a failed attempt does not wait for a listed author's merge", async () => {
   await using on = await mergedByAuthor(AUTHORS, "failed");
-  const headers = await browser(on.hub);
-  expect((await retry(on, headers, "failed")).status).toBe(200);
+  await resume(on, "failed");
   await on.dispatch();
   expect(await claimed(on)).toMatchObject({ attempt: 2 });
 });
@@ -611,7 +669,8 @@ for (const [how, change] of Object.entries(STOPPED_BY))
   test(`a resumed attempt that is already offered is not claimed once the issue is ${how}`, async () => {
     await using on = await mergedByAuthor(AUTHORS);
     await followedUp(on);
-    const claim = await servedResume(on);
+    await resume(on);
+    await on.dispatch();
     on.scratch.advance(1_000);
     on.reads.answer("JigIssue", () =>
       issueAnswer({
@@ -621,9 +680,7 @@ for (const [how, change] of Object.entries(STOPPED_BY))
       }),
     );
     await on.seedIssue();
-    expect(on.store().askedRetries()).toEqual([]);
-    await on.restart();
-    expect(await claim()).toMatchObject({ ok: false });
+    expect(await on.claim(ISSUE_WORK)).toBe("not offered");
   });
 
 test("the follow-up of a listed author's merge comes before the rest", async () => {

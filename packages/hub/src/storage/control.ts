@@ -197,14 +197,14 @@ function readReplay(
 /** What a request stands on when it is taken. */
 interface Standing {
   readonly attempt: number | null;
-  /** Whether a retry was granted only because a listed author's merge was
-   * followed up. */
-  readonly afterAdoptedMerge?: boolean;
+  /** The available attempt's predecessor, where a retry grants nothing and only
+   * says that a person wants the rest of the issue. */
+  readonly restAfterAttempt?: number;
 }
 
 function encodeControlBody(
   request: ViewerWorkRecord,
-  { attempt, afterAdoptedMerge }: Standing,
+  { attempt, restAfterAttempt }: Standing,
   reasonDigest: string | null,
   nowMs: number,
 ): string {
@@ -227,7 +227,7 @@ function encodeControlBody(
     ...(request.action === "retry" && request.principalKind === "human"
       ? { byPerson: true }
       : {}),
-    ...(afterAdoptedMerge ? { afterAdoptedMerge } : {}),
+    ...(restAfterAttempt === undefined ? {} : { restAfterAttempt }),
     reasonDigest,
     recordedAtMs: nowMs,
     repoId: request.repoId,
@@ -299,12 +299,15 @@ function recordRequest(
     VALUES ('work',${requestId},${workId},${action},${request.principalId},${request.requestRevision},${body},NULL)`);
   if (action === "hold" || action === "stop") endHeldWishes(tx, workId, action);
   if (action === "stop") endStoppedRounds(tx);
-  tx.run(
-    sql`UPDATE offer SET status='invalidated' WHERE p='work' AND status='pending'
-      AND (work_id=${workId} OR json_extract(payload,'$.followup.issue')=${workId})`,
-  );
-  tx.run(sql`UPDATE work_order SET evaluation=evaluation+1,next_due=${nowMs}
-    WHERE p='work' AND work_id=${workId}`);
+  // A wish for the rest changes nothing that is offered or waits to be.
+  if (granted.restAfterAttempt === undefined) {
+    tx.run(
+      sql`UPDATE offer SET status='invalidated' WHERE p='work' AND status='pending'
+        AND (work_id=${workId} OR json_extract(payload,'$.followup.issue')=${workId})`,
+    );
+    tx.run(sql`UPDATE work_order SET evaluation=evaluation+1,next_due=${nowMs}
+      WHERE p='work' AND work_id=${workId}`);
+  }
   saveReplay(
     tx,
     {

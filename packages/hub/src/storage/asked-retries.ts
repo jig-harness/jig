@@ -182,7 +182,7 @@ export function askedRetryField(
       askedAtMs,
       ...(wait ? { waitingSinceMs: decodedWait(wait).sinceMs } : {}),
       ...(overtaken ? { overtaken } : {}),
-      ...retryPulls(db, workId, nowMs),
+      ...retryPulls(db, workId),
     },
   };
 }

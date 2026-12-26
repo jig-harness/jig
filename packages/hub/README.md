@@ -2518,11 +2518,13 @@ down, and records once how it ended:
   person may then grant one more attempt with **Resume the rest** in Work or
   `jig hub work retry`. It starts by a dispatch, or by itself if the issue has
   the pickup label. A service token cannot grant it. After the merge of a pull
-  request that was handed over, a person dispatches the issue. A person may also
-  resume the rest after a [listed author's](#take-over-what-listed-authors-open)
-  merge, even if an earlier attempt was given back unused. If another listed
-  author's merge for the issue comes before that attempt starts, its follow-up
-  goes first, and the retry goes on after it.
+  request that was handed over, a person dispatches the issue. After a
+  [listed author's](#take-over-what-listed-authors-open) merge, a person may also
+  resume the rest if an earlier attempt was given back unused. That attempt is
+  still available, so the request only records that the rest is wanted, and Work
+  says how to start it. It starts as it would without the request: by a dispatch
+  or the pickup label, also while the follow-up of another listed author's merge
+  is due. The request itself never goes ahead of such a follow-up.
 - **Closed without a merge.** Nothing more happens by itself. A person may grant
   another attempt with `jig hub work retry`, and then dispatch the issue again.
   A retry pressed while the Hub still records the close waits for that, for up
