@@ -237,7 +237,7 @@ start.
 | --- | --- |
 | `log-missing` | There is no log, or the database was used with another one. |
 | `log-leftovers` | A log that is gone left files at this path. If a kill or a power failure just ended the command that was making the log or its copy, and the file ending in `-note` is the only one there, move it away and run the command again. |
-| `log-exists` | Another `provision` was faster. |
+| `log-exists` | Another `provision` was faster. For `rebuild-log`: there is a log already, which an earlier `rebuild-log` may have made before a full disk ended it. |
 | `log-invalid` | The file is not a recovery log, or it is damaged. The line names the synchronous copy when it fails its check and the log passes its own. |
 | `log-moved` | The log was made at another path. |
 | `log-replaced` | The file is not as the Hub left it. |
@@ -331,6 +331,13 @@ they remain. Run `rebuild-log` to make the log again from the copy under a new
 recovery epoch. If the database was lost too, put back a backup or run
 `provision`. Run `restore` before starting the Hub, even if the database
 survived.
+
+If `rebuild-log` ends with an error, as on a full disk, repair the cause and run
+it again. When it then answers `log-exists`, the earlier run may have made the
+log before it ended. If you had moved every older log away before that run, this
+is the new one: run `provision`, which brings the copy up to date, and then
+`restore`. Otherwise it may be an older or refused log: move it away as above and
+run `rebuild-log` again.
 
 ```sh
 bun --no-env-file --no-install main.js rebuild-log hub.json

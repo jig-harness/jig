@@ -69,6 +69,9 @@ const logHints: Readonly<Record<LogFaultCode, string>> = {
     "the recovery log or its synchronous copy cannot be read or written. Check the disk, the directory and their permissions, and run this again",
 };
 
+const logThereHint =
+  "there is a recovery log already, so nothing was changed. If an earlier rebuild-log ended with an error, as on a full disk, this is the log that it made. Then run: main.js provision <configuration>, which brings the synchronous copy up to date, then run: main.js restore <configuration> and start again. If this is an older or refused log, move it and its -wal, -shm and -note files away, and run this again";
+
 const unusableCopyHint =
   "this synchronous copy of the recovery log is damaged or no recovery log, and no damage was found in the log itself. If recoveryCopyPath names the wrong file, correct it. Otherwise do the following, but only if neither the database nor the log was put back from a backup or a snapshot, because only the copy could show what they miss then. Stop the Hub. Move this file and its -wal, -shm and -note files away and keep them. If recoveryCopyPath is a symbolic link, move the link away too. Run main.js provision <configuration> to make a new copy from the log, then start again";
 
@@ -104,6 +107,12 @@ export class Refusal extends Error {
     const hint =
       fault instanceof UnusableCopy ? unusableCopyHint : logHints[code];
     return new Refusal(code, cause, `${path}: ${hint}`);
+  }
+  /** What `rebuild-log` met. */
+  static rebuild(fault: RecoveryLogFault) {
+    return fault.code === "log-exists"
+      ? new Refusal(fault.code, fault, `${fault.path}: ${logThereHint}`)
+      : Refusal.log(fault);
   }
   /** The Hub ends itself with this, so that its service manager starts it. */
   static pauseOver() {

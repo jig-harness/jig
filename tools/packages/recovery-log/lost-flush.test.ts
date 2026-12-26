@@ -27,7 +27,11 @@ const onLinux = test.concurrent.skipIf(process.platform !== "linux");
 
 /** Which file's flush fails, and whether the log has a synchronous copy. */
 type Setup = readonly [copied: boolean, broken: "log" | "copy" | "hub"];
-type CutsCommand = "cuts" | "cuts-lagging" | "cuts-of-rebuild";
+type CutsCommand =
+  | "cuts"
+  | "cuts-lagging"
+  | "cuts-of-rebuild"
+  | "cuts-of-new-copy";
 type Command =
   | CutsCommand
   | "killed"
@@ -239,6 +243,33 @@ onLinux(
     }
   },
   120_000,
+);
+
+onLinux(
+  "a write error in the log, a new synchronous copy and a power cut before the next start lose nothing",
+  async () => {
+    const setup = [true, "log"] as const;
+    const directory = mkdtempSync(join(tmpdir(), "jig-lost-flush-"));
+    try {
+      const all = await run<Cuts>("cuts-of-new-copy", directory, setup);
+      const cuts = all.cuts.filter(
+        (cut) =>
+          !cut.neverWrittenAgain &&
+          "copy.sqlite" in cut.files &&
+          cut.noted.includes("copy.sqlite"),
+      );
+      expect(cuts.length).toBeGreaterThan(0);
+      const outcomes: (string | number)[] = [];
+      for (const cut of cuts) {
+        putBack(directory, cut);
+        outcomes.push(summary(await run("start", directory, setup), cut));
+      }
+      expect(outcomes).toEqual(outcomes.map(() => 0));
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+  60_000,
 );
 
 const database = [false, "hub"] as const;

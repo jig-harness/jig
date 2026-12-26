@@ -158,6 +158,10 @@ await follow(config, (hub, { now }) => {
         executionMeta,
         measured,
       });
+      // The Hub refuses the result of the work that this file names.
+      const refused = join(dirname(file), "finish-refused");
+      if (existsSync(refused) && readFileSync(refused, "utf8") === workId)
+        throw new HubRefusal("stale-evidence", "the result was refused");
     },
   };
 });

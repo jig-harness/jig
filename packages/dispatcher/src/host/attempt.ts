@@ -10,6 +10,7 @@ import { attemptCleanup, attemptRelease } from "./attempt-cleanup.ts";
 import { evidenceFor } from "./author-trust.ts";
 import type { HostConfig, Runner } from "./config.ts";
 import { givenTo, keepFailure } from "./failures.ts";
+import { refusedEnd, unspentEnd } from "./cut-off.ts";
 import {
   executionDetails,
   type FinishPorts,
@@ -36,6 +37,7 @@ import {
   type Grant,
   type HostHub,
   mayAnswerLater,
+  refusesWork,
   type ReleaseReason,
 } from "./hub.ts";
 import {
@@ -48,12 +50,10 @@ import {
 import { IssueIneligible } from "./issue.ts";
 import {
   type ClaimRecord,
-  freeEnd,
   trackerKind,
   retryLinearClaim,
 } from "./linear-claim.ts";
 import {
-  HubReadCancelled,
   keepLease,
   type KeptLease,
   mayStartLater,
@@ -902,14 +902,18 @@ export function hostAttempts(
         try {
           reason = await work(claimed, ledger, { signal, stop }, lease);
         } catch (error) {
-          if (!(error instanceof ProgramFailed)) throw error;
-          const free = unspentEnd(error, signal);
-          // Giving up the lease may wait for a renewal, so save this first.
-          if (free === "lease-lapsed") saveLapse(claimed);
-          else if (free) reason = free;
-          if (error instanceof RequestLimited)
-            retryAtMs = retryAtOf(error, grant, clock.now());
-          log("not-started", { workId: grant.workId, reason: error.message });
+          if (refusesWork(error))
+            reason = refusedEnd(claimed, error, signal, log);
+          else if (!(error instanceof ProgramFailed)) throw error;
+          else {
+            const free = unspentEnd(error, signal);
+            // Giving up the lease may wait for a renewal, so save this first.
+            if (free === "lease-lapsed") saveLapse(claimed);
+            else if (free) reason = free;
+            if (error instanceof RequestLimited)
+              retryAtMs = retryAtOf(error, grant, clock.now());
+            log("not-started", { workId: grant.workId, reason: error.message });
+          }
         } finally {
           runners.ended(seat.runner(), grant.leaseId);
           shutdown.removeEventListener("abort", onShutdown);
@@ -978,13 +982,6 @@ export function hostAttempts(
     release,
     sweepCleanup,
   };
-}
-
-/** How an attempt ends that `error` kept from launching, if it spends no try. */
-function unspentEnd(error: ProgramFailed, { reason }: AbortSignal) {
-  const free =
-    error instanceof HubReadCancelled ? error.releaseReason : freeEnd(error);
-  return free && reason === "work-stopped" ? "stopped" : free;
 }
 
 type SignIn = Readonly<Record<string, string>>;
