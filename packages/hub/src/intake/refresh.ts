@@ -18,6 +18,7 @@ import {
   type SourceReader,
   type TargetAnswer,
 } from "./read.ts";
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import type { StoragePort } from "./storage-port.ts";
 import { parseTarget, targetNamespace } from "./targets.ts";
 
@@ -237,16 +238,18 @@ export function createSourceRefresher(
       ? (failures.get(key) ?? 0)
       : undefined;
     const holdUntilAtMs = holdFor(reason, named, observedAtMs, failed);
-    const decision = await writes.recordCoverageGap({
-      partition,
-      target,
-      reason,
-      holdUntilAtMs,
-      observedAtMs,
-      sent,
-      ...(readinessRequestAtMs === undefined ? {} : { readinessRequestAtMs }),
-      ...("watermark" in item ? { watermark: item.watermark } : {}),
-    });
+    const decision = await measureLoopWork(() =>
+      writes.recordCoverageGap({
+        partition,
+        target,
+        reason,
+        holdUntilAtMs,
+        observedAtMs,
+        sent,
+        ...(readinessRequestAtMs === undefined ? {} : { readinessRequestAtMs }),
+        ...("watermark" in item ? { watermark: item.watermark } : {}),
+      }),
+    );
     if (!decision.ok) return { kind: "refused", code: decision.code };
     if (failed !== undefined) failures.set(key, failed + 1);
     return { kind: "unread", reason, holdUntilAtMs };
@@ -259,13 +262,17 @@ export function createSourceRefresher(
     readinessRequestAtMs?: number | null | false,
     writes: ReadWrites = storage,
   ): Promise<RefreshResult | undefined> {
-    const decision = await writes.recordTrustedAbsence({
-      captured,
-      verifiedAtMs: nowMs(),
-    });
+    const decision = await measureLoopWork(() =>
+      writes.recordTrustedAbsence({
+        captured,
+        verifiedAtMs: nowMs(),
+      }),
+    );
     if (decision.ok) {
-      failures.delete(keyOf(captured));
-      options.onCovered?.(captured);
+      measureLoopWork(() => {
+        failures.delete(keyOf(captured));
+        options.onCovered?.(captured);
+      });
       return { kind: "absent" };
     }
     if (decision.code === "stale-evidence") return undefined;
@@ -324,16 +331,20 @@ export function createSourceRefresher(
       repoHoldLabels: _repoHoldLabels,
       ...facts
     } = answer.value;
-    const decision = await writes.recordTrustedRead({
-      ...facts,
-      captured,
-      ...(readinessRequestAtMs === undefined || readinessRequestAtMs === false
-        ? {}
-        : { readinessRequestAtMs }),
-    });
+    const decision = await measureLoopWork(() =>
+      writes.recordTrustedRead({
+        ...facts,
+        captured,
+        ...(readinessRequestAtMs === undefined || readinessRequestAtMs === false
+          ? {}
+          : { readinessRequestAtMs }),
+      }),
+    );
     if (decision.ok) {
-      failures.delete(keyOf(captured));
-      options.onCovered?.(captured);
+      measureLoopWork(() => {
+        failures.delete(keyOf(captured));
+        options.onCovered?.(captured);
+      });
       await keepHoldLabels(answer.value);
       return { kind: "refreshed" };
     }
@@ -556,14 +567,16 @@ export function createSourceRefresher(
     const keys = idle.map(keyOf);
     const settled = Promise.all([captured, answers]).then(
       ([known, { atMs, outcomes }]) =>
-        together((writes) =>
-          keys.map((key, index) => {
-            const capture = known[index];
-            const answer = outcomes[index];
-            return capture && answer && keys.indexOf(key) === index
-              ? settleBackground(capture, answer, atMs, writes)
-              : undefined;
-          }),
+        measureLoopWork(() =>
+          together((writes) =>
+            keys.map((key, index) => {
+              const capture = known[index];
+              const answer = outcomes[index];
+              return capture && answer && keys.indexOf(key) === index
+                ? settleBackground(capture, answer, atMs, writes)
+                : undefined;
+            }),
+          ),
         ),
     );
     void settled.catch(() => undefined);
@@ -643,15 +656,17 @@ export function createSourceRefresher(
           ),
         ),
       );
-      for (const [index, { partition }] of captures.entries()) {
-        const decision = recorded[index];
-        if (decision && !decision.ok && decision.code !== "stale-evidence")
-          options.onDefect?.({
-            stage: "refresh",
-            partition,
-            cause: decision.code,
-          });
-      }
+      measureLoopWork(() => {
+        for (const [index, { partition }] of captures.entries()) {
+          const decision = recorded[index];
+          if (decision && !decision.ok && decision.code !== "stale-evidence")
+            options.onDefect?.({
+              stage: "refresh",
+              partition,
+              cause: decision.code,
+            });
+        }
+      });
     },
     refreshUnmoved: (captured, signal, priority) =>
       attempt(captured, () => readUnmoved(captured, signal, priority)),

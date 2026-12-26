@@ -1,7 +1,7 @@
 // Scope: the open issues of one repository, listed in bounded, governed reads.
 // An issue that no delivery ever named becomes known this way, and so does a
 // change whose delivery was lost.
-import { observeLoopPass } from "../adapters/loop-stalls.ts";
+import { measureLoopWork, observeLoopPass } from "../adapters/loop-stalls.ts";
 import type {
   CapturedTarget,
   CoverageGapReason,
@@ -97,9 +97,11 @@ export function createPullLister(options: {
     done: Set<string>,
     signal: AbortSignal,
   ) {
-    for (const read of await readAllFirst(options.readFirst, partition, signal))
-      done.add(read);
-    return next.filter(({ target }) => !done.has(target));
+    const firstRead = await readAllFirst(options.readFirst, partition, signal);
+    return measureLoopWork(() => {
+      for (const read of firstRead) done.add(read);
+      return next.filter(({ target }) => !done.has(target));
+    });
   }
 
   return {

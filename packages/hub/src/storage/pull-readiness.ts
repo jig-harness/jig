@@ -587,6 +587,7 @@ function duePulls(
   authors: readonly string[],
   limit: number,
 ): readonly DuePull[] {
+  // No pull-readiness writer creates a row whose binding differs from its item.
   return db
     .all<{
       number: string;

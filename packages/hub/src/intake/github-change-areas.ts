@@ -10,6 +10,7 @@ import {
   type Declaration,
   declaration,
 } from "../core/change-areas.ts";
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { object } from "../server/wire.ts";
 import { visibleRepository } from "./github-base.ts";
 import type { ChangedFiles } from "./github-changed-files.ts";
@@ -67,13 +68,19 @@ async function readDeclaration(
   repository: GithubRepository,
   baseSha: string,
 ): Promise<Declaration> {
-  const path = catalogPath(
-    await fileAt(pages, repository, `${baseSha}:.config/jig.yaml`),
+  const configText = await fileAt(
+    pages,
+    repository,
+    `${baseSha}:.config/jig.yaml`,
   );
+  const path = measureLoopWork(() => catalogPath(configText));
   if (typeof path !== "object") return path;
-  return declaration(
-    await fileAt(pages, repository, `${baseSha}:${path.path}`),
+  const catalogText = await fileAt(
+    pages,
+    repository,
+    `${baseSha}:${path.path}`,
   );
+  return measureLoopWork(() => declaration(catalogText));
 }
 
 /** The change areas of a comparison, counted against the catalog that its
@@ -96,7 +103,7 @@ export async function readChangeAreas(
     }
     cache.set(key, declared);
   }
-  return changeAreaFacts(declared, files, baseSha);
+  return measureLoopWork(() => changeAreaFacts(declared, files, baseSha));
 }
 
 /** Whether a comparison's areas wait for a read that failed. */

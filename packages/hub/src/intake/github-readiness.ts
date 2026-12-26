@@ -14,6 +14,7 @@ import {
   type PullReadinessFacts,
   type ReviewPoint,
 } from "../core/pull-readiness.ts";
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { object } from "../server/wire.ts";
 import { checkRun, commitStatus } from "./github-facts.ts";
 import { dropped } from "../../../../plugin/shared/dropped.ts";
@@ -413,7 +414,9 @@ export async function reviewEvidence(
     ReviewPermissionEvidence["reviewPermissionPoints"]
   >[number][] = [];
   let skipped = false;
-  const candidates = threads.flatMap(permissionCandidate);
+  const candidates = measureLoopWork(() =>
+    threads.flatMap(permissionCandidate),
+  );
   const start = permission.startAt(candidates.length);
   for (const { id, revision, actor } of [
     ...candidates.slice(start),
