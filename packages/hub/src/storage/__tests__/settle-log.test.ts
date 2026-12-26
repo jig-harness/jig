@@ -121,7 +121,7 @@ test(
         // No connection that waits to be collected may stay open by chance.
         Bun.gc(true);
         throw new Error("disk I/O error");
-      },
+      } as typeof query,
     );
     try {
       expect(() => openSqliteStore(config)(2, "reconcile")).toThrow(
