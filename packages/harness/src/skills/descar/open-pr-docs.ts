@@ -26,11 +26,18 @@
  *   current pull request". Any other failure (authentication, network)
  *   aborts, because treating it as "no current pull request" would exclude
  *   the current pull request's own documents.
- * - `gh` returns at most 100 files per pull request whatever `--limit` says.
- *   Another pull request that changes more files than were returned aborts
- *   the census rather than scoping against a truncated list. The current
- *   pull request is removed before that check, so a large current pull
- *   request never blocks the pass.
+ * - `gh pr list` returns at most 100 files per pull request whatever
+ *   `--limit` says. For another pull request that changes more, the full list
+ *   is read page by page from `repos/{owner}/{repo}/pulls/{number}/files`, in
+ *   the repository the pull request's own address names. GitHub lists at most
+ *   3,000 files there: a list that stays shorter than the file count aborts
+ *   the census rather than scoping against it. So does a pull request whose
+ *   head, base branch, base commit or file count differs once its pages are
+ *   read: a file can move between pages unseen. Reading the base commit needs
+ *   Contents read; when GitHub refuses it (403 or 404) the pass goes on with
+ *   the pull request's own head, base name and file count, and says on stderr
+ *   that the base could not be checked and which right allows it. The
+ *   current pull request is removed first, so its size never matters.
  * - `gh pr list` returns at most `--limit` pull requests. A list that reaches
  *   the limit may have left some out, so it aborts the census instead of
  *   reporting documents as safe that an omitted pull request changes.
@@ -53,15 +60,21 @@ export interface RunResult {
   stderr: string;
 }
 
-export type Runner = (command: string, args: string[]) => RunResult;
+export type Runner = (
+  command: string,
+  args: string[],
+  timeoutMs?: number,
+) => RunResult;
 
 const CALL_TIMEOUT_MS = 30_000;
+/** A full file list is up to 30 requests in one `gh` call. */
+const PAGED_TIMEOUT_MS = 180_000;
 export const PR_LIST_LIMIT = 500;
 
-const run: Runner = (command, args) => {
+const run: Runner = (command, args, timeoutMs = CALL_TIMEOUT_MS) => {
   const result = spawnSync(command, args, {
     encoding: "utf8",
-    timeout: CALL_TIMEOUT_MS,
+    timeout: timeoutMs,
     maxBuffer: 64 * 1024 * 1024,
   });
   return {
@@ -77,6 +90,9 @@ interface OpenPr {
   number: number;
   changedFiles: number;
   files: { path: string }[];
+  url?: unknown;
+  headRefOid?: unknown;
+  baseRefName?: unknown;
 }
 
 function real(path: string): string {
@@ -150,10 +166,126 @@ function currentPrNumber(runner: Runner): string {
   );
 }
 
+function jsonPath(line: string, number: number): string {
+  try {
+    const path: unknown = JSON.parse(line);
+    if (typeof path === "string") return path;
+  } catch {
+    // Reported below with the other unreadable lines.
+  }
+  throw new CensusError(
+    `could not parse the full file list of pull request #${number}; aborting rather than scoping against an incomplete census`,
+  );
+}
+
+/** GitHub withheld the base branch for a missing right. */
+const REFUSED = Symbol("refused");
+
+/**
+ * The commit the base branch is at; REFUSED when GitHub answers 403 or 404
+ * (a Git reference needs Contents read, the file list only Pull requests
+ * read; a rate limit is not a refusal); null when it cannot be read.
+ */
+function baseTip(
+  pr: OpenPr,
+  runner: Runner,
+  host: string,
+  repository: string,
+): string | typeof REFUSED | null {
+  const branch = String(pr.baseRefName)
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/");
+  const result = runner("gh", [
+    "api",
+    "--hostname",
+    host,
+    `repos/${repository}/git/ref/heads/${branch}`,
+    "--jq",
+    ".object.sha",
+  ]);
+  if (result.status === 0) return result.stdout.trim();
+  return /\(HTTP 40[34]\)/.test(result.stderr) &&
+    !/rate limit/i.test(result.stderr)
+    ? REFUSED
+    : null;
+}
+
+/** The paths of a pull request `gh pr list` cut short, or a CensusError. */
+function allFiles(pr: OpenPr, runner: Runner, notes: string[]): string[] {
+  const address =
+    typeof pr.url === "string"
+      ? /^https:\/\/([^/]+)\/([^/]+\/[^/]+)\/pull\/\d+$/.exec(pr.url)
+      : null;
+  if (!address)
+    throw new CensusError(
+      `pull request #${pr.number} carries no usable address to read its full file list from; aborting rather than scoping against an incomplete census`,
+    );
+  const [, host = "", repository = ""] = address;
+  const tip = baseTip(pr, runner, host, repository);
+  const result = runner(
+    "gh",
+    [
+      "api",
+      "--hostname",
+      host,
+      "--paginate",
+      `repos/${repository}/pulls/${pr.number}/files?per_page=100`,
+      "--jq",
+      // One JSON string a line: a file name may itself hold a line break.
+      ".[].filename | @json",
+    ],
+    PAGED_TIMEOUT_MS,
+  );
+  if (result.status !== 0)
+    throw new CensusError(
+      `could not read the full file list of pull request #${pr.number} (${result.stderr.trim() || "timed out"}); aborting rather than scoping against an incomplete census`,
+    );
+  const paths = result.stdout
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => jsonPath(line, pr.number));
+  if (new Set(paths).size < pr.changedFiles)
+    throw new CensusError(
+      `pull request #${pr.number}: GitHub listed ${paths.length} of ${pr.changedFiles} changed files; aborting rather than scoping against an incomplete census. GitHub lists at most 3000 files per pull request: merge, close or split a larger one, otherwise run again (it may have changed while it was read)`,
+    );
+  // Pages are separate requests: a change between them can drop a file while
+  // the number of paths still adds up.
+  const now = runner("gh", [
+    "api",
+    "--hostname",
+    host,
+    `repos/${repository}/pulls/${pr.number}`,
+    "--jq",
+    "[.head.sha, .base.ref, .changed_files] | @json",
+  ]);
+  const listed = JSON.stringify([
+    pr.headRefOid,
+    pr.baseRefName,
+    pr.changedFiles,
+  ]);
+  const changed =
+    now.status !== 0 || now.stdout.trim() !== listed || tip === null;
+  // A refusal, before or after the pages, leaves the pull request's own answer.
+  const again =
+    changed || tip === REFUSED ? tip : baseTip(pr, runner, host, repository);
+  if (changed || again === null || (again !== REFUSED && again !== tip))
+    throw new CensusError(
+      `pull request #${pr.number} changed while its file list was read, or could not be read again; aborting rather than scoping against an incomplete census: run again`,
+    );
+  if (again === REFUSED)
+    notes.push(
+      `pull request #${pr.number}: GitHub refused to show its base branch ${String(pr.baseRefName)}, so whether it moved while the file list was read could not be checked; its head, base name and file count were the same before and after. Contents read on ${repository} allows that check.`,
+    );
+  return paths;
+}
+
+/** `notes` collects what the census could not check but did not need to stop for. */
 export function openPrDocs(
   docsDir: string,
   runner: Runner = run,
   cwd: string = process.cwd(),
+  notes: string[] = [],
 ): string[] {
   const prefix = docsPrefix(docsDir, repoTop(runner), cwd);
   const current = currentPrNumber(runner);
@@ -165,7 +297,7 @@ export function openPrDocs(
     "--limit",
     String(PR_LIST_LIMIT),
     "--json",
-    "number,changedFiles,files",
+    "number,changedFiles,files,url,headRefOid,baseRefName",
   ]);
   if (list.status !== 0)
     throw new CensusError(
@@ -196,17 +328,13 @@ export function openPrDocs(
   const others = prs.filter(
     (pr) => current === "" || String(pr.number) !== current,
   );
-  const truncated = others.filter((pr) => pr.changedFiles > pr.files.length);
-  if (truncated.length > 0)
-    throw new CensusError(
-      `pull request(s) ${truncated.map((pr) => `#${pr.number}`).join(", ")} change more files than gh returns (100 per pull request); aborting rather than scoping against an incomplete census`,
-    );
   return [
     ...new Set(
       others.flatMap((pr) =>
-        pr.files
-          .map((file) => file.path)
-          .filter((path) => path.startsWith(prefix)),
+        (pr.changedFiles > pr.files.length
+          ? allFiles(pr, runner, notes)
+          : pr.files.map((file) => file.path)
+        ).filter((path) => path.startsWith(prefix)),
       ),
     ),
   ].sort();
@@ -222,8 +350,10 @@ export async function command(): Promise<number> {
     return 2;
   }
   try {
-    const paths = openPrDocs(docsDir);
+    const notes: string[] = [];
+    const paths = openPrDocs(docsDir, run, process.cwd(), notes);
     for (const path of paths) console.log(path);
+    for (const note of notes) console.error(`open-pr-docs: ${note}`);
     console.error(
       `open-pr-docs: ${paths.length} document(s) under ${docsDir}/ changed by other open pull requests`,
     );
