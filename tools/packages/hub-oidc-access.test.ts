@@ -2,7 +2,10 @@
 // by provider group and per person, revocation, and the refusal page.
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import type { WorkListReply } from "../../packages/protocol/src/contract/entry.ts";
+import type {
+  ViewerHelloReply,
+  WorkListReply,
+} from "../../packages/protocol/src/contract/entry.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
 import { viewerCommands } from "../../packages/hub/src/program/viewer-commands.ts";
 import {
@@ -129,7 +132,8 @@ test("two groups never add up to a pair that neither gives", async () => {
     await both.read("/feed/work/show", "work.show", { workId: HIDDEN }),
   ).toEqual(refused(404, "not-found"));
   expect(await hold(both, ISSUE)).toEqual(refused(404, "not-found"));
-  expect(await hold(both, HIDDEN)).toMatchObject({ status: 200 });
+  // A hold, like every request on work, takes both rights in its repository.
+  expect(await hold(both, HIDDEN)).toEqual(refused(404, "not-found"));
   // A token cannot ask for the combination either.
   const asked = (repositories: string[]) =>
     both.read("/feed/tokens/issue", "viewer.token.issue", {
@@ -158,6 +162,56 @@ test("a group and the person's own terms never add up either", async () => {
     repositories: [SECRETS.repoId],
     capabilities: terms.capabilities,
   });
+});
+
+test("the repeat of a recorded request takes both rights in its repository", async () => {
+  using scratch = enrollmentScratch();
+  const { oidc } = oidcSettings({ ...READERS, repositories: [SECRETS.repoId] });
+  await using hub = await openWork(scratch, { oidc });
+  storeOrders(hub);
+  await hub.admin.allowViewer(personal("mixed"));
+  const again = async () =>
+    hold(await signedIn(hub, "mixed", ["readers"]), ISSUE);
+  expect(await again()).toMatchObject({ status: 200 });
+  expect(await again()).toMatchObject({ status: 200 });
+  // Acts here and reads only elsewhere, through the group.
+  await hub.admin.allowViewer(
+    personal("mixed", { capabilities: ["work.operate"] }),
+  );
+  expect(await again()).toEqual(refused(404, "not-found"));
+});
+
+test("a page that asks learns where the person may read and not act", async () => {
+  using scratch = enrollmentScratch();
+  const { oidc } = oidcSettings(READERS, OPERATORS);
+  await using hub = await openWork(scratch, { oidc });
+  const rights = async (browser: SignedIn, asks: object) => {
+    const { status, payload } = await browser.read(
+      "/feed/hello",
+      "viewer.hello",
+      { clientKind: "browser", protocolVersions: [1] },
+      { "x-jig-active-work": "1", ...asks },
+    );
+    expect(status).toBe(200);
+    const hello = payload as unknown as ViewerHelloReply["payload"];
+    return [hello.repositories, hello.operateRepositories];
+  };
+  const asks = { "x-jig-operate-repositories": "1" };
+  const both = await signedIn(hub, "both", ["readers", "operators"]);
+  expect(await rights(both, asks)).toEqual([[WIDGETS.repoId], []]);
+  // A page from before the field refuses a reply that has it.
+  expect(await rights(both, {})).toEqual([[WIDGETS.repoId], undefined]);
+  await hub.admin.allowViewer(
+    personal("mixed", { repositories: [SECRETS.repoId] }),
+  );
+  const mixed = await signedIn(hub, "mixed", ["readers"]);
+  const [reads, acts] = await rights(mixed, asks);
+  expect([...(reads ?? [])].sort()).toEqual([SECRETS.repoId, WIDGETS.repoId]);
+  expect(acts).toEqual([SECRETS.repoId]);
+  // Who may act wherever they read is told nothing more.
+  await hub.admin.allowViewer(personal("own"));
+  const own = await signedIn(hub, "own");
+  expect((await rights(own, asks))[1]).toBeUndefined();
 });
 
 test("the group's `all` is what the Hub serves", async () => {

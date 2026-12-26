@@ -7,7 +7,7 @@ import type {
   ViewerAccess,
   ViewerFailure,
 } from "../viewer/ports.ts";
-import type { WorkRequest } from "../viewer/work-requests.ts";
+import { rightsRefusal, type WorkRequest } from "../viewer/work-requests.ts";
 import {
   BRIDGE_FAILURE_CODES,
   type BridgeFailureCode,
@@ -392,7 +392,54 @@ export function toViewerAccess(
     fleetScope: grant.fleetScope,
     teamIds: [],
     visibleHostIds: [],
+    // The lists above join what each group gives, also in other repositories.
+    ...(grant.parts && {
+      parts: grant.parts
+        .filter(({ repositories }) => repositories.includes(scopedRepoId))
+        .map(({ expiresAtMs: _end, ...part }) => ({
+          ...part,
+          repositories: [scopedRepoId],
+        })),
+    }),
   };
+}
+
+/** Why the repeat of a settled interaction is refused, now or as it was then.
+ * The earlier answer tells of the work, so a request on work takes today's
+ * rights in its repository again. */
+export function settledRefusal(
+  instanceId: string,
+  { link, grant }: { link: ChatIdentityLink; grant: LiveViewerGrant },
+  { action }: Pick<SlackInteractionEnvelope, "action">,
+  record: {
+    readonly status: "pending" | "done" | "refused";
+    readonly receipt?: ChatActionReceipt;
+    readonly refusalCode?: BridgeFailureCode;
+    readonly refusalReason?: string;
+  },
+): { code: BridgeFailureCode; reason: string } | undefined {
+  if (record.status === "pending") return undefined;
+  if (action.kind !== "decision.answer") {
+    const access = toViewerAccess(instanceId, grant, action.repoId);
+    const refused = rightsRefusal(access, action.kind, action.repoId);
+    if (refused !== undefined)
+      return { code: mapViewerFailure(refused.code), reason: refused.reason };
+  }
+  if (record.status === "refused")
+    return {
+      code: record.refusalCode ?? "invalid-request",
+      reason: record.refusalReason ?? "This interaction was already refused.",
+    };
+  if (
+    record.receipt !== undefined &&
+    record.receipt.attribution.principalId !== link.principalId
+  )
+    return {
+      code: "key-reused",
+      reason:
+        "This interaction ID already belongs to a different linked principal.",
+    };
+  return undefined;
 }
 
 const given = <K extends string, V>(

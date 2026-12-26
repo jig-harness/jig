@@ -8,6 +8,10 @@ import { viewerRowParts } from "./viewer-holds.ts";
 import { sourceReads } from "./viewer-source-reads.ts";
 import { webhookRefusals } from "./viewer-webhooks.ts";
 
+const repoSlugs = Type.Optional(
+  Type.Array(Type.Ref("common.schema.json#/$defs/repoSlug"), { maxItems: 500 }),
+);
+
 export const viewerPart1 = {
   viewerMergeTarget: Type.Object(
     {
@@ -733,11 +737,8 @@ export const viewerPart1 = {
             Type.Ref("common.schema.json#/$defs/base64UrlToken"),
           ),
           workIdentities: Type.Optional(Type.Ref("#/$defs/workIdentities")),
-          repositories: Type.Optional(
-            Type.Array(Type.Ref("common.schema.json#/$defs/repoSlug"), {
-              maxItems: 500,
-            }),
-          ),
+          repositories: repoSlugs,
+          operateRepositories: repoSlugs,
           githubPickupLabel: Type.Optional(
             Type.String({ minLength: 1, maxLength: 64 }),
           ),
