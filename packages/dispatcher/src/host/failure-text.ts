@@ -27,10 +27,11 @@ const PATH_LISTS = new Set([
   "JIG_MERGE_PRIVATE_PATHS",
   "JIG_QUOTA_PRIVATE_PATHS",
 ]);
-/** A line of an environment file: its name, and then its value. A line whose
- * value is empty or begins with `=` may be a key that ends in its padding, as
- * the harness reads a key file, and stays whole. */
-const VARIABLE = /^([A-Z][A-Z0-9_]*)=([^=].*)$/;
+/** A line of an environment file: its name, and then its value. */
+const VARIABLE = /^([A-Z][A-Z0-9_]*)=(.*)$/;
+/** A value that is empty or begins with `=`: the line may be a key that ends
+ * in its padding, as the harness reads a key file. */
+const PADDING = /^(?:=|$)/;
 /** A part of an address made of words alone, such as `anthropic-proxy`. */
 const WORDS = /^[a-z]+(?:[-_.][a-z]+)*$/;
 
@@ -50,9 +51,15 @@ function addressParts(value: string): string[] {
   if (!URL.canParse(value)) return [value];
   const url = new URL(value);
   const { username, password, search, hash } = url;
-  const query = [...new URLSearchParams(search)].flatMap(([name, given]) =>
-    WORDS.test(name) ? [given] : [name, given],
-  );
+  const query = search
+    .slice(1)
+    .split("&")
+    .flatMap((pair) => {
+      const [name = "", ...rest] = pair.split("=");
+      const given = rest.join("=");
+      const parts = [given, given.replaceAll("+", " ")].flatMap(decodedOf);
+      return WORDS.test(name) ? parts : [...parts, ...decodedOf(name)];
+    });
   const path = url.pathname.split("/").flatMap(decodedOf);
   return [
     ...[username, password, search.slice(1), hash.slice(1)].flatMap(decodedOf),
@@ -77,10 +84,13 @@ function valuesIn(text: string): string[] {
     collect(JSON.parse(text));
   } catch {
     for (const line of text.split("\n")) {
-      const variable = VARIABLE.exec(line.trim());
-      if (variable)
-        found.push(...secretsOf(variable[1] ?? "", variable[2] ?? ""));
-      else found.push(line);
+      const [, name, value] = VARIABLE.exec(line.trim()) ?? [];
+      if (name === undefined || value === undefined) found.push(line);
+      else
+        found.push(
+          ...secretsOf(name, value),
+          ...(PADDING.test(value) ? [line] : []),
+        );
     }
   }
   return found;
@@ -129,9 +139,11 @@ function formsOf(value: string): string[] {
       .slice(before ? 4 : 0, -2),
   );
   const hex = bytes.toString("hex");
+  const url = encodeURIComponent(value);
   return [
     value,
-    encodeURIComponent(value),
+    url,
+    url.replace(/%[0-9A-F]{2}/g, (sign) => sign.toLowerCase()),
     hex,
     hex.toUpperCase(),
     ...base64,

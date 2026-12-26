@@ -733,6 +733,27 @@ describe("what counts as a credential", () => {
       "X9p4L8z3",
     );
     expect(clean("refused: mode=fast")).toBe("refused: mode=fast");
+    const written = encodeURIComponent(opaque).toLowerCase();
+    expect(clean(`refused ${written}`) ?? "").not.toContain("X9p4L8z3");
+    const raw = credentialsOf(runner as Parameters<typeof credentialsOf>[0], {
+      ANTHROPIC_BASE_URL: "https://proxy.example.com/?auth=Q7m2%2bX9p4L8z3",
+    });
+    expect(
+      cleanerFor(raw ?? [])("refused Q7m2%2bX9p4L8z3") ?? "",
+    ).not.toContain("X9p4L8z3");
+  });
+
+  test("a renewed token that begins with = is masked alone", () => {
+    using host = scratchHost();
+    const signIn = join(host.directory, "claude.env");
+    writeFileSync(signIn, "CLAUDE_CODE_OAUTH_TOKEN==renewed-0123456\n");
+    const credentials = credentialsOf(
+      { ...runner, signIn } as Parameters<typeof credentialsOf>[0],
+      {},
+    );
+    expect(cleanerFor(credentials ?? [])("got =renewed-0123456 back")).toBe(
+      "got *** back",
+    );
   });
 
   test("a cause that names the variable keeps its words", async () => {
