@@ -50,7 +50,7 @@ const logHints: Readonly<Record<LogFaultCode, string>> = {
   "log-exists":
     "another command made this recovery log just now. Run again: main.js provision <configuration>",
   "log-leftovers":
-    "this file is left from a recovery log that is gone. If the log was only moved, put its directory back. Otherwise move this file away, and run again: main.js provision <configuration>",
+    "this file is left from a recovery log that is gone. If the log was only moved, put its directory back. Otherwise move this file away, and run the command again",
   "log-invalid": `this is not a recovery log, or it is damaged. Correct recoveryLogPath or recoveryCopyPath. If this is the Hub's log, stop. ${newHub}`,
   "log-moved":
     "this recovery log was made at another path and only works there. Name the original in recoveryLogPath, or move its whole directory back",

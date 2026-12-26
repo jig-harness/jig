@@ -414,7 +414,12 @@ test("each refusal of the log says in one line what happened, where and what to 
     refused("restore", "log-missing", log, provisionAgain);
     expect(existsSync(log)).toBe(false);
     writeFileSync(`${log}-wal`, "entries of a lost log");
-    refused("provision", "log-leftovers", `${log}-wal`, provisionAgain);
+    refused(
+      "provision",
+      "log-leftovers",
+      `${log}-wal`,
+      "run the command again",
+    );
     rmSync(`${log}-wal`);
     run("provision", logAt(log));
 
@@ -556,6 +561,14 @@ test("rebuild-log makes a lost log from its copy under a new recovery epoch", as
     for (const suffix of ["", "-wal", "-shm", "-note"])
       rmSync(log + suffix, { force: true });
     expect(existsSync(log)).toBe(false);
+    writeFileSync(`${log}-note`, "leftover note");
+    const leftover = run("rebuild-log", overrides, "log-leftovers").trimEnd();
+    expect(leftover.split("\n").at(-1) ?? "").toStartWith(
+      `log-leftovers: ${log}-note: `,
+    );
+    expect(leftover).toContain("run the command again");
+    expect(leftover).not.toContain("main.js provision");
+    rmSync(`${log}-note`);
     const output = run("rebuild-log", overrides);
     const rebuilt = JSON.parse(output.trim()) as {
       rebuilt: { coordinatorFenceToken: number; recoveryEpoch: number };
