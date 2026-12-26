@@ -156,8 +156,8 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-VIEW-18` `merge.show` | D | Schema + fixtures + catalog contract | Compute button, switch and waiting reasons from the same evaluation that admits the merge. Leave out pull requests the grant does not cover |
 | `OP-VIEW-19` `work.publication.decide` | A | Schema + signed host feed and recovered publisher integration | Bind the decision to one attempt and preview digest. Recheck the grant and decision before effect consumption and serialize against withdrawal. |
 | `OP-VIEW-20` `work.publication.show` | B | Schema + browser integration | Show the prepared preview only within the human viewer's scope. A revoked or expired decision grants no push. |
-| `OP-VIEW-21` `work.dispatch` | A | Schema + fixture + front/Hub integration | Enforce human browser session, `Origin`/`X-Jig-Csrf`, `work.operate`, repo scope, quarantine, holds, open blockers, `expectedEvidenceRevision` and keyed replay; produce one offer under double clicks or two tabs, also with GitHub read budget exhausted. |
-| `OP-VIEW-22` `work.answer` | A | Schema + fixture + Hub integration | Enforce human browser session, `Origin`/`X-Jig-Csrf`, `work.operate`, repo scope, occurrence, digest, option and keyed replay; lift only the question's own hold; refuse after the issue changed or while the host is not verified. |
+| `OP-VIEW-21` `work.dispatch` | A | Schema + fixture + front/Hub integration | Enforce human browser session, `Origin`/`X-Jig-Csrf`, `work.read` and `work.operate`, repo scope, quarantine, holds, open blockers, `expectedEvidenceRevision` and keyed replay; produce one offer under double clicks or two tabs, also with GitHub read budget exhausted. |
+| `OP-VIEW-22` `work.answer` | A | Schema + fixture + Hub integration | Enforce human browser session, `Origin`/`X-Jig-Csrf`, `work.read` and `work.operate`, repo scope, occurrence, digest, option and keyed replay; lift only the question's own hold; refuse after the issue changed or while the host is not verified. |
 
 ### Boundary 4: Hub and Dispatcher (`OP-HOST-01`..`OP-HOST-21`)
 

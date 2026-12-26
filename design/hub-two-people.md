@@ -61,7 +61,7 @@ that the tracker states. It decides whose **My work** shows the item.
 2. **Assigning an issue to a person starts nothing and spends nothing of
    theirs.** On shared accounts, work starts by the pickup label, in the order
    of the declared priorities, or by the dispatch of any person with
-   `work.operate` on the repository. *Whether* anybody has an issue can matter:
+   `work.read` and `work.operate` on the repository. *Whether* anybody has an issue can matter:
    an assigned bug has its own place in the order, and a Linear issue that
    somebody has is not picked up. *Who* has it does not. On a person's own
    account, only what that person started runs (choice 5).
