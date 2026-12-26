@@ -81,6 +81,20 @@ test("an approval that fails in the test is told", () => {
   expect(trace.report()).toContain("the test could not approve it");
 });
 
+test("a report that is not due yet holds no process open", () => {
+  const timers: ReturnType<typeof setTimeout>[] = [];
+  const set = globalThis.setTimeout;
+  using _timers = spyOn(globalThis, "setTimeout").mockImplementation(((
+    ...given: Parameters<typeof setTimeout>
+  ) => {
+    const timer = set(...given);
+    timers.push(timer);
+    return timer;
+  }) as typeof setTimeout);
+  using _ = trace.tellAt(60_000);
+  expect(timers.map((timer) => timer.hasRef())).toEqual([false]);
+});
+
 test("a report comes at its time, and none once disposed", async () => {
   const told = Promise.withResolvers<string>();
   using errors = spyOn(console, "error").mockImplementation((text: string) =>
