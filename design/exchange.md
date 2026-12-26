@@ -281,6 +281,28 @@ execution and remote changes to a team's pins or permissions would give
 discovery authority over working repositories. This proposal includes none
 of those features.
 
+## Considered: publishing over atproto
+
+[atproto](https://atproto.com/), the protocol behind the Bluesky social
+network, lets each account sign its own public records under a portable
+identity, which can be a domain name. Anyone can verify a record without
+trusting the server that holds it. That suits one part of this proposal:
+evaluations published by independent contributors, including ones that
+disagree.
+
+As of 2026-12-26 the directory does not use it. A reviewed index in a
+repository needs no new accounts, keys, record schemas or indexing service,
+and nobody has yet asked for a directory. The protocol's
+[standardization](https://atproto.com/blog/atproto-roadmap-2027) is at its
+first drafts.
+
+**When to revisit:** when outside contributors publish evaluations and the
+reviewed index has become the bottleneck. It would then be an optional way
+to publish public evaluation records. The curator would still decide what
+is listed, and the plugin would never need it at runtime. Private evidence
+stays out: [repository contents are public](https://atproto.com/specs/repository),
+and a withdrawal cannot recall copies others already hold.
+
 ## Review
 
 On 2026-12-15 an independent Codex reviewer (`fresh_critique`) examined
