@@ -49,9 +49,9 @@ export interface HubDatabase {
   rehearse(options: HubRecoveryOptions): Promise<RecoveryResult<Rehearsed>>;
   recover(options: HubRecoveryOptions): ReturnType<typeof recoverHubStorage>;
   snapshot(): Promise<ReturnType<typeof startupSnapshot>>;
-  /** Throw unless its disk takes what the first writes of a start need. This
-   * leaves nothing behind. */
-  requireRoom(): Promise<void>;
+  /** Throw unless its disk takes what the first writes of a start need, while
+   * the room beside `others` stands too. This leaves nothing behind. */
+  requireRoom(others: readonly string[]): Promise<void>;
 }
 
 const sqliteDatabase = (config: ListenerStorageConfig): HubDatabase => {
@@ -98,7 +98,7 @@ const sqliteDatabase = (config: ListenerStorageConfig): HubDatabase => {
         sqlite.close();
       }
     },
-    requireRoom: async () => requireRoomFor(databasePath),
+    requireRoom: async (others) => requireRoomFor([databasePath, ...others]),
   };
 };
 

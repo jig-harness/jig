@@ -51,7 +51,9 @@ const WAITS_MS = [1_000, 5_000, 15_000, 60_000, 300_000] as const;
  * never reached by runs of this length. */
 export const LEAST_RUN_MS = 20 * 60_000;
 
-/** Far longer than a start takes. A proof that hangs longer never ends. */
+/** Far longer than a start takes. A proof that hangs longer never ends. A disk
+ * that never answers one call holds the whole Hub, this bound included, as in
+ * every other storage call; then the service manager's stop limit ends it. */
 export const LONGEST_PROOF_MS = 15 * 60_000;
 
 /** The pauses that a failed write or an answer that was lost explains. In any

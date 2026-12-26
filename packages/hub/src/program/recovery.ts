@@ -12,7 +12,6 @@ import type { HubClock } from "../core/clock.ts";
 import type { PushTransitionKeys } from "../storage/push-seed.ts";
 import type { ListenerStorageConfig } from "../storage/connection.ts";
 import { databaseOf, type HubDatabase } from "../storage/database.ts";
-import { requireRoomFor } from "../storage/room.ts";
 import type {
   HubRecoveryOptions,
   RecoveredHubStorage,
@@ -247,14 +246,15 @@ export async function proveRecovery(
         "another start took over",
       );
     // First, because a rehearsal copies the database and names no full disk.
+    const logs: string[] = [];
     if ("logPath" in source) {
-      requireRoomFor(source.logPath);
-      if (source.copyPath !== undefined) requireRoomFor(source.copyPath);
+      logs.push(source.logPath);
+      if (source.copyPath !== undefined) logs.push(source.copyPath);
     } else {
       // The row of the run that serves, which stays as it is.
       verified(await log.recordRun(fence, null));
     }
-    await databaseOf(storage).requireRoom();
+    await databaseOf(storage).requireRoom(logs);
     try {
       await recoverAuthority(
         {

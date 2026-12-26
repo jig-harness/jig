@@ -236,8 +236,8 @@ whether both have the decision. It then pauses: it decides and signs nothing,
 The Hub never goes on in the same process. It checks what a start checks before
 it changes anything, with the configuration it runs with: the installed package,
 the dashboard's files, the database and the log. It tries on a copy the
-decisions that the database misses, and proves that each disk takes the first
-writes of a start. For that it writes a file that ends in
+decisions that the database misses, and proves that the disks take the first
+writes of a start, all at the same time. For that it writes a file that ends in
 `-room` beside the database and the log and deletes it again. Only when all of
 this succeeds does it end, with exit code 1 and the line `pause-over`. The
 start after it settles the open decision once. So **run the Hub under a service

@@ -163,21 +163,21 @@ export function postgresDatabase(
         };
       }),
     recover: (options) => recoverPostgresStorage(store, options),
-    async requireRoom() {
-      requireRoomFor(databasePath);
-      const deciding = writing();
-      const { db } = deciding;
-      try {
-        // Its rows are too short to be compressed. This ends undone.
-        deciding.begin(ALONE);
-        db.run(sql`CREATE TEMP TABLE jig_room (filler text) ON COMMIT DROP`);
-        db.run(
-          sql`INSERT INTO jig_room SELECT repeat('x',1000) FROM generate_series(1,${Math.ceil(ROOM_BYTES / 1_000)})`,
-        );
-      } finally {
-        deciding.close();
-      }
-    },
+    requireRoom: async (others) =>
+      requireRoomFor([databasePath, ...others], () => {
+        const deciding = writing();
+        const { db } = deciding;
+        try {
+          // Its rows are too short to be compressed. This ends undone.
+          deciding.begin(ALONE);
+          db.run(sql`CREATE TEMP TABLE jig_room (filler text) ON COMMIT DROP`);
+          db.run(
+            sql`INSERT INTO jig_room SELECT repeat('x',1000) FROM generate_series(1,${Math.ceil(ROOM_BYTES / 1_000)})`,
+          );
+        } finally {
+          deciding.close();
+        }
+      }),
     snapshot: async () =>
       read((db) => {
         const root = first<{
