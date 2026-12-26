@@ -30,6 +30,15 @@ const buttons = (root: HTMLElement) =>
   [...root.querySelectorAll<HTMLElement>("button")]
     .filter((one) => !one.closest("[hidden]"))
     .map(({ textContent }) => textContent);
+const listTitle = (root: HTMLElement, id = stopped.inboxId) =>
+  [...root.querySelectorAll<HTMLElement>(".inbox-row .record-title")].find(
+    (node) => node.dataset.focus === id,
+  )?.textContent ?? "";
+const cardTitle = (detail: HTMLElement) =>
+  detail.querySelector("h2")?.textContent ?? "";
+const PLAIN_TITLE = "Repairs stopped on “Export report”";
+const ASK_TITLE =
+  "Repairs stopped on “Export report”: one more round, or stop?";
 
 test("the card says why the rounds stopped, what the last one said, and links to GitHub", async () => {
   const { view } = await inbox(
@@ -261,17 +270,10 @@ test("who may not operate the work sees the card without the buttons", async () 
 });
 
 test("every state of a stopped-repair card matches its title, words and buttons", async () => {
-  const listTitle = (root: HTMLElement) =>
-    root.querySelector(".inbox-row .record-title")?.textContent ?? "";
-  const cardTitle = (detail: HTMLElement) =>
-    detail.querySelector("h2")?.textContent ?? "";
-
   // 1. A round can start: title asks only for the actions with buttons.
   const canStart = await inbox(OPERATE, stopped, row);
-  const canStartTitle =
-    "Repairs stopped on “Export report”: one more round, or stop?";
-  expect(listTitle(canStart.view.root)).toBe(canStartTitle);
-  expect(cardTitle(canStart.view.detail)).toBe(canStartTitle);
+  expect(listTitle(canStart.view.root)).toBe(ASK_TITLE);
+  expect(cardTitle(canStart.view.detail)).toBe(ASK_TITLE);
   expect(canStart.view.detail.textContent).toContain(
     "One more round makes Jig",
   );
@@ -288,9 +290,8 @@ test("every state of a stopped-repair card matches its title, words and buttons"
   // 2. None can start: plain statement title, plain alternatives, only Stop here.
   const noneItem = { ...stopped, occurrenceId: stopped.inboxId };
   const none = await inbox(OPERATE, noneItem, row);
-  const plainTitle = "Repairs stopped on “Export report”";
-  expect(listTitle(none.view.root)).toBe(plainTitle);
-  expect(cardTitle(none.view.detail)).toBe(plainTitle);
+  expect(listTitle(none.view.root)).toBe(PLAIN_TITLE);
+  expect(cardTitle(none.view.detail)).toBe(PLAIN_TITLE);
   expect(cardTitle(none.view.detail)).not.toContain("?");
   const noneText = none.view.detail.textContent ?? "";
   expect(noneText).toContain("cannot start another round");
@@ -304,8 +305,8 @@ test("every state of a stopped-repair card matches its title, words and buttons"
 
   // 3. Read only: sees what happened, no question, no buttons.
   const readOnly = await inbox(["work.read"], stopped, row);
-  expect(listTitle(readOnly.view.root)).toBe(plainTitle);
-  expect(cardTitle(readOnly.view.detail)).toBe(plainTitle);
+  expect(listTitle(readOnly.view.root)).toBe(PLAIN_TITLE);
+  expect(cardTitle(readOnly.view.detail)).toBe(PLAIN_TITLE);
   expect(cardTitle(readOnly.view.detail)).not.toContain("?");
   const readText = readOnly.view.detail.textContent ?? "";
   expect(readText).toContain("two in a row left the commit as it was");
@@ -324,8 +325,8 @@ test("every state of a stopped-repair card matches its title, words and buttons"
   await until(() =>
     (pending.view.detail.textContent ?? "").includes("sending…"),
   );
-  expect(listTitle(pending.view.root)).toBe(plainTitle);
-  expect(cardTitle(pending.view.detail)).toBe(plainTitle);
+  expect(listTitle(pending.view.root)).toBe(PLAIN_TITLE);
+  expect(cardTitle(pending.view.detail)).toBe(PLAIN_TITLE);
   expect(cardTitle(pending.view.detail)).not.toContain("?");
   expect(pending.view.detail.textContent).toContain(
     "Your request is waiting on Jig.",
@@ -336,24 +337,24 @@ test("every state of a stopped-repair card matches its title, words and buttons"
   await until(() =>
     (pending.view.detail.textContent ?? "").includes("not applied it yet"),
   );
-  expect(listTitle(pending.view.root)).toBe(plainTitle);
-  expect(cardTitle(pending.view.detail)).toBe(plainTitle);
+  expect(listTitle(pending.view.root)).toBe(PLAIN_TITLE);
+  expect(cardTitle(pending.view.detail)).toBe(PLAIN_TITLE);
   expect(buttons(pending.view.detail)).toEqual(["Check outcome"]);
 
   pending.set([], row);
   await until(() =>
     (pending.view.detail.textContent ?? "").includes("You · One more round"),
   );
-  expect(listTitle(pending.view.root)).toBe(plainTitle);
-  expect(cardTitle(pending.view.detail)).toBe(plainTitle);
+  expect(listTitle(pending.view.root)).toBe(PLAIN_TITLE);
+  expect(cardTitle(pending.view.detail)).toBe(PLAIN_TITLE);
   expect(buttons(pending.view.detail)).toEqual([]);
   pending.view.dispose();
 
   // Saved on device (unconfirmed) also asks no question and offers no buttons.
   const kept = await inbox(OPERATE, stopped, row);
   kept.set([stopped], row, { kept: true });
-  expect(listTitle(kept.view.root)).toBe(plainTitle);
-  expect(cardTitle(kept.view.detail)).toBe(plainTitle);
+  expect(listTitle(kept.view.root)).toBe(PLAIN_TITLE);
+  expect(cardTitle(kept.view.detail)).toBe(PLAIN_TITLE);
   expect(buttons(kept.view.detail)).toEqual([]);
   kept.view.dispose();
 });
@@ -418,10 +419,6 @@ test("an item from an older Hub without newer fields shows a sensible card", asy
 });
 
 test("a lost reply stays plain and a refusal returns the buttons and question", async () => {
-  const plainTitle = "Repairs stopped on “Export report”";
-  const askTitle =
-    "Repairs stopped on “Export report”: one more round, or stop?";
-
   const lost = await inbox(OPERATE, stopped, row);
   const replyLost = lost.holdReply();
   await lost.press("One more round");
@@ -430,10 +427,10 @@ test("a lost reply stays plain and a refusal returns the buttons and question", 
   await until(() =>
     (lost.view.detail.textContent ?? "").includes("Repeat the same request"),
   );
-  expect(lost.view.detail.querySelector("h2")?.textContent).toBe(plainTitle);
+  expect(lost.view.detail.querySelector("h2")?.textContent).toBe(PLAIN_TITLE);
   expect(
     lost.view.root.querySelector(".inbox-row .record-title")?.textContent,
-  ).toBe(plainTitle);
+  ).toBe(PLAIN_TITLE);
   expect(buttons(lost.view.detail)).toEqual(["Repeat the same request"]);
   lost.view.dispose();
 
@@ -444,22 +441,22 @@ test("a lost reply stays plain and a refusal returns the buttons and question", 
   await until(() =>
     (refused.view.detail.textContent ?? "").includes("sending…"),
   );
-  expect(refused.view.detail.querySelector("h2")?.textContent).toBe(plainTitle);
+  expect(refused.view.detail.querySelector("h2")?.textContent).toBe(
+    PLAIN_TITLE,
+  );
   replyRefused(new ViewerRefusal("hub-busy"));
   await until(() =>
     (refused.view.detail.textContent ?? "").includes("Jig was busy"),
   );
-  expect(refused.view.detail.querySelector("h2")?.textContent).toBe(askTitle);
+  expect(refused.view.detail.querySelector("h2")?.textContent).toBe(ASK_TITLE);
   expect(
     refused.view.root.querySelector(".inbox-row .record-title")?.textContent,
-  ).toBe(askTitle);
+  ).toBe(ASK_TITLE);
   expect(buttons(refused.view.detail)).toEqual(["One more round", "Stop here"]);
   refused.view.dispose();
 });
 
 test("stop pending, narrower repository access, and service principals ask no question", async () => {
-  const plainTitle = "Repairs stopped on “Export report”";
-
   const stopping = await inbox(OPERATE, stopped, row);
   const reply = stopping.holdReply();
   await stopping.press("Stop here");
@@ -468,7 +465,7 @@ test("stop pending, narrower repository access, and service principals ask no qu
     (stopping.view.detail.textContent ?? "").includes("sending…"),
   );
   expect(stopping.view.detail.querySelector("h2")?.textContent).toBe(
-    plainTitle,
+    PLAIN_TITLE,
   );
   expect(buttons(stopping.view.detail)).toEqual([]);
   reply();
@@ -476,7 +473,7 @@ test("stop pending, narrower repository access, and service principals ask no qu
     (stopping.view.detail.textContent ?? "").includes("blocks new work"),
   );
   expect(stopping.view.detail.querySelector("h2")?.textContent).toBe(
-    plainTitle,
+    PLAIN_TITLE,
   );
   expect(buttons(stopping.view.detail)).toEqual(["Check outcome"]);
   stopping.view.dispose();
@@ -490,7 +487,7 @@ test("stop pending, narrower repository access, and service principals ask no qu
     } as never,
   });
   expect(otherRepo.view.detail.querySelector("h2")?.textContent).toBe(
-    plainTitle,
+    PLAIN_TITLE,
   );
   expect(buttons(otherRepo.view.detail)).toEqual([]);
   otherRepo.view.dispose();
@@ -503,7 +500,9 @@ test("stop pending, narrower repository access, and service principals ask no qu
       capabilities: [...OPERATE],
     } as never,
   });
-  expect(service.view.detail.querySelector("h2")?.textContent).toBe(plainTitle);
+  expect(service.view.detail.querySelector("h2")?.textContent).toBe(
+    PLAIN_TITLE,
+  );
   expect(buttons(service.view.detail)).toEqual([]);
   service.view.dispose();
 });
@@ -538,16 +537,8 @@ test("no stopped-repair reason asks to take over a pull request", () => {
 });
 
 test("Hub paused hides round buttons, states the pause, and asks a plain title until recovery", async () => {
-  const plainTitle = "Repairs stopped on “Export report”";
-  const askTitle =
-    "Repairs stopped on “Export report”: one more round, or stop?";
-  const listTitle = (root: HTMLElement) =>
-    root.querySelector(".inbox-row .record-title")?.textContent ?? "";
-  const cardTitle = (detail: HTMLElement) =>
-    detail.querySelector("h2")?.textContent ?? "";
-
   const live = await inbox(OPERATE, stopped, row);
-  expect(cardTitle(live.view.detail)).toBe(askTitle);
+  expect(cardTitle(live.view.detail)).toBe(ASK_TITLE);
   expect(buttons(live.view.detail)).toEqual(["One more round", "Stop here"]);
 
   live.set([stopped], row, {
@@ -559,8 +550,8 @@ test("Hub paused hides round buttons, states the pause, and asks a plain title u
     },
   });
   expect(live.view.root.textContent).toContain("Jig is paused");
-  expect(listTitle(live.view.root)).toBe(plainTitle);
-  expect(cardTitle(live.view.detail)).toBe(plainTitle);
+  expect(listTitle(live.view.root)).toBe(PLAIN_TITLE);
+  expect(cardTitle(live.view.detail)).toBe(PLAIN_TITLE);
   expect(cardTitle(live.view.detail)).not.toContain("?");
   expect(live.view.detail.textContent).toContain(
     "Jig is paused and takes no requests until it recovers.",
@@ -569,8 +560,8 @@ test("Hub paused hides round buttons, states the pause, and asks a plain title u
 
   // Recovery restores the question, guidance, and buttons.
   live.set([stopped], row, { phase: "live", pause: undefined });
-  expect(listTitle(live.view.root)).toBe(askTitle);
-  expect(cardTitle(live.view.detail)).toBe(askTitle);
+  expect(listTitle(live.view.root)).toBe(ASK_TITLE);
+  expect(cardTitle(live.view.detail)).toBe(ASK_TITLE);
   expect(buttons(live.view.detail)).toEqual(["One more round", "Stop here"]);
   live.view.dispose();
 });
@@ -583,14 +574,6 @@ test.each([
 ] as const)(
   "a recorded round request that reaches %s while still listed keeps buttons suppressed until occurrence changes",
   async (outcome, statusText) => {
-    const plainTitle = "Repairs stopped on “Export report”";
-    const askTitle =
-      "Repairs stopped on “Export report”: one more round, or stop?";
-    const listTitle = (root: HTMLElement) =>
-      root.querySelector(".inbox-row .record-title")?.textContent ?? "";
-    const cardTitle = (detail: HTMLElement) =>
-      detail.querySelector("h2")?.textContent ?? "";
-
     const one = await inbox(OPERATE, stopped, row);
     await one.press("One more round");
     await one.press("Ask for one round");
@@ -603,8 +586,8 @@ test.each([
     await one.press("Check outcome");
     await until(() => (one.view.detail.textContent ?? "").includes(statusText));
 
-    expect(listTitle(one.view.root)).toBe(plainTitle);
-    expect(cardTitle(one.view.detail)).toBe(plainTitle);
+    expect(listTitle(one.view.root)).toBe(PLAIN_TITLE);
+    expect(cardTitle(one.view.detail)).toBe(PLAIN_TITLE);
     expect(cardTitle(one.view.detail)).not.toContain("?");
     expect(one.view.detail.textContent).toContain(
       "Jig finished this request. Check its status below.",
@@ -614,29 +597,21 @@ test.each([
 
     // Still listed with the same occurrence after another feed tick: stays suppressed.
     one.set([stopped], row, { dataVersion: 2 });
-    expect(listTitle(one.view.root)).toBe(plainTitle);
-    expect(cardTitle(one.view.detail)).toBe(plainTitle);
+    expect(listTitle(one.view.root)).toBe(PLAIN_TITLE);
+    expect(cardTitle(one.view.detail)).toBe(PLAIN_TITLE);
     expect(buttons(one.view.detail)).toEqual([]);
 
     // A new commit changes the occurrence: card asks again with fresh buttons.
     const next = ONE_MORE.replace("a".repeat(40), "b".repeat(40));
     one.set([{ ...stopped, occurrenceId: next }], row, { dataVersion: 3 });
-    expect(listTitle(one.view.root)).toBe(askTitle);
-    expect(cardTitle(one.view.detail)).toBe(askTitle);
+    expect(listTitle(one.view.root)).toBe(ASK_TITLE);
+    expect(cardTitle(one.view.detail)).toBe(ASK_TITLE);
     expect(buttons(one.view.detail)).toEqual(["One more round", "Stop here"]);
     one.view.dispose();
   },
 );
 
 test("a stop reflected in the row while the item is still listed keeps buttons suppressed until the item leaves and returns", async () => {
-  const plainTitle = "Repairs stopped on “Export report”";
-  const askTitle =
-    "Repairs stopped on “Export report”: one more round, or stop?";
-  const listTitle = (root: HTMLElement) =>
-    root.querySelector(".inbox-row .record-title")?.textContent ?? "";
-  const cardTitle = (detail: HTMLElement) =>
-    detail.querySelector("h2")?.textContent ?? "";
-
   const one = await inbox(OPERATE, stopped, row);
   await one.press("Stop here");
   await one.press("Stop the rounds");
@@ -647,8 +622,8 @@ test("a stop reflected in the row while the item is still listed keeps buttons s
 
   // Feed reflects the stop in the Work row while the Inbox item is still listed.
   one.set([stopped], { ...row, blockerKinds: ["stopped"] }, { dataVersion: 2 });
-  expect(listTitle(one.view.root)).toBe(plainTitle);
-  expect(cardTitle(one.view.detail)).toBe(plainTitle);
+  expect(listTitle(one.view.root)).toBe(PLAIN_TITLE);
+  expect(cardTitle(one.view.detail)).toBe(PLAIN_TITLE);
   expect(one.view.detail.textContent).toContain(
     "Jig finished this request. Check its status below.",
   );
@@ -663,21 +638,13 @@ test("a stop reflected in the row while the item is still listed keeps buttons s
   expect(buttons(one.view.detail)).toEqual([]);
 
   one.set([stopped], row, { dataVersion: 4 });
-  expect(listTitle(one.view.root)).toBe(askTitle);
-  expect(cardTitle(one.view.detail)).toBe(askTitle);
+  expect(listTitle(one.view.root)).toBe(ASK_TITLE);
+  expect(cardTitle(one.view.detail)).toBe(ASK_TITLE);
   expect(buttons(one.view.detail)).toEqual(["One more round", "Stop here"]);
   one.view.dispose();
 });
 
 test("a stop already reflected in the row when the reply arrives, and switching cards while settled, keep buttons suppressed", async () => {
-  const plainTitle = "Repairs stopped on “Export report”";
-  const listTitle = (root: HTMLElement) =>
-    [...root.querySelectorAll<HTMLElement>(".inbox-row .record-title")].find(
-      (node) => node.dataset.focus === stopped.inboxId,
-    )?.textContent ?? "";
-  const cardTitle = (detail: HTMLElement) =>
-    detail.querySelector("h2")?.textContent ?? "";
-
   const one = await inbox(OPERATE, stopped, row);
   const reply = one.holdReply();
   await one.press("Stop here");
@@ -694,8 +661,8 @@ test("a stop already reflected in the row when the reply arrives, and switching 
   await until(() =>
     (one.view.detail.textContent ?? "").includes("Stop: applied."),
   );
-  expect(listTitle(one.view.root)).toBe(plainTitle);
-  expect(cardTitle(one.view.detail)).toBe(plainTitle);
+  expect(listTitle(one.view.root)).toBe(PLAIN_TITLE);
+  expect(cardTitle(one.view.detail)).toBe(PLAIN_TITLE);
   expect(one.view.detail.textContent).toContain(
     "Jig finished this request. Check its status below.",
   );
@@ -714,7 +681,7 @@ test("a stop already reflected in the row when the reply arrives, and switching 
     { dataVersion: 4 },
     stopped.inboxId,
   );
-  expect(cardTitle(one.view.detail)).toBe(plainTitle);
+  expect(cardTitle(one.view.detail)).toBe(PLAIN_TITLE);
   expect(one.view.detail.textContent).toContain("Stop: applied.");
   expect(buttons(one.view.detail)).toEqual([]);
   one.view.dispose();
