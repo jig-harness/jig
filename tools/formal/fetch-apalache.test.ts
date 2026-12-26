@@ -98,15 +98,18 @@ test.skipIf(process.platform === "win32")(
 // The version command below starts no solver, so it cannot tell on its own
 // that the first check failed.
 test.skipIf(process.platform === "win32")(
-  "fails when the check that installs Apalache fails, though Apalache is there",
+  "fails each time the check that installs Apalache fails, though that check leaves Apalache there",
   () => {
     const at = home(RUNS, 1);
-    const result = at.run();
-    expectSpawnExit(result, 1);
-    expect(at.installed()).toBe(true);
-    expect(result.stderr.toString()).toContain(
-      "the check that installs it ended with exit 1: quint said so",
-    );
+    for (const calls of [1, 2]) {
+      const result = at.run();
+      expectSpawnExit(result, 1);
+      expect(at.calls()).toHaveLength(calls);
+      expect(at.installed()).toBe(false);
+      expect(result.stderr.toString()).toContain(
+        "the check that installs it ended with exit 1: quint said so",
+      );
+    }
   },
 );
 

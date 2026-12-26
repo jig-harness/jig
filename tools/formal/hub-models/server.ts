@@ -126,7 +126,8 @@ async function fetchApalache(
 }
 
 /** Install the pinned Apalache unless it is there. Returns why it did not work:
-    Quint can leave the launcher in place and still fail its first check.
+    Quint can leave the launcher in place and still fail its first check, and
+    that launcher is removed, so the next call does not take it for installed.
     Nothing keeps two runs from installing at once, so runs that start together
     need it installed before them. */
 export async function installApalache(
@@ -135,8 +136,11 @@ export async function installApalache(
 ): Promise<string | undefined> {
   if (existsSync(apalacheBinary(index))) return undefined;
   const problem = await fetchApalache(index, env);
-  if (problem !== undefined || existsSync(apalacheBinary(index)))
+  if (problem !== undefined) {
+    rmSync(apalacheBinary(index), { force: true });
     return problem;
+  }
+  if (existsSync(apalacheBinary(index))) return undefined;
   return "the check that installs it passed, but left no Apalache behind";
 }
 
