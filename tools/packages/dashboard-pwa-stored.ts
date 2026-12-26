@@ -14,6 +14,7 @@ declare const indexedDB: {
     onsuccess: () => void;
     onupgradeneeded: () => void;
     onerror: () => void;
+    readonly error: { readonly name: string } | null;
     readonly transaction: { abort(): void } | null;
     readonly result: {
       close(): void;
@@ -29,7 +30,9 @@ export function storedViewExists(): Promise<boolean | null> {
   return new Promise((resolve) => {
     const open = indexedDB.open("jig-relay-view");
     open.onupgradeneeded = () => open.transaction?.abort();
-    open.onerror = () => resolve(false);
+    // No database: the upgrade a first open asks for is aborted, which is no.
+    open.onerror = () =>
+      resolve(open.error?.name === "AbortError" ? false : null);
     open.onsuccess = () => {
       const db = open.result;
       // A read that fails answers null: not a yes, and not the no of a
@@ -60,7 +63,9 @@ export function storedWorkChoices(): Promise<boolean | null> {
   return new Promise((resolve) => {
     const open = indexedDB.open("jig-relay-view");
     open.onupgradeneeded = () => open.transaction?.abort();
-    open.onerror = () => resolve(false);
+    // No database: the upgrade a first open asks for is aborted, which is no.
+    open.onerror = () =>
+      resolve(open.error?.name === "AbortError" ? false : null);
     open.onsuccess = () => {
       const db = open.result;
       let read: ViewRead;
