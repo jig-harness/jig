@@ -87,6 +87,7 @@ with the review.
 | [Delivery Units and delivery economics](hub-delivery-units.md) | 49, proposed measurement study |
 | [Merging from the dashboard](merge-from-dashboard.md), with [every state and its words](merge-from-dashboard-words.md) | 33, 42, 49, proposed extension |
 | [Managed review](hub-managed-review.md) | 49 and 60, proposed integration |
+| [One repository of shared agent scaffolding](shared-scaffolding.md) for all of an organization's code repositories | 49 and 59, proposed extension |
 | [Verification of a change](hub-verification-assessment.md) | 49, proposed assessment study |
 | [Quality of a change](hub-quality-assessment.md) | 49, proposed assessment study |
 | [Sharing one account's slots across hosts](hub-slot-pools.md) | 49, proposed extension |
