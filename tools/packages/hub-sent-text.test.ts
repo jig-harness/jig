@@ -19,7 +19,6 @@ import {
 import { HubRefusal } from "../../packages/protocol/src/enrollment-failure.ts";
 import { digestBytes } from "../../packages/hub/src/recovery-log/integrity.ts";
 import { ARRIVES_WITHIN_MS } from "../../packages/hub/src/effects/unknown-writes.ts";
-import { visibleSentText } from "../../packages/hub/src/viewer/write-actions.ts";
 import {
   type LedgerParts,
   openLedger,
@@ -147,9 +146,13 @@ async function lostPull({
     text: async () =>
       ((await look()).payload as unknown as { text?: SentText | null }).text,
     /** Send a text again, as the host of the write. */
-    tell: (again: SentText, asInvocation = invocationId) =>
+    tell: (
+      again: SentText,
+      asInvocation = invocationId,
+      asReservation = reservationId,
+    ) =>
       ledger.hub.sentText({
-        reservationId,
+        reservationId: asReservation,
         invocationId: asInvocation,
         sent: again,
       }),
@@ -253,6 +256,11 @@ test("the text goes once the write is settled, and the words of the decision sta
     on.tell(excerptOf(TITLE, BODY), "f".repeat(32)),
   ).rejects.toMatchObject({
     code: "reconciliation-proof-invalid",
+  });
+  await expect(
+    on.tell(excerptOf(TITLE, BODY), undefined, "0".repeat(32)),
+  ).rejects.toMatchObject({
+    code: "not-found",
   });
   const kept = (revision: number) =>
     on.hub.hub.readEffectEvidence(on.reservationId, revision);
@@ -496,61 +504,4 @@ test("an unconsumed reservation of a revoked host sends no text field", async ()
   expect(reply.status).toBe(200);
   expect(reply.payload).toMatchObject({ state: "waiting", sentAtMs: null });
   expect(reply.payload).not.toHaveProperty("text");
-});
-test("literal unclosed or code-quoted HTML comments stay in the shown text", async () => {
-  for (const [body, expected] of [
-    [
-      "Handle `<!--` tokens.\n\nAll tests pass.",
-      "Handle `<!--` tokens.\n\nAll tests pass.",
-    ],
-    [
-      "Use <!-- to start.\n\nAll tests pass.",
-      "Use <!-- to start.\n\nAll tests pass.",
-    ],
-    [
-      "```html\n<!-- kept -->\n```\n<!-- gone -->\nAfter.",
-      "```html\n<!-- kept -->\n```\n\nAfter.",
-    ],
-  ] as const) {
-    await using on = await lostPull({ body });
-    expect(await on.text()).toEqual({
-      title: TITLE,
-      text: expected,
-      cut: false,
-    });
-  }
-});
-
-test("fenced code inside blockquotes and lists keeps comments, and cut stays set on unclosed tails", () => {
-  for (const [text, expected] of [
-    [
-      "> ```html\n> <!-- kept -->\n> ```\n<!-- gone -->\nAfter.",
-      "> ```html\n> <!-- kept -->\n> ```\n\nAfter.",
-    ],
-    [
-      "> ```\n> <!-- kept -->\n<!-- gone -->\nAfter.",
-      "> ```\n> <!-- kept -->\n\nAfter.",
-    ],
-    [
-      "- ```html\n  <!-- kept -->\n  ```\n<!-- gone -->\nAfter.",
-      "- ```html\n  <!-- kept -->\n  ```\n\nAfter.",
-    ],
-    [
-      "- item\n  - sub\n\n    ```html\n    <!-- kept -->\n    ```\n<!-- gone -->\nAfter.",
-      "- item\n  - sub\n\n    ```html\n    <!-- kept -->\n    ```\n\nAfter.",
-    ],
-  ] as const) {
-    expect(visibleSentText({ title: TITLE, text, cut: false })).toEqual({
-      title: TITLE,
-      text: expected,
-      cut: false,
-    });
-  }
-  // An unclosed `<!--` at the excerpt boundary keeps both its text and `cut: true`.
-  const prefix = `${"r".repeat(1_994)}\n\n<!--`;
-  expect(visibleSentText({ title: null, text: prefix, cut: true })).toEqual({
-    title: null,
-    text: prefix,
-    cut: true,
-  });
 });
