@@ -124,15 +124,12 @@ export function sqliteStore(
   sqlite.run("PRAGMA busy_timeout=0");
   const run = runCommits(sqlite, databasePath, fence, main);
   const rows = recoveryRows(sqlite);
-  let reader: Database | undefined;
-  let read: Queries | undefined;
+  const reader = openSqlite(databasePath);
+  // From its first read on it keeps `sqlite` from being the last to close.
+  reader.prepare("SELECT 1 FROM main.sqlite_schema").get();
   return {
     db,
-    get read() {
-      reader ??= openSqlite(databasePath);
-      read ??= drizzle(reader);
-      return read;
-    },
+    read: drizzle(reader),
     begin: () => void sqlite.run("BEGIN IMMEDIATE"),
     get isOpen() {
       return sqlite.inTransaction;
@@ -162,10 +159,11 @@ export function sqliteStore(
     },
     close() {
       run.close();
-      // The last connection to close folds the log if it can write. This one
-      // cannot, so the next start does it.
+      // The last connection to close folds the log if it can write. The reader
+      // cannot, so the next start does it, after `settleLog`: the last commit
+      // may be on no disk.
       sqlite.close();
-      reader?.close();
+      reader.close();
     },
   };
 }

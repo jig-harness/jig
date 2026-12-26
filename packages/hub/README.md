@@ -450,7 +450,9 @@ read, and refuses a file that exists. First it rehearses the restore of that
 file, which reads every entry of the recovery log: a log that lost or changed
 an entry is found now, not when you need the backup. If the Hub is too busy
 writing or restarts during the backup, `backup` refuses as `hub-busy` without
-writing the file; try again. Encrypt the file and
+writing the file; try again. It also checks the whole copy with SQLite's
+`integrity_check`, which takes some seconds for each gigabyte, and writes no file when the
+database [is damaged](#after-the-database-is-damaged). Encrypt the file and
 store it away from the Hub machine.
 The backup does not contain the recovery log, and cannot be restored without it.
 
@@ -633,6 +635,37 @@ the new generation, settles any effects it had already started, and claims new
 work once the quarantine ends; no dispatcher restart is needed. The restore
 does not write to a registry, so the generation in a source's own record stays
 as its owner left it.
+
+### After the database is damaged
+
+When the disk reports a write error at a commit, the Hub pauses with
+`storage-error`. The next start writes the database's write-ahead log to the
+disk again before it moves that log into the database, and so do `restore` and
+an upgrade by `provision`. While the disk still refuses, they refuse too and
+leave the database as it is.
+
+Releases before this one did not do that. A power failure during the start after
+such an error could leave a database whose pages or indexes do not fit each
+other. No start looks for that, since the check reads the whole file: a Hub can
+serve from a damaged index. `backup` finds it and refuses. To look yourself, or
+to repair it:
+
+1. Stop the Hub, keep it from starting again by itself, and keep a copy of the
+   database with its `-wal` and `-run` files.
+2. As the service account, make every index again and check the result:
+
+   ```sh
+   sqlite3 /var/lib/hub/hub.sqlite 'REINDEX; PRAGMA integrity_check;'
+   ```
+
+3. If the answer is `ok`, start the Hub and take a new backup.
+4. With any other answer or an error, put back a backup made before the damage,
+   or delete the database with its `-wal` and `-shm` files and `provision` a new
+   one. Then run `restore`, which replays from the recovery log what is missing,
+   as [Back up and restore](#back-up-and-restore) says.
+
+A backup that an earlier release made after the damage can carry it. Check one
+with `PRAGMA integrity_check` before you rely on it.
 
 ### Go back to a release with schema 12
 
@@ -1288,7 +1321,12 @@ exec /usr/bin/gh "$@"
 ```
 
 A wrapper with admission rules of its own is not checked by the host: keep it
-in step with `gh-calls.ts` by hand.
+in step with `gh-calls.ts` by hand, and update it together with the dispatcher.
+Two requests are easy to miss, because a release can change them without a new
+call: the text of the review-thread query, and the page size with which a
+follow-up reads an issue's comments (`issues/<n>/comments?per_page=50`). A
+wrapper that admits only the earlier form refuses repair rounds with review
+threads, or every follow-up of a GitHub issue.
 
 The dispatcher and everything it starts run in one systemd user unit:
 
@@ -2613,7 +2651,13 @@ down, and records once how it ended:
   person may then grant one more attempt with **Resume the rest** in Work or
   `jig hub work retry`. It starts by a dispatch, or by itself if the issue has
   the pickup label. A service token cannot grant it. After the merge of a pull
-  request that was handed over, a person dispatches the issue.
+  request that was handed over, a person dispatches the issue. After a
+  [listed author's](#take-over-what-listed-authors-open) merge, a person may also
+  resume the rest if an earlier attempt was given back unused. That attempt is
+  still available, so the request only records that the rest is wanted, and Work
+  says how to start it. It starts as it would without the request: by a dispatch
+  or the pickup label, also while the follow-up of another listed author's merge
+  is due. The request itself never goes ahead of such a follow-up.
 - **Closed without a merge.** Nothing more happens by itself. A person may grant
   another attempt with `jig hub work retry`, and then dispatch the issue again.
   A retry pressed while the Hub still records the close waits for that, for up
@@ -2722,7 +2766,10 @@ Hub before its hosts: an older one gets the lease back without the time.
 
 Every comment and filed issue carries a hidden mark of its merge, so another
 attempt does not write it again. The marks need `publisher/mark-secret` in the
-dispatcher's directory. Keep that file when you move the host. The publication
+dispatcher's directory. Keep that file when you move the host. A filed issue
+counts only if the publisher's own account wrote it, so somebody who copies a
+mark into an issue changes nothing. If you give the publisher another account,
+issues that the earlier one filed no longer count. The publication
 record and terminal result show which writes landed and link to them. To undo
 a close, reopen the issue in its tracker. The Hub records the close against
 the merge and will leave the reopened issue open for that merge.
@@ -3339,7 +3386,8 @@ secrets and the transports that add the source credentials.
 
 Add `sources` to `hub.json` to name what the Hub reads. Without it the
 `webhooks` listener refuses every delivery. Leave out `github` or `linear` when
-the Hub reads only the other.
+the Hub reads only the other. [`jira`](#reading-issues-from-jira-cloud) adds a
+Jira Cloud site.
 
 ```json
 "sources": {
@@ -3469,7 +3517,8 @@ the Hub reads only the other.
   can still prompt a read sooner.
   Both sources can take several passes to cover a large repository or team.
   Rate limits and failed reads can delay discovery. A partial set never proves
-  a blocker was removed. The hosted reader supports GitHub and Linear.
+  a blocker was removed. A Jira issue is always read
+  separately, with its links.
 - **Choosing the GitHub allowance.** Start with `github.callsPerHour: 1200`
   for a Hub serving 40 managed pulls. The Hub gives one fifth of each owner's
   allowance to reads needed for publication, pickup and repairs. A pass over
@@ -3567,6 +3616,85 @@ the Hub reads only the other.
   so the next host finishes it after a kill.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
+
+### Reading issues from Jira Cloud
+
+Add `jira` to `sources` to read the issues of one Jira Cloud site. The Hub only
+reads Jira: it writes no label, comment or status there.
+
+```json
+"jira": {
+  "tokenFile": "/run/secrets/jira-read-token",
+  "callsPerHour": 1000,
+  "cloudId": "<cloud ID of the site>",
+  "site": "https://example.atlassian.net",
+  "projects": {
+    "<numeric project ID>": { "key": "PROJ", "repositoryId": "1001" }
+  }
+}
+```
+
+- **The token file** has the form of the Hub's other token files: an OAuth
+  access token on the first line and, when it ends by itself, its end on the
+  second. Only its owner may read it (mode `600`). The Hub sends it as `Bearer`
+  to `https://api.atlassian.com/ex/jira/<cloudId>` and nowhere else, and reads
+  the file again for each request, so a new token needs no restart. The token
+  needs the scopes `read:jira-work` and `read:jira-user`.
+- **Without a working token** (its file is missing, also when the Hub starts, it
+  has ended, or Jira refuses it) the page's Health names `jira:<owner>/<repository>` among the
+  sources that are behind, and the Hub offers none of the site's issues, not
+  even when a person dispatches one, until Jira has answered both a search and
+  the read of the token's profile. Only answers that the Hub can use count, to
+  reads that began after the last refusal, with the token that the file holds
+  now. An answer for a single issue is not enough. The Hub's next search for
+  changes asks both, at most five minutes later. A new token waits for that too,
+  also when the one before it worked. During this wait Health can show Jira as
+  ok. The other sources go on. When Jira refuses the token
+  itself (401), the Hub also logs `hub.source-credential` (`source: jira`), once
+  when that begins and once when it ends. A 403 to the searches or to the profile
+  writes no such line: Health shows it, with Jira's reads as `failing`.
+- **Right before the Hub offers an issue by its label**, once a host has room
+  for it, it reads that issue from Jira again, and then each issue that blocks
+  it. It offers the issue only when every one of these reads worked, the
+  blockers are closed, and the issue's status, labels, assignee and project are
+  what they were. So an issue that was closed, moved, deleted or lost its label
+  since the last search is not offered, also while Jira is down or limits
+  requests. A change in the short moment between Jira's answer and the offer is
+  not seen, and an offer that is already out is not checked again.
+- **When that read leads to no offer**, the Hub tries the issue again after a
+  minute. When the read of the issue or of a blocker failed, the wait doubles
+  with each failure in a row, up to an hour, and a read that worked ends that.
+  After a restart the waits begin anew. An issue that was moved or deleted and
+  comes back can wait for about an hour. Such a failure does not count as an
+  outage of Jira, so the searches and the other issues go on. Two things hold
+  the others back for a while: a 429 that names a time, and ten failures in a
+  row. When Jira keeps answering several single issues with a 429 that names a
+  time, the others can be offered late, by more than half an hour. All reads for one offer have six seconds together, with at most eight
+  blockers read at once: an issue with many blockers is not offered while Jira
+  is too slow for that.
+- **`projects`** names each project by its ID, which stays when its key is
+  renamed. `GET /rest/api/3/project/<key>` shows the ID. After a rename, change
+  `key` here: the Hub uses it to recognise blockers between served projects.
+  Each project goes to one repository of `github`. Bind it like a Linear team,
+  by its ID: `bind-source hub.json bind "<numeric project ID>"`. The binding is
+  kept in the Hub's own store, also when Linear's bindings are in a registry.
+- **`site`** is where the links to issues lead.
+- **What it reads.** Every five minutes the Hub searches each project for
+  issues that changed, from five minutes before its last complete search, and
+  goes through the open issues and those changed in the last day as well, which
+  finds a change that Jira's search showed late. It writes the time on the clock of the token's own Jira profile,
+  as Jira reads it. A search only names issues: each changed one is then read
+  directly.
+- **States and priorities.** The status categories To Do, In Progress and Done
+  count as queued, in progress and done; a resolution such as "Won't Do" or
+  "Duplicate" as cancelled. Jira's priorities Highest, High, Medium, Low and
+  Lowest count as 1, 2, 3, 4 and 4. An issue with a priority of the site's own
+  name has none in the Hub. "Is blocked by" links become blockers.
+- **When Jira limits requests**, the Hub waits until the time that Jira names,
+  at most an hour at once: Jira counts its longest limit by the hour.
+- **`pickupLabel`** offers an open issue with that label without a command. Leave
+  it out for now: the dispatcher cannot claim a Jira issue yet and declines each
+  offer.
 
 ### One Linear team for several repositories
 
@@ -4903,6 +5031,11 @@ goes on ten minutes later, so a pass counts up to 100,000 checks or removes up
 to 20,000 reports of them. A Hub that was away for a month with 100,000 facts a
 day in one repository has its totals after about five hours.
 
+Old work that has to stay is looked at once, 200 rows in one decision, and not
+again at each step. The Hub keeps its place in memory. It goes back when old
+evidence arrives late, and starts again after a purge, on the next day and after
+a restart.
+
 ### Reading measurements
 
 `measurementRows` answers the single facts of one partition,
@@ -5003,6 +5136,7 @@ for them:
 | `effect.reconcile` | Records what the host can prove: the effect happened, was refused, or never started. |
 | `effect.abandon` | Gives back a reservation that was never consumed. |
 | `effect.escalate` | Says that the host cannot prove the outcome. The targets stay held until it can, or until the owner decides. |
+| `effect.sent-text` | Hands over an excerpt of the reply or pull request that the host is about to escalate. |
 | `effect.status` | Returns the state of one of the host's own effects. |
 
 An effect with a proven outcome frees its targets, so one attempt can launch,
@@ -5053,8 +5187,15 @@ It looks again two minutes later and then ever more seldom, up to once an hour.
 It never concludes by itself that a write is missing.
 
 What GitHub does not show plainly waits in the Inbox. Its card shows what was
-sent, when, and what GitHub shows now, with a link, and takes one of two
-answers:
+sent, when, and what GitHub shows now, with a link. Of a review reply or a pull
+request it also shows the text that was sent: the title and at most the first
+2,000 characters, without hidden HTML comments. The host hands the text over
+right before it escalates the write. The Hub keeps it in the independent
+evidence store, with only its digest in the database and the recovery log, shows
+it to nobody else, and removes it about a minute after the write is settled.
+When the host or the Hub was of an earlier release at that moment, or the host
+has no record of the text any more, the card says that the text is not known.
+The card takes one of two answers:
 
 - **It arrived** is possible only while GitHub shows something that can be the
   write.

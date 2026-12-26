@@ -42,7 +42,7 @@ import { controlOperations, storedViewerRequest } from "./control.ts";
 import { directoryOperations } from "./directory.ts";
 import { effectOutcomeOperations } from "./effect-outcomes.ts";
 import { effectOperations } from "./effects.ts";
-import { evidenceOperations } from "./evidence.ts";
+import { effectEvidenceOperations } from "./sent-text.ts";
 import { grantStale } from "./replay.ts";
 import {
   type GatheredGroup,
@@ -876,13 +876,14 @@ export async function recoverStorage(
         effectOutcomeOperations(writer.mutate, now),
         operatorOperations(writer.mutate, read, now),
       ),
-      evidenceOperations(
+      effectEvidenceOperations(
         writer.mutate,
         read,
         options.log,
         fence,
         writer.purge,
         writer.serving,
+        now,
       ),
       Object.assign(
         requestReasonOperations(

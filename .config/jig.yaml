@@ -234,6 +234,9 @@ pull_requests:
       - "plugin/shared/outbound/github-app-jwt.ts"
       - "plugin/shared/*config*.ts"
       - "plugin/shared/agent-harness/**"
+      # What refuses a direct push or merge inside a drive pass, and its start.
+      - "plugin/runtime/drive-pass-start.ts"
+      - "plugin/shared/drive-pass-*.ts"
       - "plugin/hub/**"
       # Where the code named above lives since it left the plugin.
       - "packages/hub/**"

@@ -2,7 +2,7 @@
 // knows: `provision <configuration> --schema 12`, or 7 for a database that never
 // recorded a rollout.
 import { Database } from "bun:sqlite";
-import { verifyStored } from "../storage/connection.ts";
+import { settleLog, verifyStored } from "../storage/connection.ts";
 import {
   BEFORE_HEAD_CHANGES,
   BEFORE_ROLLOUTS,
@@ -25,6 +25,7 @@ function returnTo(
   takeAway: (db: Database) => string | undefined,
 ) {
   using db = new Database(databasePath, { readwrite: true, strict: true });
+  settleLog(db, databasePath);
   // A Hub that has the database open keeps this lock from being taken.
   db.run("PRAGMA locking_mode=EXCLUSIVE");
   db.run("BEGIN EXCLUSIVE");

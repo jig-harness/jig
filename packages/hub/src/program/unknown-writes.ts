@@ -16,7 +16,10 @@ const LOOK_MS = 10_000;
 const PASS_LOOKS = 10;
 
 export interface UnknownWritesLoopOptions {
-  readonly storage: Pick<RecoveredHubStorage, "escalatedEffects">;
+  readonly storage: Pick<
+    RecoveredHubStorage,
+    "escalatedEffects" | "forgetSettledTexts"
+  >;
   readonly writes: Pick<UnknownWrites, "again">;
   readonly clock: Pick<HubClock, "sleep" | "monotonicMs">;
   readonly onFound: (reservationId: string) => void;
@@ -79,6 +82,13 @@ export function startUnknownWrites({
     while (!signal.aborted) {
       try {
         await observeLoopPass("unknown-writes", pass);
+      } catch {
+        if (!signal.aborted) onDefect();
+      }
+      try {
+        // Nobody has to compare a text any more once its write is settled. A
+        // failure here keeps no write from its look, and no look from this.
+        if (!signal.aborted) await storage.forgetSettledTexts();
       } catch {
         if (!signal.aborted) onDefect();
       }

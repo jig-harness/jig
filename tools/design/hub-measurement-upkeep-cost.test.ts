@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import type { SQLQueryBindings } from "bun:sqlite";
+import type { Database, SQLQueryBindings } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import type { SQL } from "drizzle-orm/sql";
@@ -218,12 +218,13 @@ test("legacy receipts with equal dates resume after a discarded page and stay wi
 });
 
 /** How SQLite reads what one step of the expiry of a partition asks for. */
-function expiryPlan(partition: string) {
+function expiryPlan(partition: string, seed?: (db: Database) => void) {
   using fixture = recoveryFixture();
   fixture.db.run(
     "INSERT INTO measurement_progress(p,day_ms,month_ms) VALUES (?,?,?)",
     [partition, DAY_ONE + DAY, DAY_ONE],
   );
+  seed?.(fixture.db);
   const db = drizzle(fixture.db);
   const dialect = new SQLiteSyncDialect();
   const plans: { statement: string; detail: string }[] = [];
@@ -246,7 +247,11 @@ function expiryPlan(partition: string) {
 
 test("expiring work evidence looks for later evidence through an index", () => {
   // `l` is the later evidence, 28 days of it.
-  const later = expiryPlan("work").map(({ detail }) => detail);
+  const later = expiryPlan("work", (db) =>
+    db.run(`INSERT INTO observation
+      (p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,details)
+      VALUES ('work','["host","h"]','["result","w",1,"terminal"]',1,'b',${DAY_ONE},${DAY_ONE},'complete','{}')`),
+  ).map(({ detail }) => detail);
   expect(later.filter((detail) => /^(?:SEARCH|SCAN) l /.test(detail))).toEqual([
     "SEARCH l USING INDEX observation_parent (p=? AND parent_id=?)",
     "SEARCH l USING INDEX observation_event (p=? AND event_id>? AND event_id<?)",

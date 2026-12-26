@@ -32,8 +32,14 @@ const ASKS_HUB: Readonly<
   check: () => false,
 };
 
+/** The binding of a Jira project is always in the Hub's own store. */
+const isJiraProject = ({ jira }: SourcesConfig, target: string): boolean =>
+  jira?.projects.some(({ projectId }) => projectId === target) === true;
+
 const asksForSource = (sources: SourcesConfig, target: string): boolean =>
-  target.includes("/") || !teamsInRegistry(sources);
+  target.includes("/") ||
+  isJiraProject(sources, target) ||
+  !teamsInRegistry(sources);
 
 /** The commands about an owner. The running Hub carries out each, and says
  * itself which options it takes. */

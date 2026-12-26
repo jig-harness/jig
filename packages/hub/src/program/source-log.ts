@@ -43,7 +43,7 @@ export const SOURCE_LOG_EVENTS = {
     itemId: "identifier",
   },
   "hub.source-credential": {
-    source: { labels: ["github", "registry", "linear"] },
+    source: { labels: ["github", "registry", "linear", "jira"] },
     ownerId: "identifier",
     state: { codes: ["refused", "answered"] },
     action: { codes: ["replace-token"] },

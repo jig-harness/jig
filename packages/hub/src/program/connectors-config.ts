@@ -173,6 +173,8 @@ export function viewerRepositories(
 ): readonly BoundRepository[] {
   const nativeNameCounts = new Map<string, number>();
   const nativePartitions = new Set<string>();
+  // The sites are the Hub's, so every native binding names the same.
+  const issueSites = native[0]?.issueSites;
   for (const { repositoryId, repoId, workPartition } of native) {
     const name = repoId.toLowerCase();
     nativeNameCounts.set(name, (nativeNameCounts.get(name) ?? 0) + 1);
@@ -195,7 +197,15 @@ export function viewerRepositories(
         : (nameCounts.get(repoId) ?? 0) > 1 || nativeNameCounts.has(repoId)
     )
       return [];
-    return [{ repositoryId, repoId, workPartition, trackerWork }];
+    return [
+      {
+        repositoryId,
+        repoId,
+        workPartition,
+        trackerWork,
+        ...(trackerWork && issueSites ? { issueSites } : {}),
+      },
+    ];
   });
 }
 

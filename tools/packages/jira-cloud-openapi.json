@@ -1,0 +1,1634 @@
+{
+  "source": "Atlassian's OpenAPI description of the Jira Cloud platform REST API v3, 1001.0.0-SNAPSHOT-b645a4b125af27868e93be51f0205cb9f3c1026d, reduced to the reads of the Hub",
+  "paths": {
+    "/rest/api/3/myself": {
+      "parameters": [
+        {
+          "name": "expand",
+          "in": "query",
+          "required": false,
+          "type": "string"
+        }
+      ],
+      "reply": "User"
+    },
+    "/rest/api/3/project/{projectIdOrKey}": {
+      "parameters": [
+        {
+          "name": "projectIdOrKey",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "expand",
+          "in": "query",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "properties",
+          "in": "query",
+          "required": false,
+          "type": "array"
+        }
+      ],
+      "reply": "Project"
+    },
+    "/rest/api/3/issue/{issueIdOrKey}": {
+      "parameters": [
+        {
+          "name": "issueIdOrKey",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "fields",
+          "in": "query",
+          "required": false,
+          "type": "array"
+        },
+        {
+          "name": "fieldsByKeys",
+          "in": "query",
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "name": "expand",
+          "in": "query",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "properties",
+          "in": "query",
+          "required": false,
+          "type": "array"
+        },
+        {
+          "name": "updateHistory",
+          "in": "query",
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "name": "failFast",
+          "in": "query",
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "reply": "IssueBean"
+    },
+    "/rest/api/3/search/jql": {
+      "parameters": [
+        {
+          "name": "jql",
+          "in": "query",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "nextPageToken",
+          "in": "query",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "maxResults",
+          "in": "query",
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "name": "fields",
+          "in": "query",
+          "required": false,
+          "type": "array"
+        },
+        {
+          "name": "expand",
+          "in": "query",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "properties",
+          "in": "query",
+          "required": false,
+          "type": "array"
+        },
+        {
+          "name": "fieldsByKeys",
+          "in": "query",
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "name": "failFast",
+          "in": "query",
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "name": "reconcileIssues",
+          "in": "query",
+          "required": false,
+          "type": "array"
+        },
+        {
+          "name": "includeArchivedProjects",
+          "in": "query",
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "reply": "SearchAndReconcileResults"
+    }
+  },
+  "schemas": {
+    "ApplicationRole": {
+      "additionalProperties": false,
+      "properties": {
+        "defaultGroups": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "defaultGroupsDetails": {
+          "items": {
+            "$ref": "#/components/schemas/GroupName"
+          },
+          "type": "array"
+        },
+        "defined": {
+          "type": "boolean"
+        },
+        "groupDetails": {
+          "items": {
+            "$ref": "#/components/schemas/GroupName"
+          },
+          "type": "array"
+        },
+        "groups": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hasUnlimitedSeats": {
+          "type": "boolean"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "numberOfSeats": {
+          "type": "integer"
+        },
+        "platform": {
+          "type": "boolean"
+        },
+        "remainingSeats": {
+          "type": "integer"
+        },
+        "selectedByDefault": {
+          "type": "boolean"
+        },
+        "userCount": {
+          "type": "integer"
+        },
+        "userCountDescription": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "AvatarUrlsBean": {
+      "additionalProperties": false,
+      "properties": {
+        "16x16": {
+          "type": "string"
+        },
+        "24x24": {
+          "type": "string"
+        },
+        "32x32": {
+          "type": "string"
+        },
+        "48x48": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ChangeDetails": {
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "fieldId": {
+          "type": "string"
+        },
+        "fieldtype": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "fromString": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "toString": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Changelog": {
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "$ref": "#/components/schemas/UserDetails"
+        },
+        "created": {
+          "type": "string"
+        },
+        "historyMetadata": {
+          "$ref": "#/components/schemas/HistoryMetadata"
+        },
+        "id": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/components/schemas/ChangeDetails"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ExpandPrioritySchemePage": {
+      "additionalProperties": true,
+      "properties": {
+        "maxResults": {
+          "type": "integer"
+        },
+        "startAt": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "FieldMetadata": {
+      "additionalProperties": false,
+      "properties": {
+        "allowedValues": {
+          "items": {},
+          "type": "array"
+        },
+        "autoCompleteUrl": {
+          "type": "string"
+        },
+        "configuration": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "defaultValue": {},
+        "hasDefaultValue": {
+          "type": "boolean"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "operations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "schema": {
+          "$ref": "#/components/schemas/JsonTypeBean"
+        }
+      },
+      "required": ["key", "name", "operations", "required", "schema"],
+      "type": "object"
+    },
+    "Fields": {
+      "additionalProperties": false,
+      "properties": {
+        "assignee": {
+          "$ref": "#/components/schemas/UserDetails"
+        },
+        "issueType": {
+          "$ref": "#/components/schemas/IssueTypeDetails"
+        },
+        "issuetype": {
+          "$ref": "#/components/schemas/IssueTypeDetails"
+        },
+        "priority": {
+          "$ref": "#/components/schemas/Priority"
+        },
+        "status": {
+          "$ref": "#/components/schemas/StatusDetails"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "timetracking": {
+          "$ref": "#/components/schemas/TimeTrackingDetails"
+        }
+      },
+      "type": "object"
+    },
+    "GroupName": {
+      "additionalProperties": false,
+      "properties": {
+        "groupId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "self": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Hierarchy": {
+      "additionalProperties": false,
+      "properties": {
+        "baseLevelId": {
+          "type": "integer"
+        },
+        "levels": {
+          "items": {
+            "$ref": "#/components/schemas/SimplifiedHierarchyLevel"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "HistoryMetadata": {
+      "additionalProperties": true,
+      "properties": {
+        "activityDescription": {
+          "type": "string"
+        },
+        "activityDescriptionKey": {
+          "type": "string"
+        },
+        "actor": {
+          "$ref": "#/components/schemas/HistoryMetadataParticipant"
+        },
+        "cause": {
+          "$ref": "#/components/schemas/HistoryMetadataParticipant"
+        },
+        "description": {
+          "type": "string"
+        },
+        "descriptionKey": {
+          "type": "string"
+        },
+        "emailDescription": {
+          "type": "string"
+        },
+        "emailDescriptionKey": {
+          "type": "string"
+        },
+        "extraData": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "generator": {
+          "$ref": "#/components/schemas/HistoryMetadataParticipant"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "HistoryMetadataParticipant": {
+      "additionalProperties": true,
+      "properties": {
+        "avatarUrl": {
+          "type": "string"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "displayNameKey": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "IncludedFields": {
+      "additionalProperties": false,
+      "properties": {
+        "actuallyIncluded": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "excluded": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "included": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "IssueBean": {
+      "additionalProperties": false,
+      "properties": {
+        "changelog": {
+          "$ref": "#/components/schemas/PageOfChangelogs"
+        },
+        "editmeta": {
+          "$ref": "#/components/schemas/IssueUpdateMetadata"
+        },
+        "expand": {
+          "type": "string"
+        },
+        "fields": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "fieldsToInclude": {
+          "$ref": "#/components/schemas/IncludedFields"
+        },
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "names": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "operations": {
+          "$ref": "#/components/schemas/Operations"
+        },
+        "properties": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "renderedFields": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "schema": {
+          "additionalProperties": {
+            "$ref": "#/components/schemas/JsonTypeBean"
+          },
+          "type": "object"
+        },
+        "self": {
+          "type": "string"
+        },
+        "transitions": {
+          "items": {
+            "$ref": "#/components/schemas/IssueTransition"
+          },
+          "type": "array"
+        },
+        "versionedRepresentations": {
+          "additionalProperties": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "IssueLink": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "inwardIssue": {
+          "$ref": "#/components/schemas/LinkedIssue"
+        },
+        "outwardIssue": {
+          "$ref": "#/components/schemas/LinkedIssue"
+        },
+        "self": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/components/schemas/IssueLinkType"
+        }
+      },
+      "required": ["inwardIssue", "outwardIssue", "type"],
+      "type": "object"
+    },
+    "IssueLinkType": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "inward": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "outward": {
+          "type": "string"
+        },
+        "self": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "IssueTransition": {
+      "additionalProperties": true,
+      "properties": {
+        "expand": {
+          "type": "string"
+        },
+        "fields": {
+          "additionalProperties": {
+            "$ref": "#/components/schemas/FieldMetadata"
+          },
+          "type": "object"
+        },
+        "hasScreen": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "isAvailable": {
+          "type": "boolean"
+        },
+        "isConditional": {
+          "type": "boolean"
+        },
+        "isGlobal": {
+          "type": "boolean"
+        },
+        "isInitial": {
+          "type": "boolean"
+        },
+        "looped": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "to": {
+          "$ref": "#/components/schemas/StatusDetails"
+        }
+      },
+      "type": "object"
+    },
+    "IssueTypeDetails": {
+      "additionalProperties": false,
+      "properties": {
+        "avatarId": {
+          "type": "integer"
+        },
+        "description": {
+          "type": "string"
+        },
+        "entityId": {
+          "type": "string"
+        },
+        "hierarchyLevel": {
+          "type": "integer"
+        },
+        "iconUrl": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/components/schemas/Scope"
+        },
+        "self": {
+          "type": "string"
+        },
+        "subtask": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "IssueUpdateMetadata": {
+      "properties": {
+        "fields": {
+          "additionalProperties": {
+            "$ref": "#/components/schemas/FieldMetadata"
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "JsonTypeBean": {
+      "additionalProperties": false,
+      "properties": {
+        "configuration": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "custom": {
+          "type": "string"
+        },
+        "customId": {
+          "type": "integer"
+        },
+        "items": {
+          "type": "string"
+        },
+        "system": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": ["type"],
+      "type": "object"
+    },
+    "LinkGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "groups": {
+          "items": {
+            "$ref": "#/components/schemas/LinkGroup"
+          },
+          "type": "array"
+        },
+        "header": {
+          "$ref": "#/components/schemas/SimpleLink"
+        },
+        "id": {
+          "type": "string"
+        },
+        "links": {
+          "items": {
+            "$ref": "#/components/schemas/SimpleLink"
+          },
+          "type": "array"
+        },
+        "styleClass": {
+          "type": "string"
+        },
+        "weight": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "LinkedIssue": {
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "$ref": "#/components/schemas/Fields"
+        },
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "self": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ListWrapperCallbackApplicationRole": {
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ListWrapperCallbackGroupName": {
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Operations": {
+      "additionalProperties": true,
+      "properties": {
+        "linkGroups": {
+          "items": {
+            "$ref": "#/components/schemas/LinkGroup"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "PageOfChangelogs": {
+      "additionalProperties": false,
+      "properties": {
+        "histories": {
+          "items": {
+            "$ref": "#/components/schemas/Changelog"
+          },
+          "type": "array"
+        },
+        "maxResults": {
+          "type": "integer"
+        },
+        "startAt": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "Priority": {
+      "additionalProperties": true,
+      "properties": {
+        "avatarId": {
+          "type": "integer"
+        },
+        "description": {
+          "type": "string"
+        },
+        "iconUrl": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "schemes": {
+          "$ref": "#/components/schemas/ExpandPrioritySchemePage"
+        },
+        "self": {
+          "type": "string"
+        },
+        "statusColor": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Project": {
+      "additionalProperties": false,
+      "properties": {
+        "archived": {
+          "type": "boolean"
+        },
+        "archivedBy": {
+          "$ref": "#/components/schemas/User"
+        },
+        "archivedDate": {
+          "type": "string"
+        },
+        "assigneeType": {
+          "enum": ["PROJECT_LEAD", "UNASSIGNED"],
+          "type": "string"
+        },
+        "avatarUrls": {
+          "$ref": "#/components/schemas/AvatarUrlsBean"
+        },
+        "components": {
+          "items": {
+            "$ref": "#/components/schemas/ProjectComponent"
+          },
+          "type": "array"
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "deletedBy": {
+          "$ref": "#/components/schemas/User"
+        },
+        "deletedDate": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string"
+        },
+        "expand": {
+          "type": "string"
+        },
+        "favourite": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "insight": {
+          "$ref": "#/components/schemas/ProjectInsight"
+        },
+        "isPrivate": {
+          "type": "boolean"
+        },
+        "issueTypeHierarchy": {
+          "$ref": "#/components/schemas/Hierarchy"
+        },
+        "issueTypes": {
+          "items": {
+            "$ref": "#/components/schemas/IssueTypeDetails"
+          },
+          "type": "array"
+        },
+        "key": {
+          "type": "string"
+        },
+        "landingPageInfo": {
+          "$ref": "#/components/schemas/ProjectLandingPageInfo"
+        },
+        "lead": {
+          "$ref": "#/components/schemas/User"
+        },
+        "name": {
+          "type": "string"
+        },
+        "permissions": {
+          "$ref": "#/components/schemas/ProjectPermissions"
+        },
+        "projectCategory": {
+          "$ref": "#/components/schemas/ProjectCategory"
+        },
+        "projectTypeKey": {
+          "enum": ["software", "service_desk", "business", "product_discovery"],
+          "type": "string"
+        },
+        "properties": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "retentionTillDate": {
+          "type": "string"
+        },
+        "roles": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "self": {
+          "type": "string"
+        },
+        "simplified": {
+          "type": "boolean"
+        },
+        "style": {
+          "enum": ["classic", "next-gen"],
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "uuid": {
+          "type": "string"
+        },
+        "versions": {
+          "items": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ProjectCategory": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "self": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ProjectComponent": {
+      "additionalProperties": false,
+      "properties": {
+        "ari": {
+          "type": "string"
+        },
+        "assignee": {
+          "$ref": "#/components/schemas/User"
+        },
+        "assigneeType": {
+          "enum": [
+            "PROJECT_DEFAULT",
+            "COMPONENT_LEAD",
+            "PROJECT_LEAD",
+            "UNASSIGNED"
+          ],
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "isAssigneeTypeValid": {
+          "type": "boolean"
+        },
+        "lead": {
+          "$ref": "#/components/schemas/User"
+        },
+        "leadAccountId": {
+          "type": "string"
+        },
+        "leadUserName": {
+          "type": "string"
+        },
+        "metadata": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "name": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "integer"
+        },
+        "realAssignee": {
+          "$ref": "#/components/schemas/User"
+        },
+        "realAssigneeType": {
+          "enum": [
+            "PROJECT_DEFAULT",
+            "COMPONENT_LEAD",
+            "PROJECT_LEAD",
+            "UNASSIGNED"
+          ],
+          "type": "string"
+        },
+        "self": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ProjectDetails": {
+      "additionalProperties": false,
+      "properties": {
+        "avatarUrls": {
+          "$ref": "#/components/schemas/AvatarUrlsBean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "projectCategory": {
+          "$ref": "#/components/schemas/UpdatedProjectCategory"
+        },
+        "projectTypeKey": {
+          "enum": ["software", "service_desk", "business", "product_discovery"],
+          "type": "string"
+        },
+        "self": {
+          "type": "string"
+        },
+        "simplified": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "ProjectInsight": {
+      "additionalProperties": false,
+      "properties": {
+        "lastIssueUpdateTime": {
+          "type": "string"
+        },
+        "totalIssueCount": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "ProjectLandingPageInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "boardId": {
+          "type": "integer"
+        },
+        "boardName": {
+          "type": "string"
+        },
+        "projectKey": {
+          "type": "string"
+        },
+        "projectType": {
+          "type": "string"
+        },
+        "queueCategory": {
+          "type": "string"
+        },
+        "queueId": {
+          "type": "integer"
+        },
+        "queueName": {
+          "type": "string"
+        },
+        "simpleBoard": {
+          "type": "boolean"
+        },
+        "simplified": {
+          "type": "boolean"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ProjectPermissions": {
+      "additionalProperties": false,
+      "properties": {
+        "canEdit": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Resolution": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "self": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Scope": {
+      "additionalProperties": true,
+      "properties": {
+        "project": {
+          "$ref": "#/components/schemas/ProjectDetails"
+        },
+        "type": {
+          "enum": ["PROJECT", "TEMPLATE"],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "SearchAndReconcileResults": {
+      "additionalProperties": false,
+      "properties": {
+        "isLast": {
+          "type": "boolean"
+        },
+        "issues": {
+          "items": {
+            "$ref": "#/components/schemas/IssueBean"
+          },
+          "type": "array"
+        },
+        "names": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "nextPageToken": {
+          "type": "string"
+        },
+        "schema": {
+          "additionalProperties": {
+            "$ref": "#/components/schemas/JsonTypeBean"
+          },
+          "type": "object"
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/components/schemas/SearchWarning"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "SearchWarning": {
+      "additionalProperties": false,
+      "properties": {
+        "details": {
+          "$ref": "#/components/schemas/SearchWarningLimitDetails"
+        },
+        "message": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "SearchWarningLimitDetails": {
+      "additionalProperties": false,
+      "properties": {
+        "actual": {
+          "type": "integer"
+        },
+        "arguments": {
+          "type": "string"
+        },
+        "clause": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "SimpleLink": {
+      "additionalProperties": false,
+      "properties": {
+        "href": {
+          "type": "string"
+        },
+        "iconClass": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "styleClass": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "weight": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "SimpleListWrapperApplicationRole": {
+      "additionalProperties": false,
+      "properties": {
+        "callback": {
+          "$ref": "#/components/schemas/ListWrapperCallbackApplicationRole"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/components/schemas/ApplicationRole"
+          },
+          "type": "array"
+        },
+        "max-results": {
+          "type": "integer"
+        },
+        "pagingCallback": {
+          "$ref": "#/components/schemas/ListWrapperCallbackApplicationRole"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "SimpleListWrapperGroupName": {
+      "additionalProperties": false,
+      "properties": {
+        "callback": {
+          "$ref": "#/components/schemas/ListWrapperCallbackGroupName"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/components/schemas/GroupName"
+          },
+          "type": "array"
+        },
+        "max-results": {
+          "type": "integer"
+        },
+        "pagingCallback": {
+          "$ref": "#/components/schemas/ListWrapperCallbackGroupName"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "SimplifiedHierarchyLevel": {
+      "additionalProperties": false,
+      "properties": {
+        "aboveLevelId": {
+          "type": "integer"
+        },
+        "belowLevelId": {
+          "type": "integer"
+        },
+        "externalUuid": {
+          "type": "string"
+        },
+        "hierarchyLevelNumber": {
+          "type": "integer"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "issueTypeIds": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "level": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "projectConfigurationId": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "StatusCategory": {
+      "additionalProperties": true,
+      "properties": {
+        "colorName": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "self": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "StatusDetails": {
+      "additionalProperties": true,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "iconUrl": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/components/schemas/Scope"
+        },
+        "self": {
+          "type": "string"
+        },
+        "statusCategory": {
+          "$ref": "#/components/schemas/StatusCategory"
+        }
+      },
+      "type": "object"
+    },
+    "TimeTrackingDetails": {
+      "additionalProperties": false,
+      "properties": {
+        "originalEstimate": {
+          "type": "string"
+        },
+        "originalEstimateSeconds": {
+          "type": "integer"
+        },
+        "remainingEstimate": {
+          "type": "string"
+        },
+        "remainingEstimateSeconds": {
+          "type": "integer"
+        },
+        "timeSpent": {
+          "type": "string"
+        },
+        "timeSpentSeconds": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "UpdatedProjectCategory": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "self": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "User": {
+      "additionalProperties": false,
+      "properties": {
+        "accountId": {
+          "type": "string"
+        },
+        "accountType": {
+          "enum": ["atlassian", "app", "customer", "unknown"],
+          "type": "string"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "appType": {
+          "type": "string"
+        },
+        "applicationRoles": {
+          "$ref": "#/components/schemas/SimpleListWrapperApplicationRole"
+        },
+        "avatarUrls": {
+          "$ref": "#/components/schemas/AvatarUrlsBean"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "emailAddress": {
+          "type": "string"
+        },
+        "expand": {
+          "type": "string"
+        },
+        "groups": {
+          "$ref": "#/components/schemas/SimpleListWrapperGroupName"
+        },
+        "guest": {
+          "type": "boolean"
+        },
+        "key": {
+          "type": "string"
+        },
+        "locale": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "self": {
+          "type": "string"
+        },
+        "timeZone": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "UserDetails": {
+      "additionalProperties": false,
+      "properties": {
+        "accountId": {
+          "type": "string"
+        },
+        "accountType": {
+          "type": "string"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "avatarUrls": {
+          "$ref": "#/components/schemas/AvatarUrlsBean"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "emailAddress": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "self": {
+          "type": "string"
+        },
+        "timeZone": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Version": {
+      "additionalProperties": false,
+      "properties": {
+        "approvers": {
+          "items": {
+            "$ref": "#/components/schemas/VersionApprover"
+          },
+          "type": "array"
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string"
+        },
+        "driver": {
+          "type": "string"
+        },
+        "expand": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "issuesStatusForFixVersion": {
+          "$ref": "#/components/schemas/VersionIssuesStatus"
+        },
+        "moveUnfixedIssuesTo": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "operations": {
+          "items": {
+            "$ref": "#/components/schemas/SimpleLink"
+          },
+          "type": "array"
+        },
+        "overdue": {
+          "type": "boolean"
+        },
+        "project": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "integer"
+        },
+        "releaseDate": {
+          "type": "string"
+        },
+        "released": {
+          "type": "boolean"
+        },
+        "self": {
+          "type": "string"
+        },
+        "startDate": {
+          "type": "string"
+        },
+        "userReleaseDate": {
+          "type": "string"
+        },
+        "userStartDate": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "VersionApprover": {
+      "additionalProperties": true,
+      "properties": {
+        "accountId": {
+          "type": "string"
+        },
+        "declineReason": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "VersionIssuesStatus": {
+      "additionalProperties": true,
+      "properties": {
+        "done": {
+          "type": "integer"
+        },
+        "inProgress": {
+          "type": "integer"
+        },
+        "toDo": {
+          "type": "integer"
+        },
+        "unmapped": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  }
+}

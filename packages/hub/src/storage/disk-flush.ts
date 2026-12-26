@@ -3,7 +3,9 @@ import {
   closeSync,
   constants,
   fsync as fsyncFile,
+  fstatSync,
   fsyncSync,
+  ftruncateSync,
   openSync,
   readSync,
   realpathSync,
@@ -62,26 +64,93 @@ export function walFlusher(databasePath: string) {
   };
 }
 
-const rewriteBytes = 1024 * 1024;
+/** Linux keeps a file in memory in pieces of up to 2 MB, ext4 of up to 8 MB, and
+ * a direct write drops each piece it touches whole. A smaller step would drop
+ * bytes that are on no disk before they were read. */
+const rewriteBytes = 8 * 1024 * 1024;
+
+/** What direct I/O reads and writes as one. Linux takes disk sectors of up to
+ * 64 KiB, and a direct write of less than a whole sector is refused. */
+const DIRECT_BLOCK = 64 * 1024;
+
+/** Memory that begins at a page, as direct I/O needs. */
+const pagesOf = (bytes: number) =>
+  Buffer.from(new WebAssembly.Memory({ initial: bytes / 65_536 }).buffer);
+
+/** The file past the page cache. macOS has no such way to open one, and some
+ * file systems of Linux refuse it; ext4, which needs it here, does not. */
+function openDirect(path: string): number | undefined {
+  if (!constants.O_DIRECT) return undefined;
+  try {
+    return openSync(path, constants.O_RDWR | constants.O_DIRECT);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EINVAL") return undefined;
+    throw error;
+  }
+}
+
+/** Fill these bytes from the file. A read can stop early, also before an error. */
+function readAll(file: number, bytes: Buffer, at: number, path: string) {
+  for (let done = 0; done < bytes.length; ) {
+    const read = readSync(file, bytes, done, bytes.length - done, at + done);
+    if (read === 0) throw new UnflushedCommit(path, "The file ended early");
+    done += read;
+  }
+}
+
+function writeAll(file: number, bytes: Buffer, at: number) {
+  for (let done = 0; done < bytes.length; )
+    done += writeSync(file, bytes, done, bytes.length - done, at + done);
+}
 
 /** Make everything that a file reads as now durable. After a flush that failed,
  * Linux still answers reads with what was written and never writes it again, so
  * whoever goes on after it builds on bytes that a power cut takes away. Written
- * once more, they reach the disk with this flush. The bytes stay the same, so a
- * cut in between leaves nothing worse. Nothing else may write meanwhile. */
+ * once more, they reach the disk with this flush.
+ *
+ * Through the page cache that is not enough on ext4: a block that the failed
+ * flush was the first to write stays marked as never written, and reads as zeros
+ * after a power cut. So this writes past the cache, which takes whole blocks,
+ * and reads each from the disk again. The bytes stay the same, so a cut in
+ * between leaves nothing worse than zeros behind the end, which end a log of
+ * SQLite as the end of the file does. Nothing else may write meanwhile.
+ *
+ * SQLite may have read the log before, and folds what it found then. So bytes
+ * that the system dropped from memory meanwhile end this with an error. */
 export function rewriteFlushed(path: string) {
   const file = openSync(path, "r+");
+  let direct: number | undefined;
   try {
-    const bytes = Buffer.allocUnsafe(rewriteBytes);
-    for (let at = 0; ; ) {
-      const read = readSync(file, bytes, 0, bytes.length, at);
-      if (read === 0) break;
-      for (let done = 0; done < read; )
-        done += writeSync(file, bytes, done, read - done, at + done);
-      at += read;
+    direct = openDirect(path);
+    const { size } = fstatSync(file);
+    const bytes = pagesOf(rewriteBytes);
+    const stored = pagesOf(rewriteBytes);
+    const known: ReturnType<typeof Bun.hash>[] = [];
+    const read = (at: number) => {
+      const piece = bytes.subarray(0, Math.min(rewriteBytes, size - at));
+      readAll(file, piece, at, path);
+      return Bun.hash(piece);
+    };
+    for (let at = 0; at < size; at += rewriteBytes) known.push(read(at));
+    for (let at = 0; at < size; at += rewriteBytes) {
+      const length = Math.min(rewriteBytes, size - at);
+      if (read(at) !== known[at / rewriteBytes])
+        throw new UnflushedCommit(path, "Memory no longer holds its bytes");
+      if (direct === undefined) {
+        writeAll(file, bytes.subarray(0, length), at);
+        continue;
+      }
+      const end = Math.ceil(length / DIRECT_BLOCK) * DIRECT_BLOCK;
+      const blocks = bytes.subarray(0, end).fill(0, length);
+      writeAll(direct, blocks, at);
+      readAll(direct, stored.subarray(0, end), at, path);
+      if (!blocks.equals(stored.subarray(0, end)))
+        throw new UnflushedCommit(path, "The disk holds other bytes");
     }
+    if (direct !== undefined) ftruncateSync(file, size);
     fsyncSync(file);
   } finally {
+    if (direct !== undefined) closeSync(direct);
     closeSync(file);
   }
 }

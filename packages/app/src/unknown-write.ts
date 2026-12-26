@@ -160,7 +160,28 @@ export class UnknownWrite {
     }
   }
 
-  #evidence({ sent, sentAtMs, shown }: WriteCheck): HTMLElement[] {
+  /** The text that was sent, as the characters it is, or that it is unknown. */
+  #text({ text }: WriteCheck): HTMLElement[] {
+    if (text === undefined) return [];
+    if (text === null)
+      return [h("p", "muted", "Jig does not know the text that was sent.")];
+    const said = text.text ? revealProse(text.text) : "(no text)";
+    const quote = h("blockquote", "unknown-write-text", said);
+    // A long text scrolls, also from the keyboard.
+    quote.tabIndex = 0;
+    return [
+      ...(text.title === null
+        ? []
+        : [h("p", "unknown-write-title", revealProse(text.title))]),
+      quote,
+      ...(text.cut
+        ? [h("p", "muted", "This is only the beginning of the text.")]
+        : []),
+    ];
+  }
+
+  #evidence(check: WriteCheck): HTMLElement[] {
+    const { sent, sentAtMs, shown } = check;
     const list = (lines: readonly string[]) =>
       lines.map((line) => h("p", "", revealProse(line)));
     return [
@@ -169,6 +190,7 @@ export class UnknownWrite {
         "",
         h("h3", "", "What was sent"),
         ...list(sent),
+        ...this.#text(check),
         sentAtMs === null
           ? h("p", "muted", "Jig never let the machine begin it.")
           : h("p", "muted", "Handed over ", timestamp(sentAtMs)),

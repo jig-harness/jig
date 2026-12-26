@@ -179,6 +179,13 @@ export const coveringPulls = (db: Queries, issue: string): readonly string[] =>
     );
   });
 
+/** The merges of listed authors that the Hub follows up for this work. They keep
+ * nothing from starting. */
+export const adoptedMerges = (db: Queries, issue: string): readonly string[] =>
+  takenFor(db, issue)
+    .filter(({ actor }) => actor === CONFIGURED_MERGE_ACTOR)
+    .map(({ pullId }) => pullId);
+
 /** Whether the Hub must not start this work by itself, because such a pull
  * request covers it. */
 export const coveredByTakeover = (db: Queries, issue: string): boolean =>

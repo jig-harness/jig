@@ -42,6 +42,7 @@ const SECONDS: Readonly<Record<string, number>> = {
   "measurement-lineage": 32,
   outbound: 27,
   clock: 26,
+  "measurement-portions": 25,
   result: 22,
   admission: 21,
   "standing-waits": 20,

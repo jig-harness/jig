@@ -258,6 +258,8 @@ export interface HubRequest extends HubRateLimitRequest {
   /** Asks for the names that a press brings back, so that it acts on what was
    * shown. */
   readonly shownOccurrence?: boolean;
+  /** Asks for the text of a write whose outcome nobody saw. */
+  readonly writeText?: boolean;
   readonly query: string;
   /** On a sign-in route only: the browser's own cookies, unchecked. */
   readonly cookies?: {

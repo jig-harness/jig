@@ -10,7 +10,6 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
-  realpathSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -24,18 +23,20 @@ import {
 } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { availableTestPostgres } from "../../../packages/dispatcher/src/host/test-postgres.ts";
 import { eventually } from "../dispatcher-host-fixture.ts";
-import { gitDirs } from "../../../packages/harness/src/checkout.ts";
-import {
-  type Isolation,
-  isolate,
-  isolationRefusal,
-} from "../../../packages/harness/src/isolation.ts";
+import { isolationRefusal } from "../../../packages/harness/src/isolation.ts";
 import { askGateway } from "../../../packages/harness/src/model-gateway.ts";
 import { removeWritten } from "../../../packages/harness/src/paths.ts";
 import type { ToolId } from "../../../packages/harness/src/tools.ts";
 import type { Try } from "./agent-program.ts";
 import { git } from "./git-fixture.ts";
 import { skipsIsolation } from "./isolated-host.ts";
+import {
+  builtIn,
+  repositoryIn,
+  run,
+  SECRET,
+  write,
+} from "./isolation-fixture.ts";
 import {
   agentEvent,
   agentLog,
@@ -49,7 +50,6 @@ import {
 } from "./session.ts";
 import {
   type Home,
-  homeEnv,
   installInto,
   runProgram,
   SIGN_IN,
@@ -57,7 +57,6 @@ import {
   type Suite,
 } from "./suite.ts";
 
-const SECRET = "secret-of-the-person";
 const PUSH = "/acme/app.git/info/refs?service=git-receive-pack";
 
 describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
@@ -72,12 +71,6 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     installed = made;
   }, 60_000);
   afterAll(() => suite?.stop());
-
-  const write = (path: string, text: string): string => {
-    mkdirSync(join(path, ".."), { recursive: true });
-    writeFileSync(path, text, { mode: 0o600 });
-    return path;
-  };
 
   /** Sends one conflict order, and gives the answer to it and how the session ended. */
   async function order(
@@ -448,73 +441,13 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     }
   });
 
-  /** The isolation of a real worktree, built as the harness builds it. */
-  async function built(
+  const built = (
     workspace: string,
-    env: Record<string, string> = {},
-    id: ToolId = "claude-code",
+    env?: Record<string, string>,
+    id?: ToolId,
     testPostgres?: TestPostgres,
-  ): Promise<{ isolation: Isolation; env: Record<string, string> }> {
-    const dirs = gitDirs(workspace);
-    if (!dirs.ok) throw new Error(dirs.reason);
-    const outputDir = join(suite.scratch, "out", crypto.randomUUID());
-    mkdirSync(outputDir, { recursive: true });
-    const snapshot = write(join(outputDir, "..", "snapshot.json"), "{}");
-    const record = installed.record();
-    const tool = record.tools.find((one) => one.id === id);
-    if (tool === undefined) throw new Error("no tool is installed");
-    const from = { ...homeEnv(suite, installed.home), ...env };
-    const isolation = await isolate(
-      {
-        workspace,
-        outputDir,
-        tool,
-        targets: { threads: [], findings: [] },
-        snapshot: {} as never,
-        ...(testPostgres ? { testPostgres } : {}),
-      },
-      snapshot,
-      {
-        ...dirs.value,
-        commit: git(workspace, ["rev-parse", "HEAD"]),
-        ref: git(workspace, ["symbolic-ref", "HEAD"]),
-      },
-      record,
-      from,
-      join(realpathSync(suite.scratch), `jig-agent-${crypto.randomUUID()}`),
-      Date.now() + 60_000,
-    );
-    if (!isolation.ok) throw new Error(isolation.reason);
-    return { isolation: isolation.value, env: { ...isolation.value.env } };
-  }
-
-  /** A repository with one commit and a secret in its configuration, and a linked worktree of it. */
-  function repository(name: string): { main: string; linked: string } {
-    const main = join(suite.scratch, "repositories", name);
-    mkdirSync(main, { recursive: true });
-    git(main, ["init", "-q", "-b", "main"]);
-    git(main, ["config", "user.name", SECRET]);
-    git(main, ["config", "user.email", "a@b.example"]);
-    writeFileSync(join(main, "a.txt"), "one\n");
-    git(main, ["add", "."]);
-    git(main, ["commit", "-q", "-m", "first"]);
-    const linked = join(suite.scratch, "linked", name);
-    git(main, ["worktree", "add", "-q", "-b", "jig/one", linked]);
-    return { main, linked: realpathSync(linked) };
-  }
-
-  const run = (
-    command: { program: string; args: readonly string[] },
-    env: Record<string, string>,
-  ) => {
-    // The test runner marks what it starts with variables of its own.
-    const exact = Object.entries(env).map(
-      ([name, value]) => `${name}=${value}`,
-    );
-    const args = ["-i", ...exact, command.program, ...command.args];
-    // The way to the model is served by this process, so it may not block.
-    return runProgram("/usr/bin/env", args, { cwd: "/", env: {} });
-  };
+  ) => builtIn({ suite, installed }, workspace, env, id, testPostgres);
+  const repository = (name: string) => repositoryIn(suite, name);
 
   const postgresRoot = "/usr/lib/postgresql";
   const wantedMajor = process.env.JIG_TEST_POSTGRES_MAJOR;

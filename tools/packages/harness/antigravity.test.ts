@@ -451,6 +451,8 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
     expect(ran.stderr).toContain(
       "the isolation refused antigravity new.googleapis.com:443, telemetry.googleapis.com:443",
     );
+    // What the check inside asks for is refused at every start and says nothing.
+    expect(ran.stderr).not.toContain(".invalid");
   }, 60_000);
 
   test("reads both usage groups inside isolation and distinguishes a missing sign-in", async () => {

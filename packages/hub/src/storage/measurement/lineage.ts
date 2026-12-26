@@ -8,25 +8,37 @@ import { type SQL, sql } from "drizzle-orm/sql";
 import { type Queries, storedInteger } from "../connection.ts";
 import { canonicalJson } from "../records.ts";
 import { type Evidence, type Fields, fields } from "./model.ts";
+import type { countedFor } from "./other-report.ts";
 import { dayOf, horizons, monthOf } from "./periods.ts";
 import { evidenceChanged, progressOf, settleMonth } from "./publish.ts";
 
 /** How many unlinked rows one decision settles. */
 const BATCH = 100;
 
-/** The lineage of a trimmed row: `{}` when it names no run. */
-export function lineageOf({
-  partition,
-  runId,
-  parentRunId,
-  details,
-}: Pick<Evidence, "partition" | "runId" | "parentRunId" | "details">) {
+/** What is left of a report whose own day has expired, while the other report
+ * of its attempt stays. It tells that one what it counted, and its own event
+ * which run it named. No walk over the lineage finds it, as if it were gone. */
+export const expiredLineage = (run: unknown, countedFor: unknown = []) =>
+  canonicalJson({ expired: { run: run ?? null }, countedFor });
+
+/** The lineage of a trimmed row: `{}` when it names no run and counted nothing
+ * for another report. */
+export function lineageOf(
+  {
+    partition,
+    runId,
+    parentRunId,
+    details,
+  }: Pick<Evidence, "partition" | "runId" | "parentRunId" | "details">,
+  counted: ReturnType<typeof countedFor>,
+) {
   if (partition !== "work") return "{}";
   const holds = fields(details.run)?.includesChildren === true;
   return canonicalJson({
     ...(runId === null ? {} : { run: runId }),
     ...(parentRunId === null ? {} : { parent: parentRunId }),
     ...(holds ? { includesChildren: true } : {}),
+    ...(counted.length === 0 ? {} : { countedFor: counted }),
   });
 }
 

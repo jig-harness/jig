@@ -188,6 +188,10 @@ test("a line leads to both the pull request and its issue", () => {
     ["PR #7", null],
     ["ENG-5", null],
   ]);
+  const url = "https://example.atlassian.net/browse/PROJ-1";
+  expect(links({ ...issue, issueKey: "PROJ-1", url })).toEqual([
+    ["PROJ-1", url],
+  ]);
 });
 
 async function openList(first = issue) {

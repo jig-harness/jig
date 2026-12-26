@@ -21,8 +21,9 @@ import {
 import { trimmedClaimsOf, trimmedRelativesOf } from "./lineage.ts";
 import { contentDigest, digestOf, type Fields, fields } from "./model.ts";
 import { dayOf } from "./periods.ts";
+import { otherReport } from "./other-report.ts";
 import { type Change, changeOf, evidenceChanged } from "./publish.ts";
-import { claimsOf, otherReport } from "./samples.ts";
+import { claimsOf } from "./samples.ts";
 
 export type WorkResult = WorkResultRequest["payload"];
 type RunEvidence = NonNullable<WorkResult["runEvidence"]>;
@@ -249,8 +250,13 @@ function keepRun(
       revision: row.revision,
       digest: contentDigest(row),
     })),
-    // What is left of a trimmed report no longer names its run.
-    ...trimmed.map((row) => ({ ...row, runId: named.runId })),
+    // What is left of a trimmed report counts for any run, until its day has
+    // expired. From then on it is only kept for the other report, and a report
+    // of another run says nothing against it.
+    ...trimmed.map((row) => ({
+      ...row,
+      runId: row.expired ? row.expired.run : named.runId,
+    })),
   ];
   const digest = contentDigest(named);
   if (known.some((report) => report.digest === digest)) return undefined;
