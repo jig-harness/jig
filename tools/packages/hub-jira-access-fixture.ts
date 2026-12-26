@@ -13,6 +13,7 @@ import type { Fetch } from "../../packages/hub/src/adapters/sources/http.ts";
 import { buildJiraSource } from "../../packages/hub/src/program/jira-source.ts";
 import { breakerRegistry } from "../../packages/hub/src/program/source-breakers.ts";
 import { readSources } from "../../packages/hub/src/program/sources-config.ts";
+import { issueTarget } from "../../packages/hub/src/intake/index.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
 import { jiraConfig, PROJECT_ID, status } from "./hub-jira-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
@@ -21,6 +22,8 @@ import { sourcesConfig } from "./hub-sources-fixture.ts";
 export const PROFILE = "/myself";
 export const SEARCH = "/search/jql";
 export const ISSUE = "/issue/20001";
+export const ISSUE_KEY = "/issue/PROJ-42";
+export const PROJECT = `/project/${PROJECT_ID}`;
 
 const project = { id: PROJECT_ID, key: "PROJ" };
 /** An answer to each path that the reader can use. */
@@ -31,6 +34,7 @@ export const GOOD: Readonly<Record<string, () => object>> = {
     id: "20001",
     fields: { project, status: status("new"), assignee: null },
   }),
+  [PROJECT]: () => project,
 };
 
 export const pathOf = (url: string) =>
@@ -91,6 +95,16 @@ export function openJiraReader(
       ).ok,
     issue: async (signal = AbortSignal.timeout(60_000)) =>
       await startOf?.(PROJECT_ID, "20001", signal),
+    readIssue: (signal = AbortSignal.timeout(60_000)) =>
+      reader.read(
+        {
+          partition: trackerPartition(organizationId),
+          target: issueTarget(PROJECT_ID, "20001"),
+        },
+        signal,
+      ),
+    issueNumbered: (number = 42, signal = AbortSignal.timeout(60_000)) =>
+      reader.issueNumbered(PROJECT_ID, number, signal),
     /** Only the request of the recovery check. */
     probe: () =>
       check[1]({

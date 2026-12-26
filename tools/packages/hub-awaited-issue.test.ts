@@ -9,9 +9,11 @@ import {
   WORKSPACE,
 } from "./hub-intake-fixture.ts";
 import {
+  issueAnswer,
   linearAnswer,
   linearIssue,
   list,
+  PULL,
   pullAnswer,
   REFRESHED,
   success,
@@ -49,10 +51,68 @@ const numbered = (...ids: readonly string[]) => numberedAs("ENG", ...ids);
 const asked = (on: Adoption, operation: string) =>
   on.reads.requests.filter((request) => request.operation === operation).length;
 
-const issueOf = (on: Adoption) =>
-  on.store().adoptedMergeSource(PULL_WORK)?.issue;
+const workIdOf = (number: number) => PULL_WORK.replace(/\d+$/, String(number));
 
-async function reasonOf(on: Adoption) {
+const issueOf = (on: Adoption, workId = PULL_WORK) =>
+  on.store().adoptedMergeSource(workId)?.issue;
+
+async function seesPull(
+  on: Adoption,
+  number: number,
+  more: Record<string, unknown>,
+) {
+  const target = {
+    partition: PULL.partition,
+    target: `["pull",${number}]`,
+  };
+  on.reads.answer("JigPull", () => pullAnswer({ number, ...more }));
+  await on.reads.refresher.refresh(target);
+  on.scratch.advance(5_000);
+  show(on.reads, { more: { number, ...more } });
+  await on.reads.refresher.refresh(target);
+  await on.look();
+}
+
+const underscoreCaseGroups = (prefix: string) =>
+  [
+    [
+      "branch middle",
+      [
+        // First case runs before the tracker has answered.
+        { number: 42, more: { headRefName: `fix_${prefix}-42-details` } },
+        { number: 43, more: { headRefName: `fix/${prefix}-43_details` } },
+        { number: 44, more: { headRefName: `fix_${prefix}-44_details` } },
+      ],
+    ],
+    [
+      "branch start",
+      [
+        { number: 45, more: { headRefName: `_${prefix}-45` } },
+        { number: 46, more: { headRefName: `${prefix}-46_details` } },
+        { number: 47, more: { headRefName: `_${prefix}-47_details` } },
+      ],
+    ],
+    [
+      "branch end",
+      [
+        { number: 48, more: { headRefName: `fix_${prefix}-48` } },
+        { number: 49, more: { headRefName: `fix/${prefix}-49_` } },
+        { number: 50, more: { headRefName: `fix/_${prefix}-50_` } },
+      ],
+    ],
+    [
+      "title",
+      [
+        { number: 51, more: { title: `_${prefix}-51` } },
+        { number: 52, more: { title: `fix_${prefix}-52 details` } },
+        { number: 53, more: { title: `${prefix}-53_details` } },
+        { number: 54, more: { title: `_${prefix}-54_` } },
+        { number: 55, more: { title: `fix_${prefix}-55_details` } },
+      ],
+    ],
+  ] as const;
+
+async function reasonOf(on: Adoption, workId = PULL_WORK) {
   await on.hub.admin.allowViewer({
     ...terms,
     repositories: [REPO],
@@ -63,7 +123,7 @@ async function reasonOf(on: Adoption) {
     "feed",
     "/feed/work/show",
     asAlice,
-    frame("work.show", { workId: PULL_WORK }),
+    frame("work.show", { workId }),
   );
   expect(status).toBe(200);
   return (payload as unknown as WorkShowReply["payload"]).row.reason;
@@ -259,4 +319,100 @@ test("Work no longer says that a merge waits after the seven days", async () => 
   expect(await reasonOf(on)).toContain("Its follow-up waits for ENG-42");
   on.scratch.advance(7 * 86_400_000 + 60_000);
   expect(await reasonOf(on)).not.toContain("ENG-42");
+});
+
+for (const [place, cases] of underscoreCaseGroups("ENG")) {
+  test(`with GitHub and Linear only, underscores around keys in ${place} still find held Linear issues`, async () => {
+    await using on = await openLinear();
+    await on.look();
+    on.reads.answer("JigLinearIssueNumber", ({ variables }) => {
+      const number = Number(variables.number);
+      return cases.some((one) => one.number === number)
+        ? numbered(`issue-${number}`)
+        : numbered();
+    });
+    on.reads.answer("JigLinearIssue", ({ variables }) => {
+      const id = String(variables.issue);
+      const number = id.replace(/^issue-/, "");
+      return linearAnswer(
+        linearIssue({
+          id,
+          identifier: `ENG-${number}`,
+          url: `https://tracker.example/issue/ENG-${number}`,
+          labels: list([{ name: "jig:hold" }]),
+        }),
+      );
+    });
+
+    for (const [index, { number, more }] of cases.entries()) {
+      const pr = 7 + index;
+      await seesPull(on, pr, { ...botMerge(on.at(1)), ...more });
+      const workId = workIdOf(pr);
+      expect({
+        workId,
+        more,
+        issue: issueOf(on, workId),
+        followups: on.followups(),
+      }).toEqual({
+        workId,
+        more,
+        issue: `issue:${WORKSPACE}:${TEAM}:issue-${number}`,
+        followups: [],
+      });
+    }
+  });
+}
+
+test("with GitHub and Linear only, an unread issue named with underscores waits under its real key", async () => {
+  await using on = await openLinear();
+  await on.look();
+  on.reads.answer("JigLinearIssueNumber", () => numbered());
+  await seesPull(on, 7, {
+    ...botMerge(on.at(1)),
+    headRefName: "fix_ENG-42-details",
+  });
+  await seesPull(on, 8, { ...botMerge(on.at(1)), title: "_ENG-43_" });
+  expect(issueOf(on, workIdOf(7))).toBeUndefined();
+  expect(issueOf(on, workIdOf(8))).toBeUndefined();
+  expect(await reasonOf(on, workIdOf(7))).toContain("ENG-42");
+  expect(await reasonOf(on, workIdOf(7))).not.toContain("FIX_ENG-42");
+  expect(await reasonOf(on, workIdOf(8))).toContain("ENG-43");
+});
+
+test("with GitHub only, underscores around keys ask no tracker and keep GitHub adoption unchanged", async () => {
+  await using on = await openAdoption();
+  await on.look();
+  on.reads.answer("JigIssue", () =>
+    issueAnswer({ labels: list([{ name: "jig:hold" }]) }),
+  );
+  const closesHeld = list([
+    { number: 12, repository: { databaseId: REPO_ID } },
+  ]);
+  const plainCases = [
+    { headRefName: "fix_ENG-42-details" },
+    { headRefName: "_ENG-43_" },
+    { headRefName: "ENG-44_details" },
+    { title: "fix_ENG-45_details" },
+  ];
+  const expectedFollowups: string[] = [];
+  for (const [index, more] of plainCases.entries()) {
+    const pr = 7 + index;
+    const workId = workIdOf(pr);
+    await seesPull(on, pr, { ...botMerge(on.at(1)), ...more });
+    expectedFollowups.push(workId);
+    expect(issueOf(on, workId)).toBe(workId.replace("pull:", "issue:"));
+  }
+  const linkedPr = 7 + plainCases.length;
+  const linkedWork = workIdOf(linkedPr);
+  await seesPull(on, linkedPr, {
+    ...botMerge(on.at(1)),
+    headRefName: "fix_ENG-46_details",
+    title: "_ENG-46_",
+    closingIssuesReferences: closesHeld,
+  });
+  expect(issueOf(on, linkedWork)).toBe(
+    PULL_WORK.replace(/^pull:/, "issue:").replace(/\d+$/, "12"),
+  );
+  expect(on.followups()).toEqual(expectedFollowups.toSorted());
+  expect(asked(on, "JigLinearIssueNumber")).toBe(0);
 });

@@ -8,7 +8,12 @@ import {
 } from "../storage/index.ts";
 import { keyParts, type TrackerKeys } from "../storage/awaited-issue.ts";
 import { RefusedCommand } from "./administration-input.ts";
-import { type IssueSource, teamRepositories } from "./issue-offers.ts";
+import {
+  type IssueSource,
+  teamRepositories,
+  type TrackerIssueSource,
+  trackerSources,
+} from "./issue-offers.ts";
 
 const FIRST_MS = 600_000;
 const LONGEST_MS = 86_400_000;
@@ -21,6 +26,13 @@ interface Asked {
   readonly told: boolean;
 }
 
+interface TrackerNamespace {
+  readonly tracker: TrackerIssueSource;
+  readonly teamId: string;
+  readonly configuredKey: string | undefined;
+  readonly storageKey: string;
+}
+
 type AwaitingMerge = ReturnType<
   RecoveredHubStorage["mergesAwaitingIssue"]
 >[number];
@@ -30,56 +42,86 @@ export function createAwaitedIssues(
   nowMs: () => number,
   onWaiting: (workId: string, refused: RefusedCommand) => void,
 ) {
-  /** What the keys of each Linear team begin with, or did earlier, and when the
-   * Hub last asked. */
+  /** What the keys of each tracker namespace begin with, or did earlier, and
+   * when the Hub last asked. */
   const teamKeys = new Map<string, TrackerKeys>();
   const asked = new Map<string, Asked>();
 
-  const teamsOf = ({ linear }: IssueSource, repositoryId: string) =>
-    linear?.issueNumbered
-      ? linear.teams.filter((team) =>
-          teamRepositories(team).some(
-            (repository) => repository.repositoryId === repositoryId,
-          ),
-        )
-      : [];
+  const namespacesOf = (
+    source: IssueSource,
+    repositoryId: string,
+  ): readonly TrackerNamespace[] =>
+    trackerSources(source).flatMap((tracker) =>
+      tracker.issueNumbered
+        ? tracker.teams
+            .filter((team) =>
+              teamRepositories(team).some(
+                (repository) => repository.repositoryId === repositoryId,
+              ),
+            )
+            .map(({ teamId, key }) => ({
+              tracker,
+              teamId,
+              configuredKey: key?.toUpperCase(),
+              storageKey: `${tracker.organizationId}\0${teamId}`,
+            }))
+        : [],
+    );
 
   function trackerKeys(source: IssueSource, repositoryId: string): TrackerKeys {
-    const known = teamsOf(source, repositoryId).map(({ teamId }) =>
-      teamKeys.get(teamId),
+    const known = namespacesOf(source, repositoryId).map(
+      ({ storageKey, configuredKey }) => ({
+        said: teamKeys.get(storageKey),
+        configuredKey,
+      }),
     );
     return {
-      prefixes: known.flatMap((keys) => keys?.prefixes ?? []),
-      saidAtMs: Math.min(...known.map((keys) => keys?.saidAtMs ?? -Infinity)),
+      prefixes: [
+        ...new Set(
+          known.flatMap(({ said, configuredKey }) => [
+            ...(configuredKey === undefined ? [] : [configuredKey]),
+            ...(said?.prefixes ?? []),
+          ]),
+        ),
+      ],
+      saidAtMs: Math.min(
+        ...known.map(({ said }) => said?.saidAtMs ?? -Infinity),
+      ),
     };
   }
 
-  /** Ask one team for the issue with this key and read it. */
+  /** Ask one tracker namespace for the issue with this key and read it. */
   async function readFrom(
-    teamId: string,
-    { linear, refresher }: IssueSource,
+    { tracker, teamId, configuredKey, storageKey }: TrackerNamespace,
+    { refresher }: IssueSource,
     key: string,
     signal: AbortSignal,
   ): Promise<void> {
     const { prefix, number } = keyParts(key);
     const saidAtMs = nowMs();
-    const found = await linear?.issueNumbered?.(teamId, Number(number), signal);
-    if (!linear || !found) return;
-    const earlier = teamKeys.get(teamId)?.prefixes ?? [];
-    const prefixes = [...new Set([...earlier, found.teamKey])];
-    teamKeys.set(teamId, { prefixes, saidAtMs });
+    const found = await tracker.issueNumbered?.(teamId, Number(number), signal);
+    if (!found) return;
+    const earlier = teamKeys.get(storageKey)?.prefixes ?? [];
+    const prefixes = [
+      ...new Set([
+        ...earlier,
+        ...(configuredKey === undefined ? [] : [configuredKey]),
+        found.teamKey,
+      ]),
+    ];
+    teamKeys.set(storageKey, { prefixes, saidAtMs });
     if (!prefixes.includes(prefix) || found.itemId === undefined) return;
     await refresher.refresh(
       {
-        partition: trackerPartition(linear.organizationId),
+        partition: trackerPartition(tracker.organizationId),
         target: issueTarget(teamId, found.itemId),
       },
       signal,
     );
   }
 
-  /** Ask every team that can have the issue. One that named its keys after the
-   * merge, and not this one, cannot. */
+  /** Ask every namespace that can have the issue. One that named its keys after
+   * the merge, and not this one, cannot. */
   async function readIssue(
     source: IssueSource,
     repositoryId: string,
@@ -87,14 +129,15 @@ export function createAwaitedIssues(
     signal: AbortSignal,
   ): Promise<void> {
     const { prefix } = keyParts(key);
-    for (const { teamId } of teamsOf(source, repositoryId)) {
-      const said = teamKeys.get(teamId);
+    for (const namespace of namespacesOf(source, repositoryId)) {
+      const said = teamKeys.get(namespace.storageKey);
       if (
         !said ||
         said.prefixes.includes(prefix) ||
+        namespace.configuredKey === prefix ||
         (mergedAtMs ?? 0) > said.saidAtMs
       )
-        await readFrom(teamId, source, key, signal);
+        await readFrom(namespace, source, key, signal);
     }
   }
 

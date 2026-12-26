@@ -16,6 +16,7 @@ import {
 } from "./connection.ts";
 import {
   awaitedKey,
+  hasKeyPrefix,
   issuesNamed,
   mergedByListed,
   namedKeys,
@@ -102,7 +103,13 @@ function issuesStated(
   db: Queries,
   { partition, item, title }: SourceItemView,
   branch: string,
-  { forgeId, repositoryId }: Pick<TakeoverTerms, "forgeId" | "repositoryId">,
+  {
+    forgeId,
+    repositoryId,
+    trackerKeys,
+  }: Pick<TakeoverTerms, "forgeId" | "repositoryId"> & {
+    readonly trackerKeys?: TrackerKeys | undefined;
+  },
 ): readonly string[] {
   // The ID names the repository, so the Hub need not have read the issue yet.
   const closed = itemLinks(db, partition, item)
@@ -117,12 +124,13 @@ function issuesStated(
     )
     .flatMap(({ peer }) => workIdOf(peer) ?? [])
     .filter((id) => id.startsWith(`issue:${forgeId}:${repositoryId}:`));
+  const prefixes = trackerKeys?.prefixes ?? [];
   return [
     ...new Set([
       ...closed,
-      ...namedKeys(title, branch).flatMap((key) =>
-        issuesNamed(db, repositoryId, key),
-      ),
+      ...namedKeys(title, branch, (prefix) =>
+        hasKeyPrefix(db, repositoryId, prefix, prefixes),
+      ).flatMap((key) => issuesNamed(db, repositoryId, key)),
     ]),
   ];
 }
@@ -132,7 +140,12 @@ function issueBehind(
   db: Queries,
   item: SourceItemView,
   branch: string,
-  terms: Pick<TakeoverTerms, "forgeId" | "repositoryId" | "number" | "issue">,
+  terms: Pick<
+    TakeoverTerms,
+    "forgeId" | "repositoryId" | "number" | "issue"
+  > & {
+    readonly trackerKeys?: TrackerKeys | undefined;
+  },
   taken: Takeover | undefined,
 ): Extract<TakeoverAnswer, { refused: unknown }> | { readonly issue: string } {
   const { forgeId, repositoryId, number, issue: named } = terms;

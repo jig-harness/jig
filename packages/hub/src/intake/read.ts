@@ -115,6 +115,8 @@ export interface ReadHold {
   /** Whether a request actually left the Hub. Absent means it did; false is a
    * refusal before sending, such as a spent budget. */
   readonly sent?: boolean;
+  /** True when the source refused the credential itself (e.g. HTTP 401). */
+  readonly credentialRefused?: true;
 }
 
 /** Whether a failed read actually sent its request. */
@@ -212,11 +214,13 @@ export function unread(
   holdUntilAtMs: number | null = null,
   cause?: string,
   sent?: boolean,
+  credentialRefused?: true,
 ): { ok: false; failure: { code: CoverageGapReason } & ReadHold } {
   return failed(reason, {
     holdUntilAtMs,
     ...(cause === undefined ? {} : { cause }),
     ...(sent === undefined ? {} : { sent }),
+    ...(credentialRefused === undefined ? {} : { credentialRefused }),
   });
 }
 
@@ -394,12 +398,14 @@ export function startRead<Page = PageRequest>(
           return unread("deadline-passed", null, undefined, true);
         return ok({ ...outcome.value, ...provedBy(served.value) });
       }
-      const { code, held, waitMs, requests } = outcome.failure;
+      const { code, held, waitMs, requests, credentialRefused } =
+        outcome.failure;
       return unread(
         held ? "breaker-open" : code,
         waitMs === null ? null : clock.wallMs() + waitMs,
         thrown,
         sentAtMs !== null && requests === 1,
+        held ? undefined : credentialRefused,
       );
     },
   };

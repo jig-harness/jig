@@ -38,6 +38,9 @@ export interface LinearTeamTarget {
     readonly mapping: LabelledRepositories;
     readonly repositories: readonly GithubRepository[];
   };
+  /** The configured key prefix of a Jira project, in upper case. It stays one
+   * of the project's prefixes even after Jira renames the project. */
+  readonly key?: string;
 }
 
 /** Every repository that the team's issues can go to. */

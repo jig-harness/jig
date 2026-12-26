@@ -204,7 +204,11 @@ async function missingIssue(
   { pages, project }: Session,
   failed: Extract<ReadOutcome<SourcePage>, { ok: false }>,
 ): Promise<ReadOutcome<TargetAnswer>> {
-  if (failed.failure.code !== "access-missing" || !failed.failure.sent)
+  if (
+    failed.failure.code !== "access-missing" ||
+    !failed.failure.sent ||
+    failed.failure.credentialRefused
+  )
     return failed;
   const answer = await pages.page(projectPage(project));
   if (!answer.ok) return answer;
@@ -253,7 +257,11 @@ async function numberedIssue(
       const itemId = stableId(issue?.id);
       return teamKey && itemId ? { teamKey, itemId } : undefined;
     }
-  } else if (found.failure.code !== "access-missing" || !found.failure.sent)
+  } else if (
+    found.failure.code !== "access-missing" ||
+    !found.failure.sent ||
+    found.failure.credentialRefused
+  )
     return undefined;
   // The project has no such issue, if the token still sees the project.
   const answer = await pages.page(projectPage(project));
