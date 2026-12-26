@@ -89,6 +89,11 @@ const ROOT_PAGES: readonly Link[] = [
     note: "what a team does in the hub's dashboard, with a live version on sample data for a browser",
   },
   {
+    title: "Security",
+    route: "/security/",
+    note: "for a head of information security: where code, credentials and records go, what an agent can reach, what happens with hostile text in an issue, and what is missing",
+  },
+  {
     title: "Docs",
     route: "/docs/",
     note: "every document by what you want to do, and the reference by kind",
@@ -145,6 +150,11 @@ export const FIXED_PAGES: Readonly<Record<string, readonly Link[]>> = {
       note: "several changes on their way at once, what comes before a change, what the agents share, and how a missed mistake becomes a check",
     },
     {
+      title: "Why Jig",
+      route: "/factory/why/",
+      note: "why changes by agents pile up at the review, what Jig does about it, what people stay accountable for, what Jig does not solve, when to wait and how to start",
+    },
+    {
       title: "The line",
       route: "/factory/line/",
       note: "the stations every change passes from pickup to follow-up: what arrives at each, what it hands on and who acts",
@@ -158,6 +168,11 @@ export const FIXED_PAGES: Readonly<Record<string, readonly Link[]>> = {
       title: "Architecture",
       route: "/factory/architecture/",
       note: "what runs where in your session and with a hub, what each part may do, what one issue leaves behind, and what happens when a part is out of reach",
+    },
+    {
+      title: "Models and learning",
+      route: "/models-and-learning/",
+      note: "how a repository's rules choose a level of model for each issue, what happens when an account runs out, how models are compared, and how a mistake becomes a rule a person approved",
     },
     {
       title: "How it works, in full",

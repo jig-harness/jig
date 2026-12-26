@@ -8,6 +8,12 @@
     review or a machine, red a stop. Each is a palette token. */
 export type Tone = "accent" | "amber" | "blue" | "red";
 
+/** A part's place on its map, in per cent: on a wide page, then on a phone.
+    styles/board.css puts a part of class `at` there. */
+export type Spot = readonly [x: number, y: number, mx: number, my: number];
+export const placed = ([x, y, mx, my]: Spot): string =>
+  `--x:${x}%;--y:${y}%;--mx:${mx}%;--my:${my}%`;
+
 /** An isometric station: its name, where it stands in the scene's view box,
     its emblem and its tone. `lower` moves the emblem down, for a station
     whose emblem would touch the label of the one behind it. */
@@ -62,6 +68,10 @@ export const SIGNS = {
   machine: "M4 5h16v11H4ZM8.5 20h7M12 16v4",
   publisher:
     "M12 3 19.5 6v6c0 4.5-3 7.5-7.5 9-4.5-1.5-7.5-4.5-7.5-9V6ZM8.5 12l2.5 2.5 4.5-5",
+  key: "M12 15.5a4 4 0 1 1-8 0 4 4 0 1 1 8 0M11 12.500 19.5 4M16 7.5l3 3",
+  internet:
+    "M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 1 1 17 0ZM3.5 12h17M12 3.5c-5 5-5 12 0 17 5-5 5-12 0-17Z",
+  model: "M12 3 14 10 21 12 14 14 12 21 10 14 3 12 10 10Z",
   research: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15 15l6 6",
   requirements: "M5 6h1m4 0h10M5 12h1m4 0h10M5 18h1m4 0h10",
   architecture: "M3 16h6v5H3zM15 16h6v5h-6zM9 3h6v5H9zm3 5v4m-6 4v-4h12v4",

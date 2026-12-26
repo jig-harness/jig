@@ -1,14 +1,19 @@
 ---
 // How far the hub is, as ordinary text at the place where a reader would act
-// on it. The version is read from the repository.
+// on it. The version is read from the repository; `unnamed` leaves it out.
 import { currentRelease } from "../lib/site.ts";
 
+interface Props {
+  unnamed?: boolean;
+}
+const { unnamed = false } = Astro.props;
 const { version } = currentRelease();
 ---
 
 <p class="hub-note">
-  The hub runs the development of Jig itself and has no public release yet. The version you can install,{" "}
-  <a href={`/whats-new/#v${version}`}>v{version}</a>, runs Jig in your session.
+  The hub runs the development of Jig itself and has no public release yet. The version you can install{
+    !unnamed && <>, <a href={`/whats-new/#v${version}`}>v{version}</a>,</>
+  } runs Jig in your session.
 </p>
 
 <style>

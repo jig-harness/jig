@@ -45,6 +45,7 @@ const ways = await Promise.all(
         <div class="actions">
           <a class="btn" href="/adopt/">Install Jig</a>
           <a class="go" href="/factory/">How it works</a>
+          <a class="go" href="/factory/why/">Why Jig</a>
         </div>
         <p class="cost">Jig is open source under the Apache License 2.0. It uses the coding agent and the account your team already has.</p>
       </div>
@@ -115,7 +116,7 @@ const ways = await Promise.all(
 
 <style>
   .hero {
-    overflow: hidden;
+    overflow: clip;
     border-bottom: 1px solid var(--line);
     background: radial-gradient(ellipse at 75% 46%, color-mix(in srgb, var(--raised) 85%, transparent), transparent 63%);
   }
@@ -263,6 +264,27 @@ const ways = await Promise.all(
     }
     .devices {
       padding: 0 0 0 0;
+    }
+  }
+  /* On a phone the scene follows the buttons, so the first screen shows it;
+     the line about the license comes after it. */
+  @media (width <= 760px) and (height >= 560px) {
+    .stage {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0;
+      padding-top: 28px;
+    }
+    .text {
+      display: contents;
+    }
+    .actions {
+      margin-bottom: 18px;
+    }
+    .cost {
+      order: 1;
+      margin-top: 12px;
     }
   }
   /* On a phone only the phone's picture is large enough to read. */

@@ -105,6 +105,21 @@ const PAGES: [string, string, string][] = [
     "architecture hub server session machine worker publisher viewer administrator lease claim credentials records merge request offline outage",
   ],
   [
+    "Security: what an agent can reach, and what is missing",
+    "/security/",
+    "security ciso data credentials tokens secrets isolation sandbox prompt injection hostile issue provider privacy retention audit log encryption backup single sign-on sbom vulnerability report supply chain",
+  ],
+  [
+    "Models and learning: which model does which work",
+    "/models-and-learning/",
+    "model choice routing level tier simple standard complex effort claude codex sonnet opus account usage limit cost price spend cap rounds compare performance learning mistake rule check reflection withdraw",
+  ],
+  [
+    "Why Jig: agents write faster than people can review",
+    "/factory/why/",
+    "why review backlog pull requests pile accountable limits not solve when to wait support contract single sign-on start small audit",
+  ],
+  [
     "The line",
     "/factory/line/",
     "line execution work item pull request loop pick up build open drive repair merge follow up stations rails",
