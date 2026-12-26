@@ -7,6 +7,7 @@ import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { LEAST_RUN_MS } from "../../packages/hub/src/program/pause-watch.ts";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../packages/hub/src/recovery-log/port.ts";
 import {
   keyFingerprint,
@@ -317,6 +318,23 @@ async function install(
       ...args,
     ];
   }
+  /** A start whose log is away waits for it. This one has run for as long as
+   * it may, so it ends with its first refusal. */
+  function late() {
+    const path = join(cwd, "late.js");
+    writeFileSync(
+      path,
+      `const now = performance.now.bind(performance);
+let late = 0;
+Object.defineProperty(performance, "now", { value: () => {
+  const at = now() + late;
+  late = ${LEAST_RUN_MS};
+  return at;
+} });
+`,
+    );
+    return path;
+  }
   function run(
     action: string,
     overrides: object = {},
@@ -328,7 +346,9 @@ async function install(
     const ports =
       error && error !== "listener-bind-failed" ? freeListeners : {};
     const configured = { ...ports, ...overrides };
-    const result = Bun.spawnSync(command(action, configured, undefined, args), {
+    const isAway = action === "start" && error === "recovery-unavailable";
+    const preload = isAway ? late() : undefined;
+    const result = Bun.spawnSync(command(action, configured, preload, args), {
       cwd,
       env,
       timeout: 15000,

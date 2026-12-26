@@ -167,11 +167,36 @@ function writeNote(path: string, text: string) {
   syncDirectory(path);
 }
 
+function readNote(path: string): string | undefined {
+  try {
+    return readFileSync(noteFile(path), "utf8").trim();
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT")
+      return undefined;
+    throw error;
+  }
+}
+
+/** How many changes the main file held before a change that was announced and
+ * has not ended. */
+export function announcedChange(
+  path: string,
+  note = readNote(path),
+): number | undefined {
+  const settled = /^changing (\d+)$/.exec(note ?? "")?.[1];
+  return settled === undefined ? undefined : Number(settled);
+}
+
 /** Announce a change of the main file, which holds `settled` changes by itself
  * until then. A process that dies during the change leaves this note. Then a
- * file that holds fewer is an older copy. */
-export const noteChanging = (path: string, settled: number) =>
-  writeNote(path, `changing ${settled}`);
+ * file that holds fewer is an older copy. A note that such a process left stays:
+ * no disk may have what it wrote, so a power cut can take the file back to the
+ * count in that note. The name of the note may be on no disk either. */
+export function noteChanging(path: string, settled: number) {
+  if (announcedChange(path) === undefined)
+    writeNote(path, `changing ${settled}`);
+  else syncDirectory(path);
+}
 
 /** Record the main file after its change. SQLite has synced it by then, with
  * its times, so a power cut cannot leave a note that is newer than the file. */
@@ -184,16 +209,9 @@ export function matchesNote(
   path: string,
   settledChanges: (path: string) => number | undefined,
 ): boolean {
-  let note: string;
-  try {
-    note = readFileSync(noteFile(path), "utf8").trim();
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT")
-      return false;
-    throw error;
-  }
-  const changing = /^changing (\d+)$/.exec(note);
-  if (!changing) return note === `changed ${stamp(path)}`;
+  const note = readNote(path);
+  const announced = announcedChange(path, note);
+  if (announced === undefined) return note === `changed ${stamp(path)}`;
   const settled = settledChanges(path);
-  return settled === undefined || settled >= Number(changing[1]);
+  return settled === undefined || settled >= announced;
 }

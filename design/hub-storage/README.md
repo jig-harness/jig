@@ -989,6 +989,11 @@ enforces its rules then, so the
   A kill or a power cut during the change therefore does not look like a copy.
   The note then holds how many changes the file had counted before, so an older
   copy is still refused.
+  A change that was cut off keeps this note until a later one has ended: what
+  it wrote may be on no disk yet, and a power cut would take the file back.
+- Opening the log and its copy opens both or neither. A connection that stays
+  open after a failure would let SQLite fold the log when the process ends,
+  without a note, and the next start would refuse it.
 - A stop only records the end of the run. The first write of the next run moves
   the write-ahead log into the main file, so short runs don't add up. So does a
   serving Hub, once that log passes 4 MiB.

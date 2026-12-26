@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { existsSync, linkSync, readdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import {
+  announcedChange,
   identity,
   noteChanged,
   noteChanging,
@@ -55,7 +56,8 @@ export function placeDraft(draft: string, path: string, changes: number) {
 /** Take the draft's name from a log that a kill left with both. To delete it
  * later would change the file's times, and the log would then be refused. That
  * change is announced first, like each one of the main file, so neither a kill
- * nor a full disk in the middle leaves a note that no longer fits. */
+ * nor a full disk in the middle leaves a note that no longer fits. An announced
+ * change that a kill cut off stays announced until a fold has flushed the file. */
 export function dropDraftName(
   path: string,
   settledChanges: (path: string) => number | undefined,
@@ -67,9 +69,10 @@ export function dropDraftName(
     .map((name) => join(dirname(path), name))
     .filter((name) => identity(name) === file);
   if (drafts.length === 0) return;
+  const unfinished = announcedChange(path) !== undefined;
   noteChanging(path, settledChanges(path) ?? 0);
   for (const draft of drafts) rmSync(draft, { force: true });
-  noteChanged(path);
+  if (!unfinished) noteChanged(path);
 }
 
 /** Remove what a draft that was not finished left. */
