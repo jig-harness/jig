@@ -6,7 +6,13 @@
  * answers with the login under test.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -293,7 +299,8 @@ console.log(${JSON.stringify(login)});
     opts: { gh?: (dir: string) => string; ghCallTimeoutSec?: number } = {},
   ): Promise<{
     out: unknown;
-    elapsedMs: number;
+    /** From the stand-in's pid reaching its marker to the snippet's exit. */
+    sincePidMs: number | null;
     markerExists: boolean;
     markerPid: number | null;
     finishedExists: boolean;
@@ -302,7 +309,6 @@ console.log(${JSON.stringify(login)});
     try {
       const marker = join(dir, "started");
       const finished = join(dir, "finished");
-      const began = Date.now();
       const result = await runWithFakeGh({
         dir,
         unset: [
@@ -338,14 +344,14 @@ const waitGone = async (pid) => {
 };
 ${code(JSON.stringify(marker), JSON.stringify(finished))}`,
       });
-      const elapsedMs = Date.now() - began;
+      const ended = Date.now();
       expectSpawnExit(result, 0);
       const markerExists = existsSync(marker);
       const rawPid = markerExists ? readFileSync(marker, "utf8").trim() : "";
       const parsedPid = Number.parseInt(rawPid, 10);
       return {
         out: JSON.parse(result.stdout.trim().split("\n").at(-1) ?? ""),
-        elapsedMs,
+        sincePidMs: markerExists ? ended - statSync(marker).mtimeMs : null,
         markerExists,
         markerPid: Number.isFinite(parsedPid) ? parsedPid : null,
         finishedExists: existsSync(finished),
@@ -466,7 +472,8 @@ console.log(JSON.stringify({ result, gated }));`,
     const pid = runResult.markerPid;
     expect(pid).toBeTypeOf("number");
     expect(runResult.finishedExists).toBe(false);
-    expect(runResult.elapsedMs).toBeLessThan(4000);
+    // Counted from the pid, so a stand-in slow to start does not count.
+    expect(runResult.sincePidMs).toBeLessThan(4000);
     if (typeof pid === "number") expect(pidAlive(pid, "")).toBe(false);
     // Over the stand-in's 8 s, so a child left running fails the checks above
     // rather than the test's limit.

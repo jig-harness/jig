@@ -6,6 +6,7 @@ import type { Page } from "playwright-core";
 // Callbacks passed to `page.evaluate` run in Chromium, not Bun.
 interface ViewRead {
   onsuccess: () => void;
+  onerror: () => void;
   readonly result: unknown;
 }
 declare const indexedDB: {
@@ -31,7 +32,19 @@ export function storedViewExists(): Promise<boolean> {
     open.onerror = () => resolve(false);
     open.onsuccess = () => {
       const db = open.result;
-      const read = db.transaction("head").objectStore("head").get("view");
+      // A read that fails answers no, so the wait asks again.
+      let read: ViewRead;
+      try {
+        read = db.transaction("head").objectStore("head").get("view");
+      } catch {
+        db.close();
+        resolve(false);
+        return;
+      }
+      read.onerror = () => {
+        db.close();
+        resolve(false);
+      };
       read.onsuccess = () => {
         db.close();
         resolve(read.result !== undefined);
@@ -48,7 +61,18 @@ export function storedWorkChoices(): Promise<boolean> {
     open.onerror = () => resolve(false);
     open.onsuccess = () => {
       const db = open.result;
-      const read = db.transaction("head").objectStore("head").get("view");
+      let read: ViewRead;
+      try {
+        read = db.transaction("head").objectStore("head").get("view");
+      } catch {
+        db.close();
+        resolve(false);
+        return;
+      }
+      read.onerror = () => {
+        db.close();
+        resolve(false);
+      };
       read.onsuccess = () => {
         db.close();
         const head = read.result as
@@ -76,7 +100,11 @@ export async function untilStored(
   page: Page,
   stored: () => Promise<boolean>,
 ): Promise<void> {
-  const by = Date.now() + 30_000;
-  while (Date.now() < by && !(await page.evaluate(stored))) await Bun.sleep(50);
-  expect(await page.evaluate(stored)).toBe(true);
+  const by = performance.now() + 30_000;
+  let kept = await page.evaluate(stored);
+  while (!kept && performance.now() < by) {
+    await Bun.sleep(50);
+    kept = await page.evaluate(stored);
+  }
+  expect(kept).toBe(true);
 }

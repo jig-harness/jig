@@ -1201,17 +1201,7 @@ test("the changelog must carry the current plugin version, and every change note
   expect(checkChangelog(dir, base)).toBe(0);
   manifest("codex", "1.3.0");
   expect(checkChangelog(dir, base)).toBe(1);
-  // Jig's own changelog and notes are the gate set's check-changelog stage,
-  // which every gate run and the CI checks leg run on the repository. Run here
-  // as well, it started one git process for each waiting note (691 processes
-  // for 675 notes on 26 December) and took this test past its limit.
-  const { CHECKS } = await import("./gates.ts");
-  const stage = CHECKS.find(
-    ({ name }) => name === "bun scripts/check-changelog.ts",
-  );
-  const runs: unknown =
-    stage !== undefined && "check" in stage ? stage.check : null;
-  expect(runs).toBe(checkChangelog);
+  // Jig's own changelog: the check-changelog stage (scripts/gates-plan.test.ts).
 });
 
 test("Jig's workflows pass the PR-target safety lint, and an unsafe one fails it", () => {

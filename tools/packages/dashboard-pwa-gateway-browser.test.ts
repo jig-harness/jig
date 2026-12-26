@@ -47,6 +47,10 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
     let assetsSocket = "";
     let feedSocket = "";
     let gatewayViewer = "alice@example.com";
+    // Bob's first Hub answer waits until the page has shown it is waiting: a
+    // timer could run out first on a slow runner.
+    const { promise: bobHeld, resolve: releaseBob } =
+      Promise.withResolvers<void>();
     const proxy = await openServeProxy(
       () => assetsSocket,
       () => feedSocket,
@@ -57,7 +61,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         responseDelay: (path, headers) =>
           path === "/feed/hello" &&
           headers["tailscale-user-login"] === "bob@example.com"
-            ? 4_000
+            ? bobHeld
             : 0,
       },
     );
@@ -160,6 +164,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         expect(await page.evaluate(storedWorkChoices)).toBe(true);
         expect(await priorShown()).toBeNull();
         expect(bobAnswered).toBe(false);
+        releaseBob();
         await page.getByText("Live", { exact: true }).waitFor();
         await page.getByText("Bob’s work", { exact: true }).first().waitFor();
         expect(await priorRows.count()).toBe(0);
@@ -169,6 +174,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         await stack.stopHub();
       }
     } finally {
+      releaseBob();
       proxy.close();
     }
   },

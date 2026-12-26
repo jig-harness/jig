@@ -258,7 +258,7 @@ function localLaunch(
     writeFakeProgram(
       join(bin, "claude"),
       '#!/bin/sh\nprintf "wrong agent\\n" ' +
-        publishedTo(join(dir, "agent-argv")) +
+        publishedTo(join(dir, "wrong-agent")) +
         "\n" +
         blockedPassScript(
           join(dir, "agent-started"),
@@ -673,6 +673,7 @@ it.each(["codex", "opencode"] as const)(
         program === "codex" ? "/jig:fix-ci 999" : "/fix-ci 999",
       );
       expect(argv).toContain("Commit your changes on the current branch.");
+      expect(existsSync(join(dir, "wrong-agent"))).toBe(false);
       writeFileSync(join(dir, "release-agent"), "");
       expect(
         await pollUntil(() => leaseRefsFor(stateDir, "999").length === 0, 320),
