@@ -150,28 +150,35 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
       {
         kind: "walkthrough",
         files: [
+          "tools/packages/first-run-owners.test.ts",
           "tools/packages/repair-base.test.ts",
+          "tools/packages/repair-base-held.test.ts",
           "tools/packages/repair-base-refusals.test.ts",
           "tools/packages/repair-base-kills.test.ts",
           "tools/packages/repair-base-kills-once-pushed.test.ts",
           "tools/packages/repair-base-survives.test.ts",
-          "tools/packages/first-run-owners.test.ts",
           "tools/packages/hub-postgres-storage-2.test.ts",
         ],
         requiredCases: {
+          "tools/packages/first-run-owners.test.ts": [
+            "take an issue of each owner to a draft with that owner's tokens alone",
+          ],
           "tools/packages/repair-base.test.ts": [
             "review repair with a recorded base SHA: advance",
             "review repair with a recorded base SHA: rewrite",
             "review repair with a recorded base SHA: retarget",
+          ],
+          "tools/packages/repair-base-held.test.ts": [
             "a round waits when the live policy newly protects its file during the agent run",
             "a round waits when the live policy newly protects its file after push admission",
+            "a round whose branch moved during a restart pushes nothing and says why: before the Hub had the result",
+            "a round whose branch moved during a restart pushes nothing and says why: while it waited for approval",
           ],
           "tools/packages/repair-base-refusals.test.ts": [
             "a conflict never launches an agent for a stale offer",
             "a conflict never launches an agent for a base advance during admission",
             "a conflict never launches an agent for a retarget during admission",
-            "a round whose branch moved during a restart pushes nothing and says why: before the Hub had the result",
-            "a round whose branch moved during a restart pushes nothing and says why: while it waited for approval",
+            "a token that is lost during admission ends its own attempt and not the host",
           ],
           "tools/packages/repair-base-kills.test.ts": [
             "a repair against an advancing base pushes once when killed before reservation",
@@ -185,12 +192,8 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "a repair against an advancing base pushes once when killed before reporting the result",
           ],
           "tools/packages/repair-base-survives.test.ts": [
-            "a token that is lost during admission ends its own attempt and not the host",
             "a round killed at every step after its agent pushes, replies and resolves once (reserve)",
             "a round killed at every step after its agent pushes, replies and resolves once (consume)",
-          ],
-          "tools/packages/first-run-owners.test.ts": [
-            "take an issue of each owner to a draft with that owner's tokens alone",
           ],
           "tools/packages/hub-postgres-storage-2.test.ts": [
             "every storage test of part 2 passes on PostgreSQL",
@@ -228,11 +231,11 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "settle five queued merges through one host slot",
           ],
           "tools/packages/after-merge-stops.test.ts": [
+            "leave the issue of a pull request closed without a merge to a person",
             "write nothing twice when the host dies, and nothing after a stop or a revert",
           ],
           "tools/packages/after-merge-limits.test.ts": [
             "a follow-up whose agent never answers ends at its deadline, and the next one writes once",
-            "leave the issue of a pull request closed without a merge to a person",
           ],
           "tools/packages/hub-connector-program.test.ts": [
             "take an enrolled connector's reports on the installed Hub, and nothing its grant does not cover",

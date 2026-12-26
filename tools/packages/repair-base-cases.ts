@@ -45,7 +45,7 @@ async function repairAtWork(
   await agentEvent(suite, "staying");
 }
 
-/** A round publishes against the base it was offered for, or says why not. */
+/** A round publishes against the base it was offered for. */
 export function recordedBaseCases(getSuite: () => Suite) {
   test.skipIf(isSkipped).each(["advance", "rewrite", "retarget"])(
     "review repair with a recorded base SHA: %s",
@@ -115,7 +115,55 @@ export function recordedBaseCases(getSuite: () => Suite) {
     },
     SLOW,
   );
+}
 
+/** A host that loses its token goes on after the round. */
+export function lostTokenCase(getSuite: () => Suite) {
+  test.skipIf(isSkipped)(
+    "a token that is lost during admission ends its own attempt and not the host",
+    async () => {
+      const suite = getSuite();
+      await withPull(
+        suite,
+        async (world, serve) => {
+          await serve(async () => {
+            const { forge, review, publisherToken } = world;
+            assert(publisherToken, "Missing publisher token");
+            forge.recordedBase = review.recordedBase = forge.commit(
+              BASE_BRANCH,
+              "From the base.\n",
+              "README.md",
+            );
+            const away = `${publisherToken}.away`;
+            forge.beforeRoundRead = () => {
+              if (!world.effects(PULL).includes("1 launch possibly-started"))
+                return;
+              forge.beforeRoundRead = () => undefined;
+              renameSync(publisherToken, away);
+            };
+            planResolution(suite, "The sample, resolved.");
+            const pid = world.mainPid();
+            await world.tell();
+            await world.event("released", PULL);
+            renameSync(away, publisherToken);
+            expect(world.effects(PULL)).toEqual(["1 launch confirmed-absent"]);
+            expect(
+              world.events().filter(({ event }) => event === "following"),
+            ).toHaveLength(1);
+            expect(world.mainPid()).toBe(pid);
+          });
+        },
+        { approval: false },
+        BASE_BRANCH,
+      );
+    },
+    SLOW,
+  );
+}
+
+/** A repair that may not be pushed as it is: a rule now protects its file, or its
+ * branch is no longer its own. */
+export function heldRepairCases(getSuite: () => Suite) {
   test.skipIf(isSkipped).each(["during the agent run", "after push admission"])(
     "a round waits when the live policy newly protects its file %s",
     async (when) => {
@@ -171,45 +219,52 @@ export function recordedBaseCases(getSuite: () => Suite) {
     },
     SLOW,
   );
-}
 
-/** A host that loses its token goes on after the round. */
-export function lostTokenCase(getSuite: () => Suite) {
-  test.skipIf(isSkipped)(
-    "a token that is lost during admission ends its own attempt and not the host",
-    async () => {
+  test
+    .skipIf(isSkipped)
+    .each(["before the Hub had the result", "while it waited for approval"])(
+    "a round whose branch moved during a restart pushes nothing and says why: %s",
+    async (when) => {
       const suite = getSuite();
       await withPull(
         suite,
         async (world, serve) => {
           await serve(async () => {
-            const { forge, review, publisherToken } = world;
-            assert(publisherToken, "Missing publisher token");
-            forge.recordedBase = review.recordedBase = forge.commit(
-              BASE_BRANCH,
-              "From the base.\n",
-              "README.md",
+            const { forge } = world;
+            await repairAtWork(
+              suite,
+              world,
+              "The outrun repair.\n",
+              GUARD_README,
             );
-            const away = `${publisherToken}.away`;
-            forge.beforeRoundRead = () => {
-              if (!world.effects(PULL).includes("1 launch possibly-started"))
-                return;
-              forge.beforeRoundRead = () => undefined;
-              renameSync(publisherToken, away);
+            let theirs = "";
+            const move = () => {
+              theirs = forge.commit(BRANCH, "By a person.\n");
             };
-            planResolution(suite, "The sample, resolved.");
-            const pid = world.mainPid();
-            await world.tell();
+            if (when === "while it waited for approval") {
+              signalIsolatedAgent(suite);
+              await world.waiting(PULL, "approval");
+              await world.whileStopped(move);
+            } else {
+              await world.duringCut(
+                { path: "/v1/work/result", has: '"resultKind":"proposal"' },
+                () => signalIsolatedAgent(suite),
+                move,
+              );
+            }
             await world.event("released", PULL);
-            renameSync(away, publisherToken);
-            expect(world.effects(PULL)).toEqual(["1 launch confirmed-absent"]);
-            expect(
-              world.events().filter(({ event }) => event === "following"),
-            ).toHaveLength(1);
-            expect(world.mainPid()).toBe(pid);
+            expect(forge.head(BRANCH)).toBe(theirs);
+            expect(forge.pushes).toBe(1);
+            expect(world.attempts(PULL)).toEqual(["failed"]);
+            expect(world.effects(PULL)).toEqual(["1 launch settled"]);
+            expect(world.proposals()).toEqual([]);
+            await world.tell();
+            await world.says(
+              "The pull request's branch moved while the round worked on it",
+            );
           });
         },
-        { approval: false },
+        {},
         BASE_BRANCH,
       );
     },
@@ -217,7 +272,7 @@ export function lostTokenCase(getSuite: () => Suite) {
   );
 }
 
-/** A round that starts no agent, or whose branch is no longer its own. */
+/** A round whose offer no longer holds when it starts its agent. */
 export function refusedRoundCases(getSuite: () => Suite) {
   test
     .skipIf(isSkipped)
@@ -275,57 +330,6 @@ export function refusedRoundCases(getSuite: () => Suite) {
           });
         },
         { approval: false },
-        BASE_BRANCH,
-      );
-    },
-    SLOW,
-  );
-
-  test
-    .skipIf(isSkipped)
-    .each(["before the Hub had the result", "while it waited for approval"])(
-    "a round whose branch moved during a restart pushes nothing and says why: %s",
-    async (when) => {
-      const suite = getSuite();
-      await withPull(
-        suite,
-        async (world, serve) => {
-          await serve(async () => {
-            const { forge } = world;
-            await repairAtWork(
-              suite,
-              world,
-              "The outrun repair.\n",
-              GUARD_README,
-            );
-            let theirs = "";
-            const move = () => {
-              theirs = forge.commit(BRANCH, "By a person.\n");
-            };
-            if (when === "while it waited for approval") {
-              signalIsolatedAgent(suite);
-              await world.waiting(PULL, "approval");
-              await world.whileStopped(move);
-            } else {
-              await world.duringCut(
-                { path: "/v1/work/result", has: '"resultKind":"proposal"' },
-                () => signalIsolatedAgent(suite),
-                move,
-              );
-            }
-            await world.event("released", PULL);
-            expect(forge.head(BRANCH)).toBe(theirs);
-            expect(forge.pushes).toBe(1);
-            expect(world.attempts(PULL)).toEqual(["failed"]);
-            expect(world.effects(PULL)).toEqual(["1 launch settled"]);
-            expect(world.proposals()).toEqual([]);
-            await world.tell();
-            await world.says(
-              "The pull request's branch moved while the round worked on it",
-            );
-          });
-        },
-        {},
         BASE_BRANCH,
       );
     },
