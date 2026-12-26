@@ -285,8 +285,8 @@ console.log(JSON.stringify(await passReachChecks(${JSON.stringify(record)}, ${JS
       name: string,
       drive: CodexSandboxDrive,
       status: "warn" | "skip",
-      detailIncludes?: string,
-      detailExcludes?: string,
+      detailIncludes?: readonly string[],
+      detailExcludes?: readonly string[],
     ];
     const args = (...codex_pass_args: string[]): CodexSandboxDrive => ({
       codex_pass_args,
@@ -295,62 +295,155 @@ console.log(JSON.stringify(await passReachChecks(${JSON.stringify(record)}, ${JS
       codex_pass_args.length === 0
         ? { codex_bypass: true }
         : { codex_bypass: true, codex_pass_args };
+    const UNREAD = "your own arguments decide, Jig does not read them";
+    const ASKED_PASS =
+      "you asked for full access through drive.codex_pass_args";
+    const ASKED_BYPASS = "you asked for full access through drive.codex_bypass";
 
     const codexSandboxCases: readonly CodexSandboxRow[] = [
-      // Defaults, unreadable settings, and drive.codex_bypass
-      ["unset drive settings", "", "skip", "Codex's own configuration decides"],
+      // (3) Nothing naming a sandbox, permission profile, or config override
+      [
+        "unset drive settings",
+        "",
+        "skip",
+        ["Codex's own configuration decides"],
+      ],
+      [
+        "unrelated flag (--dangerously-bypass-hook-trust)",
+        args("--dangerously-bypass-hook-trust"),
+        "skip",
+        ["Codex's own configuration decides"],
+      ],
+      [
+        "other option value looking like --sandbox",
+        args("-o", "--sandbox=danger-full-access"),
+        "skip",
+        ["Codex's own configuration decides"],
+      ],
       [
         "unreadable drive settings",
         `drive: { codex_bypass: ${PLANTED} }\n`,
         "skip",
-        "drive's settings do not read",
+        ["drive's settings do not read"],
       ],
-      ["drive.codex_bypass", bypass(), "warn"],
+      // (1) Exact full-access forms: drive.codex_bypass or one --sandbox/-s danger-full-access
+      ["drive.codex_bypass", bypass(), "warn", [ASKED_BYPASS]],
       [
-        "bypass + hook trust",
-        bypass("--dangerously-bypass-hook-trust"),
+        "--sandbox danger-full-access",
+        args("--sandbox", "danger-full-access"),
         "warn",
+        [ASKED_PASS],
       ],
       [
-        "bypass overrides valid --sandbox",
-        bypass("--sandbox", "read-only"),
+        "--sandbox=danger-full-access",
+        args("--sandbox=danger-full-access"),
         "warn",
+        [ASKED_PASS],
       ],
       [
-        "bypass + invalid -c sandbox_mode",
-        bypass("-c", "sandbox_mode=true"),
+        "-s danger-full-access",
+        args("-s", "danger-full-access"),
+        "warn",
+        [ASKED_PASS],
+      ],
+      [
+        "-s=danger-full-access",
+        args("-s=danger-full-access"),
+        "warn",
+        [ASKED_PASS],
+      ],
+      [
+        "-sdanger-full-access",
+        args("-sdanger-full-access"),
+        "warn",
+        [ASKED_PASS],
+      ],
+      // (2) Any other sandbox, permission profile, or config override (name only, never value)
+      [
+        "--sandbox read-only",
+        args("--sandbox", "read-only"),
         "skip",
-        "invalid sandbox_mode override",
+        ["--sandbox", UNREAD],
+        ["read-only", "Codex's own configuration decides"],
       ],
       [
-        "bypass + repeated --sandbox",
-        bypass(
+        "repeated identical --sandbox",
+        args(
           "--sandbox",
-          "workspace-write",
+          "danger-full-access",
           "--sandbox",
           "danger-full-access",
         ),
         "skip",
-        "repeats --sandbox",
+        ["--sandbox", UNREAD],
+        ["danger-full-access"],
       ],
       [
-        "bypass + --approve-for-me conflict",
-        bypass("--approve-for-me"),
+        "--sandbox + --approve-for-me",
+        args("--sandbox", "danger-full-access", "--approve-for-me"),
         "skip",
-        "conflicting flags",
+        ["--sandbox, --approve-for-me", UNREAD],
       ],
-      // Five previously wrong rows from Codex 0.180.0 verification
+      [
+        "--approve-for-me",
+        args("--approve-for-me"),
+        "skip",
+        ["--approve-for-me", UNREAD],
+      ],
+      [
+        "--not-so-yolo",
+        args("--not-so-yolo"),
+        "skip",
+        ["--not-so-yolo", UNREAD],
+      ],
+      ["--full-auto", args("--full-auto"), "skip", ["--full-auto", UNREAD]],
+      [
+        "--profile hides value",
+        args("--profile", PLANTED),
+        "skip",
+        ["--profile", UNREAD],
+      ],
+      ["-p hides value", args(`-p${PLANTED}`), "skip", ["-p", UNREAD]],
+      [
+        "--config hides key and value",
+        args(`--config=sandbox_mode=${PLANTED}`),
+        "skip",
+        ["--config", UNREAD],
+        ["sandbox_mode"],
+      ],
+      [
+        "-c sandbox_mode=danger-full-access",
+        args("-c", "sandbox_mode=danger-full-access"),
+        "skip",
+        ["-c", UNREAD],
+        ["sandbox_mode", "danger-full-access"],
+      ],
+      [
+        "--sandbox workspace-write + -c sandbox_mode=danger-full-access",
+        args(
+          "--sandbox",
+          "workspace-write",
+          "-c",
+          "sandbox_mode=danger-full-access",
+        ),
+        "skip",
+        ["--sandbox, -c", UNREAD],
+        ["workspace-write", "sandbox_mode"],
+      ],
+      // Five wrong rows of the first independent check
       [
         "repeated --sandbox",
         args("--sandbox", "workspace-write", "--sandbox", "danger-full-access"),
         "skip",
-        "repeats --sandbox",
+        ["--sandbox", UNREAD],
+        ["workspace-write", "danger-full-access"],
       ],
       [
         "repeated attached -s",
         args("-sworkspace-write", "-sdanger-full-access"),
         "skip",
-        "repeats --sandbox",
+        ["-s", UNREAD],
+        ["workspace-write", "danger-full-access"],
       ],
       [
         "final boolean -c sandbox_mode=true",
@@ -361,332 +454,61 @@ console.log(JSON.stringify(await passReachChecks(${JSON.stringify(record)}, ${JS
           "sandbox_mode=true",
         ),
         "skip",
-        "invalid sandbox_mode override",
+        ["-c", UNREAD],
+        ["sandbox_mode"],
       ],
       [
         'final empty -c sandbox_mode=""',
         args("-c", "sandbox_mode=danger-full-access", "-c", 'sandbox_mode=""'),
         "skip",
-        "invalid sandbox_mode override",
+        ["-c", UNREAD],
+        ["sandbox_mode"],
       ],
       [
-        'trailing quote fallback -c sandbox_mode=danger-full-access"',
+        'trailing quote -c sandbox_mode=danger-full-access"',
         args("-c", 'sandbox_mode=danger-full-access"'),
-        "warn",
-      ],
-      // Single --sandbox / -s forms and validation
-      [
-        "--sandbox danger-full-access",
-        args("--sandbox", "danger-full-access"),
-        "warn",
-      ],
-      [
-        "--sandbox=danger-full-access",
-        args("--sandbox=danger-full-access"),
-        "warn",
-      ],
-      ["-s danger-full-access", args("-s", "danger-full-access"), "warn"],
-      ["-s=danger-full-access", args("-s=danger-full-access"), "warn"],
-      ["-sdanger-full-access", args("-sdanger-full-access"), "warn"],
-      [
-        "--sandbox read-only",
-        args("--sandbox", "read-only"),
         "skip",
-        "drive.codex_pass_args sets a sandbox",
-        "Codex's own configuration decides",
+        ["-c", UNREAD],
+        ["sandbox_mode"],
       ],
+      // Five wrong rows of the second independent check
       [
-        "--sandbox bogus",
-        args("--sandbox", "bogus"),
-        "skip",
-        "invalid --sandbox value",
-      ],
-      [
-        "--sandbox= empty",
-        args("--sandbox="),
-        "skip",
-        "invalid --sandbox value",
-      ],
-      ["-s= empty", args("-s="), "skip", "invalid --sandbox value"],
-      [
-        "repeated identical --sandbox",
+        "-s danger-full-access + -c default_permissions=:workspace",
         args(
-          "--sandbox",
+          "-s",
           "danger-full-access",
-          "--sandbox",
-          "danger-full-access",
-        ),
-        "skip",
-        "repeats --sandbox",
-      ],
-      [
-        "mixed --sandbox and -s",
-        args("--sandbox", "workspace-write", "-s", "danger-full-access"),
-        "skip",
-        "repeats --sandbox",
-      ],
-      // -c / --config forms, TOML parsing, and Codex fallback
-      [
-        '-c sandbox_mode="danger-full-access"',
-        args("-c", 'sandbox_mode="danger-full-access"'),
-        "warn",
-      ],
-      [
-        "--config sandbox_mode=danger-full-access",
-        args("--config", "sandbox_mode=danger-full-access"),
-        "warn",
-      ],
-      [
-        "--config=sandbox_mode=danger-full-access",
-        args("--config=sandbox_mode=danger-full-access"),
-        "warn",
-      ],
-      [
-        "-c=sandbox_mode='danger-full-access'",
-        args("-c=sandbox_mode='danger-full-access'"),
-        "warn",
-      ],
-      [
-        "-csandbox_mode=danger-full-access",
-        args("-csandbox_mode=danger-full-access"),
-        "warn",
-      ],
-      [
-        "TOML unicode escape",
-        args("-c", 'sandbox_mode="danger\\u002dfull\\u002daccess"'),
-        "warn",
-      ],
-      [
-        "TOML multiline basic string",
-        args("-c", 'sandbox_mode="""danger-full-access"""'),
-        "warn",
-      ],
-      [
-        "TOML multiline literal string",
-        args("-c", "sandbox_mode='''danger-full-access'''"),
-        "warn",
-      ],
-      [
-        "unclosed leading quote fallback",
-        args("-c", 'sandbox_mode="danger-full-access'),
-        "warn",
-      ],
-      [
-        "mismatched outer quotes fallback",
-        args("-c", "sandbox_mode='danger-full-access\""),
-        "warn",
-      ],
-      [
-        "doubled outer quotes fallback",
-        args("-c", 'sandbox_mode=""danger-full-access""'),
-        "warn",
-      ],
-      [
-        "unclosed quote does not decode escape",
-        args("-c", 'sandbox_mode="danger\\u002dfull\\u002daccess'),
-        "skip",
-        "invalid sandbox_mode override",
-      ],
-      [
-        "TOML string with #comment",
-        args("-c", 'sandbox_mode="danger-full-access"#note'),
-        "warn",
-      ],
-      [
-        "unquoted #comment stays literal",
-        args("-c", "sandbox_mode=danger-full-access#note"),
-        "skip",
-        "invalid sandbox_mode override",
-      ],
-      [
-        "--config=sandbox_mode=workspace-write",
-        args("--config=sandbox_mode=workspace-write"),
-        "skip",
-        "drive.codex_pass_args sets a sandbox",
-        "Codex's own configuration decides",
-      ],
-      [
-        "later -c full access overrides read-only",
-        args(
-          "-c",
-          "sandbox_mode=read-only",
-          "-c",
-          "sandbox_mode=danger-full-access",
-        ),
-        "warn",
-      ],
-      [
-        "later -c valid overrides earlier bool",
-        args(
-          "-c",
-          "sandbox_mode=true",
-          "-c",
-          "sandbox_mode=danger-full-access",
-        ),
-        "warn",
-      ],
-      [
-        "later -c read-only overrides full access",
-        args(
-          "-c",
-          "sandbox_mode=danger-full-access",
-          "-c",
-          "sandbox_mode=read-only",
-        ),
-        "skip",
-        "drive.codex_pass_args sets a sandbox",
-      ],
-      [
-        "final empty fallback -c sandbox_mode=",
-        args("-c", "sandbox_mode=danger-full-access", "-c", "sandbox_mode="),
-        "skip",
-        "invalid sandbox_mode override",
-      ],
-      [
-        "earlier table -c sandbox_mode={a=1}",
-        args(
-          "-c",
-          "sandbox_mode={a=1}",
-          "-c",
-          "sandbox_mode=danger-full-access",
-        ),
-        "skip",
-        "invalid sandbox_mode override",
-      ],
-      [
-        "nested -c sandbox_mode.x=1",
-        args("-c", "sandbox_mode.x=1", "-c", "sandbox_mode=danger-full-access"),
-        "skip",
-        "invalid sandbox_mode override",
-      ],
-      [
-        "-c missing =",
-        args("-c", "missing_equals", "-c", "sandbox_mode=danger-full-access"),
-        "skip",
-        "without '='",
-      ],
-      [
-        "-c empty key",
-        args(
-          "-c",
-          "=danger-full-access",
-          "-c",
-          "sandbox_mode=danger-full-access",
-        ),
-        "skip",
-        "empty key",
-      ],
-      [
-        "-c unknown key",
-        args("-c", "unknown_key=1", "-c", "sandbox_mode=danger-full-access"),
-        "skip",
-        "unknown -c/--config key",
-      ],
-      [
-        "legacy -c profile=work",
-        args("-c", "profile=work", "-c", "sandbox_mode=danger-full-access"),
-        "skip",
-        "legacy -c profile",
-      ],
-      [
-        "-c default_permissions overrides -c sandbox_mode",
-        args(
-          "-c",
-          "sandbox_mode=danger-full-access",
           "-c",
           "default_permissions=:workspace",
         ),
-        "skip",
-        "default_permissions",
-      ],
-      // Precedence, conflicts, and other codex exec 0.180.0 flags
-      [
-        "--sandbox workspace-write beats -c full access",
-        args(
-          "--sandbox",
-          "workspace-write",
-          "-c",
-          "sandbox_mode=danger-full-access",
-        ),
-        "skip",
-        "drive.codex_pass_args sets a sandbox",
-      ],
-      [
-        "--sandbox full access beats valid -c read-only",
-        args("--sandbox", "danger-full-access", "-c", "sandbox_mode=read-only"),
         "warn",
+        [ASKED_PASS],
+        ["default_permissions"],
       ],
       [
-        "--sandbox full access + invalid -c bool",
-        args("--sandbox", "danger-full-access", "-c", "sandbox_mode=true"),
-        "skip",
-        "invalid sandbox_mode override",
-      ],
-      [
-        "--approve-for-me overrides -c full access",
-        args("-c", "sandbox_mode=danger-full-access", "--approve-for-me"),
-        "skip",
-        "drive.codex_pass_args sets a sandbox",
-      ],
-      [
-        "--not-so-yolo overrides -c full access",
-        args("-c", "sandbox_mode=danger-full-access", "--not-so-yolo"),
-        "skip",
-        "drive.codex_pass_args sets a sandbox",
-      ],
-      [
-        "--sandbox + --approve-for-me conflict",
-        args("--sandbox", "danger-full-access", "--approve-for-me"),
-        "skip",
-        "conflicting flags",
-      ],
-      [
-        "accepted flags + -s danger-full-access",
-        args(
-          "--dangerously-bypass-hook-trust",
-          "--effort",
-          "high",
-          "-c",
-          "model_reasoning_effort=high",
-          "-s",
-          "danger-full-access",
-        ),
+        "bypass + -c default_permissions=:workspace",
+        bypass("-c", "default_permissions=:workspace"),
         "warn",
+        [ASKED_BYPASS],
+        ["default_permissions"],
       ],
       [
-        "repeated single-use flag",
-        args(
-          "--dangerously-bypass-hook-trust",
-          "--dangerously-bypass-hook-trust",
-          "-s",
-          "danger-full-access",
-        ),
+        "-c default_permissions=:danger-full-access",
+        args("-c", "default_permissions=:danger-full-access"),
         "skip",
-        "repeats a single-use option",
+        ["-c", UNREAD],
+        ["default_permissions"],
       ],
       [
-        "unrecognized flag",
-        args("--unknown-flag", "-s", "danger-full-access"),
-        "skip",
-        "unrecognized option",
+        "-s danger-full-access + invalid -c model_context_window=false",
+        args("-s", "danger-full-access", "-c", "model_context_window=false"),
+        "warn",
+        [ASKED_PASS],
       ],
       [
-        "invalid enum value for another flag",
-        args("--color", "bogus", "-s", "danger-full-access"),
-        "skip",
-        "invalid option value",
-      ],
-      [
-        "--cloud + -c full access",
-        args("--cloud", "-c", "sandbox_mode=danger-full-access"),
-        "skip",
-        "--cloud or --remote",
-      ],
-      [
-        "--remote + -s full access",
-        args("--remote", "ws://127.0.0.1:1", "-s", "danger-full-access"),
-        "skip",
-        "--cloud or --remote",
+        "-s danger-full-access + unknown --enable feature",
+        args("-s", "danger-full-access", "--enable", "invalid_fixture_flag"),
+        "warn",
+        [ASKED_PASS],
       ],
     ];
 
@@ -711,10 +533,10 @@ console.log(JSON.stringify(await passReachChecks(${JSON.stringify(record)}, ${JS
             expect(of(id)?.detail).toStartWith("could not be tested: ");
             expect(of(id)?.detail).not.toContain("denied");
           }
-          if (detailIncludes !== undefined)
-            expect(of(id)?.detail).toContain(detailIncludes);
-          if (detailExcludes !== undefined)
-            expect(of(id)?.detail).not.toContain(detailExcludes);
+          for (const text of detailIncludes ?? [])
+            expect(of(id)?.detail).toContain(text);
+          for (const text of detailExcludes ?? [])
+            expect(of(id)?.detail).not.toContain(text);
         }
       },
     );

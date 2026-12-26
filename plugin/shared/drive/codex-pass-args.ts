@@ -34,7 +34,7 @@ export const CODEX_PASS_ARG_PATTERN =
   /^(?!(?:--|-|--model|--image|--dangerously-bypass-approvals-and-sandbox|--yolo)$)(?!--model=|--image=|--config=model=|-c=?model=|-m|-i)\S+$/;
 
 /** `codex exec`'s options that need a value, but the model's and the images', which are refused outright. */
-const CODEX_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+export const CODEX_VALUE_OPTIONS: ReadonlySet<string> = new Set([
   "-c",
   "--config",
   "--enable",
