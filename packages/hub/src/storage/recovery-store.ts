@@ -122,11 +122,26 @@ export function sqliteStore(
   // Bun SQLite is synchronous. A busy wait could stall an in-process writer
   // awaiting the anchor. Refuse contention before append and let it finish.
   sqlite.run("PRAGMA busy_timeout=0");
-  const run = runCommits(sqlite, databasePath, fence, main);
-  const rows = recoveryRows(sqlite);
   const reader = openSqlite(databasePath);
-  // From its first read on it keeps `sqlite` from being the last to close.
-  reader.prepare("SELECT 1 FROM main.sqlite_schema").get();
+  const close = () => {
+    // The last connection to close folds the log if it can write. The reader
+    // cannot, so the next start does it, after `settleLog`: the last commit
+    // may be on no disk.
+    sqlite.close();
+    reader.close();
+  };
+  let run: ReturnType<typeof runCommits>;
+  try {
+    // From its first read on it keeps `sqlite` from being the last to close.
+    // That is before the first fold: Linux reports a flush that failed in
+    // another program once, so after a fold that failed the next would succeed.
+    reader.prepare("SELECT 1 FROM main.sqlite_schema").get();
+    run = runCommits(sqlite, databasePath, fence, main);
+  } catch (error) {
+    close();
+    throw error;
+  }
+  const rows = recoveryRows(sqlite);
   return {
     db,
     read: drizzle(reader),
@@ -159,11 +174,7 @@ export function sqliteStore(
     },
     close() {
       run.close();
-      // The last connection to close folds the log if it can write. The reader
-      // cannot, so the next start does it, after `settleLog`: the last commit
-      // may be on no disk.
-      sqlite.close();
-      reader.close();
+      close();
     },
   };
 }

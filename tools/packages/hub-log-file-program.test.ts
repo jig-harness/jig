@@ -230,6 +230,13 @@ test("backup refuses a database with a damaged index until the documented repair
     const { database, log, in: at } = paths(program);
     const overrides = logAt(log);
     run("provision", overrides);
+    {
+      // A row that refers to one whose key the empty index lacks.
+      using db = new Database(database, { readwrite: true });
+      db.run(
+        "INSERT INTO replay (caller,operation,retry_key,p,payload_digest,op_id,outcome,received_ms) VALUES ('a','b','c','work','d','e','f',0)",
+      );
+    }
     const whole = at("whole.sqlite");
     copyFileSync(database, whole);
     const backup = at("backup.sqlite");

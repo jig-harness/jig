@@ -642,8 +642,9 @@ leave the database as it is.
 Releases before this one did not do that. A power failure during the start after
 such an error could leave a database whose pages or indexes do not fit each
 other. No start looks for that, since the check reads the whole file: a Hub can
-serve from a damaged index. `backup` finds it and refuses. To look yourself, or
-to repair it:
+serve from a damaged index. `backup` refuses when the damage is in the data or
+its indexes. It checks its copy, which leaves unused pages out, so damage in
+those shows only in step 2. To look at the whole file, or to repair it:
 
 1. Stop the Hub, keep it from starting again by itself, and keep a copy of the
    database with its `-wal` and `-run` files.

@@ -1,6 +1,6 @@
 // The write-ahead log of the database, before a program folds it.
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   chmodSync,
   mkdtempSync,
@@ -101,6 +101,37 @@ test(
     expect(() => connect(config)).toThrow("locked");
     other.run("ROLLBACK");
     connect(config).sqlite.close();
+  }),
+);
+
+test(
+  "a store that cannot fold its log at the start leaves the log to the next one",
+  onDatabase((config) => {
+    const { databasePath } = config;
+    serveUntilCommit(config).close();
+    const main = readFileSync(databasePath);
+    const log = readFileSync(`${databasePath}-wal`);
+    // Another program's flush failed after this start wrote the log again.
+    // Linux tells this connection once, and its next flush succeeds.
+    const { query } = Database.prototype;
+    const asked = spyOn(Database.prototype, "query").mockImplementation(
+      function (this: Database, sql: string) {
+        if (!sql.startsWith("PRAGMA wal_checkpoint"))
+          return query.call(this, sql);
+        // No connection that waits to be collected may stay open by chance.
+        Bun.gc(true);
+        throw new Error("disk I/O error");
+      },
+    );
+    try {
+      expect(() => openSqliteStore(config)(2, "reconcile")).toThrow(
+        "disk I/O error",
+      );
+    } finally {
+      asked.mockRestore();
+    }
+    expect(readFileSync(databasePath).equals(main)).toBe(true);
+    expect(readFileSync(`${databasePath}-wal`).equals(log)).toBe(true);
   }),
 );
 
