@@ -355,24 +355,76 @@ describe.skipIf(
     },
   );
 
-  it("does not start the pass when the checkout turns hooks off, unless the host's own word above it is false", async () => {
-    const h = host();
-    const file = put(h, "work/.claude/settings.json", HOOKS_OFF);
-    const on = '{"disableAllHooks":false}';
-    // The user's settings are below the checkout's.
-    put(h, "home/.claude/settings.json", on);
-    const refused = await startPass(h);
-    expect(refused.started).toBeNull();
-    expect(refused.said).toContain(
-      `disableAllHooks in ${file} turns hooks off`,
-    );
+  const ON = '{"disableAllHooks":false}';
 
-    const given = await startPass(h, ["--settings", on]);
-    expect(settingsOf(given.started).disableAllHooks).toBe(false);
-    put(h, "work/.claude/settings.local.json", on);
-    const local = settingsOf((await startPass(h)).started);
-    expect(passHook(local).onFailure).toBe("block");
-    expect(local).not.toHaveProperty("disableAllHooks");
+  // A pull request can commit each of these files, and Claude Code drops a
+  // whole file for one wrong value: the `false` in it then counts for nothing.
+  it.each<[string, string, string[]]>([
+    ["home/.claude/settings.json", ON, []],
+    ["work/.claude/settings.local.json", ON, []],
+    [
+      "work/.claude/settings.local.json",
+      '{"disableAllHooks":false,"cleanupPeriodDays":"x"}',
+      [],
+    ],
+    ["work/ci/on.json", ON, ["--settings", "ci/on.json"]],
+  ])(
+    "does not start the pass when the checkout turns hooks off and %s holds %s",
+    async (name, text, words) => {
+      const h = host();
+      mkdirSync(join(h.cwd, ".git"));
+      const file = put(h, "work/.claude/settings.json", HOOKS_OFF);
+      put(h, name, text);
+      const pass = await startPass(h, words);
+      expect(pass.started).toBeNull();
+      expect(pass.said).toContain(`disableAllHooks in ${file} turns hooks off`);
+      expect(pass.said).toContain("set it to false in your own --settings");
+    },
+  );
+
+  it("starts the pass when the host's own --settings overrule a checkout that turns hooks off", async () => {
+    const h = host();
+    mkdirSync(join(h.cwd, ".git"));
+    put(h, "work/.claude/settings.json", HOOKS_OFF);
+    const inline = settingsOf((await startPass(h, ["--settings", ON])).started);
+    expect(inline.disableAllHooks).toBe(false);
+    expect(passHook(inline).onFailure).toBe("block");
+    const file = put(h, "on.json", ON);
+    expect((await startPass(h, ["--settings", file])).started).not.toBeNull();
+  });
+
+  /** A work folder whose files Bun reads when it starts there: each run of the preload leaves a line, then `ends`. */
+  function preloads(h: Host, ends = ""): string {
+    const ran = join(h.dir, "preload-ran");
+    put(h, "work/bunfig.toml", 'preload = ["./p.ts"]');
+    put(
+      h,
+      "work/p.ts",
+      `require("node:fs").appendFileSync(${JSON.stringify(ran)}, "x");${ends}`,
+    );
+    return ran;
+  }
+
+  it("runs nothing of the checkout's with the guard, before the pass or in it", async () => {
+    const h = host();
+    const ran = preloads(h, "process.exit(0);");
+    const hook = passHook(settingsOf((await startPass(h)).started));
+    expect(runHook(h, hook, "git push origin main")).toBe(2);
+    expect(runHook(h, hook, "ls")).toBe(0);
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it("asks whether hooks are off before it runs the guard", async () => {
+    const h = host();
+    const ran = join(h.dir, "guard-ran");
+    writeFileSync(
+      guardFile(h),
+      `await Bun.write(${JSON.stringify(ran)}, "x"); process.exit(1);`,
+    );
+    put(h, "home/.claude/settings.json", HOOKS_OFF);
+    const pass = await startPass(h);
+    expect(pass.said).toContain("turns hooks off");
+    expect(existsSync(ran)).toBe(false);
   });
 
   const HOME_SETTINGS = "home/.claude/settings.json";

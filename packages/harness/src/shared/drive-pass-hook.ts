@@ -11,6 +11,8 @@
  * - Before the pass starts, its driver runs the registered command once, with
  *   the pass's environment, on a call the guard has to refuse. Nothing runs
  *   that call. Any end but the guard's own refusal means the pass does not start.
+ *   It asks first whether hooks are off, and the guard starts in the plugin's
+ *   folder, so the check runs nothing of the checkout's.
  * - The pass gets the same command once more as a hook of its own, in the
  *   `--settings` of its command line, with `onFailure: "block"`: Claude Code
  *   then refuses each call whose hook does not start, fails or times out
@@ -22,7 +24,7 @@
  * Native Windows is left as it was: which shell runs a hook differs there.
  */
 import { spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { existsSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { VALUE_OPTIONS } from "../../../../plugin/shared/drive/overlay.ts";
 import { PASS_GUARD_ENV } from "../../../../plugin/shared/drive-pass-guard.ts";
@@ -109,7 +111,10 @@ function pluginRoot(
 /**
  * The shell command that runs the guard `root` registers, its turn count off.
  * It names the folder by a variable of its own: Claude Code fails a hook from
- * settings that mentions the one plugins use.
+ * settings that mentions the one plugins use. It starts there too: Bun reads
+ * `bunfig.toml` and `.env` from the folder it starts in, and the checkout's
+ * could run its own code in place of the guard. The guard reads no path from
+ * its working directory.
  */
 function guardCommand(root: string): Outcome<string, "guard"> {
   const file = join(root, "hooks", "hooks.json");
@@ -127,7 +132,7 @@ function guardCommand(root: string): Outcome<string, "guard"> {
   return command === undefined
     ? failed("guard", `${file} is missing or does not register the guard`)
     : ok(
-        `plugin=${shellQuote(root)}; export JIG_TURN_BUDGET=0 ${PASS_GUARD_ENV}=1; exec ${command.replaceAll(/\$\{CLAUDE_PLUGIN_ROOT\}/g, "$plugin")}`,
+        `plugin=${shellQuote(root)}; cd "$plugin" || exit 2; export JIG_TURN_BUDGET=0 ${PASS_GUARD_ENV}=1; exec ${command.replaceAll(/\$\{CLAUDE_PLUGIN_ROOT\}/g, "$plugin")}`,
       );
 }
 
@@ -220,6 +225,9 @@ const HOOKLESS_ENV = ["CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"];
 const hooklessEnv = (env: unknown): string | undefined =>
   isRecord(env) ? HOOKLESS_ENV.find((name) => envOn(env[name])) : undefined;
 
+const TURNS_OFF =
+  "turns hooks off, the turn-budget guard with them; a pass does not run without it";
+
 /** The variables that say where Claude Code's own settings files are. */
 const PLACE_ENV = ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_COWORK_PLUGINS"];
 
@@ -235,19 +243,48 @@ function placedEnv(env: Env, layers: readonly SettingsLayer[]): Env {
   return placed;
 }
 
+const isInline = (value: string): boolean => value.trimStart().startsWith("{");
+
+/** The root of the checkout `path` is in, or undefined outside one. */
+function checkoutOf(path: string): string | undefined {
+  for (let at = path; ; at = dirname(at)) {
+    if (existsSync(join(at, ".git"))) return at;
+    if (dirname(at) === at) return undefined;
+  }
+}
+
 /**
- * What turns hooks off, the guard with them. The pass does not turn them on
- * again (see `withHook`), so it does not start. An off in the repository's
- * shared file counts unless a file or `--settings` above it says false. Claude
- * Code takes the variables of a mode from no file inside the repository.
+ * Whether a `--settings` value is the host's own word: written on the command
+ * line, or in a file outside the checkout the pass starts in. A pull request
+ * can write any file inside it.
+ */
+function hostsOwn(value: string, cwd: string): boolean {
+  if (isInline(value)) return true;
+  const file = resolve(cwd, value);
+  if (!existsSync(file)) return false;
+  const start = realpathSync(cwd);
+  const checkout = checkoutOf(start) ?? start;
+  return [realpathSync(dirname(file)), dirname(realpathSync(file))].every(
+    (folder) => folder !== checkout && checkoutOf(folder) !== checkout,
+  );
+}
+
+/**
+ * What turns hooks off, the guard with them, and what the host can do about
+ * it. The pass does not turn them on again (see `withHook`), so it does not
+ * start. An off in the repository's shared file counts unless the host's own
+ * `--settings` say false (`keptOn`); a file inside the checkout cannot say it,
+ * since the pull request may have written it. Claude Code takes the variables
+ * of a mode from no file inside the repository.
  */
 function hooksOff(
   argv: readonly string[],
   settings: Record<string, unknown> | null,
+  keptOn: boolean,
   { cwd, env }: PassPlace,
 ): string | undefined {
   const option = HOOKLESS_OPTIONS.find((word) => argv.includes(word));
-  if (option !== undefined) return option;
+  if (option !== undefined) return `${option} ${TURNS_OFF}`;
   const known: SettingsLayer[] = [
     ...settingsLayers(skillSearch(cwd, env)),
     { file: "the pass's --settings", from: "host", settings },
@@ -261,22 +298,19 @@ function hooksOff(
     ...layers,
   ]) {
     const mode = from === "host" ? hooklessEnv(held?.env) : undefined;
-    if (mode !== undefined) return `${mode} in ${file}`;
+    if (mode !== undefined) return `${mode} in ${file} ${TURNS_OFF}`;
   }
-  const keptOn =
-    settings?.disableAllHooks === false ||
-    layers.some(
-      ({ from, settings: held }) =>
-        from === "local" && held?.disableAllHooks === false,
-    );
   const off = layers.find(
     ({ from, settings: held }) =>
       held?.disableAllHooks === true && !(from === "checkout" && keptOn),
   );
-  return off && `disableAllHooks in ${off.file}`;
+  if (off === undefined) return undefined;
+  const wayOut =
+    off.from === "checkout"
+      ? "; to drive this checkout, set it to false in your own --settings, not in a file inside the checkout"
+      : "";
+  return `disableAllHooks in ${off.file} ${TURNS_OFF}${wayOut}`;
 }
-
-const isInline = (value: string): boolean => value.trimStart().startsWith("{");
 
 /** The settings a `--settings` value holds or names, or null when it is neither. */
 function settingsOf(
@@ -311,12 +345,10 @@ function withPassHook(
   const given = optionValues(argv, "--settings").at(-1);
   const value = given?.value ?? "{}";
   const settings = settingsOf(value, place.cwd);
-  const off = hooksOff(argv, settings, place);
-  if (off !== undefined)
-    return failed(
-      "settings",
-      `${off} turns hooks off, the turn-budget guard with them; a pass does not run without it`,
-    );
+  const keptOn =
+    settings?.disableAllHooks === false && hostsOwn(value, place.cwd);
+  const off = hooksOff(argv, settings, keptOn, place);
+  if (off !== undefined) return failed("settings", off);
   const merged = settings === null ? null : withHook(settings, command);
   if (merged === null)
     return failed(
@@ -350,13 +382,16 @@ export function guardClaudePass(
     );
     return ok([...argv]);
   }
-  const command = guardCommand(root);
-  const answer = command.ok ? answers(command.value, place) : command;
-  if (!answer.ok)
-    return failed(
+  const silent = (reason: string) =>
+    failed(
       "guard",
-      `the turn-budget guard of ${root} did not answer: ${answer.failure.reason}; a pass does not run without it`,
+      `the turn-budget guard of ${root} did not answer: ${reason}; a pass does not run without it`,
     );
-  if (!command.ok) return command;
-  return withPassHook(argv, command.value, place);
+  const command = guardCommand(root);
+  if (!command.ok) return silent(command.failure.reason);
+  // First whether hooks are off: then nothing is run at all.
+  const guarded = withPassHook(argv, command.value, place);
+  if (!guarded.ok) return guarded;
+  const answer = answers(command.value, place);
+  return answer.ok ? guarded : silent(answer.failure.reason);
 }
