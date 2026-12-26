@@ -84,11 +84,31 @@ export interface AuditComparison {
   hasMiss: boolean;
 }
 
-/** Pure test coverage check against a computed selection. */
+/**
+ * The jobs of gates.yml whose test files the gate set lists too, but where it
+ * skips the runs that need Lean, Apalache or PostgreSQL, each with the job's
+ * own `if`. A failure that such a job saw is covered only where it ran.
+ */
+const EQUIPPED_JOBS: [
+  job: RegExp,
+  selected: (selection: ComputedSelection) => boolean,
+][] = [
+  [
+    /^formal proofs \(/,
+    ({ areas, changedFiles }) =>
+      areas.includes("formal-proofs") || changedFiles.includes(CATALOG),
+  ],
+  [/^packages \(/, ({ areas }) => areas.includes("packages")],
+];
+
+/** Pure test coverage check against a computed selection; `job` saw the failure. */
 export function isTestCovered(
   file: string,
   selection: ComputedSelection,
+  job?: string,
 ): boolean {
+  const equipped = EQUIPPED_JOBS.find(([name]) => name.test(job ?? ""));
+  if (equipped) return equipped[1](selection);
   const path = normalizePath(file);
   if (selection.wholeTestSuite) return true;
   if (selection.separateSuiteDirs.some((dir) => path.startsWith(dir)))
@@ -125,7 +145,7 @@ export function compareSelection(
   const missedTests: TestFailure[] = [];
   const coveredTests: TestFailure[] = [];
   for (const test of failures.tests) {
-    if (selections.some((s) => isTestCovered(test.file, s)))
+    if (selections.some((s) => isTestCovered(test.file, s, test.job)))
       coveredTests.push(test);
     else missedTests.push(test);
   }
