@@ -15,7 +15,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
 
 /** This plugin's name, the prefix its skills are invoked by. */
-const PLUGIN_NAME = "jig";
+export const PLUGIN_NAME = "jig";
 
 /** A skill name's characters: no path separator, no `..`. */
 const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -26,6 +26,8 @@ export interface SkillSearch {
   root: string;
   /** Claude Code's configuration directory (`CLAUDE_CONFIG_DIR`, else `~/.claude`). */
   claudeDir: string;
+  /** Where Claude Code records its plugins, when not in `claudeDir`. */
+  pluginsDir?: string;
   /** Codex's home (`CODEX_HOME`, else `~/.codex`). */
   codexDir: string;
   /** The user's home, whose `.agents/skills` holds skills either tool reads. */
@@ -51,6 +53,9 @@ export function skillSearch(
   return {
     root,
     claudeDir: env.CLAUDE_CONFIG_DIR || join(home, ".claude"),
+    ...(env.CLAUDE_CODE_PLUGIN_CACHE_DIR
+      ? { pluginsDir: env.CLAUDE_CODE_PLUGIN_CACHE_DIR }
+      : {}),
     codexDir: env.CODEX_HOME || join(home, ".codex"),
     home,
     pluginSkills,
@@ -206,6 +211,12 @@ const inside = (rel: string): boolean =>
   rel === "" ||
   (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 
+/** One install of a plugin, as Claude Code records it. */
+interface Install {
+  scope?: unknown;
+  installPath: string;
+}
+
 /**
  * Whether an install record applies to `search.root`: user-wide (`user`, or no
  * scope) or `managed`, or scoped (`project`, `local`) to a directory holding
@@ -227,18 +238,18 @@ function appliesHere(install: unknown, search: SkillSearch): boolean {
 }
 
 /**
- * The install directories of the enabled installs of `plugin` that apply to
+ * The enabled installs of `plugin` that apply to
  * `search.root`, from Claude Code's own record
  * (`plugins/installed_plugins.json`), or `null` when that record is absent:
  * only then is the cache scanned. A record that cannot be read or is not the
  * expected shape answers nothing.
  */
-function installedPluginDirs(
-  search: SkillSearch,
-  plugin: string,
-): string[] | null {
+function pluginInstalls(search: SkillSearch, plugin: string): Install[] | null {
   const record = readJson(
-    join(search.claudeDir, "plugins", "installed_plugins.json"),
+    join(
+      search.pluginsDir ?? join(search.claudeDir, "plugins"),
+      "installed_plugins.json",
+    ),
   );
   if (record.status === "absent") return null;
   if (record.status === "invalid") return [];
@@ -246,16 +257,28 @@ function installedPluginDirs(
   if (typeof plugins !== "object" || plugins === null) return [];
   return Object.entries(plugins)
     .filter(([id]) => id.split("@")[0] === plugin && !disabled(search, id))
-    .flatMap(([, installs]) => installPaths(installs, search));
+    .flatMap(([, installs]) =>
+      (Array.isArray(installs) ? installs : []).filter(
+        (i): i is Install =>
+          appliesHere(i, search) && typeof i.installPath === "string",
+      ),
+    );
 }
 
-/** The `installPath` of each install an install record lists that applies here. */
-function installPaths(installs: unknown, search: SkillSearch): string[] {
-  if (!Array.isArray(installs)) return [];
-  return installs
-    .filter((i) => appliesHere(i, search))
-    .map((i: { installPath?: unknown }) => i.installPath)
-    .filter((p): p is string => typeof p === "string");
+/**
+ * The folder of the copy of `plugin` a Claude Code session in `search.root`
+ * loads, or `null` when its record names none: the user's own install, where
+ * one directory has another beside it.
+ */
+export function loadedPluginRoot(
+  search: SkillSearch,
+  plugin: string,
+): string | null {
+  const installs = pluginInstalls(search, plugin) ?? [];
+  const own = installs.find(
+    ({ scope }) => scope !== "project" && scope !== "local",
+  );
+  return (own ?? installs[0])?.installPath ?? null;
 }
 
 /**
@@ -269,10 +292,10 @@ function pluginCacheSkill(
   plugin: string,
   skill: string,
 ): string | null {
-  const installed = installedPluginDirs(search, plugin);
+  const installed = pluginInstalls(search, plugin);
   if (installed !== null) {
-    for (const dir of installed) {
-      const found = skillFile(join(dir, "skills"), skill);
+    for (const { installPath } of installed) {
+      const found = skillFile(join(installPath, "skills"), skill);
       if (found !== null) return found;
     }
     return null;

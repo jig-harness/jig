@@ -1,0 +1,339 @@
+/**
+ * drive-pr suite: a Claude Code pass does not start when its turn-budget guard
+ * gives no answer, and a pass that started has each call refused once the
+ * guard stops answering. The stand-in for `claude` records what it was started
+ * with; the hook it was given is then run as Claude Code runs it.
+ */
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
+import {
+  prepareRoundPass,
+  runRoundPass,
+} from "../../../packages/harness/src/skills/drive-pr/lib/driver/pass-round.ts";
+import { guardClaudePass } from "../../../packages/harness/src/shared/drive-pass-hook.ts";
+import { PASS_GUARD_ENV } from "../../../plugin/shared/drive-pass-guard.ts";
+import { spawnSync } from "../../../plugin/shared/guarded-git-spawn.ts";
+
+const PLUGIN = join(import.meta.dir, "..", "..", "..", "plugin");
+const PATH = `${dirname(process.execPath)}:/usr/bin:/bin`;
+const scratch: string[] = [];
+
+afterEach(() => {
+  for (const dir of scratch.splice(0))
+    rmSync(dir, { recursive: true, force: true });
+});
+
+interface Hook {
+  command: string;
+  timeout: number;
+  onFailure?: string;
+}
+interface Settings {
+  env?: Record<string, string>;
+  hooks: { PreToolUse: { matcher?: string; hooks: Hook[] }[] };
+}
+
+/** A copy of the plugin whose hook files a test may change. */
+function pluginCopy(root: string): string {
+  mkdirSync(root, { recursive: true });
+  for (const part of [".claude-plugin", "hooks", "runtime"])
+    cpSync(join(PLUGIN, part), join(root, part), { recursive: true });
+  symlinkSync(join(PLUGIN, "shared"), join(root, "shared"));
+  return root;
+}
+
+function record(home: string, installs: Record<string, string>[]): void {
+  const dir = join(home, ".claude", "plugins");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "installed_plugins.json"),
+    JSON.stringify({ version: 2, plugins: { "jig@jig": installs } }),
+  );
+}
+
+/** A home with the plugin installed for the user, a work folder and a `claude` that records its arguments. */
+function host(pluginName = "plugin") {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "pass-hook-")));
+  scratch.push(dir);
+  const plugin = pluginCopy(join(dir, pluginName));
+  const home = join(dir, "home");
+  record(home, [{ scope: "user", installPath: plugin }]);
+  const cwd = join(dir, "work");
+  mkdirSync(cwd);
+  const claude = join(dir, "claude");
+  const out = join(dir, "started");
+  writeFileSync(claude, `#!/bin/sh\nprintf '%s\\0' "$@" > '${out}'\n`);
+  chmodSync(claude, 0o755);
+  const env: Record<string, string | undefined> = {
+    HOME: home,
+    PATH,
+    TMPDIR: dir,
+    [PASS_GUARD_ENV]: "1",
+  };
+  return { dir, plugin, home, cwd, claude, out, env };
+}
+type Host = ReturnType<typeof host>;
+
+const guardFile = (h: Host) => join(h.plugin, "hooks", "turn-budget-guard.ts");
+
+/** Start a pass as the driver does: what it was started with, or null, and what it said. */
+async function startPass(h: Host, words: string[] = [], program = h.claude) {
+  const argv = [program, ...words, "-p", "the prompt"];
+  const said = spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    const prepared = prepareRoundPass(argv, { env: h.env, cwd: h.cwd });
+    const shims = prepared.ok ? prepared.installed.shimDir : null;
+    const result = await runRoundPass(
+      prepared,
+      { round: 1 },
+      { env: h.env, cwd: h.cwd, timeoutSec: 60 },
+    );
+    return {
+      result,
+      shims,
+      said: said.mock.calls.flat().join("\n"),
+      started: existsSync(h.out)
+        ? readFileSync(h.out, "utf8").split("\0").slice(0, -1)
+        : null,
+    };
+  } finally {
+    said.mockRestore();
+  }
+}
+
+function settingsOf(argv: string[] | null): Settings {
+  const value = argv?.[argv.indexOf("--settings") + 1] ?? "";
+  return JSON.parse(value) as Settings;
+}
+
+const passHook = (settings: Settings): Hook =>
+  settings.hooks.PreToolUse.at(-1)?.hooks[0] as Hook;
+
+/** Run a hook's command as Claude Code does, on a call that runs `command`. */
+function runHook(h: Host, hook: Hook, command: string, env = h.env): number {
+  const ran = spawnSync("/bin/sh", ["-c", hook.command], {
+    cwd: h.cwd,
+    env: env as NodeJS.ProcessEnv,
+    encoding: "utf8",
+    input: JSON.stringify({
+      hook_event_name: "PreToolUse",
+      session_id: "s",
+      transcript_path: join(h.dir, "no-transcript.jsonl"),
+      tool_name: "Bash",
+      tool_input: { command },
+    }),
+  });
+  return ran.status ?? -1;
+}
+
+/** Claude Code runs the call on 0, and on every other status but 2 unless `onFailure` is "block". */
+const runsCall = (status: number, hook: Hook) =>
+  status === 0 || (status !== 2 && hook.onFailure !== "block");
+
+describe.skipIf(
+  skipsOnWindows("powershell", "the guard is checked through a POSIX shell"),
+)("the turn-budget guard of a Claude Code pass", () => {
+  it.each<[string, (h: Host) => void, string]>([
+    [
+      "no bun on PATH",
+      (h) => {
+        h.env.PATH = "/usr/bin:/bin";
+      },
+      "bun",
+    ],
+    ["no guard file", (h) => rmSync(guardFile(h)), "turn-budget-guard.ts"],
+    [
+      "no registration",
+      (h) => rmSync(join(h.plugin, "hooks", "hooks.json")),
+      "hooks.json",
+    ],
+    [
+      "a guard that checks nothing",
+      (h) => writeFileSync(guardFile(h), ""),
+      "status",
+    ],
+    [
+      "a plugin folder that is gone",
+      (h) => rmSync(h.plugin, { recursive: true }),
+      "hooks.json",
+    ],
+  ])("does not start the pass: %s", async (_, breakIt, names) => {
+    const h = host();
+    breakIt(h);
+    const pass = await startPass(h);
+    expect(pass.started).toBeNull();
+    expect(pass.result.spawnFailed).toBe(true);
+    expect(pass.result.code).toBe(2);
+    expect(pass.said).toContain("refusing to spawn the pass");
+    expect(pass.said).toContain(names);
+    expect(pass.said.split("\n")).toHaveLength(1);
+  });
+
+  it("does not start the pass when the guard never answers", () => {
+    const h = host();
+    writeFileSync(guardFile(h), "await Bun.sleep(600_000);\n");
+    const began = Bun.nanoseconds();
+    const guarded = guardClaudePass([h.claude, "-p", "x"], {
+      env: h.env,
+      cwd: h.cwd,
+      directory: h.dir,
+      limitSec: 1,
+    });
+    expect(guarded.ok).toBe(false);
+    if (!guarded.ok)
+      expect(guarded.failure.reason).toContain("no answer within 1 s");
+    expect(Bun.nanoseconds() - began).toBeLessThan(6e9);
+  }, 20_000);
+
+  it("refuses every call of a running pass once the guard no longer starts", async () => {
+    const h = host();
+    const pass = await startPass(h);
+    expect(pass.result.code).toBe(0);
+    expect(pass.started?.slice(2)).toEqual(["-p", "the prompt"]);
+    const hook = passHook(settingsOf(pass.started));
+    expect(hook.onFailure).toBe("block");
+    expect(hook.timeout).toBeGreaterThan(0);
+    // Claude Code fails a settings hook that mentions a plugin's variable.
+    expect(hook.command).not.toContain("CLAUDE_PLUGIN");
+    expect(runHook(h, hook, "ls")).toBe(0);
+    expect(runHook(h, hook, "git push origin main")).toBe(2);
+
+    const noBun = { ...h.env, PATH: "/usr/bin:/bin" };
+    expect(runsCall(runHook(h, hook, "ls", noBun), hook)).toBe(false);
+    rmSync(guardFile(h));
+    expect(runsCall(runHook(h, hook, "ls"), hook)).toBe(false);
+  });
+
+  it("leaves the turn count, which may only report, to the plugin's own hook", async () => {
+    const h = host();
+    const hook = passHook(settingsOf((await startPass(h)).started));
+    const env = { ...h.env, JIG_TURN_BUDGET: "not a number" };
+    expect(runHook(h, hook, "ls", env)).toBe(0);
+  });
+
+  it("adds the hook to settings the pass was given, and keeps a file's off the command line", async () => {
+    const h = host();
+    const own = {
+      env: { TOKEN: "private-value" },
+      hooks: {
+        PreToolUse: [{ matcher: "Bash", hooks: [{ command: "own" }] }],
+        Stop: [],
+      },
+    };
+    writeFileSync(join(h.cwd, "own.json"), JSON.stringify(own));
+    const guarded = guardClaudePass(
+      [h.claude, "--settings", "{}", "--settings", "own.json", "-p", "x"],
+      { env: h.env, cwd: h.cwd, directory: h.dir },
+    );
+    if (!guarded.ok) throw new Error(guarded.failure.reason);
+    // Claude Code reads the last one alone.
+    const file = guarded.value[4] as string;
+    expect(guarded.value).toEqual([
+      h.claude,
+      "--settings",
+      "{}",
+      "--settings",
+      file,
+      "-p",
+      "x",
+    ]);
+    expect(dirname(file)).toBe(h.dir);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const merged = JSON.parse(readFileSync(file, "utf8")) as Settings;
+    expect(merged).toMatchObject({ env: own.env, hooks: { Stop: [] } });
+    expect(merged.hooks.PreToolUse).toHaveLength(2);
+    expect(merged.hooks.PreToolUse[0]).toEqual(
+      own.hooks.PreToolUse[0] as never,
+    );
+    expect(passHook(merged).onFailure).toBe("block");
+    expect(JSON.parse(readFileSync(join(h.cwd, "own.json"), "utf8"))).toEqual(
+      own,
+    );
+
+    const inline = await startPass(h, ['--settings={"model":"x"}']);
+    const word = inline.started?.[0] ?? "";
+    const value = JSON.parse(word.slice("--settings=".length)) as Settings;
+    expect(value).toMatchObject({ model: "x" });
+    expect(passHook(value).onFailure).toBe("block");
+  });
+
+  it.each(["missing.json", "[]", '{"hooks":[]}', '{"hooks":{"PreToolUse":1}}'])(
+    "does not start the pass when the guard cannot join its --settings %s",
+    async (value) => {
+      const h = host();
+      const pass = await startPass(h, ["--settings", value]);
+      expect(pass.started).toBeNull();
+      expect(pass.said).toContain("--settings");
+    },
+  );
+
+  it("checks the copy the pass loads", async () => {
+    const h = host();
+    const stale = join(h.dir, "stale");
+    record(h.home, [
+      { scope: "project", projectPath: h.cwd, installPath: stale },
+      { scope: "user", installPath: h.plugin },
+    ]);
+    expect((await startPass(h)).result.code).toBe(0);
+    record(h.home, [{ scope: "user", installPath: stale }]);
+    const refused = await startPass({ ...h, out: join(h.dir, "none") });
+    expect(refused.said).toContain(stale);
+    const own = await startPass(h, ["--plugin-dir", h.plugin]);
+    expect(own.result.code).toBe(0);
+    const moved = join(h.dir, "elsewhere");
+    record(moved, [{ scope: "user", installPath: h.plugin }]);
+    const env = {
+      ...h.env,
+      CLAUDE_CODE_PLUGIN_CACHE_DIR: join(moved, ".claude", "plugins"),
+    };
+    expect((await startPass({ ...h, env })).result.code).toBe(0);
+  });
+
+  it("runs the guard of a folder whose name a shell would read", async () => {
+    const h = host('it\'s "a" $HOME `x`');
+    const hook = passHook(settingsOf((await startPass(h)).started));
+    expect(runHook(h, hook, "ls")).toBe(0);
+    expect(runHook(h, hook, "git push origin main")).toBe(2);
+  });
+
+  it("leaves every other session and agent as it was", async () => {
+    const h = host();
+    rmSync(guardFile(h));
+    // No pass: the same broken guard refuses nothing and adds nothing.
+    const person = { ...h, env: { ...h.env, [PASS_GUARD_ENV]: undefined } };
+    expect((await startPass(person)).started).toEqual(["-p", "the prompt"]);
+    // The registration every session reads does not refuse on a failure.
+    const registered = readFileSync(
+      join(PLUGIN, "hooks", "hooks.json"),
+      "utf8",
+    );
+    expect(registered).not.toContain("onFailure");
+    // Another agent's pass reads no Claude Code settings.
+    const other = join(h.dir, "other-agent");
+    cpSync(h.claude, other);
+    expect((await startPass(h, [], other)).started).toEqual([
+      "-p",
+      "the prompt",
+    ]);
+    // Without a copy of the plugin there is no guard to run, and it says so.
+    record(h.home, []);
+    const none = await startPass(h);
+    expect(none.started).toEqual(["-p", "the prompt"]);
+    expect(none.said).toContain("not checked");
+  });
+});

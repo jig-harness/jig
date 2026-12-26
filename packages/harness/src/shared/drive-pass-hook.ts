@@ -1,0 +1,234 @@
+/**
+ * Makes sure the turn-budget guard of a Claude Code drive pass runs.
+ *
+ * The plugin registers the guard as a hook before every tool call. When the
+ * hook's command does not start (no `bun` on `PATH`, no guard file) or runs
+ * into its time limit, Claude Code runs the call: the guard is not there to
+ * refuse it. The registration in the plugin serves every session, a person's
+ * own included, so it cannot refuse for the pass's sake. Two things here are
+ * the pass's alone:
+ *
+ * - Before the pass starts, its driver runs the registered command once, with
+ *   the pass's environment, on a call the guard has to refuse. Nothing runs
+ *   that call. Any end but the guard's own refusal means the pass does not start.
+ * - The pass gets the same command once more as a hook of its own, in the
+ *   `--settings` of its command line, with `onFailure: "block"`: Claude Code
+ *   then refuses each call whose hook does not start, fails or times out
+ *   (https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails,
+ *   Claude Code 2.1.295 or later; an older one ignores the field). This copy
+ *   does not count turns, because a count it cannot make would refuse the
+ *   call too; the plugin's own hook counts and reports.
+ *
+ * Native Windows is left as it was: which shell runs a hook differs there.
+ */
+import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { swallow } from "../../../../plugin/shared/errors.ts";
+import { isRecord } from "../../../../plugin/shared/guards.ts";
+import { failed, ok, type Outcome } from "../../../../plugin/shared/outcome.ts";
+import { shellQuote } from "../../../../plugin/shared/cli.ts";
+import { loadedPluginRoot, PLUGIN_NAME, skillSearch } from "./skill-resolve.ts";
+
+/** Seconds a hook run may take: the limit the plugin's own registration sets. */
+const HOOK_LIMIT_SEC = 15;
+
+/** A call every guard refuses inside a pass, and what its refusal says. */
+const REFUSED_CALL = "git push origin main";
+const REFUSAL = "refusing direct git push";
+
+type Env = Record<string, string | undefined>;
+
+/** What the pass runs with, and a private directory that ends with it. */
+interface PassPlace {
+  env: Env;
+  cwd: string;
+  directory: string;
+  /** Seconds the run before the pass may take. */
+  limitSec?: number;
+}
+
+function parsed(text: string): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(text);
+    return isRecord(value) ? value : null;
+  } catch (error) {
+    swallow(error, "not JSON; the caller says what that means");
+    return null;
+  }
+}
+
+function read(file: string): Record<string, unknown> | null {
+  try {
+    return parsed(readFileSync(file, "utf8"));
+  } catch (error) {
+    swallow(error, "not readable; the caller says what that means");
+    return null;
+  }
+}
+
+/** The values option `name` has in `argv`, each with the index of its word. */
+function optionValues(argv: readonly string[], name: string) {
+  const found: { at: number; value: string; joined: boolean }[] = [];
+  for (let i = 1; i < argv.length && argv[i] !== "--"; i++) {
+    const word = argv[i] as string;
+    const next = argv[i + 1];
+    if (word === name && next !== undefined)
+      found.push({ at: ++i, value: next, joined: false });
+    else if (word.startsWith(`${name}=`))
+      found.push({ at: i, value: word.slice(name.length + 1), joined: true });
+  }
+  return found;
+}
+
+/** The plugin copy the pass loads: its own `--plugin-dir`, else the install Claude Code records. */
+function pluginRoot(
+  argv: readonly string[],
+  { env, cwd }: PassPlace,
+): string | null {
+  const own = optionValues(argv, "--plugin-dir")
+    .map(({ value }) => resolve(cwd, value))
+    .find(
+      (dir) =>
+        read(join(dir, ".claude-plugin", "plugin.json"))?.name === PLUGIN_NAME,
+    );
+  return own ?? loadedPluginRoot(skillSearch(cwd, env), PLUGIN_NAME);
+}
+
+/**
+ * The shell command that runs the guard `root` registers, its turn count off.
+ * It names the folder by a variable of its own: Claude Code fails a hook from
+ * settings that mentions the one plugins use.
+ */
+function guardCommand(root: string): Outcome<string, "guard"> {
+  const file = join(root, "hooks", "hooks.json");
+  const hooks = read(file)?.hooks;
+  const groups = isRecord(hooks) ? hooks.PreToolUse : undefined;
+  const command = (Array.isArray(groups) ? groups : [])
+    .flatMap((group): unknown[] =>
+      isRecord(group) && Array.isArray(group.hooks) ? group.hooks : [],
+    )
+    .map((hook) => (isRecord(hook) ? hook.command : undefined))
+    .find(
+      (text): text is string =>
+        typeof text === "string" && text.includes("turn-budget-guard.ts"),
+    );
+  return command === undefined
+    ? failed("guard", `${file} is missing or does not register the guard`)
+    : ok(
+        `plugin=${shellQuote(root)}; export JIG_TURN_BUDGET=0; exec ${command.replaceAll(/\$\{CLAUDE_PLUGIN_ROOT\}/g, "$plugin")}`,
+      );
+}
+
+/** Run the guard once on the call it has to refuse. */
+function answers(command: string, place: PassPlace): Outcome<void, "guard"> {
+  const limitSec = place.limitSec ?? HOOK_LIMIT_SEC;
+  const ran = spawnSync("/bin/sh", ["-c", command], {
+    cwd: place.cwd,
+    env: place.env as NodeJS.ProcessEnv,
+    input: JSON.stringify({
+      hook_event_name: "PreToolUse",
+      tool_name: "Bash",
+      tool_input: { command: REFUSED_CALL },
+    }),
+    encoding: "utf8",
+    timeout: limitSec * 1000,
+    killSignal: "SIGKILL",
+  });
+  const said = ran.stderr ?? "";
+  if (ran.status === 2 && said.includes(REFUSAL)) return ok(undefined);
+  const last = said.trim().split("\n").at(-1) || "it said nothing";
+  return failed(
+    "guard",
+    ran.status === null
+      ? `it gave no answer within ${limitSec} s, or was ended (${ran.signal ?? ran.error?.message ?? "no status"})`
+      : `it ended with status ${ran.status}: ${last}`,
+  );
+}
+
+/** `settings` with the pass's own hook after its others, or null when they hold no list to add it to. */
+function withHook(
+  settings: Record<string, unknown>,
+  command: string,
+): Record<string, unknown> | null {
+  const hooks = settings.hooks ?? {};
+  const before = isRecord(hooks) ? (hooks.PreToolUse ?? []) : null;
+  if (!isRecord(hooks) || !Array.isArray(before)) return null;
+  const hook = {
+    type: "command",
+    command,
+    timeout: HOOK_LIMIT_SEC,
+    onFailure: "block",
+  };
+  return {
+    ...settings,
+    hooks: { ...hooks, PreToolUse: [...before, { hooks: [hook] }] },
+  };
+}
+
+/**
+ * `argv` with the hook in its `--settings`. Claude Code reads the last
+ * `--settings` alone, so the hook joins that one. Settings a file holds stay
+ * off the command line, which other users of the host can read.
+ */
+function withPassHook(
+  argv: readonly string[],
+  command: string,
+  { cwd, directory }: PassPlace,
+): Outcome<string[], "settings"> {
+  const given = optionValues(argv, "--settings").at(-1);
+  if (given === undefined)
+    return ok([
+      argv[0] ?? "",
+      "--settings",
+      JSON.stringify(withHook({}, command)),
+      ...argv.slice(1),
+    ]);
+  const inline = given.value.trimStart().startsWith("{");
+  const settings = inline
+    ? parsed(given.value)
+    : read(resolve(cwd, given.value));
+  const merged = settings === null ? null : withHook(settings, command);
+  if (merged === null)
+    return failed(
+      "settings",
+      `the pass's --settings ${inline ? "are" : `file ${given.value} is`} not settings the guard can be added to`,
+    );
+  let value = JSON.stringify(merged);
+  if (!inline) {
+    const file = join(directory, "pass-settings.json");
+    writeFileSync(file, value, { mode: 0o600 });
+    value = file;
+  }
+  const out = [...argv];
+  out[given.at] = given.joined ? `--settings=${value}` : value;
+  return ok(out);
+}
+
+/**
+ * The command line of a Claude Code pass whose guard answered and refuses
+ * every call it cannot check, or why the pass must not start. A pass for
+ * which no copy of the plugin is found is returned as it is, and said so.
+ */
+export function guardClaudePass(
+  argv: readonly string[],
+  place: PassPlace,
+): Outcome<string[], "guard" | "settings"> {
+  if (process.platform === "win32") return ok([...argv]);
+  const root = pluginRoot(argv, place);
+  if (root === null) {
+    console.error(
+      "drive pass guard: Claude Code records no jig plugin for this pass, so its turn-budget guard is not checked",
+    );
+    return ok([...argv]);
+  }
+  const command = guardCommand(root);
+  const answer = command.ok ? answers(command.value, place) : command;
+  if (!answer.ok)
+    return failed(
+      "guard",
+      `the turn-budget guard of ${root} did not answer: ${answer.failure.reason}; a pass does not run without it`,
+    );
+  if (!command.ok) return command;
+  return withPassHook(argv, command.value, place);
+}
