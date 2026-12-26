@@ -3498,7 +3498,8 @@ reads Jira: it writes no label, comment or status there.
   reads that began after the last refusal, with the token that the file holds
   now. An answer for a single issue is not enough. The Hub's next search for
   changes asks both, at most five minutes later. A new token waits for that too,
-  also when the one before it worked. The other sources go on. When Jira refuses the token
+  also when the one before it worked. During this wait Health can show Jira as
+  ok. The other sources go on. When Jira refuses the token
   itself (401), the Hub also logs `hub.source-credential` (`source: jira`), once
   when that begins and once when it ends. A 403 to the searches or to the profile
   writes no such line: Health shows it, with Jira's reads as `failing`.
@@ -3517,7 +3518,8 @@ reads Jira: it writes no label, comment or status there.
   comes back can wait for about an hour. Such a failure does not count as an
   outage of Jira, so the searches and the other issues go on. Two things hold
   the others back for a while: a 429 that names a time, and ten failures in a
-  row. All reads for one offer have six seconds together, with at most eight
+  row. When Jira keeps answering several single issues with a 429 that names a
+  time, the others can be offered late, by more than half an hour. All reads for one offer have six seconds together, with at most eight
   blockers read at once: an issue with many blockers is not offered while Jira
   is too slow for that.
 - **`projects`** names each project by its ID, which stays when its key is

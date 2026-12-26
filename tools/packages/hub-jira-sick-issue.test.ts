@@ -101,8 +101,9 @@ async function openSick(
     while (clock.monotonicMs() < until) {
       await clock.advance(Math.min(250, until - clock.monotonicMs()));
       meetClocks(world);
+      // Nor does it run on while the Hub waits for its real disk.
       do await Bun.sleep(2);
-      while (world.inFlight() > slow);
+      while (world.inFlight() > slow || hub.hub.isWriting());
     }
   };
   const items = new Set(sick.map((number) => String(20_000 + number)));
