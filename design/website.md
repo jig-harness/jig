@@ -76,7 +76,7 @@ These rules bind every page:
 | Menu | Pages | Reader and question |
 |------|-------|---------------------|
 | **Home** `/` (the logo) | The steps from issue to merge, how a team runs it, the dashboard, the audit | Evaluator: what is Jig, and who merges? |
-| **How it works** `/factory/` | Overview, The line, With a hub, Architecture `/factory/architecture/` | Evaluator: what runs where, and who decides? |
+| **How it works** `/factory/` | Overview, Why Jig `/factory/why/`, The line, With a hub, Architecture `/factory/architecture/` | Evaluator: what problem is this, what runs where, and who decides? |
 | **Dashboard** `/dashboard/` | The dashboard itself, running on sample data | Evaluator: what will I see and do? |
 | **Adopt** `/adopt/` | Getting started, the guides, the plugin, configuration, extending, mechanisms | Adopter: how do I start? |
 | **Docs** `/docs/` | Index of all reference pages, modules, skills, principles, glossary, the Protocol, what's new, statistics | Adopter, agent: where is the exact rule? |
@@ -87,7 +87,6 @@ These pages follow later, and join the menu when they are live:
 |------|---------------------|
 | **Models and learning** `/models-and-learning/` | Evaluator: how is a model chosen, and how does Jig improve? |
 | **Security** `/security/` | Head of information security (CISO): what can an agent reach, and what is missing? |
-| **Why Jig**, under How it works | Evaluator: why this, and not something else? |
 
 - **Published together.** The pages of the first table go live in one
   release, so no visitor meets a page in the old look beside one in the new.
@@ -296,6 +295,7 @@ maintainers ([AGENTS.md § Writing conventions](../AGENTS.md#writing-conventions
 | `/modules/<Mn>/` | the module README, its criteria YAML, its mappings.md | the rule, what each level asks with the criteria the audit checks, how to adopt it, the mechanics, a link to its mappings, and at the top the commands, scaffolding job, target per profile and adoption order |
 | `/modules/<Mn>/mappings/` | mappings.md | the whole file, for links that name it |
 | `/factory/` | FACTORY.md | the overview, many changes: several on their lanes at once with what every mark on a lane means, the stages that decide what to build, what all agents share, and a missed mistake that becomes a check. Its former anchors forward (`website/src/lib/factory-anchors.ts`) |
+| `/factory/why/` | FACTORY.md, GOVERNANCE.md, ROADMAP.md item 63, the audit skill, adoption/brownfield.md | an essay: why changes by agents pile up at the review, what people stay accountable for, what Jig does not solve, when to wait and where to start. Its one figure compares two roads to a person with 1, 4 or 8 agents at work; its numbers are assumptions (`website/src/lib/why.ts`), and the page says that nothing was measured |
 | `/factory/line/` | FACTORY.md | the line, its stations: a map with the repair loop and what the hub can start, a panel per station (what arrives, what it hands on, who acts), and what must hold before a person merges; `/factory/execution/`, its address before, forwards to it |
 | `/factory/unattended/` | FACTORY.md, packages/hub/README.md | who starts the work: a hub, two machines and three issues in steps (a question waits, a machine disappears, another takes over), and one issue whose situation the reader sets to see what the hub does with it |
 | `/factory/architecture/` | docs/architecture/hub.md, the hub's tests | what runs where: the parts of a session and of a hub with what each may do, what one issue leaves behind, why a new commit needs a new review, and what happens when a part is out of reach |
@@ -605,9 +605,9 @@ The [epic](https://github.com/jig-harness/jig/issues/1019) holds the work.
    **Dashboard** with its demo
    ([#4954](https://github.com/jig-harness/jig/issues/4954)), and Adopt and the
    reference pages in the new look, all on the shared parts.
-4. **Later**: Models and learning, Security, and Why Jig. Security goes live
-   once every code-scanning alert has a verdict and no confirmed serious one
-   is open.
+4. **Why Jig**, under How it works.
+5. **Later**: Models and learning, and Security. Security goes live once every
+   code-scanning alert has a verdict and no confirmed serious one is open.
 
 Every merge to `main` publishes the site, so items 2 and 3 reach `main` in one
 merge. Their branches are joined on one branch first, and the pull request of

@@ -145,6 +145,11 @@ export const FIXED_PAGES: Readonly<Record<string, readonly Link[]>> = {
       note: "several changes on their way at once, what comes before a change, what the agents share, and how a missed mistake becomes a check",
     },
     {
+      title: "Why Jig",
+      route: "/factory/why/",
+      note: "why changes by agents pile up at the review, what Jig does about it, what people stay accountable for, what Jig does not solve, when to wait and how to start",
+    },
+    {
       title: "The line",
       route: "/factory/line/",
       note: "the stations every change passes from pickup to follow-up: what arrives at each, what it hands on and who acts",
