@@ -1,7 +1,11 @@
 // Scope: pull-request publication, settlement and opening-base state for a Work row.
 import type { PullJudgment } from "../core/pull-readiness.ts";
 import type { Queries } from "./connection.ts";
-import { type AwaitedIssue, followupAwaits } from "./awaited-issue.ts";
+import {
+  type AwaitedIssue,
+  followupAwaits,
+  type TrackerKeys,
+} from "./awaited-issue.ts";
 import { type FollowupState, followupState } from "./followup.ts";
 import { linkedPullOpen } from "./linked-pulls.ts";
 import { adoptedRestMayStart } from "./merged-rest.ts";
@@ -25,6 +29,7 @@ import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { standingUntil } from "./standing-merge.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
+/** The settlement that counts for Work, with unfinished follow-ups first. */
 export interface SettledPull {
   readonly prNumber: number;
   readonly settlement: Settlement;
@@ -214,12 +219,15 @@ function pullState(
   branch: string | undefined,
   managed?: readonly { readonly hostId?: string; readonly repoId: string }[],
   sharedOpenings?: SharedPullOpenings,
+  trackerKeys?: TrackerKeys,
 ): PullState {
   const autoMergeUntilMs = standingUntil(db, workId, nowMs);
   const own = managed ?? managedPulls(db, ref, sharedOpenings?.pulls);
   const { approval } = item;
   const awaits =
-    own.length || sharedOpenings ? undefined : followupAwaits(db, item, nowMs);
+    own.length || sharedOpenings
+      ? undefined
+      : followupAwaits(db, item, nowMs, trackerKeys);
   const baseChanged =
     approval && !matchesOpeningBase(db, ref, approval.baseRef, sharedOpenings);
   const repoIds = own.flatMap(({ hostId, repoId }) =>
@@ -253,6 +261,7 @@ export function publicationFields(
   sharedOpenings?: SharedPullOpenings,
   judgment?: Pick<PullJudgment, "headBranch">,
   attempt?: LatestAttempt,
+  trackerKeys?: TrackerKeys,
 ): PullState & { readonly settled?: SettledPull } {
   const links = managed ? (managed.get(workId) ?? []) : undefined;
   const settled = (links ? links.length > 0 : published)
@@ -269,6 +278,7 @@ export function publicationFields(
           judgment?.headBranch?.name,
           links,
           sharedOpenings,
+          trackerKeys,
         )
       : {}),
     ...(settled ? { settled } : {}),

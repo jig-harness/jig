@@ -655,6 +655,56 @@ test("Merge lifts each hold by its name", async () => {
   older.dispose();
 });
 
+test.each([
+  [OPERATE, [], "not-permitted", false],
+  [OPERATE, [pull.repoId], "not-permitted", true],
+  [MERGE, [], "not-permitted", false],
+  [MERGE, [], "held", true],
+] as const)(
+  "Cancel merge follows the rights for the pull's repository (%#)",
+  async (capabilities, operates, unavailable, mayCancel) => {
+    const fixture = await writesFixture();
+    const control = mergeable({
+      button: "none",
+      whenReady: "unavailable",
+      unavailable,
+      wish: {
+        requestId: "request-1",
+        askedBy: "octo",
+        endsAtMs: NOW + 60_000,
+        stage: "waiting",
+        mode: "merge",
+        headSha: "a".repeat(40),
+        askedAtMs: NOW,
+      },
+    });
+    Object.defineProperty(fixture.viewer, "merge", {
+      value: async () => ({ items: [control], truncated: false }),
+    });
+    const merge = new MergeActions(fixture.viewer);
+    try {
+      merge.update(
+        fixture.set({
+          authority: {
+            ...hello,
+            capabilities: [...capabilities],
+            repositories: [pull.repoId, "example/other"],
+            operateRepositories: [...operates, "example/other"],
+          } as never,
+        }),
+        { workId: pull.workId, repoId: pull.repoId, prNumber: 7 },
+      );
+      if (!merge.root.hidden)
+        await until(
+          () => !!merge.root.querySelector('[data-merge-status="answered"]'),
+        );
+      expect(labels(merge.root).includes("Cancel merge")).toBe(mayCancel);
+    } finally {
+      merge.dispose();
+    }
+  },
+);
+
 test("who may act and not read is offered no retry, hold, release or stop", async () => {
   const VERBS = /^(Retry|Hold|Release|Stop|Lift|One more round)/;
   const offered = (root: HTMLElement) =>

@@ -29,6 +29,7 @@ import {
   SNAPSHOT_LIFETIME_MS,
   type SnapshotRow,
 } from "../../storage/index.ts";
+import { trackerKeyStamp } from "../../storage/work-repositories.ts";
 import { dashboardRosters } from "./dashboard-roster.ts";
 import { dashboardState } from "./dashboard-state.ts";
 import { heldFeedBatches, resultOf, splitBatch } from "./feed-batch.ts";
@@ -48,6 +49,7 @@ import {
   MAX_CHANGES,
   type PreparedChanges,
   type PrepareOptions,
+  queryOf,
   readChangesInSlices,
 } from "./feed-read-slices.ts";
 import type { FeedCursor, PageCursor } from "./feed-cursors.ts";
@@ -207,6 +209,17 @@ export function createRecoveredFeed({
   const scoped = (access: ViewerAccess, { repoId }: Query) =>
     scope(access, repoId === null ? undefined : [repoId]);
 
+  const trackersOf = (access: ViewerAccess, query: Query) =>
+    query.views.includes("work")
+      ? trackerKeyStamp(scoped(access, query))
+      : undefined;
+
+  const workSnapshotKey = (
+    access: ViewerAccess,
+    query: Query,
+    rounds?: boolean,
+  ) => snapshotKey(access, query, rounds, trackersOf(access, query));
+
   function opened<T>(purpose: string, sent: string): T | undefined {
     const found = cursors.open(purpose, sent);
     return found.ok ? (found.value as T) : undefined;
@@ -340,6 +353,7 @@ export function createRecoveredFeed({
         streamSeq,
         roster: found.roster,
         healthStamp,
+        trackerStamp: trackersOf(access, query),
         iconDigest: iconsDigest(cursorIcons),
         ...(inboxStamp !== undefined ? { inboxStamp } : {}),
       }),
@@ -358,7 +372,7 @@ export function createRecoveredFeed({
     includeRounds = false,
   ): ViewerResult<Snapshot> | undefined {
     const found = storage.snapshotPage(
-      snapshotKey(access, query, includeRounds),
+      workSnapshotKey(access, query, includeRounds),
       watermark,
       { sort, workId },
       limit + 1,
@@ -457,7 +471,8 @@ export function createRecoveredFeed({
       !shown ||
       (roster && !members) ||
       part.untilMs <= now() ||
-      part.query !== snapshotKey(access, query, includeRounds).queryDigest ||
+      part.query !==
+        workSnapshotKey(access, query, includeRounds).queryDigest ||
       leftSince(part.root.position, access)
     )
       return noPage();
@@ -531,6 +546,7 @@ export function createRecoveredFeed({
     const from = nextPart(access, query, workRounds, pageCursor);
     if (!from.ok) return from;
     const before = from.value;
+    const key = workSnapshotKey(access, query, workRounds);
     // Sampled in the turn that pins the rows. Later decisions are for the feed.
     let sampled: ViewerHealthSummary | undefined;
     const read = (start?: PartStart) =>
@@ -557,9 +573,11 @@ export function createRecoveredFeed({
       ? (before?.roster ?? rosters.remember(shownIds(built)))
       : undefined;
     const left = (reader: ViewerAccess) =>
-      before !== undefined && leftSince(before.root.position, reader);
+      key.queryDigest !==
+        workSnapshotKey(reader, query, workRounds).queryDigest ||
+      (before !== undefined && leftSince(before.root.position, reader));
     const part = partCursor(
-      snapshotKey(access, query, workRounds).queryDigest,
+      key.queryDigest,
       before,
       built.rest,
       shown,
@@ -604,12 +622,7 @@ export function createRecoveredFeed({
       });
     }
     const kept = await copySnapshot(() =>
-      persistWorkSnapshot(
-        storage,
-        snapshotKey(access, query, workRounds),
-        built,
-        now(),
-      ),
+      persistWorkSnapshot(storage, key, built, now()),
     );
     if (!kept.ok) return kept;
     firstHealth.remember(kept.value, initialHealth);
@@ -650,6 +663,10 @@ export function createRecoveredFeed({
       owner.epoch === reader.epoch
     );
   };
+
+  const stillFollows = (cursor: FeedCursor, access: ViewerAccess) =>
+    follows(cursor.owner, access) &&
+    cursor.trackerStamp === trackersOf(access, cursor.query);
 
   /** What a reader of this query is told since a position, or undefined when a
    * new snapshot has to take its place. */
@@ -749,6 +766,7 @@ export function createRecoveredFeed({
         streamSeq: seq,
         roster,
         healthStamp,
+        trackerStamp: cursor.trackerStamp,
         iconDigest: nextIconDigest,
         ...(inbox.stamp !== undefined ? { inboxStamp: inbox.stamp } : {}),
       });
@@ -784,15 +802,6 @@ export function createRecoveredFeed({
     });
   }
 
-  const queryOf = (
-    { views, repoFilter }: ViewerSnapshotRequest["payload"],
-    activeWork = false,
-  ): Query => ({
-    ...(activeWork && views.includes("work") ? { activeWork } : {}),
-    views: [...new Set(views)].sort((a, b) => a.localeCompare(b)),
-    repoId: repoFilter ?? null,
-  });
-
   function metaChanged(
     cursor: FeedCursor,
     access: ViewerAccess,
@@ -825,7 +834,7 @@ export function createRecoveredFeed({
     if (
       !cursor ||
       payload.batchId !== undefined ||
-      !follows(cursor.owner, access) ||
+      !stillFollows(cursor, access) ||
       Boolean(cursor.query.activeWork) !==
         Boolean(access.activeWork && cursor.query.views.includes("work"))
     )
@@ -892,7 +901,7 @@ export function createRecoveredFeed({
         const nowMs = now();
         return keepWorkSnapshot({
           storage,
-          key: snapshotKey(access, query),
+          key: workSnapshotKey(access, query),
           content: {
             ...snapshotContext(access, query, nowMs),
             repositoryIds: visible(access),
@@ -927,7 +936,7 @@ export function createRecoveredFeed({
       if (
         !cursor ||
         batchId !== undefined ||
-        !follows(cursor.owner, access) ||
+        !stillFollows(cursor, access) ||
         (cursor.query.activeWork && !prepared)
       )
         return undefined;
@@ -965,6 +974,7 @@ export function createRecoveredFeed({
         return succeed(reset("grant-narrowed", cursor.streamSeq));
       if (
         cursor.owner.epoch !== owner.epoch ||
+        cursor.trackerStamp !== trackersOf(access, cursor.query) ||
         Boolean(cursor.query.activeWork) !==
           Boolean(access.activeWork && cursor.query.views.includes("work"))
       )
