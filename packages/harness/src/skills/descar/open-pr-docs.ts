@@ -245,9 +245,10 @@ function allFiles(pr: OpenPr, runner: Runner, notes: string[]): string[] {
     .split("\n")
     .filter((line) => line !== "")
     .map((line) => jsonPath(line, pr.number));
-  if (new Set(paths).size < pr.changedFiles)
+  const named = new Set(paths).size;
+  if (named < pr.changedFiles)
     throw new CensusError(
-      `pull request #${pr.number}: GitHub listed ${paths.length} of ${pr.changedFiles} changed files; aborting rather than scoping against an incomplete census. GitHub lists at most 3000 files per pull request: merge, close or split a larger one, otherwise run again (it may have changed while it was read)`,
+      `pull request #${pr.number}: GitHub listed ${named} of ${pr.changedFiles} changed files; aborting rather than scoping against an incomplete census. GitHub lists at most 3000 files per pull request: merge, close or split a larger one, otherwise run again (it may have changed while it was read)`,
     );
   // Pages are separate requests: a change between them can drop a file while
   // the number of paths still adds up.
