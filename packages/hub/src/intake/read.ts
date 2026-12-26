@@ -53,6 +53,8 @@ export interface PageCall {
   /** A failure speaks for this page only. It opens no circuit breaker, and a
    * refusal for a spent quota that names no end holds nothing else back. */
   readonly isolated?: boolean | undefined;
+  /** Send at most one attempt without repeating on outage. */
+  readonly singleAttempt?: boolean | undefined;
   /** A transport that tracks sends first reports null, then timestamps each send. */
   readonly onSend?: ((atMs: number | null) => void) | undefined;
 }
@@ -220,6 +222,16 @@ export function unread(
   });
 }
 
+/** Per-page controls for isolation, retries, and timeout handling. */
+export interface PageOptions {
+  readonly isolated?: boolean | undefined;
+  readonly singleAttempt?: boolean | undefined;
+  readonly timeoutMs?: number | undefined;
+  /** Treat a page-level timeout (while the outer call is still live) as an
+   * exhausted unreachable failure that opens the circuit breaker. */
+  readonly timeoutOpensBreaker?: boolean | undefined;
+}
+
 export interface PageReader<Page = PageRequest> {
   /** When the read began: the source's facts are at least this fresh. */
   readonly startedAtMs: number;
@@ -227,7 +239,7 @@ export interface PageReader<Page = PageRequest> {
   page(
     request: Page,
     lane?: "background",
-    isolated?: boolean,
+    isolated?: boolean | PageOptions,
   ): Promise<ReadOutcome<SourcePage>>;
 }
 
@@ -319,23 +331,117 @@ export function startRead<Page = PageRequest>(
       : unread("outside-scope", null, undefined, false);
   }
 
+  async function sendBounded(
+    request: Page,
+    callDeadline: Deadline,
+    input: {
+      readonly destination: string;
+      readonly budgetKey: string | undefined;
+      readonly priority: boolean | undefined;
+      readonly isolated: boolean | undefined;
+      readonly singleAttempt: boolean | undefined;
+      readonly timeoutMs: number;
+      readonly opensBreaker: boolean;
+      readonly onSend: (atMs: number | null) => void;
+      readonly onThrow: (error: unknown) => void;
+    },
+  ): Promise<SendResult<SourceAnswer>> {
+    const reserveMs = input.opensBreaker ? 1_000 : 0;
+    const limitMs = Math.min(
+      input.timeoutMs,
+      Math.max(1, callDeadline.remainingMs() - reserveMs),
+    );
+    const pageDeadline = startDeadline(clock, {
+      allowancesMs: [limitMs],
+      ...(callDeadline.signal === undefined
+        ? {}
+        : { signal: callDeadline.signal }),
+    });
+    let caught: { readonly error: unknown } | undefined;
+    const attempt = await bounded(clock, pageDeadline, async (innerSignal) => {
+      try {
+        return await source.transport({
+          ...request,
+          destination: input.destination,
+          budgetKey: input.budgetKey,
+          priority: input.priority,
+          isolated: input.isolated,
+          ...(input.singleAttempt === undefined
+            ? {}
+            : { singleAttempt: input.singleAttempt }),
+          deadline: {
+            remainingMs: () =>
+              innerSignal.aborted ? 0 : pageDeadline.remainingMs(),
+            expired: () => innerSignal.aborted || pageDeadline.expired(),
+            aborted: () => innerSignal.aborted,
+            signal: innerSignal,
+          },
+          onSend: input.onSend,
+        });
+      } catch (error) {
+        input.onThrow(error);
+        caught = { error };
+        throw error;
+      }
+    });
+    if (caught !== undefined) throw caught.error;
+    if (attempt.kind === "cancelled")
+      return { kind: "refused", code: "cancelled" };
+    const timedOut =
+      !callDeadline.aborted() &&
+      !callDeadline.expired() &&
+      (attempt.kind === "deadline" ||
+        (attempt.kind === "done" &&
+          attempt.value.kind === "refused" &&
+          attempt.value.code === "cancelled" &&
+          pageDeadline.expired()));
+    if (timedOut)
+      return {
+        kind: "remote-failure",
+        cause: "unreachable",
+        exhausted: input.opensBreaker,
+      };
+    if (attempt.kind !== "done") return { kind: "refused", code: "cancelled" };
+    return attempt.value;
+  }
+
   async function sendPage(
     request: Page,
     budgetKey: string | undefined,
     priority: boolean | undefined,
-    isolated: boolean | undefined,
+    pageOptions: PageOptions,
   ) {
+    const { isolated, singleAttempt, timeoutMs, timeoutOpensBreaker } =
+      pageOptions;
     let thrown: string | undefined;
     let sentAtMs: number | null = null;
+    const onSend = (atMs: number | null) => {
+      sentAtMs = atMs;
+    };
+    const onThrow = (error: unknown) => {
+      thrown = faultKind(error);
+    };
     const call: CallRequest<SourceAnswer> = {
       key: source.key,
       budgetKey,
       cost: source.pageCost ?? 1,
       deadline,
       requestId: source.requestId(),
-      async send({ destination, deadline }) {
+      async send({ destination, deadline: callDeadline }) {
         // A transport without its own clock evidence starts here.
         sentAtMs = clock.wallMs();
+        if (timeoutMs !== undefined)
+          return await sendBounded(request, callDeadline, {
+            destination,
+            budgetKey,
+            priority,
+            isolated,
+            singleAttempt,
+            timeoutMs,
+            opensBreaker: timeoutOpensBreaker === true && !isolated,
+            onSend,
+            onThrow,
+          });
         try {
           return await source.transport({
             ...request,
@@ -343,14 +449,13 @@ export function startRead<Page = PageRequest>(
             budgetKey,
             priority,
             isolated,
-            deadline,
-            onSend: (atMs) => {
-              sentAtMs = atMs;
-            },
+            ...(singleAttempt === undefined ? {} : { singleAttempt }),
+            deadline: callDeadline,
+            onSend,
           });
         } catch (error) {
           // The governed call answers only that something was thrown.
-          thrown = faultKind(error);
+          onThrow(error);
           throw error;
         }
       },
@@ -406,12 +511,11 @@ export function startRead<Page = PageRequest>(
       const reset = source.quotaResetAtMs?.();
       if (reset !== undefined)
         return unread("quota-wait", reset, undefined, false);
-      const sent = await sendPage(
-        request,
-        budgetKey,
-        priority,
-        isolated ?? source.isolated,
-      );
+      const pageOptions: PageOptions =
+        typeof isolated === "object"
+          ? { ...isolated, isolated: isolated.isolated ?? source.isolated }
+          : { isolated: isolated ?? source.isolated };
+      const sent = await sendPage(request, budgetKey, priority, pageOptions);
       return await finishPage(served.value, priority, sent);
     },
   };

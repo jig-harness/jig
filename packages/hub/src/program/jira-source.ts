@@ -102,7 +102,7 @@ export function buildJiraSource({
       })),
     ),
     pickupLabel: jira.pickupLabel,
-    startOf: createJiraStartCheck(source, sourceInstanceId),
+    startOf: createJiraStartCheck(source, sourceInstanceId, access.siteRead),
     isReadable: access.isReadable,
     readsBeforeOffer: true,
     readOnly: true,
