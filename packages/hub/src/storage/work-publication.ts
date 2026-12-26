@@ -16,7 +16,7 @@ import {
   SETTLEMENT_FAMILY,
   settlementIn,
 } from "./pull-settlement.ts";
-import { hasRetrySlot } from "./retry-slot.ts";
+import { grantedRetryStands } from "./merged-rest.ts";
 import { latestEvent } from "./source-events.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { standingUntil } from "./standing-merge.ts";
@@ -108,7 +108,8 @@ function settledPull(
     prNumber: Number(pullId.split(":").at(-1)),
     settlement,
     ...(earlier ? { earlier } : {}),
-    ...(grantedAtMs !== undefined && hasRetrySlot(db, workIdOf(ref) ?? "")
+    ...(grantedAtMs !== undefined &&
+    grantedRetryStands(db, workIdOf(ref) ?? "", nowMs)
       ? { granted: true as const }
       : {}),
     ...(followup ? { followup: followup.kind } : {}),

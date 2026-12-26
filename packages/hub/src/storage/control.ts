@@ -194,9 +194,17 @@ function readReplay(
   return { payloadDigest: stored.payload_digest, outcome };
 }
 
+/** What a request stands on when it is taken. */
+interface Standing {
+  readonly attempt: number | null;
+  /** Whether a retry was granted only because a listed author's merge was
+   * followed up. */
+  readonly afterAdoptedMerge?: boolean;
+}
+
 function encodeControlBody(
   request: ViewerWorkRecord,
-  attempt: number | null,
+  { attempt, afterAdoptedMerge }: Standing,
   reasonDigest: string | null,
   nowMs: number,
 ): string {
@@ -219,6 +227,7 @@ function encodeControlBody(
     ...(request.action === "retry" && request.principalKind === "human"
       ? { byPerson: true }
       : {}),
+    ...(afterAdoptedMerge ? { afterAdoptedMerge } : {}),
     reasonDigest,
     recordedAtMs: nowMs,
     repoId: request.repoId,
@@ -242,7 +251,7 @@ function attemptFor(
   request: ViewerWorkRecord,
   moreRound: string | undefined,
   nowMs: number,
-) {
+): Extract<Decision, { ok: false }> | ({ readonly ok: true } & Standing) {
   const { action, workId, attempt } = request;
   if (moreRound !== undefined)
     return admitOneMoreRound(tx, workId, moreRound, nowMs);
@@ -285,7 +294,7 @@ function recordRequest(
   if (kept) return kept;
   const granted = attemptFor(tx, request, moreRound, nowMs);
   if (!granted.ok) return granted;
-  const body = encodeControlBody(request, granted.attempt, reasonDigest, nowMs);
+  const body = encodeControlBody(request, granted, reasonDigest, nowMs);
   tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments,disposition)
     VALUES ('work',${requestId},${workId},${action},${request.principalId},${request.requestRevision},${body},NULL)`);
   if (action === "hold" || action === "stop") endHeldWishes(tx, workId, action);

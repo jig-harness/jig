@@ -10,7 +10,14 @@ import type {
   ViewerSnapshotReply,
 } from "../../packages/protocol/src/contract/entry.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
-import { AUTHORS, BOT, openAdoption } from "./hub-adoption-fixture.ts";
+import { createRetryTurns } from "../../packages/hub/src/program/retry-turns.ts";
+import {
+  AUTHORS,
+  BOT,
+  botMerge,
+  listsMerge,
+  openAdoption,
+} from "./hub-adoption-fixture.ts";
 import { INSTANCE_ID } from "./hub-server-data.ts";
 import {
   opened,
@@ -456,11 +463,14 @@ test("only a person tries the rest again after a pull request that was handed ov
 
 /** A host gives the attempt back unused, and then a pull request for the issue
  * that this Hub never worked on is merged. */
-async function mergedByAuthor(authors: readonly string[]) {
+async function mergedByAuthor(
+  authors: readonly string[],
+  end: "host-shutdown" | "failed" = "host-shutdown",
+) {
   const on = await world(openAdoption(authors));
   await on.look();
   await on.dispatch();
-  expect(await on.end(await claimed(on), "host-shutdown")).toMatchObject({
+  expect(await on.end(await claimed(on), end)).toMatchObject({
     ok: true,
   });
   await on.sees({
@@ -497,6 +507,124 @@ test("a person resumes the rest after a listed author's merge when the earlier a
   expect(await claimed(on)).toMatchObject({ attempt: 2 });
   expect(await on.claim(ISSUE_WORK)).toBe("not offered");
 });
+
+const SECOND_PULL = PULL_WORK.replace(/:7$/, ":8");
+
+/** Another listed author's merge for the same issue, not followed up yet. */
+async function mergedAgain(on: Awaited<ReturnType<typeof mergedByAuthor>>) {
+  on.scratch.advance(300_000);
+  listsMerge(on, {
+    ...botMerge(on.at()),
+    ...CLOSES,
+    number: 8,
+    url: "https://forge.example/example-owner/sample/pull/8",
+    updatedAt: on.at(),
+  });
+  await on.look();
+  expect(on.followups()).toEqual([SECOND_PULL]);
+}
+
+test("a merge that comes after the retry is followed up first, also after a restart", async () => {
+  await using on = await mergedByAuthor(AUTHORS);
+  await followedUp(on);
+  const headers = await browser(on.hub);
+  expect((await retry(on, headers, "resume")).status).toBe(200);
+  await mergedAgain(on);
+  await on.restart();
+  expect(on.store().askedRetries()).toEqual([]);
+  const turns = createRetryTurns({
+    storage: on.store(),
+    clock: { wallMs: on.scratch.clock.now },
+    onLongWait: () => undefined,
+  });
+  expect(
+    turns.defers({ repo: REPO, workId: SECOND_PULL, stage: "followup" }),
+  ).toBe(false);
+  const dispatch = () => on.dispatch(undefined, {}, on.store());
+  await expect(dispatch()).rejects.toEqual(refusal("already-published"));
+  await pickUp(on);
+  expect(await on.claim(ISSUE_WORK)).toBe("not offered");
+  const { reason } = await rowOf(on);
+  expect(reason).toContain("a pull request for the issue came first.");
+  expect(reason).not.toContain(GRANTED);
+  // The same retry goes on once that merge is followed up, and only once.
+  await followedUp(on, SECOND_PULL);
+  expect(on.store().askedRetries()).toMatchObject([
+    { workId: ISSUE_WORK, attempt: 1 },
+  ]);
+  expect((await rowOf(on)).reason).toContain(GRANTED);
+  await dispatch();
+  expect(await claimed(on)).toMatchObject({ attempt: 2 });
+  expect(on.store().askedRetries()).toEqual([]);
+});
+
+/** A host has the offer of the resumed attempt. The answer claims it. */
+async function servedResume(on: On) {
+  expect((await retry(on, await browser(on.hub), "resume")).status).toBe(200);
+  await on.dispatch();
+  const { events } = await on.feed.poll(null, { takenOverPulls: true });
+  const offer = events
+    .flatMap((event) => (event.kind === "work.offered" ? [event.payload] : []))
+    .find(({ workId }) => workId === ISSUE_WORK);
+  assert(offer);
+  return () => {
+    const nowMs = on.scratch.clock.now();
+    return on.store().claimWork({
+      ...on.host(),
+      workId: ISSUE_WORK,
+      offerId: offer.offerId,
+      expectedEvidenceRevision: offer.evidenceRevision,
+      evaluationGeneration: offer.evaluationGeneration,
+      authorityGeneration: 1,
+      id: "claim-resumed",
+      leaseId: randomBytes(16).toString("hex"),
+      nowMs,
+      expiresAtMs: nowMs + 600_000,
+    });
+  };
+}
+
+test("a resumed attempt that is already offered cannot be claimed before the follow-up of a newer merge", async () => {
+  await using on = await mergedByAuthor(AUTHORS);
+  await followedUp(on);
+  const claim = await servedResume(on);
+  await mergedAgain(on);
+  expect(await claim()).toMatchObject({ ok: false, code: "work-unavailable" });
+  // The offer stands again once that merge is followed up.
+  await followedUp(on, SECOND_PULL);
+  expect(await claim()).toMatchObject({ ok: true, value: { attempt: 2 } });
+});
+
+test("a retry after a failed attempt does not wait for a listed author's merge", async () => {
+  await using on = await mergedByAuthor(AUTHORS, "failed");
+  const headers = await browser(on.hub);
+  expect((await retry(on, headers, "failed")).status).toBe(200);
+  await on.dispatch();
+  expect(await claimed(on)).toMatchObject({ attempt: 2 });
+});
+
+const STOPPED_BY = {
+  closed: { state: "CLOSED" },
+  held: { labels: list([{ name: "jig:hold" }]) },
+};
+for (const [how, change] of Object.entries(STOPPED_BY))
+  test(`a resumed attempt that is already offered is not claimed once the issue is ${how}`, async () => {
+    await using on = await mergedByAuthor(AUTHORS);
+    await followedUp(on);
+    const claim = await servedResume(on);
+    on.scratch.advance(1_000);
+    on.reads.answer("JigIssue", () =>
+      issueAnswer({
+        updatedAt: on.at(),
+        ...change,
+        ...(how === "closed" ? { closedAt: on.at() } : {}),
+      }),
+    );
+    await on.seedIssue();
+    expect(on.store().askedRetries()).toEqual([]);
+    await on.restart();
+    expect(await claim()).toMatchObject({ ok: false });
+  });
 
 test("the follow-up of a listed author's merge comes before the rest", async () => {
   await using on = await mergedByAuthor(AUTHORS);

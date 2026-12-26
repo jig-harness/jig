@@ -5,6 +5,7 @@ import { holdsWork } from "./lapse.ts";
 import { linkedPullOpen } from "./linked-pulls.ts";
 import {
   adoptedRestMayStart,
+  mergesBeforeRetry,
   restMayStart,
   takeoverInTheWay,
 } from "./merged-rest.ts";
@@ -151,11 +152,16 @@ function publicationStanding(
     : { published };
 }
 
+/** What keeps a granted retry from starting now. */
 export const retryPublicationObstacle = (
   tx: Queries,
   workId: string,
   nowMs: number,
-) => publicationStanding(tx, workId, nowMs).obstacle;
+): PublicationObstacle | undefined =>
+  publicationStanding(tx, workId, nowMs).obstacle ??
+  (mergesBeforeRetry(tx, workId, nowMs).length > 0
+    ? { code: "already-published", merged: true }
+    : undefined);
 
 /** A retry offer can wait for refreshed publication evidence. */
 export function retrySlotObstacle(tx: Queries, workId: string, nowMs: number) {
@@ -203,6 +209,11 @@ function availableSuffices(
   if (hasRetrySlot(tx, workId)) return true;
   return !(published || (isPerson && adoptedRestMayStart(tx, workId, nowMs)));
 }
+
+/** Whether a granted retry stands on a listed author's merge alone. Nothing else
+ * but an earlier pull request lets one go past an available attempt. */
+const restsOnAdoptedMerge = (remaining: bigint, published: boolean) =>
+  remaining !== 0n && !published;
 
 export function grantRetrySlot(
   tx: Queries,
@@ -258,5 +269,6 @@ export function grantRetrySlot(
   return {
     ok: true,
     attempt: number,
+    afterAdoptedMerge: restsOnAdoptedMerge(attempt.remaining, published),
   } as const;
 }

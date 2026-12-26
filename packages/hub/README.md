@@ -2519,7 +2519,9 @@ down, and records once how it ended:
   the pickup label. A service token cannot grant it. After the merge of a pull
   request that was handed over, a person dispatches the issue. A person may also
   resume the rest after a [listed author's](#take-over-what-listed-authors-open)
-  merge, even if an earlier attempt was given back unused.
+  merge, even if an earlier attempt was given back unused. If another listed
+  author's merge for the issue comes before that attempt starts, its follow-up
+  goes first, and the retry goes on after it.
 - **Closed without a merge.** Nothing more happens by itself. A person may grant
   another attempt with `jig hub work retry`, and then dispatch the issue again.
   A retry pressed while the Hub still records the close waits for that, for up

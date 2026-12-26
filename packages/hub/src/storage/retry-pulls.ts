@@ -4,6 +4,7 @@
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
 import { type LinkedPull, linkedPullsInTheWay } from "./linked-pulls.ts";
+import { mergesBeforeRetry } from "./merged-rest.ts";
 import { managedPulls } from "./publication.ts";
 import { coveringPulls } from "./pull-takeover.ts";
 import { sourceItemOf } from "./work-id.ts";
@@ -15,7 +16,7 @@ export interface RetryPulls {
   /** Each pull request that says it closes the issue and may still land. */
   readonly linked: readonly (PullPlace & Pick<LinkedPull, "current">)[];
   /** Each one that was taken over for the issue, unless it was given up, and
-   * each merged one that an attempt opened. */
+   * each merged one that an attempt opened or that the retry waits for. */
   readonly covering: readonly PullPlace[];
 }
 
@@ -47,9 +48,15 @@ function mergedPulls(db: Queries, workId: string): readonly string[] {
     });
 }
 
-export const retryPulls = (db: Queries, workId: string): RetryPulls => ({
+export const retryPulls = (
+  db: Queries,
+  workId: string,
+  nowMs: number,
+): RetryPulls => ({
   linked: linkedPullsInTheWay(db, workId),
-  covering: [...coveringPulls(db, workId), ...mergedPulls(db, workId)].flatMap(
-    placeOf,
-  ),
+  covering: [
+    ...coveringPulls(db, workId),
+    ...mergedPulls(db, workId),
+    ...mergesBeforeRetry(db, workId, nowMs),
+  ].flatMap(placeOf),
 });
