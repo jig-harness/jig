@@ -12,11 +12,18 @@ import {
 /** Total time one check run may spend reading and searching its Markdown files. */
 export const MARKDOWN_READ_LIMIT_MS = 60_000;
 
+/** Grace period to wait for `worker.terminate()` before detaching an uninterruptible worker. */
+const WORKER_TERMINATE_GRACE_MS = 2_000;
+
 export interface BoundedMarkdownOptions {
   /** Time limit in milliseconds; tests pass a shorter limit, callers keep the constant. */
   limitMs?: number | undefined;
   /** Worker module URL; tests may supply a fault worker to exercise error paths. */
   workerUrl?: URL | string | undefined;
+  /** Cancellation signal for an in-process caller abandoning the check early. */
+  signal?: AbortSignal | undefined;
+  /** Grace period in milliseconds when waiting for `worker.terminate()`. */
+  terminateGraceMs?: number | undefined;
 }
 
 export type BoundedMarkdownOutcome<T> =
@@ -28,6 +35,11 @@ export type BoundedMarkdownOutcome<T> =
 export type WorkerReply<T> =
   | { kind: "ok"; value: T }
   | { kind: "input"; message: string };
+
+export interface StoppableWorker {
+  terminate(): Promise<number>;
+  unref(): void;
+}
 
 interface WorkerEnvelope<Input> {
   readonly boundedMarkdownWorker: string;
@@ -56,11 +68,17 @@ function readEnvelope(
   return { input: data.input, progress: data.progress };
 }
 
-function parseWorkerReply<T>(value: unknown): WorkerReply<T> | undefined {
+function parseWorkerReply(
+  value: unknown,
+):
+  | { kind: "ok"; value: unknown }
+  | { kind: "input"; message: string }
+  | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     return undefined;
   const msg = value as { kind?: unknown; value?: unknown; message?: unknown };
-  if (msg.kind === "ok") return { kind: "ok", value: msg.value as T };
+  if (msg.kind === "ok" && Object.hasOwn(msg, "value"))
+    return { kind: "ok", value: msg.value };
   if (msg.kind === "input" && typeof msg.message === "string")
     return { kind: "input", message: msg.message };
   return undefined;
@@ -68,6 +86,58 @@ function parseWorkerReply<T>(value: unknown): WorkerReply<T> | undefined {
 
 function formatSeconds(ms: number): string {
   return `${Number((ms / 1000).toFixed(3))} s`;
+}
+
+/**
+ * Stop `worker` within `graceMs`. If termination rejects or outlasts `graceMs`
+ * while the worker has not been observed exiting, a success outcome becomes a
+ * cleanup error so callers never report pass without confirming teardown.
+ */
+export async function stopWorker<Output>(
+  worker: StoppableWorker,
+  outcome: BoundedMarkdownOutcome<Output>,
+  currentFile: () => string | undefined,
+  graceMs: number,
+  hasExited: () => boolean,
+): Promise<BoundedMarkdownOutcome<Output>> {
+  if (hasExited()) return outcome;
+  return await new Promise<BoundedMarkdownOutcome<Output>>((resolve) => {
+    let done = false;
+    const settle = (result: BoundedMarkdownOutcome<Output>) => {
+      if (done) return;
+      done = true;
+      clearTimeout(grace);
+      resolve(result);
+    };
+    const grace = setTimeout(() => {
+      worker.unref();
+      settle(
+        outcome.ok && !hasExited()
+          ? {
+              ok: false,
+              kind: "error",
+              file: currentFile(),
+              message: "worker did not stop within termination grace",
+            }
+          : outcome,
+      );
+    }, graceMs);
+    grace.unref();
+    void worker.terminate().then(
+      () => settle(outcome),
+      (error: unknown) =>
+        settle(
+          outcome.ok && !hasExited()
+            ? {
+                ok: false,
+                kind: "error",
+                file: currentFile(),
+                message: `worker cleanup failed: ${errorMessage(error)}`,
+              }
+            : outcome,
+        ),
+    );
+  });
 }
 
 /**
@@ -94,14 +164,16 @@ export function runMarkdownWorker<Input, Output>(
 
 /**
  * Run a check's Markdown reading and search in one Worker with one shared time
- * limit across all files. Ends the Worker when the limit passes, on error, or
- * on completion, and never resolves before the Worker is terminated.
+ * limit across all files. Ends the Worker when the limit passes, on abort, on
+ * error, or on completion, validates the reply shape, and bounds termination
+ * wait so a blocked native call cannot hang the caller indefinitely.
  */
 export async function runBoundedMarkdown<Input, Output>(
   workerUrl: URL | string,
   tag: string,
   input: Input,
   files: readonly string[],
+  validate: (value: unknown) => value is Output,
   options?: BoundedMarkdownOptions,
 ): Promise<BoundedMarkdownOutcome<Output>> {
   const limitMs = options?.limitMs ?? MARKDOWN_READ_LIMIT_MS;
@@ -113,6 +185,26 @@ export async function runBoundedMarkdown<Input, Output>(
       message: `time limit must be a positive number of milliseconds, not ${limitMs}`,
     };
   }
+  const graceMs = options?.terminateGraceMs ?? WORKER_TERMINATE_GRACE_MS;
+  if (!Number.isFinite(graceMs) || graceMs <= 0) {
+    return {
+      ok: false,
+      kind: "error",
+      file: undefined,
+      message: `termination grace must be a positive number of milliseconds, not ${graceMs}`,
+    };
+  }
+  const signal = options?.signal;
+  if (signal?.aborted) {
+    return {
+      ok: false,
+      kind: "error",
+      file: undefined,
+      message: "aborted",
+    };
+  }
+
+  const deadline = performance.now() + limitMs;
   const progress = new Int32Array(new SharedArrayBuffer(4));
   Atomics.store(progress, 0, -1);
   const currentFile = (): string | undefined => {
@@ -145,7 +237,20 @@ export async function runBoundedMarkdown<Input, Output>(
 
   return await new Promise<BoundedMarkdownOutcome<Output>>((resolve) => {
     let settled = false;
+    let exited = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const onAbort = () => {
+      finish(
+        {
+          ok: false,
+          kind: "error",
+          file: currentFile(),
+          message: "aborted",
+        },
+        true,
+      );
+    };
 
     const finish = (
       outcome: BoundedMarkdownOutcome<Output>,
@@ -154,18 +259,22 @@ export async function runBoundedMarkdown<Input, Output>(
       if (settled) return;
       settled = true;
       if (timer !== undefined) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       worker.removeAllListeners();
       worker.on("error", () => undefined);
-      if (!terminate) {
+      worker.once("exit", () => {
+        exited = true;
+      });
+      if (!terminate || exited) {
         resolve(outcome);
         return;
       }
-      void worker.terminate().then(
-        () => resolve(outcome),
-        () => resolve(outcome),
+      void stopWorker(worker, outcome, currentFile, graceMs, () => exited).then(
+        resolve,
       );
     };
 
+    const remaining = Math.max(0, deadline - performance.now());
     timer = setTimeout(() => {
       finish(
         {
@@ -176,10 +285,30 @@ export async function runBoundedMarkdown<Input, Output>(
         },
         true,
       );
-    }, limitMs);
+    }, remaining);
+
+    if (signal) {
+      signal.addEventListener("abort", onAbort, { once: true });
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+    }
 
     worker.on("message", (raw: unknown) => {
-      const reply = parseWorkerReply<Output>(raw);
+      if (performance.now() >= deadline) {
+        finish(
+          {
+            ok: false,
+            kind: "timeout",
+            file: currentFile(),
+            limitMs,
+          },
+          true,
+        );
+        return;
+      }
+      const reply = parseWorkerReply(raw);
       if (reply === undefined) {
         finish(
           {
@@ -194,6 +323,18 @@ export async function runBoundedMarkdown<Input, Output>(
       }
       if (reply.kind === "input") {
         finish({ ok: false, kind: "input", message: reply.message }, true);
+        return;
+      }
+      if (!validate(reply.value)) {
+        finish(
+          {
+            ok: false,
+            kind: "error",
+            file: currentFile(),
+            message: "worker sent a malformed reply payload",
+          },
+          true,
+        );
         return;
       }
       finish({ ok: true, value: reply.value }, true);
@@ -224,6 +365,7 @@ export async function runBoundedMarkdown<Input, Output>(
     });
 
     worker.on("exit", (code: number) => {
+      exited = true;
       finish(
         {
           ok: false,

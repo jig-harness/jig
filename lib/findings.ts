@@ -154,3 +154,43 @@ export function reasonedEntries(content: string): ReasonedEntry[] {
   });
   return entries;
 }
+
+const REQUIRED_STRING_FIELDS = ["rule", "problem", "remedy"] as const;
+const OPTIONAL_STRING_FIELDS = ["file", "package", "task"] as const;
+
+function isFindingItem(value: unknown): value is Finding {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return false;
+  const item = value as Record<string, unknown>;
+  if (!REQUIRED_STRING_FIELDS.every((key) => typeof item[key] === "string"))
+    return false;
+  if (
+    !OPTIONAL_STRING_FIELDS.every(
+      (key) => item[key] === undefined || typeof item[key] === "string",
+    )
+  )
+    return false;
+  return (
+    item.line === undefined ||
+    (typeof item.line === "number" && Number.isFinite(item.line))
+  );
+}
+
+/** Whether `value` is an array of valid `Finding` records. */
+export function isFindingList(value: unknown): value is Finding[] {
+  return Array.isArray(value) && value.every(isFindingItem);
+}
+
+/** Report findings and exit 1 when any exist; otherwise print `okMessage` and exit 0. */
+export function finishFindings(
+  findings: Finding[],
+  okMessage: string,
+  env: Env = process.env,
+): number {
+  if (findings.length) {
+    reportFindings(findings, env);
+    return 1;
+  }
+  console.log(okMessage);
+  return 0;
+}

@@ -11,17 +11,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
+  assertCiTimeoutAnnotation,
+  assertExactLongFindings,
   assertFaultWorkersExitTwo,
   assertSignalsLeaveNoProcess,
+  assertTimeoutResult,
   calibrateSmallSlowBatch,
   copyRecordDependencies,
   copyShippedLib,
-  goneWithin,
   runScriptCall,
   slowParserCodeMarkdown,
   slowPostParserFactsMarkdown,
   spawnScriptCall,
-  survivingDescendants,
   writeFaultWorkers,
 } from "../../../../lib/test-helpers/markdown-limit-fixtures.ts";
 import {
@@ -501,20 +502,31 @@ test("1 MiB stalled Markdown exits 2 within limit + 5 s, names the file, and pri
   mkdirSync(join(dir, "docs"), { recursive: true });
   writeFileSync(join(dir, "docs/slow.md"), slowParserCodeMarkdown());
   const limitMs = 1_000;
-  const result = await runBounded(
+  await assertTimeoutResult(
+    await runBounded(
+      ["facts.yaml", "stated-drift.md", "docs/slow.md"],
+      { limitMs },
+      dir,
+    ),
+    {
+      rule: "registered-fact",
+      limitMs,
+      stoppedFile: "docs/slow.md",
+      earlierText: "stated-drift.md",
+    },
+  );
+  const ciResult = await runBounded(
     ["facts.yaml", "stated-drift.md", "docs/slow.md"],
     { limitMs },
     dir,
+    { GITHUB_ACTIONS: "true" },
   );
-  expectSpawnExit(result, 2);
-  expect(result.elapsedMs).toBeLessThan(limitMs + 5_000);
-  expect(result.stderr).toContain(
-    "registered-fact: could not check: reading the Markdown files took longer than 1 s; stopped in docs/slow.md; give the check fewer files per run",
+  assertCiTimeoutAnnotation(
+    ciResult,
+    "registered-fact",
+    "docs/slow.md",
+    "stated-drift.md",
   );
-  expect(result.stderr).not.toContain("stated-drift.md");
-  expect(result.stdout).toBe("");
-  expect(await goneWithin(result.pid, 5_000)).toBe(true);
-  expect(await survivingDescendants(result.pid)).toEqual([]);
 }, 20_000);
 
 test("post-parser stall exits 2 within limit + 5 s and names the file", async () => {
@@ -523,18 +535,19 @@ test("post-parser stall exits 2 within limit + 5 s and names the file", async ()
   mkdirSync(join(dir, "docs"), { recursive: true });
   writeFileSync(join(dir, "docs/post-slow.md"), slowPostParserFactsMarkdown());
   const limitMs = 1_000;
-  const result = await runBounded(
-    ["facts.yaml", "stated-drift.md", "docs/post-slow.md"],
-    { limitMs },
-    dir,
+  await assertTimeoutResult(
+    await runBounded(
+      ["facts.yaml", "stated-drift.md", "docs/post-slow.md"],
+      { limitMs },
+      dir,
+    ),
+    {
+      rule: "registered-fact",
+      limitMs,
+      stoppedFile: "docs/post-slow.md",
+      earlierText: "stated-drift.md",
+    },
   );
-  expectSpawnExit(result, 2);
-  expect(result.elapsedMs).toBeLessThan(limitMs + 5_000);
-  expect(result.stderr).toContain(
-    "registered-fact: could not check: reading the Markdown files took longer than 1 s; stopped in docs/post-slow.md; give the check fewer files per run",
-  );
-  expect(result.stderr).not.toContain("stated-drift.md");
-  expect(result.stdout).toBe("");
 }, 20_000);
 
 test("many small crafted files pass alone and hit the shared limit together", async () => {
@@ -542,19 +555,19 @@ test("many small crafted files pass alone and hit the shared limit together", as
   const dir = mkdtempSync(join(boundedTemp, "many-"));
   cpSync(fixture, dir, { recursive: true });
   mkdirSync(join(dir, "many"), { recursive: true });
-  const files: string[] = [];
-  for (let i = 0; i < batch.count; i++) {
+  const files = Array.from({ length: batch.count }, (_, i) => {
     const rel = `many/small-${i}.md`;
     writeFileSync(join(dir, rel), batch.content);
-    files.push(rel);
-  }
-  const single = await runBounded(
-    ["facts.yaml", files[0] ?? ""],
-    { limitMs: batch.limitMs },
-    dir,
+    return rel;
+  });
+  expectSpawnExit(
+    await runBounded(
+      ["facts.yaml", files[0] ?? ""],
+      { limitMs: batch.limitMs },
+      dir,
+    ),
+    0,
   );
-  expectSpawnExit(single, 0);
-
   const combined = await runBounded(
     ["facts.yaml", ...files],
     { limitMs: batch.limitMs },
@@ -563,7 +576,7 @@ test("many small crafted files pass alone and hit the shared limit together", as
   expectSpawnExit(combined, 2);
   expect(combined.elapsedMs).toBeLessThan(batch.limitMs + 5_000);
   expect(combined.stderr).toMatch(
-    /registered-fact: could not check: reading the Markdown files took longer than .+ s; stopped in many\/small-\d+\.md; give the check fewer files per run/,
+    /registered-fact: could not check: reading the Markdown files took longer than .+ s; stopped in many\/small-[1-9]\d*\.md; give the check fewer files per run/,
   );
 }, 30_000);
 
@@ -581,27 +594,30 @@ test("worker throw or exit without an answer gives exit 2, never 0", async () =>
   );
 }, 20_000);
 
-test("ordinary long output past 100 KiB keeps every finding, and command: entries stay outside the Markdown limit", async () => {
+test("ordinary long output past 100 KiB keeps every finding in order, and command: entries stay outside the Markdown limit", async () => {
   const dir = mkdtempSync(join(boundedTemp, "long-"));
   cpSync(fixture, dir, { recursive: true });
-  writeFileSync(join(dir, "long-drift.md"), "7 guides total\n".repeat(1_200));
+  writeFileSync(
+    join(dir, "long-drift.md"),
+    `${Array.from({ length: 1_200 }, (_, i) => `${i + 10} guides total`).join("\n")}\n`,
+  );
   const longRun = run(["facts.yaml", "long-drift.md"], dir);
   expectSpawnExit(longRun, 1);
-  expect(longRun.stderr.length).toBeGreaterThan(100_000);
-  const lines = longRun.stderr
-    .trim()
-    .split("\n")
-    .filter((line) => line.includes("[registered-fact]"));
-  expect(lines).toHaveLength(1_200);
+  assertExactLongFindings(
+    longRun.stderr,
+    "registered-fact",
+    Array.from(
+      { length: 1_200 },
+      (_, i) =>
+        `long-drift.md:${i + 1}: [registered-fact] states "${i + 10} guides total", but guides (guides/**/*.md) has 3`,
+    ),
+  );
 
   const bunExe = process.execPath.replaceAll("\\", "/");
+  const sleepCommand = `"${bunExe}" -e 'await Bun.sleep(1200); console.log(2)'`;
   writeFileSync(
     join(dir, "slow-cmd-facts.yaml"),
-    `facts:
-  - id: tools
-    command: "${bunExe} -e \x27await Bun.sleep(1200); console.log(2)\x27"
-    phrasings: ["N tools listed"]
-`,
+    `facts:\n  - id: tools\n    command: ${JSON.stringify(sleepCommand)}\n    phrasings: ["N tools listed"]\n`,
   );
   const cmdRun = await runBounded(
     ["slow-cmd-facts.yaml", "instructions.md"],

@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import {
+  finishFindings,
   formatFinding,
   githubAnnotation,
+  isFindingList,
   location,
   repoPath,
 } from "./findings.ts";
@@ -45,4 +47,48 @@ test("an annotation without a file carries no file or line", () => {
 
 test("a finding's path is relative to the root, with forward slashes", () => {
   expect(repoPath("/repo", "/repo/docs/a.md")).toBe("docs/a.md");
+});
+
+test("isFindingList accepts valid finding lists and rejects malformed payloads", () => {
+  expect(isFindingList([])).toBe(true);
+  expect(
+    isFindingList([
+      {
+        rule: "r",
+        file: "a.md",
+        line: 1,
+        package: "pkg",
+        task: "check",
+        problem: "p",
+        remedy: "f",
+      },
+      { rule: "r", problem: "p", remedy: "f" },
+    ]),
+  ).toBe(true);
+  expect(isFindingList({})).toBe(false);
+  expect(isFindingList(null)).toBe(false);
+  expect(isFindingList([null])).toBe(false);
+  expect(isFindingList([{ rule: "r", problem: "p" }])).toBe(false);
+  expect(
+    isFindingList([{ rule: "r", file: 1, problem: "p", remedy: "f" }]),
+  ).toBe(false);
+  expect(
+    isFindingList([{ rule: "r", line: Number.NaN, problem: "p", remedy: "f" }]),
+  ).toBe(false);
+  expect(
+    isFindingList([{ rule: "r", line: Infinity, problem: "p", remedy: "f" }]),
+  ).toBe(false);
+  expect(
+    isFindingList([{ rule: "r", package: 1, problem: "p", remedy: "f" }]),
+  ).toBe(false);
+  expect(
+    isFindingList([{ rule: "r", task: true, problem: "p", remedy: "f" }]),
+  ).toBe(false);
+});
+
+test("finishFindings returns 0 on empty findings and 1 when findings exist", () => {
+  expect(finishFindings([], "ok", {})).toBe(0);
+  expect(
+    finishFindings([{ rule: "r", problem: "p", remedy: "f" }], "ok", {}),
+  ).toBe(1);
 });

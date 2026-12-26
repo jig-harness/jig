@@ -3,9 +3,10 @@
 // A relative link must name a file or folder that exists; URLs, `mailto:`
 // and anchors are not followed. Reading and searching all files shares a
 // 60-second time limit; exit 1 on a broken link, 2 when there is no Markdown
-// file to check, when the limit passes, or when reading fails (with no partial
-// findings printed).
-import { existsSync, readFileSync } from "node:fs";
+// file to check, when the limit passes, or when reading fails (naming the
+// current file once reading has begun, or reporting a startup failure without
+// a file name, and printing no partial findings).
+import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isMainThread } from "node:worker_threads";
 import {
@@ -15,12 +16,13 @@ import {
   runMarkdownWorker,
 } from "../lib/bounded-markdown.ts";
 import { cli } from "../lib/cli.ts";
-import { markdownFiles } from "../lib/files.ts";
+import { markdownFiles, readRegularFile } from "../lib/files.ts";
 import {
   couldNotCheck,
   type Finding,
+  isFindingList,
   repoPath,
-  reportFindings,
+  finishFindings,
 } from "../lib/findings.ts";
 import { decode, markdownLinks } from "../lib/markdown-links.ts";
 
@@ -41,7 +43,7 @@ runMarkdownWorker<LinkWorkInput, Finding[]>(RULE, (input, onFile) => {
     onFile(i);
     const entry = input.files[i];
     if (!entry) continue;
-    const content = readFileSync(entry.path, "utf8");
+    const content = readRegularFile(entry.path);
     for (const { target, line } of markdownLinks(content)) {
       if (/^([a-z][a-z0-9+.-]*:|#)/i.test(target)) continue;
       const path = target.split(/[?#]/)[0] ?? "";
@@ -80,19 +82,15 @@ export async function checkLinks(
     RULE,
     { files: entries },
     entries.map((entry) => entry.repo),
+    isFindingList,
     options,
   );
   if (!outcome.ok)
     return couldNotCheck(RULE, formatBoundedMarkdownFailure(outcome));
-  const findings = outcome.value;
-  if (findings.length) {
-    reportFindings(findings);
-    return 1;
-  }
-  console.log(
+  return finishFindings(
+    outcome.value,
     `${RULE}: OK — ${files.length} Markdown files; every relative link resolves (URLs and anchors are not followed; templates, fixtures and seeds are skipped)`,
   );
-  return 0;
 }
 
 if (isMainThread && import.meta.main) cli(() => checkLinks(process.argv[2]));

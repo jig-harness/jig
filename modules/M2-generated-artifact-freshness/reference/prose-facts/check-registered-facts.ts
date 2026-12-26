@@ -43,7 +43,8 @@
 // path, not an empty set; a command that fails, times out or prints no
 // integer, or one past 2^53), a prose file cannot be read or is empty, or
 // reading and searching the Markdown files exceeds the 60-second limit (in
-// which case the file being read is named and no partial findings are printed).
+// which case the current file is named once reading has begun, or a startup
+// failure is reported without a file name, and no partial findings are printed).
 //
 // Usage: check-registered-facts.ts [--root <dir>] <registry.yaml> <prose-file>...
 import { resolve } from "node:path";
@@ -64,8 +65,9 @@ import {
 import {
   couldNotCheck,
   type Finding,
+  isFindingList,
   repoPath,
-  reportFindings,
+  finishFindings,
 } from "../../../../lib/findings.ts";
 import { isRecord } from "../../../../lib/record.ts";
 import { load as loadYaml } from "../../../../lib/vendor/js-yaml.mjs";
@@ -362,10 +364,15 @@ export interface ProseFileEntry {
 export function proseEntries(
   root: string,
   files: readonly string[],
+  resolveReadPath = true,
 ): ProseFileEntry[] {
   return files.map((shown) => {
-    const path = resolve(root, shown);
-    return { path, shown, repo: repoPath(root, path) };
+    const normalized = resolve(root, shown);
+    return {
+      path: resolveReadPath ? normalized : shown,
+      shown,
+      repo: repoPath(root, normalized),
+    };
   });
 }
 
@@ -395,6 +402,16 @@ interface ScanWorkOutput {
   findings: Finding[];
 }
 
+function isScanWorkOutput(value: unknown): value is ScanWorkOutput {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.stated === "number" &&
+    Number.isSafeInteger(value.stated) &&
+    value.stated >= 0 &&
+    isFindingList(value.findings)
+  );
+}
+
 runMarkdownWorker<ScanWorkInput, ScanWorkOutput>(RULE, (input, onFile) => {
   const derived = new Map<Fact, number>(input.facts);
   const findings: Finding[] = [];
@@ -402,7 +419,7 @@ runMarkdownWorker<ScanWorkInput, ScanWorkOutput>(RULE, (input, onFile) => {
   const inputError = forEachProseFile(input.files, onFile, (content, repo) => {
     const result = scanProse(content, derived, repo);
     stated += result.stated;
-    findings.push(...result.findings);
+    for (const finding of result.findings) findings.push(finding);
   });
   if (inputError !== undefined) return { kind: "input", message: inputError };
   return { kind: "ok", value: { stated, findings } };
@@ -427,6 +444,7 @@ export async function checkRegisteredFacts(
     RULE,
     { facts: [...derived.entries()], files: entries },
     entries.map((entry) => entry.repo),
+    isScanWorkOutput,
     options,
   );
   if (!outcome.ok)
@@ -436,14 +454,10 @@ export async function checkRegisteredFacts(
     console.log(
       `${RULE}: ${fact.id} derives to ${value} from ${describe(fact)}`,
     );
-  if (findings.length) {
-    reportFindings(findings);
-    return 1;
-  }
-  console.log(
+  return finishFindings(
+    findings,
     `${RULE}: OK — ${stated} stated cop${stated === 1 ? "y" : "ies"} of ${derived.size} fact(s) in ${proseFiles.length} file(s); none disagrees`,
   );
-  return 0;
 }
 
 if (isMainThread && import.meta.main)

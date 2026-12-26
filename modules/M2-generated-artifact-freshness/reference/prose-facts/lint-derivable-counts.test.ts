@@ -5,25 +5,28 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
+  assertCiTimeoutAnnotation,
+  assertExactLongFindings,
   assertFaultWorkersExitTwo,
   assertSignalsLeaveNoProcess,
+  assertTimeoutResult,
   calibrateSmallSlowBatch,
   copyRecordDependencies,
   copyShippedLib,
-  goneWithin,
   runScriptCall,
   slowParserCodeMarkdown,
   slowPostParserLintMarkdown,
   spawnScriptCall,
-  survivingDescendants,
   writeFaultWorkers,
 } from "../../../../lib/test-helpers/markdown-limit-fixtures.ts";
+import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 import {
   DEFAULT_NOUNS,
   lintProse,
@@ -232,20 +235,27 @@ test("1 MiB stalled Markdown exits 2 within limit + 5 s, names the file, and pri
   mkdirSync(join(dir, "docs"), { recursive: true });
   writeFileSync(join(dir, "docs/slow.md"), slowParserCodeMarkdown());
   const limitMs = 1_000;
-  const result = await runBounded(
+  await assertTimeoutResult(
+    await runBounded(["tallies.md", "docs/slow.md"], { limitMs }, dir),
+    {
+      rule: "derivable-count",
+      limitMs,
+      stoppedFile: "docs/slow.md",
+      earlierText: "tallies.md",
+    },
+  );
+  const ciResult = await runBounded(
     ["tallies.md", "docs/slow.md"],
     { limitMs },
     dir,
+    { GITHUB_ACTIONS: "true" },
   );
-  expectSpawnExit(result, 2);
-  expect(result.elapsedMs).toBeLessThan(limitMs + 5_000);
-  expect(result.stderr).toContain(
-    "derivable-count: could not check: reading the Markdown files took longer than 1 s; stopped in docs/slow.md; give the check fewer files per run",
+  assertCiTimeoutAnnotation(
+    ciResult,
+    "derivable-count",
+    "docs/slow.md",
+    "tallies.md",
   );
-  expect(result.stderr).not.toContain("tallies.md");
-  expect(result.stdout).toBe("");
-  expect(await goneWithin(result.pid, 5_000)).toBe(true);
-  expect(await survivingDescendants(result.pid)).toEqual([]);
 }, 20_000);
 
 test("post-parser stall exits 2 within limit + 5 s and names the file", async () => {
@@ -254,18 +264,15 @@ test("post-parser stall exits 2 within limit + 5 s and names the file", async ()
   mkdirSync(join(dir, "docs"), { recursive: true });
   writeFileSync(join(dir, "docs/post-slow.md"), slowPostParserLintMarkdown());
   const limitMs = 1_000;
-  const result = await runBounded(
-    ["tallies.md", "docs/post-slow.md"],
-    { limitMs },
-    dir,
+  await assertTimeoutResult(
+    await runBounded(["tallies.md", "docs/post-slow.md"], { limitMs }, dir),
+    {
+      rule: "derivable-count",
+      limitMs,
+      stoppedFile: "docs/post-slow.md",
+      earlierText: "tallies.md",
+    },
   );
-  expectSpawnExit(result, 2);
-  expect(result.elapsedMs).toBeLessThan(limitMs + 5_000);
-  expect(result.stderr).toContain(
-    "derivable-count: could not check: reading the Markdown files took longer than 1 s; stopped in docs/post-slow.md; give the check fewer files per run",
-  );
-  expect(result.stderr).not.toContain("tallies.md");
-  expect(result.stdout).toBe("");
 }, 20_000);
 
 test("many small crafted files pass alone and hit the shared limit together", async () => {
@@ -273,24 +280,20 @@ test("many small crafted files pass alone and hit the shared limit together", as
   const dir = mkdtempSync(join(boundedTemp, "many-"));
   cpSync(fixture, dir, { recursive: true });
   mkdirSync(join(dir, "many"), { recursive: true });
-  const files: string[] = [];
-  for (let i = 0; i < batch.count; i++) {
+  const files = Array.from({ length: batch.count }, (_, i) => {
     const rel = `many/small-${i}.md`;
     writeFileSync(join(dir, rel), batch.content);
-    files.push(rel);
-  }
-  const single = await runBounded(
-    [files[0] ?? ""],
-    { limitMs: batch.limitMs },
-    dir,
+    return rel;
+  });
+  expectSpawnExit(
+    await runBounded([files[0] ?? ""], { limitMs: batch.limitMs }, dir),
+    0,
   );
-  expectSpawnExit(single, 0);
-
   const combined = await runBounded(files, { limitMs: batch.limitMs }, dir);
   expectSpawnExit(combined, 2);
   expect(combined.elapsedMs).toBeLessThan(batch.limitMs + 5_000);
   expect(combined.stderr).toMatch(
-    /derivable-count: could not check: reading the Markdown files took longer than .+ s; stopped in many\/small-\d+\.md; give the check fewer files per run/,
+    /derivable-count: could not check: reading the Markdown files took longer than .+ s; stopped in many\/small-[1-9]\d*\.md; give the check fewer files per run/,
   );
 }, 30_000);
 
@@ -304,23 +307,43 @@ test("worker throw or exit without an answer gives exit 2, never 0", async () =>
   );
 }, 20_000);
 
-test("ordinary long output past 100 KiB keeps every finding intact", () => {
+test("ordinary long output past 100 KiB keeps every finding in exact order", () => {
   const dir = mkdtempSync(join(boundedTemp, "long-"));
-  writeFileSync(join(dir, "many-tallies.md"), "6 passes here\n".repeat(1_200));
+  writeFileSync(
+    join(dir, "many-tallies.md"),
+    Array.from({ length: 1_200 }, (_, i) => `${i + 2} passes here`).join("\n") +
+      "\n",
+  );
   const result = Bun.spawnSync([process.execPath, gate, "many-tallies.md"], {
     cwd: dir,
     stdout: "pipe",
     stderr: "pipe",
   });
   expectSpawnExit(result, 1);
-  const stderr = result.stderr.toString();
-  expect(stderr.length).toBeGreaterThan(100_000);
-  const lines = stderr
-    .trim()
-    .split("\n")
-    .filter((line) => line.includes("[derivable-count]"));
-  expect(lines).toHaveLength(1_200);
+  assertExactLongFindings(
+    result.stderr.toString(),
+    "derivable-count",
+    Array.from(
+      { length: 1_200 },
+      (_, i) =>
+        `many-tallies.md:${i + 1}: [derivable-count] "${i + 2} passes" reads as a tally of a list the repository holds, with no check behind it`,
+    ),
+  );
 }, 20_000);
+
+test.skipIf(skipsOnWindows("file-system", "uses directory symlink traversal"))(
+  "symlinked path with .. opens the target traversed through the symlink",
+  async () => {
+    const dir = mkdtempSync(join(boundedTemp, "symlink-"));
+    mkdirSync(join(dir, "real/sub"), { recursive: true });
+    writeFileSync(join(dir, "real/notes.md"), "There are 6 passes here.\n");
+    writeFileSync(join(dir, "notes.md"), "No tallies here.\n");
+    symlinkSync(join(dir, "real/sub"), join(dir, "alias"));
+    const result = await runBounded(["alias/../notes.md"], {}, dir);
+    expectSpawnExit(result, 1);
+    expect(result.stderr).toContain(`"6 passes"`);
+  },
+);
 
 test("no process is left after SIGTERM or SIGKILL while reading Markdown", async () => {
   const dir = mkdtempSync(join(boundedTemp, "kill-"));

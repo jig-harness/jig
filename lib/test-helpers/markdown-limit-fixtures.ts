@@ -1,4 +1,5 @@
 // Shared fixtures and process-lifecycle helpers for bounded Markdown tests.
+import { expect } from "bun:test";
 import {
   cpSync,
   existsSync,
@@ -7,13 +8,16 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { expect } from "bun:test";
 import { join } from "node:path";
-import { expectSpawnExit, expectSpawnExitNot } from "./expect-spawn-exit.ts";
 import { pathToFileURL } from "node:url";
 import { blankCode } from "../markdown-code.ts";
 import { markdownLinks } from "../markdown-links.ts";
-import { captureDescendants } from "../test-reap-children.ts";
+import {
+  captureDescendants,
+  type Identity,
+  recordDescendants,
+} from "../test-reap-children.ts";
+import { expectSpawnExit, expectSpawnExitNot } from "./expect-spawn-exit.ts";
 
 /** One-MiB Markdown document that stalls the code-blanking parser pass. */
 export function slowParserCodeMarkdown(): string {
@@ -43,8 +47,9 @@ export interface CalibratedBatch {
 }
 
 /**
- * Pick a small crafted file size whose single run stays well under `limitMs`
- * on this host while `count` copies together reliably pass `limitMs`.
+ * Pick a small crafted file size whose warmed-up median run stays well under
+ * `limitMs` while `count` copies together reliably pass `limitMs` after at
+ * least the first file completes.
  */
 export function calibrateSmallSlowBatch(
   kind: "code" | "links",
@@ -52,19 +57,26 @@ export function calibrateSmallSlowBatch(
 ): CalibratedBatch {
   const trigger = kind === "code" ? "`x`\n" : "[a](b)\n";
   const runOnce = kind === "code" ? blankCode : markdownLinks;
+  // Warm up the parser before measuring so JIT overhead does not inflate the baseline.
+  runOnce(`${"- ".repeat(256)}${trigger}`);
   let repeats = 2_048;
   let content = `${"- ".repeat(repeats)}${trigger}`;
   let singleMs = 0;
   for (let step = 0; step < 4; step++) {
     content = `${"- ".repeat(repeats)}${trigger}`;
-    const start = performance.now();
-    runOnce(content);
-    singleMs = performance.now() - start;
+    const samples: number[] = [];
+    for (let trial = 0; trial < 3; trial++) {
+      const start = performance.now();
+      runOnce(content);
+      samples.push(performance.now() - start);
+    }
+    samples.sort((a, b) => a - b);
+    singleMs = samples[1] ?? samples[0] ?? 0;
     if (singleMs >= targetMs) break;
     repeats *= 2;
   }
-  const limitMs = Math.max(900, Math.round(singleMs * 5));
-  const count = Math.max(10, Math.ceil((limitMs * 3) / Math.max(singleMs, 1)));
+  const limitMs = Math.max(1_000, Math.round(singleMs * 4));
+  const count = Math.max(12, Math.ceil((limitMs * 3) / Math.max(singleMs, 1)));
   return { content, singleMs, limitMs, count };
 }
 
@@ -73,6 +85,8 @@ export interface FaultWorkers {
   silentUrl: string;
   exitZeroUrl: string;
   malformedUrl: string;
+  malformedOkUrl: string;
+  missingValueOkUrl: string;
   stallReadyUrl: string;
 }
 
@@ -110,6 +124,18 @@ throw new SyntheticWorkerFailure("synthetic worker failure");
 parentPort?.close();
 `,
   );
+  const malformedOkUrl = write(
+    "malformed-ok-worker.ts",
+    `${header}parentPort?.postMessage({ kind: "ok", value: { findings: null } });
+parentPort?.close();
+`,
+  );
+  const missingValueOkUrl = write(
+    "missing-value-ok-worker.ts",
+    `${header}parentPort?.postMessage({ kind: "ok" });
+parentPort?.close();
+`,
+  );
   const stallReadyUrl = write(
     "stall-ready-worker.ts",
     `import { writeFileSync } from "node:fs";
@@ -120,7 +146,15 @@ while (true) {
 }
 `,
   );
-  return { throwUrl, silentUrl, exitZeroUrl, malformedUrl, stallReadyUrl };
+  return {
+    throwUrl,
+    silentUrl,
+    exitZeroUrl,
+    malformedUrl,
+    malformedOkUrl,
+    missingValueOkUrl,
+    stallReadyUrl,
+  };
 }
 
 export interface ScriptCall {
@@ -138,18 +172,31 @@ export interface ScriptRunResult {
   stderr: string;
   elapsedMs: number;
   pid: number;
+  captured?: Map<string, Identity> | undefined;
 }
 
-/** Spawn a Bun process invoking an exported async entrypoint through `lib/cli.ts`. */
+/**
+ * Spawn a Bun process invoking an exported async entrypoint through `lib/cli.ts`.
+ * Strips `GITHUB_ACTIONS` by default so local-output assertions stay deterministic
+ * inside GitHub Actions workflows unless `call.env` sets it explicitly.
+ */
 export function spawnScriptCall(call: ScriptCall) {
   const code = `
 import { cli } from ${JSON.stringify(pathToFileURL(call.cliPath).href)};
 import { ${call.exportName} } from ${JSON.stringify(pathToFileURL(call.scriptPath).href)};
 cli(() => ${call.exportName}(...${JSON.stringify(call.callArgs)}));
 `;
+  const env: Record<string, string | undefined> = { ...process.env };
+  delete env.GITHUB_ACTIONS;
+  if (call.env) {
+    for (const [key, value] of Object.entries(call.env)) {
+      if (value === undefined) delete env[key];
+      else env[key] = value;
+    }
+  }
   return Bun.spawn([process.execPath, "-e", code], {
     cwd: call.cwd,
-    env: call.env ? { ...process.env, ...call.env } : process.env,
+    env,
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -161,18 +208,39 @@ export async function runScriptCall(
 ): Promise<ScriptRunResult> {
   const start = performance.now();
   const proc = spawnScriptCall(call);
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  return {
-    exitCode,
-    stdout,
-    stderr,
-    elapsedMs: performance.now() - start,
-    pid: proc.pid,
-  };
+  const captured = new Map<string, Identity>();
+  let running = true;
+  let sampler: Promise<void> | undefined;
+  const sampleTimer = setTimeout(() => {
+    if (!running) return;
+    sampler = recordDescendants(proc.pid, captured).then(() => undefined);
+  }, 200);
+  sampleTimer.unref();
+  try {
+    const [exitCode, stdout, stderr] = await Promise.all([
+      proc.exited,
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    running = false;
+    clearTimeout(sampleTimer);
+    if (sampler !== undefined) await sampler;
+    return {
+      exitCode,
+      stdout,
+      stderr,
+      elapsedMs: performance.now() - start,
+      pid: proc.pid,
+      captured,
+    };
+  } finally {
+    running = false;
+    clearTimeout(sampleTimer);
+    if (proc.exitCode === null) {
+      proc.kill("SIGKILL");
+      await proc.exited;
+    }
+  }
 }
 
 /** Poll until `pid` is no longer live or `ms` elapses. */
@@ -191,7 +259,7 @@ export async function goneWithin(pid: number, ms: number): Promise<boolean> {
 }
 
 /** Poll until `path` exists on disk or `ms` elapses. */
-export async function waitForFile(path: string, ms: number): Promise<boolean> {
+async function waitForFile(path: string, ms: number): Promise<boolean> {
   const deadline = performance.now() + ms;
   while (performance.now() < deadline) {
     if (existsSync(path)) return true;
@@ -200,10 +268,139 @@ export async function waitForFile(path: string, ms: number): Promise<boolean> {
   return false;
 }
 
-/** Readable surviving descendants of `pid` (empty array when none remain). */
-export async function survivingDescendants(pid: number): Promise<number[]> {
-  const rows = await captureDescendants(pid);
-  return rows === null ? [] : rows.map((row) => row.pid);
+/**
+ * Assert the process table is readable and `pid` has zero live descendants
+ * (including any previously captured identities that could have been reparented).
+ */
+export async function assertNoDescendants(
+  pid: number,
+  captured = new Map<string, Identity>(),
+  label?: string,
+): Promise<void> {
+  const recorded = await recordDescendants(pid, captured);
+  expect(recorded, `${label ?? "process table"} readable`).toBe(true);
+  expect([...captured.values()], `${label ?? "descendants"} empty`).toEqual([]);
+  const live = await captureDescendants(pid);
+  expect(live, `${label ?? "capture"} readable`).not.toBeNull();
+  expect(live, `${label ?? "capture"} empty`).toEqual([]);
+}
+
+/** Assert a timeout result exited 2 within `limitMs + 5 s`, named `stoppedFile`, and hid `earlierText`. */
+export async function assertTimeoutResult(
+  result: ScriptRunResult,
+  {
+    rule,
+    limitMs,
+    stoppedFile,
+    earlierText,
+  }: {
+    rule: string;
+    limitMs: number;
+    stoppedFile: string;
+    earlierText: string;
+  },
+): Promise<void> {
+  expectSpawnExit(result, 2);
+  expect(result.elapsedMs).toBeLessThan(limitMs + 5_000);
+  const seconds = Number((limitMs / 1000).toFixed(3));
+  expect(result.stderr).toContain(
+    `${rule}: could not check: reading the Markdown files took longer than ${seconds} s; stopped in ${stoppedFile}; give the check fewer files per run`,
+  );
+  expect(result.stderr).not.toContain(earlierText);
+  expect(result.stdout).toBe("");
+  expect(await goneWithin(result.pid, 5_000)).toBe(true);
+  await assertNoDescendants(result.pid, result.captured, `${rule} timeout`);
+}
+
+/** Assert timeout output under `GITHUB_ACTIONS=true` emits only the timeout annotation and no earlier findings. */
+export function assertCiTimeoutAnnotation(
+  result: ScriptRunResult,
+  rule: string,
+  stoppedFile: string,
+  earlierText: string,
+): void {
+  expectSpawnExit(result, 2, "GITHUB_ACTIONS timeout");
+  const lines = result.stdout.trim().split("\n").filter(Boolean);
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain(`::error title=${rule}%3A could not check::`);
+  expect(lines[0]).toContain(`stopped in ${stoppedFile}`);
+  expect(result.stdout).not.toContain(earlierText);
+  expect(result.stderr).not.toContain(earlierText);
+}
+
+/** Assert that every fault worker mode exits 2, never 0, and names the file. */
+export async function assertFaultWorkersExitTwo(
+  runWithWorker: (workerUrl: string) => Promise<ScriptRunResult>,
+  workers: FaultWorkers,
+  rule: string,
+  expectedFile: string,
+): Promise<void> {
+  for (const [label, workerUrl, detail] of [
+    ["throw", workers.throwUrl, "synthetic worker failure"],
+    ["silent close", workers.silentUrl, "ended without an answer"],
+    ["exit 0", workers.exitZeroUrl, "ended without an answer"],
+    ["malformed envelope", workers.malformedUrl, "unexpected reply"],
+    ["malformed ok payload", workers.malformedOkUrl, "malformed reply payload"],
+    ["missing ok value", workers.missingValueOkUrl, "unexpected reply"],
+  ] as const) {
+    const result = await runWithWorker(workerUrl);
+    expectSpawnExit(result, 2, label);
+    expect(result.stderr, label).toContain(
+      `${rule}: could not check: reading ${expectedFile} failed:`,
+    );
+    expect(result.stderr, label).toContain(detail);
+  }
+}
+
+/**
+ * Verify SIGTERM and SIGKILL stop a stalled worker cleanly with no surviving
+ * process or reparented descendant, cleaning up the subprocess even on failure.
+ */
+export async function assertSignalsLeaveNoProcess(
+  spawnWithReady: (readyFile: string) => ReturnType<typeof Bun.spawn>,
+  dir: string,
+): Promise<void> {
+  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+    const ready = join(dir, `ready-${signal}.flag`);
+    const proc = spawnWithReady(ready);
+    const captured = new Map<string, Identity>();
+    try {
+      expect(await waitForFile(ready, 10_000), `${signal} ready`).toBe(true);
+      await assertNoDescendants(proc.pid, captured, `${signal} while running`);
+      const start = performance.now();
+      proc.kill(signal);
+      const [code, stdout, stderr] = await Promise.all([
+        proc.exited,
+        new Response(proc.stdout as ReadableStream<Uint8Array>).text(),
+        new Response(proc.stderr as ReadableStream<Uint8Array>).text(),
+      ]);
+      expect(performance.now() - start).toBeLessThan(5_000);
+      expectSpawnExitNot({ exitCode: code, stdout, stderr }, 0, signal);
+      expect(await goneWithin(proc.pid, 5_000), `${signal} pid gone`).toBe(
+        true,
+      );
+      await assertNoDescendants(proc.pid, captured, `${signal} after exit`);
+    } finally {
+      if (proc.exitCode === null) {
+        proc.kill("SIGKILL");
+        await proc.exited;
+      }
+    }
+  }
+}
+
+/** Assert a long stderr output (> 100 KiB) matches every expected finding line in exact order. */
+export function assertExactLongFindings(
+  stderr: string,
+  rule: string,
+  expectedLines: readonly string[],
+): void {
+  expect(stderr.length).toBeGreaterThan(100_000);
+  const actual = stderr
+    .trim()
+    .split("\n")
+    .filter((line) => line.includes(`[${rule}]`));
+  expect(actual).toEqual([...expectedLines]);
 }
 
 /**
@@ -246,56 +443,5 @@ export function copyRecordDependencies(
   mkdirSync(sharedDir, { recursive: true });
   for (const name of ["guards.ts", "outcome.ts"]) {
     cpSync(join(repoRoot, "plugin/shared", name), join(sharedDir, name));
-  }
-}
-
-/** Verify every fault worker mode exits 2, never 0, and names the file. */
-export async function assertFaultWorkersExitTwo(
-  runWithWorker: (workerUrl: string) => Promise<ScriptRunResult>,
-  workers: FaultWorkers,
-  rule: string,
-  expectedFile: string,
-): Promise<void> {
-  for (const [label, workerUrl, detail] of [
-    ["throw", workers.throwUrl, "synthetic worker failure"],
-    ["silent close", workers.silentUrl, "ended without an answer"],
-    ["exit 0", workers.exitZeroUrl, "ended without an answer"],
-    ["malformed", workers.malformedUrl, "unexpected reply"],
-  ] as const) {
-    const result = await runWithWorker(workerUrl);
-    expectSpawnExit(result, 2, label);
-    expect(result.stderr, label).toContain(
-      `${rule}: could not check: reading ${expectedFile} failed:`,
-    );
-    expect(result.stderr, label).toContain(detail);
-  }
-}
-
-/** Verify SIGTERM and SIGKILL stop a stalled worker cleanly with no surviving process. */
-export async function assertSignalsLeaveNoProcess(
-  spawnWithReady: (readyFile: string) => ReturnType<typeof Bun.spawn>,
-  dir: string,
-): Promise<void> {
-  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
-    const ready = join(dir, `ready-${signal}.flag`);
-    const proc = spawnWithReady(ready);
-    expect(await waitForFile(ready, 10_000), `${signal} ready`).toBe(true);
-    expect(await survivingDescendants(proc.pid), `${signal} no child`).toEqual(
-      [],
-    );
-    const start = performance.now();
-    proc.kill(signal);
-    const [code, stdout, stderr] = await Promise.all([
-      proc.exited,
-      new Response(proc.stdout as ReadableStream<Uint8Array>).text(),
-      new Response(proc.stderr as ReadableStream<Uint8Array>).text(),
-    ]);
-    expect(performance.now() - start).toBeLessThan(5_000);
-    expectSpawnExitNot({ exitCode: code, stdout, stderr }, 0, signal);
-    expect(await goneWithin(proc.pid, 5_000), `${signal} pid gone`).toBe(true);
-    expect(
-      await survivingDescendants(proc.pid),
-      `${signal} descendants`,
-    ).toEqual([]);
   }
 }

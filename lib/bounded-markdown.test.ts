@@ -1,5 +1,11 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  mkdtempSync,
+  openSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -7,17 +13,16 @@ import {
   formatBoundedMarkdownFailure,
   MARKDOWN_READ_LIMIT_MS,
   runBoundedMarkdown,
+  stopWorker,
 } from "./bounded-markdown.ts";
+import { expectSpawnExit } from "./test-helpers/expect-spawn-exit.ts";
 import {
-  expectSpawnExit,
-  expectSpawnExitNot,
-} from "./test-helpers/expect-spawn-exit.ts";
-import {
+  assertNoDescendants,
+  assertSignalsLeaveNoProcess,
   goneWithin,
-  survivingDescendants,
-  waitForFile,
   writeFaultWorkers,
 } from "./test-helpers/markdown-limit-fixtures.ts";
+import { skipsOnWindows } from "./test-helpers/windows-skip.ts";
 
 const tempRoot = mkdtempSync(join(tmpdir(), "jig-bounded-md-"));
 afterAll(() => rmSync(tempRoot, { recursive: true, force: true }));
@@ -27,23 +32,45 @@ const helperUrl = pathToFileURL(
   join(import.meta.dir, "bounded-markdown.ts"),
 ).href;
 const cliUrl = pathToFileURL(join(import.meta.dir, "cli.ts")).href;
+const isString = (value: unknown): value is string => typeof value === "string";
 
 const echoWorkerPath = join(tempRoot, "echo-worker.ts");
 writeFileSync(
   echoWorkerPath,
-  `import { runMarkdownWorker } from ${JSON.stringify(helperUrl)};
+  `import { readFileSync } from "node:fs";
+import { runMarkdownWorker } from ${JSON.stringify(helperUrl)};
 interface Input {
-  mode: "ok" | "input" | "stall-second";
+  mode: "ok" | "input" | "stall-second" | "step-delays" | "read-path";
   payload?: string;
+  delaysMs?: number[];
+  path?: string;
+}
+function busyWait(ms: number): void {
+  const until = performance.now() + ms;
+  while (performance.now() < until) {
+    // Hold the worker thread synchronously.
+  }
 }
 runMarkdownWorker<Input, string>("test-echo", (input, onFile) => {
   onFile(0);
-  if (input.mode === "input") return { kind: "input", message: "empty.md is empty: nothing to check" };
+  if (input.mode === "input")
+    return { kind: "input", message: "empty.md is empty: nothing to check" };
   if (input.mode === "stall-second") {
     onFile(1);
     while (true) {
       // Hold the worker until terminated by the main thread.
     }
+  }
+  if (input.mode === "step-delays") {
+    for (let i = 0; i < (input.delaysMs?.length ?? 0); i++) {
+      onFile(i);
+      busyWait(input.delaysMs?.[i] ?? 0);
+    }
+    return { kind: "ok", value: "all-done" };
+  }
+  if (input.mode === "read-path") {
+    const text = readFileSync(input.path ?? "", "utf8");
+    return { kind: "ok", value: text };
   }
   return { kind: "ok", value: input.payload ?? "done" };
 });
@@ -61,7 +88,13 @@ test("ordinary run returns worker output, including long payloads past 100 KiB",
   const outcome = await runBoundedMarkdown<
     { mode: "ok"; payload: string },
     string
-  >(echoWorkerUrl, "test-echo", { mode: "ok", payload }, ["docs/a.md"]);
+  >(
+    echoWorkerUrl,
+    "test-echo",
+    { mode: "ok", payload },
+    ["docs/a.md"],
+    isString,
+  );
   expect(outcome).toEqual({ ok: true, value: payload });
 });
 
@@ -71,6 +104,7 @@ test("structured input errors preserve their exact message", async () => {
     "test-echo",
     { mode: "input" },
     ["empty.md"],
+    isString,
   );
   expect(outcome).toEqual({
     ok: false,
@@ -92,6 +126,7 @@ test("timeout stops the worker, names the file it was reading, and formats the e
     "test-echo",
     { mode: "stall-second" },
     ["docs/a.md", "docs/b.md"],
+    isString,
     { limitMs },
   );
   const elapsed = performance.now() - started;
@@ -119,12 +154,209 @@ test("timeout stops the worker, names the file it was reading, and formats the e
   );
 });
 
-test("worker throw, silent close, exit 0, malformed reply, missing file, and invalid limits all fail closed", async () => {
+test("controlled multi-file run shares one budget and stops after the first file completes", async () => {
+  const single = await runBoundedMarkdown<
+    { mode: "step-delays"; delaysMs: number[] },
+    string
+  >(
+    echoWorkerUrl,
+    "test-echo",
+    { mode: "step-delays", delaysMs: [180] },
+    ["docs/first.md"],
+    isString,
+    { limitMs: 500 },
+  );
+  expect(single).toEqual({ ok: true, value: "all-done" });
+
+  const combined = await runBoundedMarkdown<
+    { mode: "step-delays"; delaysMs: number[] },
+    string
+  >(
+    echoWorkerUrl,
+    "test-echo",
+    { mode: "step-delays", delaysMs: [180, 180, 400] },
+    ["docs/first.md", "docs/second.md", "docs/third.md"],
+    isString,
+    { limitMs: 500 },
+  );
+  expect(combined.ok).toBe(false);
+  if (!combined.ok && combined.kind === "timeout") {
+    expect(["docs/second.md", "docs/third.md"]).toContain(combined.file ?? "");
+  } else {
+    throw new Error(`expected timeout, got ${JSON.stringify(combined)}`);
+  }
+});
+
+test("an over-deadline reply cannot pass when the main event loop is delayed", async () => {
+  const outcomePromise = runBoundedMarkdown<
+    { mode: "step-delays"; delaysMs: number[] },
+    string
+  >(
+    echoWorkerUrl,
+    "test-echo",
+    { mode: "step-delays", delaysMs: [120] },
+    ["docs/late.md"],
+    isString,
+    { limitMs: 100 },
+  );
+  // Block the main event loop past both the deadline and the worker reply so
+  // both message and timer events are pending when the loop resumes.
+  const holdUntil = performance.now() + 260;
+  while (performance.now() < holdUntil) {
+    // Intentional synchronous hold to delay main-thread callback dispatch.
+  }
+  const outcome = await outcomePromise;
+  expect(outcome).toEqual({
+    ok: false,
+    kind: "timeout",
+    file: "docs/late.md",
+    limitMs: 100,
+  });
+});
+
+test("abort signal stops the worker or prevents startup", async () => {
+  const preAborted = new AbortController();
+  preAborted.abort();
+  const skipped = await runBoundedMarkdown(
+    workers.stallReadyUrl,
+    "stall",
+    {},
+    ["docs/a.md"],
+    isString,
+    { limitMs: 30_000, signal: preAborted.signal },
+  );
+  expect(skipped).toEqual({
+    ok: false,
+    kind: "error",
+    file: undefined,
+    message: "aborted",
+  });
+
+  const controller = new AbortController();
+  const started = performance.now();
+  const running = runBoundedMarkdown<{ mode: "stall-second" }, string>(
+    echoWorkerUrl,
+    "test-echo",
+    { mode: "stall-second" },
+    ["docs/a.md", "docs/b.md"],
+    isString,
+    { limitMs: 30_000, signal: controller.signal },
+  );
+  setTimeout(() => controller.abort(), 150);
+  const aborted = await running;
+  expect(performance.now() - started).toBeLessThan(5_000);
+  expect(aborted.ok).toBe(false);
+  if (!aborted.ok) {
+    expect(aborted.kind).toBe("error");
+    if (aborted.kind === "error") expect(aborted.message).toBe("aborted");
+  }
+});
+
+test("stopWorker turns unconfirmed termination failure or grace expiry on ok outcomes into errors", async () => {
+  const okOutcome = { ok: true as const, value: "clean" };
+  let unrefCalled = false;
+  const failing = await stopWorker(
+    {
+      terminate: () => Promise.reject(new Error("terminate failed")),
+      unref: () => {
+        unrefCalled = true;
+      },
+    },
+    okOutcome,
+    () => "docs/a.md",
+    200,
+    () => false,
+  );
+  expect(failing).toEqual({
+    ok: false,
+    kind: "error",
+    file: "docs/a.md",
+    message: "worker cleanup failed: terminate failed",
+  });
+
+  const alreadyExited = await stopWorker(
+    {
+      terminate: () => Promise.reject(new Error("already gone")),
+      unref: () => undefined,
+    },
+    okOutcome,
+    () => "docs/a.md",
+    200,
+    () => true,
+  );
+  expect(alreadyExited).toEqual(okOutcome);
+
+  const stuck = await stopWorker(
+    {
+      terminate: () => new Promise<number>(() => undefined),
+      unref: () => {
+        unrefCalled = true;
+      },
+    },
+    okOutcome,
+    () => "docs/b.md",
+    100,
+    () => false,
+  );
+  expect(unrefCalled).toBe(true);
+  expect(stuck).toEqual({
+    ok: false,
+    kind: "error",
+    file: "docs/b.md",
+    message: "worker did not stop within termination grace",
+  });
+});
+
+test.skipIf(
+  skipsOnWindows("file-system", "uses mkfifo to block a native read"),
+)(
+  "timeout settles within termination grace even if a worker blocks on a native FIFO read",
+  async () => {
+    const fifo = join(tempRoot, "blocked-read.md");
+    expectSpawnExit(
+      Bun.spawnSync(["mkfifo", fifo], { stdout: "pipe", stderr: "pipe" }),
+      0,
+    );
+    const started = performance.now();
+    try {
+      const outcome = await runBoundedMarkdown<
+        { mode: "read-path"; path: string },
+        string
+      >(
+        echoWorkerUrl,
+        "test-echo",
+        { mode: "read-path", path: fifo },
+        ["blocked-read.md"],
+        isString,
+        { limitMs: 200, terminateGraceMs: 200 },
+      );
+      expect(performance.now() - started).toBeLessThan(3_000);
+      expect(outcome).toEqual({
+        ok: false,
+        kind: "timeout",
+        file: "blocked-read.md",
+        limitMs: 200,
+      });
+    } finally {
+      // Open and close the write end so the unrefd workers open(2) returns.
+      try {
+        const fd = openSync(fifo, "w");
+        closeSync(fd);
+      } catch {
+        // Already closed or removed.
+      }
+    }
+  },
+  15_000,
+);
+
+test("worker throw, silent close, exit 0, malformed payloads, missing file, and invalid limits all fail closed", async () => {
   const thrown = await runBoundedMarkdown(
     workers.throwUrl,
     "test-fault",
     {},
     ["docs/a.md"],
+    isString,
     { limitMs: 5_000 },
   );
   expect(thrown.ok).toBe(false);
@@ -137,7 +369,9 @@ test("worker throw, silent close, exit 0, malformed reply, missing file, and inv
   for (const [label, url] of [
     ["silent close", workers.silentUrl],
     ["exit 0", workers.exitZeroUrl],
-    ["malformed reply", workers.malformedUrl],
+    ["malformed envelope", workers.malformedUrl],
+    ["malformed ok payload", workers.malformedOkUrl],
+    ["missing ok value", workers.missingValueOkUrl],
     ["missing file", pathToFileURL(join(tempRoot, "no-such-worker.ts")).href],
   ] as const) {
     const outcome = await runBoundedMarkdown(
@@ -145,6 +379,7 @@ test("worker throw, silent close, exit 0, malformed reply, missing file, and inv
       "test-fault",
       {},
       ["docs/a.md"],
+      isString,
       { limitMs: 5_000 },
     );
     expect(outcome.ok, label).toBe(false);
@@ -161,6 +396,7 @@ test("worker throw, silent close, exit 0, malformed reply, missing file, and inv
       "test-echo",
       { mode: "ok" },
       ["docs/a.md"],
+      isString,
       { limitMs: badLimit },
     );
     expect(outcome.ok, `limit=${badLimit}`).toBe(false);
@@ -173,61 +409,43 @@ test("no process is left after the limit, after SIGTERM, or after SIGKILL", asyn
 import { cli } from ${JSON.stringify(cliUrl)};
 import { formatBoundedMarkdownFailure, runBoundedMarkdown } from ${JSON.stringify(helperUrl)};
 cli(async () => {
-  const res = await runBoundedMarkdown(${JSON.stringify(workers.stallReadyUrl)}, "stall", {}, ["docs/a.md"], { limitMs: ${limitMs} });
+  const res = await runBoundedMarkdown(${JSON.stringify(workers.stallReadyUrl)}, "stall", {}, ["docs/a.md"], (v): v is string => typeof v === "string", { limitMs: ${limitMs} });
   if (res.ok) return 0;
   console.error(formatBoundedMarkdownFailure(res));
   return 2;
 });
 `;
+    const env: Record<string, string | undefined> = { ...process.env };
+    delete env.GITHUB_ACTIONS;
+    if (readyFile) env.JIG_TEST_READY_FILE = readyFile;
     return Bun.spawn([process.execPath, "-e", code], {
       cwd: tempRoot,
-      env: readyFile
-        ? { ...process.env, JIG_TEST_READY_FILE: readyFile }
-        : process.env,
+      env,
       stdout: "pipe",
       stderr: "pipe",
     });
   };
 
-  // 1. After the limit passes
   const limited = runner(400);
-  const [limitCode, limitOut, limitErr] = await Promise.all([
-    limited.exited,
-    new Response(limited.stdout).text(),
-    new Response(limited.stderr).text(),
-  ]);
-  expectSpawnExit(
-    { exitCode: limitCode, stdout: limitOut, stderr: limitErr },
-    2,
-  );
-  expect(limitErr).toContain("stopped in docs/a.md");
-  expect(await goneWithin(limited.pid, 5_000)).toBe(true);
-  expect(await survivingDescendants(limited.pid)).toEqual([]);
-
-  // 2. After SIGTERM and 3. After SIGKILL while the worker is stalled
-  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
-    const ready = join(tempRoot, `ready-${signal}.flag`);
-    const proc = runner(30_000, ready);
-    expect(await waitForFile(ready, 10_000), `${signal} worker ready`).toBe(
-      true,
-    );
-    expect(
-      await survivingDescendants(proc.pid),
-      `${signal} no child while running`,
-    ).toEqual([]);
-    const killStart = performance.now();
-    proc.kill(signal);
-    const [code, stdout, stderr] = await Promise.all([
-      proc.exited,
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
+  try {
+    const [limitCode, limitOut, limitErr] = await Promise.all([
+      limited.exited,
+      new Response(limited.stdout).text(),
+      new Response(limited.stderr).text(),
     ]);
-    expect(performance.now() - killStart).toBeLessThan(5_000);
-    expectSpawnExitNot({ exitCode: code, stdout, stderr }, 0, signal);
-    expect(await goneWithin(proc.pid, 5_000), `${signal} pid gone`).toBe(true);
-    expect(
-      await survivingDescendants(proc.pid),
-      `${signal} no descendants`,
-    ).toEqual([]);
+    expectSpawnExit(
+      { exitCode: limitCode, stdout: limitOut, stderr: limitErr },
+      2,
+    );
+    expect(limitErr).toContain("stopped in docs/a.md");
+    expect(await goneWithin(limited.pid, 5_000)).toBe(true);
+    await assertNoDescendants(limited.pid, undefined, "after limit");
+  } finally {
+    if (limited.exitCode === null) {
+      limited.kill("SIGKILL");
+      await limited.exited;
+    }
   }
+
+  await assertSignalsLeaveNoProcess((ready) => runner(30_000, ready), tempRoot);
 }, 30_000);

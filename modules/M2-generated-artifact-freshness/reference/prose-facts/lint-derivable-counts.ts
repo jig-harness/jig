@@ -32,7 +32,8 @@
 // Exit codes: 0 no finding; 1 a finding; 2 a prose file cannot be read or is
 // empty, the nouns file or the registry cannot be read or holds nothing, or
 // reading and searching the Markdown files exceeds the 60-second limit (in
-// which case the file being read is named and no partial findings are printed).
+// which case the current file is named once reading has begun, or a startup
+// failure is reported without a file name, and no partial findings are printed).
 //
 // Usage: lint-derivable-counts.ts [--nouns <file>] [--registry <facts.yaml>] <prose-file>...
 import { isMainThread } from "node:worker_threads";
@@ -47,7 +48,8 @@ import { blankCode, readRegularFile } from "../../../../lib/files.ts";
 import {
   couldNotCheck,
   type Finding,
-  reportFindings,
+  isFindingList,
+  finishFindings,
 } from "../../../../lib/findings.ts";
 import {
   forEachProseFile,
@@ -340,7 +342,8 @@ runMarkdownWorker<LintWorkInput, Finding[]>(RULE, (input, onFile) => {
   const registered = input.registeredPhrasings.map(phrasingPattern);
   const findings: Finding[] = [];
   const inputError = forEachProseFile(input.files, onFile, (content, repo) => {
-    findings.push(...lintProse(content, repo, nouns, registered));
+    for (const finding of lintProse(content, repo, nouns, registered))
+      findings.push(finding);
   });
   if (inputError !== undefined) return { kind: "input", message: inputError };
   return { kind: "ok", value: findings };
@@ -356,24 +359,21 @@ export async function lintDerivableCounts(
   const registeredPhrasings = loadRegisteredPhrasings(registryPath);
   if (registeredPhrasings instanceof Error)
     return couldNotCheck(RULE, registeredPhrasings.message);
-  const entries = proseEntries(process.cwd(), files);
+  const entries = proseEntries(process.cwd(), files, false);
   const outcome = await runBoundedMarkdown<LintWorkInput, Finding[]>(
     new URL(import.meta.url),
     RULE,
     { nouns: [...nouns], registeredPhrasings, files: entries },
     entries.map((entry) => entry.repo),
+    isFindingList,
     options,
   );
   if (!outcome.ok)
     return couldNotCheck(RULE, formatBoundedMarkdownFailure(outcome));
-  if (outcome.value.length) {
-    reportFindings(outcome.value);
-    return 1;
-  }
-  console.log(
+  return finishFindings(
+    outcome.value,
     `${RULE}: OK — no unchecked tally in ${files.length} file(s) (a judgement by shape: a false negative is possible)`,
   );
-  return 0;
 }
 
 if (isMainThread && import.meta.main)
