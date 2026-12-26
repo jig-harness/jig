@@ -1229,7 +1229,8 @@ The same hook refuses direct push and merge commands (and non-object JSON
 hook payloads) that the harness receives during an unattended drive pass.
 That check uses the pass environment and runs independently of the turn
 budget. Claude Code starts the guard through `runtime/drive-pass-start.ts`:
-when the guard does not load or crashes inside a drive pass, the call is
+inside a drive pass the guard runs in a child process, and when it does not
+load, crashes, is killed or gives no answer within 7 seconds, the call is
 refused, because nothing checked it. On POSIX hosts, the driver also wraps every spawned pass with a
 [pass-guard shim directory](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pass-guard-shim-directory)
 on `PATH` for those of `git`, `gh`, `glab` and `hub` found at installation

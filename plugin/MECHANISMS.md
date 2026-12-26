@@ -583,7 +583,8 @@ its own records (ledger, lease, mailbox), described below.
 - **If it fails.** The session sees a hook error and the call goes through.
   Inside a drive pass on Claude Code, where the guard also refuses direct
   pushes and merges, `runtime/drive-pass-start.ts` refuses the call when the
-  guard does not load or crashes. A defect is a Jig change.
+  guard ends without an answer or gives none within 7 seconds. A defect is a
+  Jig change.
 
 ### The audit: probes and judgement
 

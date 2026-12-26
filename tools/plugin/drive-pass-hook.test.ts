@@ -4,6 +4,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -16,6 +17,8 @@ import {
   spawnSync,
   withoutLeakyGitEnv,
 } from "../../plugin/shared/guarded-git-spawn.ts";
+import { load } from "../../plugin/shared/vendor/js-yaml.mjs";
+import { protectedPaths } from "../../packages/hub/src/work/merge-controls.ts";
 import { writeWorkingArtifact } from "./artifact.ts";
 
 /** The harness run from its sources: none is installed here. */
@@ -166,3 +169,27 @@ try {
     expect(out.mergeErr).toContain("refusing direct forge merge");
   },
 );
+
+test("a merge that touches the drive-pass rule or its start needs a person", () => {
+  const repo = join(import.meta.dir, "..", "..");
+  const config = load(
+    readFileSync(join(repo, ".config", "jig.yaml"), "utf8"),
+  ) as { pull_requests: { merge: { protected_paths: string[] } } };
+  const rule = readdirSync(join(repo, "plugin", "shared"))
+    .filter((name) => /^drive-pass-.*\.ts$/.test(name))
+    .map((name) => `plugin/shared/${name}`);
+  expect(rule).toContain("plugin/shared/drive-pass-guard.ts");
+  const paths = [
+    "plugin/hooks/hooks.json",
+    "plugin/hooks/turn-budget-guard.ts",
+    "plugin/runtime/drive-pass-start.ts",
+    ...rule,
+  ];
+  const found = protectedPaths({
+    paths,
+    regularPaths: paths,
+    checkRequired: false,
+    protectedGlobs: config.pull_requests.merge.protected_paths,
+  });
+  expect(found?.paths).toEqual(paths.toSorted());
+});

@@ -16,7 +16,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { PASS_GUARD_ENV } from "../turn-budget-guard.ts";
-import { PASS_GUARD_ENV as START_PASS_GUARD_ENV } from "../../runtime/drive-pass-start.ts";
+import {
+  ANSWER_LIMIT_MS,
+  PASS_GUARD_ENV as START_PASS_GUARD_ENV,
+} from "../../runtime/drive-pass-start.ts";
 
 const source = join(import.meta.dir, "..", "..");
 const REFUSAL =
@@ -100,6 +103,22 @@ function run(script: string[], input: string, pass: boolean, budget = "0") {
   };
 }
 
+/** A guard whose `runGuard` has this body. */
+const guard = (body: string) =>
+  write(GUARD, `export async function runGuard() { ${body} }`);
+
+/** Shortens the copy's own limit, so a guard that hangs is a short test. */
+function shortenLimit(root: string): void {
+  const file = join(root, "runtime/drive-pass-start.ts");
+  const text = readFileSync(file, "utf8");
+  const short = text.replace(
+    "ANSWER_LIMIT_MS = 7_000",
+    "ANSWER_LIMIT_MS = 500",
+  );
+  expect(short).not.toBe(text);
+  writeFileSync(file, short);
+}
+
 const remove = (file: string) => (root: string) => rmSync(join(root, file));
 const write = (file: string, text: string) => (root: string) =>
   writeFileSync(join(root, file), text);
@@ -148,6 +167,83 @@ test.each<[string, (root: string) => void]>([
   const result = run(registered(root), ALLOWED, true);
   expectSpawnExit(result, 2);
   expect(result.stderr).toContain(REFUSAL);
+});
+
+test.each([
+  ["ends the process with 0", "process.exit(0);", "status 0"],
+  ["ends the process with 1", "process.exit(1);", "status 1"],
+  ["ends the process with 3", "process.exit(3);", "status 3"],
+  ["returns nothing", "", "returned undefined"],
+  ["returns a status that is no answer", "return 3;", "returned 3"],
+  [
+    "is killed",
+    'process.kill(process.pid, "SIGKILL"); await Bun.sleep(5000);',
+    "SIGKILL ended it",
+  ],
+  [
+    "is terminated",
+    'process.kill(process.pid, "SIGTERM"); await Bun.sleep(5000);',
+    "SIGTERM ended it",
+  ],
+  [
+    "waits for something that never comes",
+    "await new Promise(() => {});",
+    "no answer",
+  ],
+])(
+  "inside a drive pass the call is refused with a reason when the guard %s",
+  (_label, body, cause) => {
+    const root = pluginCopy();
+    guard(body)(root);
+    const result = run(registered(root), ALLOWED, true);
+    expectSpawnExit(result, 2);
+    expect(result.stderr).toStartWith(`${REFUSAL} (`);
+    expect(result.stderr).toContain(cause);
+    expect(result.stderr.trimEnd()).not.toContain("\n");
+  },
+);
+
+test.each<[string, (root: string) => void]>([
+  ["its input never ends", () => undefined],
+  [
+    "the guard never settles",
+    guard("setInterval(() => {}, 1000); await new Promise(() => {});"),
+  ],
+  ["the guard blocks its process", guard("Bun.sleepSync(60_000); return 0;")],
+])(
+  "inside a drive pass the call is refused within the start's own limit when %s",
+  async (_label, damage) => {
+    const root = pluginCopy();
+    shortenLimit(root);
+    damage(root);
+    const hook = Bun.spawn([process.execPath, ...registered(root)], {
+      cwd: scratch,
+      stdin: "pipe",
+      stdout: "ignore",
+      stderr: "pipe",
+      env: { ...process.env, [PASS_GUARD_ENV]: "1", JIG_TURN_BUDGET: "0" },
+      timeout: 20_000,
+    });
+    // Part of a payload, and the pipe stays open.
+    hook.stdin.write('{"tool_name":');
+    await hook.stdin.flush();
+    const [stderr, exitCode] = await Promise.all([
+      new Response(hook.stderr).text(),
+      hook.exited,
+    ]);
+    expectSpawnExit({ exitCode, stdout: "", stderr }, 2);
+    expect(stderr).toBe(`${REFUSAL} (it gave no answer within 0.5 s)\n`);
+  },
+  30_000,
+);
+
+test("the start's own limit is well inside the hook's", () => {
+  const { hooks } = JSON.parse(
+    readFileSync(join(source, "hooks", "hooks.json"), "utf8"),
+  ) as { hooks: { PreToolUse: { hooks: { timeout: number }[] }[] } };
+  const seconds = hooks.PreToolUse[0]?.hooks[0]?.timeout ?? 0;
+  expect(ANSWER_LIMIT_MS).toBeGreaterThan(0);
+  expect(ANSWER_LIMIT_MS).toBeLessThanOrEqual((seconds * 1000) / 2);
 });
 
 test.each<[string, (root: string) => void]>([
