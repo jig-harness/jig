@@ -20,11 +20,11 @@ one the hub starts; a **drive** is all runs for one pull request from pickup to 
 **The first version in short:**
 
 - Delivers **rules, skills and reference texts** to Claude Code, Codex and OpenCode.
-- One approval per version covers all machines; a drive keeps its version unless withdrawn.
+- One approval per version covers all machines. A pull request keeps its version through the drive.
 - A run sees only parts admitted for its repository; if it cannot get them, it does not start.
 - Jig starts **no hook or tool server** from it. Skill scripts run only in isolated managed runs on
-  machines that opt in (off by default); elsewhere a file allowlist applies. The manifest reserves
-  `imports` for plugins without a second format.
+  machines that opt in (off by default). Elsewhere a file allowlist applies. The manifest reserves
+  `imports` for passive and native plugin delivery.
 
 ## How the shared repository describes itself
 
@@ -56,14 +56,14 @@ What it means, exactly:
   `references` name files. Overlapping claims (including inside a skill folder) and empty matches
   are errors.
 - `when.repositories` controls **admission** (which entries enter a run's folder at all; one match
-  suffices). `when.paths` is **reading advice** only (lists a rule in the index with its path
-  pattern rather than inlining it, and never withholds a file). Scope is written out, never guessed.
+  suffices). Use `when.paths` on rules to add their path pattern to the index as **reading advice**.
+  The pattern affects inlining only. Repository scope comes from the manifest.
 - A skill's header `name` must match its folder name
   ([Agent Skills format](https://agentskills.io/specification)). `as: payments` prepends `payments-`
   inside the shared prefix. **Name clashes are checked on the final rendered name** after both
   prefixes (`acme:payments-tax` in Claude Code, `acme-payments-tax` in OpenCode), across all entries
   even when no repository gets both, and at launch against skills the client already loads
-  (built-in, Jig's own, or at the desk the person's own).
+  (built-in, Jig's own, or at the desk the person's own). Refuse if the effective names are unknown.
 - Case-only path collisions are errors (macOS and Windows). Links leaving a skill's folder are
   reported, because outside files do not travel.
 
@@ -76,8 +76,7 @@ Three layouts it has to fit:
 | A plugin marketplace repository | `plugins/writing/skills/*` for local skills in version 1; external or whole plugins use `imports` ([below](#importing-plugins)) |
 
 **Without the file** nothing can be approved; `jig shared init` finds `SKILL.md` folders and
-proposes a manifest for a person to edit. **Known deferred kinds** (`hooks`, and `imports` entries
-in version 1) are named as left out; unknown kinds are errors. `jig shared check` executes nothing,
+proposes a manifest for a person to edit. `hooks` is a known deferred kind. Unknown kinds are errors. `jig shared check` executes nothing,
 runs in CI, and any error blocks approval.
 
 ## The kinds, and what each agent program does with them
@@ -90,7 +89,7 @@ runs in CI, and any error blocks approval.
 | **References**: long texts | One index line | The same | The same |
 | Agents: named helper | Later: plugin folder | Later: `agents.<name>.config_file` | Later: `agents` setting |
 | Commands: user-started prompt | Later: plugin folder | None ([custom prompts](https://learn.chatgpt.com/docs/custom-prompts) deprecated); becomes a skill | Later: `commands` setting |
-| Hooks, and scripts Jig runs | Later: run as soon as plugin loads | Later: need review per hook | Later: plugins are code |
+| Hooks, and scripts Jig runs | Later: hooks run at their event | Later: review and trust non-managed hooks | Later: plugins can run code on load |
 | Tool servers (MCP) | Last, through a broker | The same | The same |
 
 **The text and its index.** Jig builds one text per run: precedence order, always-applied rules, and
@@ -106,8 +105,8 @@ repository first.
 
 **A fourth program.** Each entry in [`tools.ts`](../packages/harness/src/tools.ts) gains one adapter
 ([ADR-0026](../docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)) returning arguments,
-settings, mounts and undelivered parts. Callers stay unchanged; Antigravity cannot take
-shared-content work until added.
+settings, mounts and undelivered parts. Once this interface exists, adding a client needs only its
+adapter. Antigravity cannot take shared-content work until it has one.
 
 ## Which parts reach which run, and what wins
 
@@ -123,42 +122,41 @@ When texts disagree, the first wins:
 3. The shared rules.
 4. The procedure the run follows.
 
-The code repository wins over the shared one. Because an agent can still misread prose, **what must
-always hold becomes a required check, not a text**. `jig` is refused as a shared prefix, and
-final-name clashes with already-loaded skills refuse start.
+The code repository wins over the shared one. Put **what must always hold in a required check**.
+Jig reserves the `jig` prefix. The order above guides the model and the acceptance tests.
 
 ## Versions
 
-**A version** is a source, a full commit and a canonical digest over every delivered file's path,
-mode and hash
+**A version** is a source, a full commit and a canonical digest over the manifest and candidate
+files' paths, modes and hashes before repository selection
 ([protocol recipe](hub-protocol/ordering-and-recovery.md#canonical-encodings-and-digest-definitions)),
 refusing symbolic links and escaping paths. A branch or tag is never a version.
 
 **Taking a new one.** `jig shared approve <commit>` fetches, runs `check`, and shows what changed,
-every new or changed script, every imported plugin's executable parts, and **everything left out**.
+new or changed scripts, declared executable components of imports, and **everything left out**.
 Confirming records source, commit, digest, approved model providers for private content, person and
 time. **Going back** approves an older commit; nothing follows the default branch automatically.
 
 **One approval for all machines; one version per drive.** The hub operator approves one version for
 all machines. The hub pins it at a drive's first offer and keeps it until merge; newer approvals
-apply only to later drives. **Withdrawing (`jig shared withdraw <commit>`)** is the only thing that
-changes a drive's version:
+apply when pinning a pull request for the first time. **Withdrawing (`jig shared withdraw <commit>`)**
+stops further launches using that version. The pull request keeps its pin:
 
 - The hub stops new offers, refuses claims of open offers, **and fences launch admission
   (`effect.reserve` and `effect.consume` for `launch`)**, including **later review pages under the
   same claim** ([review page admission](hub-protocol/ordering-and-recovery.md#review-page-admission)),
   even where cached.
-- Waiting drives pause until `--use <approved commit>` moves them (recorded). Launches whose
-  `effect.consume` already committed keep running and Work lists them for a person to stop; a
-  claimed attempt whose launch was not yet admitted is fenced.
+- Waiting drives pause. Work lists launches already admitted at `effect.consume`, including ones
+  that have yet to spawn, for a person to stop. Withdrawal and launch admission use the same
+  transaction boundary so a concurrent withdrawal has a defined cutoff.
 
 **Authority and named decision record.** The hub operator approves and withdraws for the hub; each
 person does so for their desk (hub withdrawal does not reach desks). Each machine sets limits the
 hub cannot lift (accepted shared repo, allowed import sources, allowed code repos, script and native
 import opt-ins). Moving version selection out of per-repo policy (`OP-EXT-16`, `OP-ID-10`) needs
-**its own decision record before step 3 (managed runs)**: *who may set, limit and withdraw the
-shared version, clear model providers for private content, and approve or withdraw imported plugins*
-(and whether a code repository must opt in first).
+**Shared version and import authority**, a decision record before step 3. It settles who can
+set, limit, withdraw or restore a pin, clear model routes for private content, and approve or
+withdraw imports. It also settles whether a code repository must opt in first.
 
 ## Delivery
 
@@ -182,73 +180,68 @@ checkout skills are disabled by path ([tried](#what-was-tried-and-what-was-only-
   program files there, and mounts it read-only into
   [the agent's isolation](../packages/README.md#the-agents-isolation) outside the checkout.
 - **At the desk**, `jig shared start claude|codex|opencode` reads the checkout's remote, picks
-  admitted parts and starts the person's program joined with their settings using their Git sign-in
-  and local approval; sessions started another way get nothing. `jig run` uses it for Claude Code
-  only.
+  admitted parts using the person's Git sign-in and local approval, then starts the program with
+  its existing settings and Jig's delivery options. The launcher is the entry point in version 1.
 
-**Offline cache:** when GitHub does not answer, a cached version still runs if its commit was
-verified on the default branch at fetch and its digest matches; hub claims and launches still check
-live withdrawal.
+**Offline cache:** a verified digest and recorded default-branch ancestry at fetch let cached
+bytes serve when GitHub is down. Check live hub approval at claim and launch, or current local
+approval at each desk start. An unreadable or withdrawn approval stops a new launch.
 
 ## Importing plugins
 
-A shared repository may name external **plugins** under a top-level `imports` key reserved in
-version 1's manifest so no second format is needed later:
+Version 1 accepts `imports: []`. A populated list requires import support. Step 4 reads:
 
 ```yaml
 imports:
   - name: sql-lint
-    for: [claude-code, codex]       # target programs
+    for: [claude-code, codex]       # destination clients
     source: { git: "https://github.com/acme/sql-plugin", path: "plugin" }
-    commit: "a1b2c3d4e5f6..."       # immutable commit, or exact package version
-    digest: "sha256:..."            # digest over all resolved files
-    purpose: "SQL migration checks and skills"
-    mode: passive                   # passive (default) or native
+    commit: "a1b2c3d4e5f6..."       # full commit in real entries
+    digest: "sha256:..."            # digest of the pinned source tree
+    purpose: "SQL migration guidance"
+    mode: passive                   # default
+    select: { skills: ["skills/greet"] }
     when: { repositories: ["acme/shop-*"] }
-    claude_code: { plugin: "sql-lint" }
 ```
 
-Neutral fields come first (`name`, `for`, `source`, immutable `commit` or exact `version` with
-`digest`, `purpose`, `mode`, `when`, `public`), followed by optional per-program keys (plugin ID,
-marketplace path, package options). **One-program plugins:** passive extraction can still deliver
-standard `SKILL.md` files and texts from a Claude Code or Codex plugin to all three programs;
-executable parts and native-only imports give unlisted programs **nothing**. `check` and `approve`
-print a per-program matrix showing what each program gets or skips, attempt receipts record it,
-`start` prints a notice, and an import marked `required` for an unsupported program fails closed.
+The neutral fields also allow `public` and `required`. A package source can later use an exact
+`version` and digest. Native mode adds per-client keys for plugin identity and a verified dependency
+list under the same schema. An import can select portable skills or references from a plugin for
+any listed client. Other clients skip it. `check`, `approve`, `start` and attempt records show
+delivery and skips per client. A required skip blocks approval or launch. Missing bytes for an
+import already approved for delivery make the run wait.
 
-**What each program can really do** (documents read 26 December 2026; offline trials
-[below](#what-was-tried-and-what-was-only-read)):
+**What the programs support** (docs read 26 December 2026, [offline trials below](#what-was-tried-and-what-was-only-read)):
 
 | Program | Mechanism, pinning and limits |
 | --- | --- |
-| **Claude Code** ([manifest](https://code.claude.com/docs/en/plugins/manifest-reference), [marketplaces](https://code.claude.com/docs/en/plugins/marketplace-reference), [settings](https://code.claude.com/docs/en/settings-reference), [org](https://code.claude.com/docs/en/plugins/org)) | `--plugin-dir` loads a local folder for one session (blocked by managed `disableSideloadFlags`). Marketplaces use `extraKnownMarketplaces` and `enabledPlugins` (`<name>@<marketplace>`), with relative, Git/GitHub (`ref` + `sha`), npm, archive (`sha256`) and local `command` sources. Managed `strictKnownMarketplaces`/`blockedMarketplaces` filter only the marketplace source, not external plugin entries inside it. `CLAUDE_CODE_PLUGIN_SEED_DIR` serves read-only caches |
-| **Codex** ([plugins](https://learn.chatgpt.com/docs/plugins), [packaging](https://developers.openai.com/plugins/build/plugins), [config](https://learn.chatgpt.com/docs/config-file/config-reference)) | No `--plugin-dir` flag. Marketplaces (`.agents/plugins/marketplace.json`) sit in `marketplaces.<name>` (`source_type` `git` or `local`, `source`, optional `ref`, `sparse_paths`) and enable via `plugins."<name>@<marketplace>".enabled = true`; enterprise rules live in `requirements.toml`. Managed runs pass `--disable plugins` |
-| **OpenCode** ([plugins](https://opencode.ai/docs/plugins/), [config](https://opencode.ai/docs/config/)) | Plugins are **executable JavaScript or TypeScript code** (npm packages, Git specs with commit hash and `::path:`, or local files/directories) in `opencode.json(c)` `plugins` or `.opencode/plugins/` and `~/.config/opencode/plugins/`. Exact npm versions and full commit hashes stay pinned; ranges/branches auto-update. Managed runs block them via `policies` (`plugin.use` `deny`); passive skills need no plugin |
+| **Claude Code** ([manifest](https://code.claude.com/docs/en/plugins/manifest-reference), [CLI](https://code.claude.com/docs/en/cli-reference), [marketplaces](https://code.claude.com/docs/en/plugins/marketplace-reference), [settings](https://code.claude.com/docs/en/settings-reference), [organization controls](https://code.claude.com/docs/en/plugins/org)) | `--plugin-dir` loads a local plugin for one session unless managed `disableSideloadFlags` blocks it. `extraKnownMarketplaces` registers catalogs and `enabledPlugins` selects `name@marketplace`. Git catalogs pin via full SHA in `ref`. Separate Git plugin entries use `sha`. Entries can also name relative paths, npm packages, archives with `sha256`, or commands that run at install, update and session load. Managed marketplace lists match catalog sources; Jig checks plugin sources itself. `CLAUDE_CODE_PLUGIN_SEED_DIR` can serve prefilled caches in place |
+| **Codex** ([plugins](https://learn.chatgpt.com/docs/plugins), [packaging](https://developers.openai.com/plugins/build/plugins), [config](https://learn.chatgpt.com/docs/config-file/config-reference), [managed configuration](https://learn.chatgpt.com/docs/enterprise/managed-configuration)) | No `--plugin-dir` in the tested CLI. Catalogs live at `.agents/plugins/marketplace.json`. `marketplaces.<name>` in `config.toml` takes `source_type` (`git` or `local`), `source`, optional Git `ref` (which accepts a commit) and `sparse_paths`. Enable with `plugins."<name>@<marketplace>".enabled = true`. Admin `requirements.toml` can restrict plugins and marketplaces. Jig currently passes `--disable plugins` in managed runs |
+| **OpenCode** ([plugins](https://opencode.ai/docs/plugins/), [config](https://opencode.ai/docs/config/), [policies](https://opencode.ai/docs/policies/)) | Plugins can run JavaScript or TypeScript on load. `plugins` in `opencode.json(c)` names npm or Git packages (including `::path:`) and local directories. Discovery also loads JavaScript or TypeScript files in project or user plugin directories. Exact npm versions and full Git hashes pin the top-level source; ranges and branches can update. Jig currently denies `plugin.use` in managed runs. The `skills` array works independently |
 
-**Trust and two delivery ways.** Hooks, tool servers, language servers, scripts and OpenCode code
-run as soon as a plugin loads (in OpenCode even during config inspection), and a marketplace can
-swap targets under one name. Jig never hands a live marketplace to an agent: it resolves every
-import to its commit or exact version and content digest, and the shared version's one approval
-commits to those bytes and lists every executable part, dependency and licence. Comparing **(a)
-passive extraction** (Jig fetches the pinned plugin and delivers only passive skills and texts
-through the shared-scaffolding adapters) against **(b) native loading** (the program loads the
-whole verified plugin from Jig's cache via `--plugin-dir`, a local Codex marketplace in an isolated
-home, or an explicit local OpenCode directory, never installing in real homes):
+**One approval.** Jig fetches exact sources itself, verifies their digests and keeps a local
+snapshot. The shared version approval records import digests, known executable parts, dependencies
+and licences. Each client receives only the approved snapshot or a projection. Depending on the
+client and component, execution can happen during install, at startup, at an event or on demand.
 
-| Aspect | (a) Passive extraction | (b) Native whole-plugin loading |
+| Aspect | (a) Passive files, step 4 | (b) Native plugin, later |
 | --- | --- | --- |
-| Managed runs | Same isolation and adapters as shared entries; offline from cache; zero new execution | Off by default; per-machine allowlist by import name and digest; runs in isolation with checkout/history reach; network/MCP blocked unless brokered |
-| Desk session | Safe via `jig shared start` with file allowlist and shell-expansion off | Runs with the person's full rights and hits managed locks (`disableSideloadFlags`, `policies`); later, opt-in per import |
-| Updates | New commit or digest needs a new shared-version approval | Same; program auto-updaters stay off and approval diffs every executable part |
-| Withdrawal | Fences offers, claims and launches; desk `start` drops it | Same, because Jig delivers from cache rather than installing in real homes |
-| Vanished source | Cached digest keeps running; uncached fails closed (`bundle-unavailable`) | Same |
-| Skill name clash | Jig prefixes imported skills and checks final rendered names | Native plugins keep their own prefix; duplicate plugin names or built-in clashes fail check |
-| Dependencies | Ignored (missing passive companion noted in `check`) | Every transitive dependency must be pinned (commit/version + digest) and approved (Claude auto-installs `dependencies`); unpinned trees refused |
-| Licence & private | Licence recorded at approval; private imports obey the public-repo pair, `public: true` and provider-clearance rules | Same; host fetches outside isolation with machine credentials, never given to the agent |
+| Managed runs | Read selected Git objects without checkout, submodules, filters or vendor install. Apply the file allowlist, header filtering and shell-block checks regardless of the machine script opt-in | Off by default. Allow by import name and digest, with isolation and adapter checks below |
+| Desk sessions | Same files via `jig shared start`. Text can still induce tool use | Later, opt-in. Honor admin locks. Use a separate launch profile and a verified local snapshot. Executable components run with the session's rights |
+| Update or withdrawal | Changed digest needs a new shared approval. A withdrawn import fences launches of the dependent version. Desk uses local approval | Same. Disable refresh and dependency installation in the client |
+| Source vanishes | Verified cache and current approval suffice. Otherwise report `bundle-unavailable` | Same |
+| Names and dependencies | Check final names after prefixing, and report omitted dependencies or missing companions | Keep native names and check collisions. Resolve and approve every dependency by digest before a client can load it |
+| Licence and private sources | Confirm copying is permitted. Private sources follow source, destination and public-pair rules | Same. Fetch outside the run; keep Git credentials on the machine |
 
-This confirms the lean: **(a) ships early** (step 4, right after managed runs; cross-program skills,
-no new execution) and **(b) comes later** with hooks (by import name and digest, off by default in
-managed runs, later at the desk; tool servers still last through a broker).
+**Before tool servers ship.** Claude Code rejects native imports declaring `.mcp.json` or
+`mcpServers` in any form and retains `--strict-mcp-config`. Codex rejects portable
+`mcp.json`, compatibility `.mcp.json` and manifest server declarations. It enables only the approved
+local catalog in an isolated profile or keeps plugins off. OpenCode keeps executable plugins denied.
+Before the broker, admit only allowlisted declarative components. Reject unknown components, hooks,
+servers, scripts and executable dependencies. Even after the broker, executable plugins need
+confinement that covers local process launch. Test refusal before launch with a local standard
+input/output server, declared inline and by file where supported. Test an executable OpenCode
+plugin and, where supported, a working declarative fixture.
 
 ## Trust
 
@@ -274,8 +267,8 @@ desk**, whatever the person's program allows, up to their files and sign-ins.
   allows scripts**, a file allowlist applies: a skill may hold only Markdown, plain text and
   pictures, by a fixed extension list and without executable mode or `#!` first line; a skill with
   any other file is left out whole and named at approval (references always follow this allowlist).
-  **This allowlist is a packaging rule, not a sandbox:** approved text companions remain readable by
-  interpreters, and text can still hold commands an agent types.
+  The allowlist governs packaging. An interpreter can still read approved text, and an agent
+  can run a command it reads there.
 
 **A stranger's pull request.** In the shared repository it changes nothing until merged and
 approved; both approval and each machine verify the commit lies in the default branch's history
@@ -286,12 +279,12 @@ in managed runs.
 reaches a public code repository only when **both** hold: the owner named that pair, and the entry
 has `public: true` (unknown visibility counts as public; same at the desk). **Destination
 approval:** for private shared content, the approver (hub operator for managed runs; person at the
-desk) explicitly clears which model providers may receive it as part of approving the shared version
-(bounded by each machine's routes); a provider's access to a code repository grants no clearance for
-private shared content, and no provider list goes in the manifest.
+desk) explicitly clears the actual model destinations as part of the approval, within machine
+limits. Check the effective route before launch and before disclosure. Fail closed if routes or
+fallbacks cannot be limited to approved destinations. Code repository access grants no clearance.
 
-**Secrets.** `check` refuses apparent credentials (naming the file, not the value); nothing in the
-shared repository may be secret. The hub and logs see only names, commits and digests.
+**Secrets.** Keep secrets out of the shared repository. `check` reports the file path when it
+finds an apparent credential. Shared-content fetch and approval logs omit file bodies.
 
 ## When something is wrong
 
@@ -300,7 +293,7 @@ A run never starts without the shared content it should have. It waits, and Work
 | What happened | What Jig does | What a person reads |
 | --- | --- | --- |
 | GitHub unreachable, version cached | Runs | Nothing |
-| GitHub unreachable, not cached | Another machine may take it; else bounded backoff (e.g. 5 tries over 1 hour), then waits for a person | "Shared content acme@3f2a91c is not on this machine, and GitHub did not answer" |
+| GitHub unreachable, not cached | Another machine may take it; else bounded backoff (at most 5 retries within 1 hour per work item), then waits for a person | "Shared content acme@3f2a91c is not on this machine, and GitHub did not answer" |
 | Commit missing, unmerged, source refused, or digest differs | Waits for a person | Which failed, and the command to inspect |
 | No approved version, or drive's version withdrawn | No offer, claim or launch admitted | "No approved version of acme/agent-kit", or withdrawn commit and actor |
 | Too big, or final-name clash | Approval or start refuses | Limit and largest files, or both names/paths |
@@ -309,14 +302,12 @@ A run never starts without the shared content it should have. It waits, and Work
 The attempt record repeats what approval left out. At the desk, `start` prints the same reasons and
 starts nothing unless told `--without-shared`.
 
-**Limits.** A version: 500 files, 5 MiB total, 1 MiB per file, 64 KiB manifest; Git calls are
-bounded ([ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md)). Text: 32 KiB rules, 16
-KiB index (~12,000 tokens). Managed runs and files have no command-line limit. Desktop Codex passes
-`developer_instructions` (its `model_instructions_file` replaces built-in base instructions rather
-than appending) and hits OS limits (Linux 128 KiB per argument; Windows 32,767 characters, 8,191 via
-`.cmd`). When exceeded, **`jig shared start codex` fails closed by default**; an explicit opt-in
-`--rules-file-pointer` mode sends a short `developer_instructions` order requiring Codex to read the
-generated rules file first, and records that mode.
+**Limits.** A version: 500 files, 5 MiB total, 1 MiB per file, 64 KiB manifest. Bound Git calls
+([ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md)), rules to 32 KiB and the index
+to 16 KiB. Send shared managed prompts on standard input. At the desk, budget the full encoded
+launch, including existing settings. Codex's `model_instructions_file` replaces built-in instructions.
+`jig shared start codex` fails closed if `developer_instructions` exceeds launch or client limits.
+The explicit `--rules-file-pointer` opt-in records that mode and requires a read before work.
 
 ## What it reuses of the protocol, and what must change
 
@@ -329,7 +320,7 @@ generated rules file first, and records that mode.
   [ADR-0034](../docs/adr/ADR-0034-rolling-upgrades-after-hub-activation.md)): (1) machines advertise
   shared-content support so the hub offers such work nowhere else; (2) `bundle-unavailable` carries
   a closed cause, giving transient causes a **bounded** retry cap before waiting for a person, while
-  permanent causes wait at once.
+  permanent causes wait at once. Count retries across machines and dispatcher restarts.
 
 ## Build order
 
@@ -340,7 +331,7 @@ generated rules file first, and records that mode.
    and Windows (spaces, other alphabets, long texts, fail-closed Codex limit and explicit
    `--rules-file-pointer` mode). Acceptance check: adapters preserve existing settings and policy
    (including `disableSkillShellExecution` without disabling Jig's hook guard) and refuse final-name
-   clashes with loaded skills.
+   clashes with loaded skills. Refuse when an admin lock or an unsupported client stops delivery.
 3. **Managed runs:** the named authority decision record and
    [scoped activation](https://github.com/jig-harness/jig/issues/3582) first; then additive protocol
    fields gated by **generated-schema checks (`ADR-0020`) and mixed-version compatibility tests
@@ -348,18 +339,17 @@ generated rules file first, and records that mode.
    offer with `contextBundles[]`; then offers for one small repository on Linux. Done when: a rule
    and a skill reach a real isolated run of each program; adapters preserve existing settings and
    policy (Jig's Claude guard, OpenCode `plugin.use`/`provider.use` policies), keep checkout skills
-   out of managed runs, and read ordinary and nested repository instructions from the trusted base
+   out of native discovery, and read ordinary and nested instructions from the trusted base
    revision ([`working-rules.ts`](../packages/harness/src/working-rules.ts)); a contradicting
    repository rule wins; the patch stays clean; withdrawal holds between offer and claim **and** at
    launch admission (including later review pages under one claim); every failure row and bounded
    retry cap has a test.
 
-**Later, in order:** if daily or weekly work of the first adopter depends on named agents or
-commands on all three programs, text-only **agents and commands** ship next before that rollout is
-called done (with work-kind selection); **step 4**, passive plugin imports (way (a)); **step 5**,
-hooks, Jig-started scripts, native plugin imports (way (b), opt-in per machine/import, off by
-default in managed runs, later at the desk; [ADR-0032](../docs/adr/ADR-0032-procedure-permissions.md))
-and non-GitHub hosts; **last**, brokered read-only tool servers approved per machine.
+**Later, in order:** if the first adopter's daily work depends on **agents or commands**, ship
+those next before calling that rollout complete. Step 4 adds passive imports. Step 5 adds hooks,
+Jig-started scripts ([ADR-0032](../docs/adr/ADR-0032-procedure-permissions.md)), native imports that
+pass the pre-broker checks, and non-GitHub hosts. Brokered read-only servers, approved per machine,
+come last. Whole executable plugins require the launch boundary described above.
 
 **What waits for Jira, Okta or teams:** nothing in steps 1–3. Browser approval waits for company
 sign-in; per-team scope waits for [teams](https://github.com/jig-harness/jig/issues/3586). Step 3
@@ -373,20 +363,20 @@ record.
 2. **Skill scripts:** allowed only in isolated managed runs once a machine opts in (off by default);
    elsewhere the file allowlist applies (packaging rule; approved text companions remain
    interpreter-readable).
-3. **Approval and drive pinning:** one approval per version for all machines; a drive keeps its
-   version from start to end unless withdrawn (fencing offers, claims and launch admission).
+3. **Approval and drive pinning:** one approval per version for all machines. A pull request
+   keeps its pin from start to end. Withdrawal fences offers, claims and launch admission.
 4. **Desk sessions:** starting the agent with `jig shared start` is enough at first.
 5. **Private shared content in a public code repository:** only for owner-named pairs and entries
    marked `public: true`.
-6. **Agents and commands:** out of version 1, unless daily or weekly work of the first adopter
-   depends on them; then they ship next (text only) before the rollout is called done.
+6. **Agents and commands:** out of version 1. If the first adopter's daily work depends on them,
+   they ship next before that rollout is called done.
 
 ## Open question for the owner
 
-1. **Should passive plugin imports (way (a)) wait for step 4 right after version 1, or ship inside
-   version 1 (steps 1–3)?** Recommended: **step 4**, reserving `imports` in version 1's manifest so
-   no format change is needed. External-repository fetching, source allowlists and licence checks
-   would delay single-repository delivery unless the first adopter already needs an external plugin.
+**Does the first adopter need passive plugin imports for version 1?** Default to step 4, right
+after version 1. Adding them to version 1 adds a second fetch and approval path for pinned sources,
+including source access, digest verification and licence checks. It also adds extraction and delivery
+tests for required parts, name clashes, cache failures and withdrawal.
 
 ## What was tried, and what was only read
 
@@ -411,7 +401,7 @@ with no sign-in and no local service):
   `deny` policy blocked it.
 - **GitHub:** served a closed, unmerged pull request's commit to a plain `git fetch`.
 
-Only read (26 December 2026): Claude Code [skills](https://code.claude.com/docs/en/skills),
+Documentation read (26 December 2026): Claude Code [skills](https://code.claude.com/docs/en/skills),
 [manifest](https://code.claude.com/docs/en/plugins/manifest-reference),
 [marketplaces](https://code.claude.com/docs/en/plugins/marketplace-reference),
 [org](https://code.claude.com/docs/en/plugins/org),
@@ -425,10 +415,14 @@ Only read (26 December 2026): Claude Code [skills](https://code.claude.com/docs/
 [plugins](https://opencode.ai/docs/plugins/), [config](https://opencode.ai/docs/config/); and
 [Windows `CreateProcessW`](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw).
 
-Not tried: full isolated runs, macOS, Windows, enterprise locks (`strictKnownMarketplaces`,
-`disableSideloadFlags`, Codex `requirements.toml`, OpenCode system policies), `disableSkillShellExecution`
-in `--settings` beside Jig's hook guard in a live session, OpenCode commands and MCP servers, and
-whether a model follows precedence.
+The independent reading repeated the offline checks on the same versions. Claude Code ran a
+fixture startup hook with generated settings before sign-in. A local server launch marker appeared
+only without `--strict-mcp-config`. Codex showed the installed skill only with plugins enabled. OpenCode
+ran a local package entry point during config inspection and the deny policy blocked it. The
+synthetic passive deliveries used generated directories, settings and a Codex prompt pointer.
+
+Still untested: full Jig runs, macOS, Windows, enterprise locks, the real Jig hook guard combined
+with shell controls in a live session, OpenCode MCP and commands, and model precedence.
 
 ## Left out
 
@@ -440,9 +434,12 @@ whether a model follows precedence.
 
 ## Review
 
-On 2026-12-26 an independent reviewer with fresh context examined
+Independent reviews on 2026-12-26 examined
 `d55c19579aa9b0c5157b1ce9b31472a2c2740892`
 ([first reading](https://github.com/jig-harness/jig/pull/5428#issuecomment-8091064644)) and
 `17717632e4890b454b823ab8a85d0d958b13c338`
-([second reading](https://github.com/jig-harness/jig/pull/5428#issuecomment-8091391576)): right
-with changes. This revision has not yet been read independently.
+([second reading](https://github.com/jig-harness/jig/pull/5428#issuecomment-8091391576)). Codex
+independently read `aa4a0eb645c885eb0b0050ab3202f1ace1d6d883` and its diff on 2026-12-26,
+checked the earlier readings, author reply, Jig code and client docs, and repeated offline trials.
+Codex's edits on this pass are within lines 23–27, 59–79, 92, 108–109, 125–159, 183–244,
+270–287, 296–334, 340–379, 404–425 and 437–445.
