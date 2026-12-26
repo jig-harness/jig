@@ -278,7 +278,7 @@ export const LOST_CONTACT = [
   {
     when: "A machine cannot reach the hub",
     outcome:
-      "It starts nothing new and sends nothing. A running agent stops shortly before its claim ends. A finished result waits on the machine until the hub answers.",
+      "A running agent stops shortly before its claim ends. A finished result waits on the machine until the hub answers.",
   },
   {
     when: "GitHub's answer to a write is lost",

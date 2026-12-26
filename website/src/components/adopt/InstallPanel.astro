@@ -1,13 +1,14 @@
 ---
 // The commands that install Jig and start its first audit, for the reader's
 // agent tool. Commands come from the plugin's README (lib/install.ts).
+import Command from "./Command.astro";
 import { install } from "../../lib/install.ts";
 
 const { claude, claudeFrom, codex, prompt } = install();
 const TOOLS = [
   { id: "claude-code", label: "Claude Code" },
   { id: "codex", label: "Codex" },
-  { id: "agent", label: "Let your agent do it" },
+  { id: "agent", label: "Ask your agent" },
 ];
 ---
 
@@ -19,20 +20,20 @@ const TOOLS = [
     <div class="way" data-for="claude-code" id="install-the-plugin">
       <h2 class="tool">Claude Code</h2>
       <p>In a terminal, install the plugin:</p>
-      <div class="cmd"><code>{claude}</code><button type="button" class="copy" data-copy data-copy-text={claude}>Copy</button></div>
+      <Command text={claude} />
       <p>Then start a new session in your repository and run:</p>
-      <div class="cmd"><code>/jig:audit</code><button type="button" class="copy" data-copy data-copy-text="/jig:audit">Copy</button></div>
+      <Command text="/jig:audit" />
       <p class="older">This needs Claude Code {claudeFrom} or later. <a href="/adopt/plugin/#install-the-plugin">Install on an older version</a></p>
     </div>
     <div class="way" data-for="codex" id="use-a-skill">
       <h2 class="tool">Codex</h2>
       <p>In a terminal, install the plugin:</p>
-      <div class="cmd"><code>{codex}</code><button type="button" class="copy" data-copy data-copy-text={codex}>Copy</button></div>
+      <Command text={codex} />
       <p>Then start a new session in your repository and ask:</p>
-      <div class="cmd"><code>Run the jig:audit skill</code><button type="button" class="copy" data-copy data-copy-text="Run the jig:audit skill">Copy</button></div>
+      <Command text="Run the jig:audit skill" />
     </div>
     <div class="way" data-for="agent" id="set-up-from-an-agent-session">
-      <h2 class="tool">Let your agent do it</h2>
+      <h2 class="tool">Ask your agent</h2>
       <p>Paste this into a session in your repository. The agent checks what is missing, tells you what to install and then runs the audit.</p>
       <div class="cmd long"><pre tabindex="0" aria-label="The prompt for your agent"><code>{prompt}</code></pre><button type="button" class="copy" data-copy data-copy-text={prompt}>Copy</button></div>
     </div>
@@ -86,15 +87,11 @@ const TOOLS = [
   .way p {
     margin: 0 0 9px;
   }
-  .way .cmd + p {
+  .way :global(.cmd) + p {
     margin-top: 20px;
   }
   .cmd {
     max-width: none;
-  }
-  .cmd code {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
   }
   .long {
     align-items: flex-start;
@@ -108,6 +105,19 @@ const TOOLS = [
     scrollbar-width: thin;
     font-size: 13px;
     line-height: 1.55;
+  }
+  @media (width <= 480px) {
+    .tools {
+      gap: 2px;
+      padding: 8px;
+    }
+    .tools button {
+      padding: 0 10px;
+      font-size: 14px;
+    }
+    .way {
+      padding: 14px 18px 18px;
+    }
   }
   /* Every text shows without a script, so there is nothing to choose. */
   @media (scripting: none) {

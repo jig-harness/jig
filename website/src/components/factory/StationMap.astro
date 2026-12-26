@@ -14,13 +14,13 @@ import StationMark from "../scene/StationMark.astro";
 
 /** Where each station stands, in per cent: wide page, then phone. */
 const AT: Record<string, readonly [number, number, number, number]> = {
-  b1: [8.33, 41.45, 17.2, 13.9],
-  b2: [22, 41.45, 50, 13.9],
-  b3: [35.67, 41.45, 82.8, 13.9],
-  b4: [49.33, 41.45, 50, 48.3],
-  b5: [62.75, 77.63, 17.2, 48.3],
-  b6: [76.67, 41.45, 50, 81.1],
-  b7: [91.33, 41.45, 82.8, 81.1],
+  b1: [8.33, 41.45, 17.2, 12.2],
+  b2: [22, 41.45, 50, 12.2],
+  b3: [35.67, 41.45, 82.8, 12.2],
+  b4: [49.33, 41.45, 50, 48.1],
+  b5: [62.75, 77.63, 17.2, 48.1],
+  b6: [76.67, 41.45, 50, 79.4],
+  b7: [91.33, 41.45, 82.8, 79.4],
 };
 const LOOP = "M622 126H708Q753 126 753 171V207M725 236H554Q512 236 512 194V168Q512 126 554 126H568";
 const WIDE = [
@@ -30,9 +30,9 @@ const WIDE = [
   { d: "M1096 154V210Q1096 236 1070 236H951", tone: "accent" },
 ] as const;
 const NARROW = [
-  { d: "M62 50H298H314Q347 50 347 83V141Q347 174 314 174H180V292H298", tone: "accent" },
-  { d: "M180 174H62M62 174V154Q62 121 95 121H147Q180 121 180 154V174", tone: "red", seconds: 4 },
-  { d: "M298 292H320Q349 292 349 265V258Q349 241 328 241H307", tone: "accent" },
+  { d: "M62 32H314Q347 32 347 62V96Q347 126 314 126H180V208H298", tone: "accent" },
+  { d: "M180 126H62M62 126V104Q62 90 76 90H166Q180 90 180 104V126", tone: "red", seconds: 4 },
+  { d: "M298 208H326Q348 208 348 187Q348 165 326 165H307", tone: "accent" },
 ] as const;
 
 const started = new Set(Object.values(HUB_STARTS));
@@ -63,11 +63,11 @@ function who(s: (typeof stations)[number]): string {
 <div class="board beside" data-picks data-loop data-hold role="group" aria-label="The stations of the line">
   <div class="field">
     <Rail class="wide-only" view={{ w: 1200, h: 304 }} lines={WIDE} />
-    <Rail class="narrow-only" view={{ w: 360, h: 360 }} lines={NARROW} />
+    <Rail class="narrow-only" view={{ w: 360, h: 262 }} lines={NARROW} />
     <span class="callout blue-sign wide-only" style="left:29%;top:15.8%">A hub can start these</span>
     <span class="callout red-sign wide-only" style="left:52%;top:77.6%">← Check again</span>
     <span class="callout wide-only" style="left:80.5%;top:77.6%">← New issues, to Pick up</span>
-    <span class="callout narrow-only" style="left:80%;top:67%">New issues</span>
+    <span class="callout narrow-only" style="left:80%;top:63%">New issues</span>
     {
       stations.map((s) => (
         <StationMark
@@ -145,11 +145,15 @@ function who(s: (typeof stations)[number]): string {
   @media (width <= 760px) {
     .field {
       min-height: 0;
-      height: 312px;
+      height: 262px;
     }
     .field :global(.at) {
       left: var(--mx);
       top: var(--my);
+    }
+    .field :global(.name) {
+      top: calc(100% + 7px);
+      padding-block: 1px;
     }
     /* The text follows the map directly, so both are in view. */
     .board {

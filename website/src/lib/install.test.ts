@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { installFrom } from "./install.ts";
+import { breakable, installFrom } from "./install.ts";
 
 const README = readFileSync(
   join(import.meta.dir, "../../../plugin/README.md"),
@@ -24,4 +24,20 @@ test("refuses a README without a command the page shows", () => {
   expect(() =>
     installFrom(README.replace(/Claude Code older than/, "An early Claude")),
   ).toThrow("older than");
+});
+
+test("breaks a command only between words and after a part of an address", () => {
+  const { claude, codex } = installFrom(README);
+  for (const command of [claude, codex, "/jig:audit", "a // b"])
+    expect(breakable(command).join("")).toBe(command);
+  expect(breakable("get --from https://host.org/team/jig.git#stable")).toEqual([
+    "get",
+    " ",
+    "--from",
+    " ",
+    "https://host.org/",
+    "team/",
+    "jig.git#stable",
+  ]);
+  expect(breakable("/jig:audit")).toEqual(["/jig:audit"]);
 });
