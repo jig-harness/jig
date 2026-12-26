@@ -253,6 +253,8 @@ export async function openHub(
     readonly withoutDeclines?: boolean;
     readonly status?: (handle: HubHandler) => HubHandler;
     readonly release?: (handle: HubHandler) => HubHandler;
+    /** Wraps each handler for hosts, to see what a host asks. */
+    readonly watched?: (kind: string, handle: HubHandler) => HubHandler;
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
     /** What the configuration says about connectors, and the Hub's readers. */
     readonly connectors?: Partial<
@@ -346,6 +348,18 @@ export async function openHub(
   function hostHandlers(handlers: Readonly<Record<string, HubHandler>> = {}) {
     const { "work.decline": _, ...earlierHost } = handlers;
     return options.withoutDeclines ? earlierHost : handlers;
+  }
+
+  function watchedHandlers(handlers: Readonly<Record<string, HubHandler>>) {
+    const { watched } = options;
+    return watched
+      ? Object.fromEntries(
+          Object.entries(handlers).map(([kind, handle]) => [
+            kind,
+            watched(kind, handle),
+          ]),
+        )
+      : handlers;
   }
 
   const authListener = (path?: string) => (path ? { path } : listener);
@@ -521,12 +535,12 @@ export async function openHub(
       auth: identity.auth,
       handlers: {
         ...identity.handlers,
-        host: {
+        host: watchedHandlers({
           ...hostHandlers(identity.handlers.host),
           ...hostOffers.handlers,
           ...connectors.handlers,
           ...hostOverrides(identity.handlers.host),
-        },
+        }),
         feed: { ...identity.handlers.feed, ...viewReads },
         auth: { ...identity.handlers.auth, ...viewReads },
       },

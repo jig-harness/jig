@@ -427,6 +427,7 @@ function buildLinearSource(
   const issues = mapping && {
     ...mapping,
     startOf: createLinearStartCheck(source, linear.organizationId),
+    issueNumbered: reader.issueNumbered,
     ...(labelIssue ? { labelIssue } : {}),
   };
   return { reader, issues };

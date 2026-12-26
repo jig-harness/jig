@@ -6,6 +6,7 @@ import {
   EnrollmentFailure,
   HubRefusal,
 } from "../../packages/protocol/src/enrollment-failure.ts";
+import { untilAnswered } from "../../packages/dispatcher/src/host/lease.ts";
 import {
   type ClaimWorld,
   openClaimWorld,
@@ -281,7 +282,12 @@ test.each(["reserve", "status by key", "status by id"])(
           ++lookups === 1
         )
           throw new HubRefusal("stale-revision", "The issue changed");
-        return signed(path, message, ...rest);
+        const send = () => signed(path, message, ...rest);
+        // A slow disk can outlast the Hub's limit for one request. Asked again
+        // under the same key, it answers with the reservation it stored.
+        return path === launchPath
+          ? untilAnswered(send, host.shutdown.signal)
+          : send();
       },
     );
     await host.takeNewest();
@@ -301,5 +307,5 @@ test.each(["reserve", "status by key", "status by id"])(
       reason: "source-ineligible",
     });
   },
-  20_000,
+  60_000,
 );

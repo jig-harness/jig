@@ -76,7 +76,9 @@ test.skip("left out", () => {});
     expect(unstarted).toContain(waits);
     expect(failures).toContain(`${fails}: expected exit 0, got 1`);
     expect(failures).toContain("this one");
-    expect(problems).not.toContain("137");
+    // The exit code of a killed child, where it is said. The digits alone are
+    // also in a run time like "137.00ms".
+    expect(problems).not.toContain("got 137");
     expect(problems).not.toContain(passes);
 
     const rows = times.split("\n");

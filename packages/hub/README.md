@@ -402,6 +402,10 @@ removes. For any other copy the Hub compares contents:
   After a crash the database is at most one commit ahead of it.
 - The recovery log records which run serves. A clean stop commits once more and
   records the final count there, so every copy made during the run is behind.
+  A power cut during the stop can lose that last, empty commit of the database.
+  The `-run` file is then behind the recovery log as well, and the Hub starts.
+  An older release that doesn't know this case refuses that database as
+  `restore-required`. Its `restore` keeps every decision.
 - The database remembers what its last checkpoint moved into the main file. A
   main file that is older does not belong to the write-ahead log beside it.
   `restore` then drops that log, and replays the decisions from the recovery log.
@@ -423,7 +427,13 @@ and its `-run` file, taken while the Hub runs and put back after that same run
 crashed or could not record its stop, looks like the crash itself. It starts
 only when it misses at most one decision, which is then replayed. Always run
 `restore` after you put back a snapshot. A copy taken after a clean stop and
-put back before the next start is the same database, and it starts.
+put back before the next start is the same database, and it starts. So does a
+snapshot of the database and its `-run` file that was taken after the run's last
+change: it misses nothing.
+
+A stop leaves the write-ahead logs beside both files, and the next start moves
+them in. Whoever copies `hub.sqlite` or the recovery log of a stopped Hub by hand
+must copy its `-wal` file too, or the copy misses the latest decisions.
 
 A restore refused as `recovery-unsafe` found a copy that does not belong to
 this recovery log, for example another installation's backup, or a log with an
@@ -577,7 +587,8 @@ release cannot repeat. Go on with this release or a newer one.
    stored item, let a viewer in and [follow the work](#follow-the-work).
 4. Send SIGTERM or press Ctrl+C. The Hub withdraws readiness, stops
    accepting requests and drains pending work within `shutdownMs` before
-   closing storage and flushing the log.
+   closing storage and flushing the log. Closing waits for about three disk
+   flushes.
 
 The [installed walkthrough](../../tools/packages/hub-program.test.ts) exercises
 these steps and restarts the same database, with the log in PostgreSQL. The
@@ -922,6 +933,10 @@ Once the lease of such an unpublished result has been over for an hour, for an i
 repair round or a follow-up, one Inbox card says that its machine is away. It
 names the work, and the machine to viewers who may see it. It goes away when the
 host renews the lease or publishes the result, and when a person stops the work.
+A stop settles no write, though. If the outcome of one is unknown, the card
+stays, or comes once the hour is over, for viewers who may see the machine: it
+then names the write instead of the result, also after the attempt ended and the
+stop was released. It goes away when the write is settled or its host is revoked.
 If a write of the attempt has an unknown outcome, a viewer who sees the card for
 that write gets only that one until it is settled. After the Hub itself was down
 for longer than an hour, such a card can show until the host renews its lease.
@@ -938,7 +953,7 @@ another write of the attempt has an unknown outcome, it stays open, and after
 that hour one Inbox card tells viewers who may see its machine that it is away,
 also when the issue was closed meanwhile. Once the write itself waits for a
 person, its own card takes that place for viewers who may see it. Stop does not
-settle the write. If the machine never returns, revoke its host: the write then
+settle the write, so the card stays after one. If the machine never returns, revoke its host: the write then
 waits for [your decision](#decide-an-effect-that-nothing-settles), and once you
 decided it, the Hub ends the attempt. A machine that comes back later finds the
 attempt closed: it can write nothing for it. Its late report does not change how
@@ -1199,6 +1214,7 @@ systemctl --user enable --now jig-dispatcher
 | `switch` | Takes the host out of work for [its step of a rolling upgrade](#move-a-host). |
 | `resume` | Claims again. |
 | `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal: `journalctl --user -u jig-dispatcher`. |
+| `failures` | Prints each [failed run](#the-input-of-a-failed-run) with its cause and input, the oldest first, as one JSON line each. |
 
 A host that reported and then made no contact for two minutes is silent. For a
 person who may see it, Fleet Health then carries a sign on its tab, and the
@@ -2078,7 +2094,8 @@ refused offer and tries the next issue in order.
 
 **What belongs to an objective.** An issue that the objective names by its key,
 one below an epic that it names, or one that carries a named label, itself or on
-an epic above it. The first objective of the record that matches counts. The Hub
+an epic above it. Labels count in any case, keys only as written. The first
+objective of the record that matches counts. The Hub
 uses the parents that it already stores. An issue below a parent that it never
 read goes last and is named under `problems`, unless an objective names the issue
 or a parent that the Hub did read. A bug is an issue with the label `bug`; the Hub does not read GitHub's
@@ -2217,12 +2234,33 @@ reads the pull request and its issue once more. If it cannot read them, or
 cannot see all their labels, it offers and starts nothing until a later read
 succeeds.
 
+The title or the branch of such a merge can name a Linear issue, such as
+`ENG-42`, that the Hub has not read as an issue of the repository. This counts
+for the teams that `teamRepositories` maps to the repository. The merge then
+waits, since the pull request must not stand for itself. The Hub asks Linear for
+the issue: again after ten minutes, and then ever more rarely, up to once a day,
+also when Linear does not answer. Once it has read the issue, it follows the
+merge up for that issue, and a hold on the issue counts. Work says which issue
+the merge waits for, or which text could be such an issue as long as the Hub has
+read no other one of that team. The log has `hub.pull-not-taken-over` with the
+code `issue-unread`. If the issue does not turn up within seven days of the
+merge, for example because it was deleted, a person follows the merge up. Text
+such as `UTF-8` that is no key of the repository's teams stops nothing, once
+Linear has told the Hub the keys of those teams. The Hub asks for them again
+when a later merge has such text, so it notices a team whose key changed.
+
+Two Hubs on one repository [are not supported](#binding-a-source). When both list
+the author of a merge with a linked issue, both can follow it up: the report of
+a follow-up goes on the issue, and a Hub looks for the other's report only on
+the pull request.
+
 The Hub reads the pull request once more before it takes it over, and the checks
 are those of the command. The log says `hub.pull-taken-over`, or
 `hub.pull-not-taken-over` with the reason as `code` when that changes. The codes are
 those of the table above, `held` when the issue behind it is held or stopped,
 `no-work` or `other-author` when the last read shows that it needs nothing or
-that somebody else opened it, and `repair-full` when three or more taken-over
+that somebody else opened it, `issue-unread` when a merge waits for the issue it
+names, and `repair-full` when three or more taken-over
 pull requests hold the repair places. Except for `repair-full`, which each look
 checks again, the Hub tries a refused one again after ten minutes. For
 `several-issues`, run the command with `--issue`. The Hub leaves a held pull
@@ -2692,12 +2730,49 @@ ends the wait and its card. A check that is red on a base branch gets one card,
 however many pull requests of the repository wait for it.
 The card says what waits and what ends the wait, and that nothing is wrong with
 the pull request itself as far as the Hub knows.
+The Inbox names the other pull requests that only wait for such a check in one
+list below the cards, and not under "Needs your answer". One that also waits for
+a person's decision or for requested changes stays there, and so does one whose
+facts from GitHub are out of date, until Jig has read it again.
 
 A person is told only while Jig's last read still speaks for the pull request.
 While Jig cannot read it, the round stays with Jig and nobody is told. When its
 reads have failed for ten minutes, Work says so and Health lists the pull
 request. The next full read decides, and a wait other than `evidence` that it
 finds unchanged since an hour or more before reaches a person at once.
+
+### The input of a failed run
+
+To check later whether a failure was a flake or a real bug, you need what the
+cause was judged from. A host's dispatcher keeps both, in private files on that
+host alone:
+
+| Failed | Its cause | Its input |
+| --- | --- | --- |
+| A check that a repair round worked on | The agent's summary, and the checks it found outside the change | The extract of each failed check's log, the change, and the failed tests that the logs name |
+| An agent that was refused, ended without an answer or ran out of time | The code and the reason | The end of what its harness wrote to standard error, the commit it started from, and the failed checks of a repair round |
+
+The change is its two commits with the diff, or the diff's statistics when the
+diff is larger than 16 KiB. A run that the host or a person stopped is no
+failure and leaves nothing. Neither does one whose dispatcher was killed.
+
+- **Where:** the causes are in `<instance>.failures/` in the dispatcher's
+  directory, and the inputs in `inputs/` below it. Neither is sent to the Hub,
+  a pull request or an issue. `failures --config <file>` prints them together,
+  with the input's file and the time until which it is kept.
+- **How long:** an input is deleted after 90 days, within an hour or so while
+  the dispatcher runs, and its cause stays. Set `"failureInputDays"` in the
+  host's configuration, from 1 to 3650. It also counts for inputs that are
+  already there. Before rolling back to an older dispatcher, remove the field:
+  an older one rejects it.
+- **Size:** one input takes at most 64 KiB. What was shortened says `cut`.
+- **What is removed:** every value of the runner's sign-in, tokens and keys of
+  known shapes, values named as a password or a token, and email addresses.
+  The text is then searched once more for any part of the sign-in, also broken
+  over lines or encoded. A text that may still hold one is dropped whole, and
+  `dropped` says so. When the sign-in cannot be read, no text is kept. A secret
+  of an unknown shape that the runner was not given, such as one that a
+  repository's own test prints, is not recognized.
 
 ### What a marked issue can wait for
 

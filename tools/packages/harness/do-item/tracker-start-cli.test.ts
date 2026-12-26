@@ -1,8 +1,16 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { budgetPath } from "../../../../plugin/shared/outbound/budget.ts";
 import { ledgerReport } from "../../../../plugin/shared/outbound/ledger.ts";
 import { EXIT_OF_CLASS } from "../../../../packages/harness/src/skills/do-item/tracker.ts";
@@ -29,6 +37,69 @@ test("start reads a batch on stdin and keeps going after refusing a closed issue
     },
   ]);
   expect(result.writes).toEqual(["TrackerAddAssignee"]);
+});
+
+test("the fixture's git never comes back to itself through a pass-guard shim", async () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-start-guard-"));
+  const shim = join(root, "jig-pass-guard-test");
+  const looped = join(root, "looped");
+  mkdirSync(shim);
+  for (const file of ["config.json", "bunfig.toml"])
+    writeFileSync(join(shim, file), "");
+  // Searches PATH past its own directory, as the guard does. A red run stops
+  // at the fifth nested start.
+  writeFakeProgram(
+    join(shim, "git"),
+    `#!/usr/bin/env bun
+import { writeFileSync } from "node:fs";
+import { delimiter } from "node:path";
+const depth = Number(process.env.GUARD_DEPTH ?? 0) + 1;
+if (depth > 4) {
+  writeFileSync(${JSON.stringify(looped)}, "");
+  process.exit(99);
+}
+const tool = "git";
+const PATH = process.env.PATH.split(delimiter).filter((dir) => dir !== ${JSON.stringify(shim)}).join(delimiter);
+const child = Bun.spawnSync([Bun.which(tool, { PATH }), ...process.argv.slice(2)], {
+  env: { ...process.env, GUARD_DEPTH: String(depth) },
+  stdin: "inherit", stdout: "inherit", stderr: "inherit",
+});
+process.exit(child.exitCode ?? 1);
+`,
+  );
+  try {
+    // Its own process: a lookup that names no PATH reads the one a process began with.
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `import { cli } from ${JSON.stringify(join(import.meta.dir, "claim-cli.ts"))};
+const { exitCode, stdout, stderr } = await cli([], [], undefined, ${JSON.stringify(
+          { committed, command: "start", args: ["#5", "--to", "factory"] },
+        )});
+console.log(stdout);
+console.error(stderr);
+process.exit(exitCode);`,
+      ],
+      {
+        env: {
+          ...process.env,
+          PATH: [shim, process.env.PATH].join(delimiter),
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expect(existsSync(looped)).toBe(false);
+    expectSpawnExit({ stdout, stderr, exitCode }, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("start takes dispatch policy and GitHub issue routing from the pinned remote", async () => {
