@@ -243,9 +243,8 @@ the database and the log, whose names it removes before it writes, so they take
 no room once it ends, even after a kill. It looks at the end again whether
 another start took over. Only when all of this succeeds does it end, with exit
 code 1 and the line `pause-over`. The start after it settles the open decision
-once. So **run the Hub under a service
-manager that starts it again after a failure**, such as systemd with
-`Restart=on-failure`. Without one it stays down until you start it.
+once. So **run the Hub under a service manager that starts it again after a
+failure**, such as systemd with `Restart=on-failure`. Without one it stays down until you start it.
 
 It first looks when it has run for 20 minutes, or a second after the pause when
 it has run longer. A service manager gives up on a program that fails too often,
@@ -257,14 +256,17 @@ A disk can fill up again between the last look and the start after it. A start
 that meets a full disk therefore does not end at once: it logs
 `hub.recovery-pause` with `room`, waits until it has run for 20 minutes, and
 then ends for the service manager to start it again. Free space and restart it
-to go on earlier. A start that fails for any other reason ends at once. Don't start a second Hub
-beside a paused one: stop the paused one first. One that starts in the moment
-between the last look and the end loses the Hub to the service manager's start.
+to go on earlier. Until then nothing listens, so only this log tells of it. A
+start that fails for any other reason ends at once.
+
+Don't start a second Hub beside a paused one: stop the paused one first. One
+that starts in the moment between the last look and the end loses the Hub to the
+service manager's start.
 
 The dashboard says the same. Health and one card in the Inbox name the time,
-the cause and what to do while the pause needs `room`, `repair` or `restart`, and
-both go when the pause ends. A paused Hub cannot sign, so a dispatcher trusts none of
-its replies. It only names the pause in its error.
+the cause and what to do while the pause needs `room`, `repair` or `restart`,
+and both go when the pause ends. A paused Hub cannot sign, so a dispatcher
+trusts none of its replies. It only names the pause in its error.
 
 #### After the recovery log is lost
 
