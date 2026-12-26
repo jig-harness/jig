@@ -7,6 +7,16 @@ export interface HeldEvidence {
   reviewRound: number | null;
 }
 
+/** A hold whose recorded `round` is not the round it would be claimed against. */
+export interface StaleHold {
+  key: string;
+  kind: "thread" | "finding";
+  /** The round recorded on the hold; `-1` for an unconfirmed hold. */
+  round: number;
+  /** The current round `claim-held` checks the hold against. */
+  currentRound: number;
+}
+
 export async function readHeldEvidence(
   script: string,
   pr: string,
@@ -99,4 +109,65 @@ export function isFindingHoldCurrent(
     evidence.reviewRound !== null &&
     hold.round === evidence.reviewRound
   );
+}
+
+/**
+ * The held items whose recorded round is not the current one — an earlier
+ * round's hold, or an unconfirmed hold still at `-1`. `null` when the held
+ * set or its round could not be read (not measured, not an empty list).
+ */
+export function staleHoldsOf(evidence: HeldEvidence): StaleHold[] | null {
+  if (evidence.reviewRound === null) return null;
+  const currentRound = evidence.reviewRound;
+  const stale: StaleHold[] = [];
+  for (const [key, record] of evidence.byKey) {
+    const kind = record.kind;
+    const round = record.round;
+    if (kind !== "thread" && kind !== "finding") continue;
+    if (typeof round !== "number" || !Number.isInteger(round)) continue;
+    if (round === currentRound) continue;
+    stale.push({ key, kind, round, currentRound });
+  }
+  return stale.sort((a, b) => a.key.localeCompare(b.key));
+}
+
+/** The held fields `evaluate` copies into the status report. */
+export interface HeldReportFields {
+  staleHolds: StaleHold[] | null;
+  summaryHeldKeys: string[] | null;
+  summaryHeldUndispatchedKeys: string[] | null;
+}
+
+/**
+ * Derive the report's held fields: the stale holds, which unaddressed summary
+ * findings have a held disposition, and which of those holds carry no
+ * `verifiedSha` push stamp.
+ */
+export function heldReportFields(
+  evidence: HeldEvidence,
+  summaryUnaddressed: readonly { fingerprint: string }[],
+): HeldReportFields {
+  const summaryHeldKeys =
+    evidence.reviewRound === null
+      ? null
+      : summaryUnaddressed
+          .filter(
+            (finding) =>
+              evidence.byKey.get(finding.fingerprint)?.kind === "finding",
+          )
+          .map((finding) => finding.fingerprint)
+          .sort((a, b) => a.localeCompare(b));
+  return {
+    staleHolds: staleHoldsOf(evidence),
+    summaryHeldKeys,
+    summaryHeldUndispatchedKeys:
+      summaryHeldKeys === null
+        ? null
+        : summaryHeldKeys.filter((fingerprint) => {
+            const held = evidence.byKey.get(fingerprint);
+            return (
+              typeof held?.verifiedSha !== "string" || held.verifiedSha === ""
+            );
+          }),
+  };
 }

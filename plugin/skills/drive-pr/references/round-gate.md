@@ -346,6 +346,20 @@ The reason names these as "held but not dispatched: re-hold to dispatch".
 Verify the promised fix before re-holding, then push and finish the round so
 the answer is posted. The diagnostic does not certify that the code is fixed.
 
+`staleHolds` lists every held item whose recorded `round` is not the current
+round — an earlier round's hold, or an unconfirmed hold still at `-1` — as
+`{ key, kind, round, currentRound }`, or `null` when the held batch could not
+be read. `finish-round.ts`'s `claim-held` refuses such a hold ("was held in
+round N, but the current round is M") only after the round's push has landed.
+Before triaging (§ 3), re-confirm each one: read its held reply (thread) or
+reason (finding) from `drive-state.ts`'s `held` verb against the current finding
+and tree, and when it still stands re-run its `hold` verb for it with the
+same key, kind, outcome and provenance (`--comment-url` for a thread; the
+reason on stdin for a finding) so it records the current round; when it no
+longer stands, reconcile it per § 3 or release it with `release-held` instead
+of re-holding. A hold that goes stale after this gate is still refused by
+`finish-round.ts` as before.
+
 Run this command as shown even inside a pass `drive.ts` spawned — always pass
 `--bump-attempt`, never conditionally. `drive.ts` already recorded this exact
 pass's attempt itself, before spawning you, and the script detects that case

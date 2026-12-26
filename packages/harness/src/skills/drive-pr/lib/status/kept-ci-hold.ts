@@ -14,13 +14,17 @@ export interface KeptCiHoldStatus {
   command: string;
 }
 
-/** The verdict's optional fields: present only when the read produced them. */
+/**
+ * The verdict's optional fields: present only when the read produced them.
+ * `staleHolds` is always present, `null` until the held batch is measured.
+ */
 export function optionalVerdictFields(
   report: StatusReport,
   rateLimit: { until: string; reason: string } | null,
   ciHoldKept: KeptCiHoldStatus | null = null,
 ) {
   return {
+    staleHolds: report.staleHolds,
     ...(report.failure === undefined ? {} : { failure: report.failure }),
     ...(rateLimit === null ? {} : { rateLimit }),
     ...(ciHoldKept === null ? {} : { ciHoldKept }),
