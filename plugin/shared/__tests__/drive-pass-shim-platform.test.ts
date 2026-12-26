@@ -232,6 +232,8 @@ describe("drive-pass-shim platform helpers", () => {
     err.code = code;
     return err;
   };
+  // The file a lookup of `gh` probes: Windows appends each PATHEXT suffix.
+  const ghFile = process.platform === "win32" ? "gh.EXE" : "gh";
   const defaultProbeFs: PathProbeFs = {
     statSync: (candidate) => statSync(candidate, { throwIfNoEntry: false }),
     accessSync,
@@ -244,8 +246,8 @@ describe("drive-pass-shim platform helpers", () => {
     const goodDir = join(root, "good");
     const tree = join(root, "repo");
     for (const d of [shimDir, badDir, goodDir, tree]) mkdirSync(d);
-    const badGh = join(badDir, "gh");
-    const goodGh = join(goodDir, "gh");
+    const badGh = join(badDir, ghFile);
+    const goodGh = join(goodDir, ghFile);
     writeExecutable(goodGh, "#!/bin/sh\nexit 0\n");
     writeExecutable(join(goodDir, "git"), "#!/bin/sh\nexit 0\n");
 
@@ -303,8 +305,8 @@ describe("drive-pass-shim platform helpers", () => {
     const onlyGitDir = join(root, "only-git");
     const tree = join(root, "repo");
     for (const d of [shimDir, badDir, goodDir, onlyGitDir, tree]) mkdirSync(d);
-    const badGh = join(badDir, "gh");
-    writeExecutable(join(goodDir, "gh"), "#!/bin/sh\nexit 0\n");
+    const badGh = join(badDir, ghFile);
+    writeExecutable(join(goodDir, ghFile), "#!/bin/sh\nexit 0\n");
     writeExecutable(join(goodDir, "git"), "#!/bin/sh\nexit 0\n");
     writeExecutable(join(onlyGitDir, "git"), "#!/bin/sh\nexit 0\n");
 
