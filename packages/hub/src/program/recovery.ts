@@ -23,6 +23,7 @@ import { Refusal, checked, checkedAsync, primary } from "./failure.ts";
 import {
   connect,
   type Logger,
+  type Meet,
   type RecoveryConnection,
 } from "./recovery-connection.ts";
 
@@ -357,8 +358,10 @@ export async function connectRecovery(
     RecoveryPorts,
     "onRehearsed" | "beforeFence" | "hubDigest" | "pushTransitionKeys"
   > = {},
+  meet?: Meet,
 ) {
-  const connection = connect(source, logger);
+  const connection = connect(source, logger, meet);
+  const report = failures(logger);
   const { log, logPath } = connection;
   try {
     await using coordinator = connection.openCoordinator();
@@ -366,7 +369,10 @@ export async function connectRecovery(
       {
         log,
         coordinator,
-        onFailure: failures(logger),
+        onFailure(error, context) {
+          meet?.(error);
+          report(error, context);
+        },
         ...(logPath === undefined ? {} : { logPath }),
         ...checks,
       },

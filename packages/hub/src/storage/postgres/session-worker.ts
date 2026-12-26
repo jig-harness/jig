@@ -39,11 +39,28 @@ function failed(error: unknown): SessionReply {
   return { code, message: String(message ?? error) };
 }
 
+/** Why there is no connection. A server that cannot be reached can come back.
+ * One that has no TLS, or another certificate, is refused by its own code. */
+function unconnected(error: unknown): SessionReply {
+  const reply = failed(error);
+  const { errno, code } = error as { errno?: unknown; code?: unknown };
+  const isAway =
+    typeof errno === "string" ||
+    typeof code !== "string" ||
+    /^(?:ERR_POSTGRES_CONNECTION_|E[A-Z]+$)/.test(code);
+  return isAway || !("code" in reply) ? reply : { ...reply, code };
+}
+
 const connecting = serverOf(server).reserve();
 
 port.on("message", async ({ text, params }: SessionRequest) => {
+  let connection: Awaited<typeof connecting>;
   try {
-    const connection = await connecting;
+    connection = await connecting;
+  } catch (error) {
+    return answer(unconnected(error));
+  }
+  try {
     const query = connection.unsafe(text, params.map(heldValue));
     const rows = await (params.length ? query : query.simple());
     answer({ rows: storedAnswer(rows, rows.columns ?? []) });
