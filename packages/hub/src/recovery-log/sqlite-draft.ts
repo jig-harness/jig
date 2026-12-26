@@ -3,6 +3,7 @@ import { existsSync, linkSync, readdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import {
   identity,
+  noteChanged,
   noteChanging,
   noteFile,
   RecoveryLogFault,
@@ -52,17 +53,23 @@ export function placeDraft(draft: string, path: string, changes: number) {
 }
 
 /** Take the draft's name from a log that a kill left with both. To delete it
- * later would change the file's times, and the log would then be refused. Gives
- * whether that happened now, so the caller has to note the file again. */
-export function dropDraftName(path: string): boolean {
-  if (statSync(path).nlink < 2) return false;
+ * later would change the file's times, and the log would then be refused. That
+ * change is announced first, like each one of the main file, so neither a kill
+ * nor a full disk in the middle leaves a note that no longer fits. */
+export function dropDraftName(
+  path: string,
+  settledChanges: (path: string) => number | undefined,
+) {
+  if (statSync(path).nlink < 2) return;
   const file = identity(path);
   const drafts = readdirSync(dirname(path))
     .filter((name) => name.startsWith(`${basename(path)}-draft-`))
     .map((name) => join(dirname(path), name))
     .filter((name) => identity(name) === file);
+  if (drafts.length === 0) return;
+  noteChanging(path, settledChanges(path) ?? 0);
   for (const draft of drafts) rmSync(draft, { force: true });
-  return drafts.length > 0;
+  noteChanged(path);
 }
 
 /** Remove what a draft that was not finished left. */

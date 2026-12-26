@@ -186,7 +186,7 @@ function verifyHome(db: Database, path: string) {
   if (!existsSync(noteFile(path)) && countChanges(db) === 0) noteChanged(path);
   if (home.file !== identity(path) || !matchesNote(path, settledChanges))
     throw new RecoveryLogFault("log-replaced", path);
-  if (dropDraftName(path)) noteChanged(path);
+  dropDraftName(path, settledChanges);
 }
 
 /** Make a private copy of a log readable at its own path, whichever log it is

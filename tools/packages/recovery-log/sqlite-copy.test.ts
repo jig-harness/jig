@@ -696,3 +696,24 @@ test.each([
     expect(existsSync(other)).toBe(true);
   },
 );
+
+test("a used log stays usable when its disk is full as the draft's name is taken away", async () => {
+  const append = async () => {
+    using log = openSqliteRecoveryLog(path);
+    const next = entry(crypto.randomUUID(), await readHead(log));
+    expect(await log.append(next)).toMatchObject({ ok: true });
+    return (await readHead(log)).seq;
+  };
+  expect(await append()).toBe(1);
+  // An earlier release left the draft's name and noted the file with both.
+  const draft = `${path}-draft-${crypto.randomUUID()}`;
+  linkSync(path, draft);
+  noteChanged(path);
+  // No note can be written, as on a full disk.
+  const next = `${path}-note.next`;
+  mkdirSync(next);
+  expect(() => openSqliteRecoveryLog(path)).toThrow("log-unavailable");
+  rmSync(next, { recursive: true });
+  expect(await append()).toBe(2);
+  expect(existsSync(draft)).toBe(false);
+});
