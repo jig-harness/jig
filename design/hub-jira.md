@@ -497,7 +497,9 @@ both kinds of sign-in, on the Hub's machine and on a dispatcher's:
   `status.json`, `setup-held.json`, the lock and `credential.next`, or a 3LO
   app's `client-secret`, all root's with mode 600, and `token`, which belongs
   to the reader with mode 600. The only place the reader may write is the
-  subfolder `holder`, for its hold; root only reads there.
+  subfolder `holder`, for its hold; root only reads there. The rule is for the
+  way to what root writes; in `holder` root only reads one small plain file, not
+  through a link.
 - **The setting names only who may read:** `reader`, the number of the machine's
   account that runs the Hub or the dispatcher.
 - **A link or `..` is refused before anything else.** At every write, every
@@ -594,7 +596,7 @@ with its digest, then the access-token file.
 | What goes wrong | What happens |
 | --- | --- |
 | Two runs at once on one machine | The second waits for the lock, finds a fresh token and sends nothing. |
-| Two dispatchers, or a dispatcher and the Hub | Each has its own credential, files and timer, also on one machine. They share only the machine's allowance of requests. |
+| A dispatcher and the Hub | Each has its own credential, folder and timer, also on one machine. They share only the machine's allowance of requests. A machine holds one dispatcher for each site. |
 | The process is killed, or the machine restarts | The next run finds no token file that fits `sign-in.json`, or finds it due, and asks anew. |
 | The answer is lost | The next run asks anew, after the wait above. The lost token ends by itself. |
 | An outage of Atlassian, Jira or the network | The token in use has about half of its life left. The status says `waiting`, since when and why. After the token's end the page says "Jira does not answer". |
@@ -623,6 +625,10 @@ away. A run that finds `refused` written and the access file still there, as
 after a kill between the two, takes the file away first and asks Atlassian and
 Jira nothing. The Hub or the dispatcher then sends Jira nothing more, except a
 request already under way.
+
+If `refused` cannot be written, as on a full disk, the access file is taken
+away all the same; the next run then asks again and meets the same end or
+refusal. `--withdraw` ends with an error until there is room.
 
 **One card in the Hub** says so at the same time and stays one card, however
 often the renewal is refused again. The runs go on with the growing wait above.
