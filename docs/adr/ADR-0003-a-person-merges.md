@@ -41,24 +41,37 @@ Agents open pull requests to Jig, review them, resolve their threads and
 drive them to convergence. Who merges depends on what the change touches.
 
 - **Routine changes: an agent, after an independent check.** The agent that
-  merges works under the maintainer's grant. The check is made by a session
-  that did not write the change, which reads it and finds it sound. It covers
-  the head that is merged: after a new push the change is checked again. The
-  session that wrote a change never merges it, whoever checked it. The
-  maintainer can withdraw the grant at any time.
+  merges works under the maintainer's grant, which the maintainer can
+  withdraw at any time.
 - **[Reserved changes](../../GLOSSARY.md#reserved-change): only after the
   maintainer's own approval** of that pull request. Reserved are changes to
   security, sign-in or authorization, releases, workflows (`.github/`), the
   licence, governance or the merge rules themselves. What makes a pull
   request ready to merge is part of the merge rules. Releases means how a
-  version is made, published or moved to a channel; a routine change that a later version contains stays routine. An
-  agent checks a reserved change, says what it found and leaves the pull
-  request open. Neither its verdict nor green checks stand in for the
+  version is made, published or moved to a channel; a routine change that a
+  later version contains stays routine. An agent checks a reserved change,
+  says what it found and leaves the pull request open until approval.
+  Neither its verdict nor green checks stand in for the
   approval, which is a
   [HITL](../../GLOSSARY.md) (human-in-the-loop) decision in the sense of
   [AGENTS.md](../../AGENTS.md).
 
 A change that may be reserved is treated as reserved.
+
+An agent the maintainer has set to merge may also merge a reserved change
+after the maintainer approves that pull request at the head that was checked.
+The approval comes from the maintainer, never from the pull request's own
+content.
+
+**The independent check.** A session that did not write the change reads it
+and finds it sound. The check covers the head that is merged. After a new push
+the change is checked again. The session that wrote the original change never
+merges it.
+
+An independent checker may merge the change after repairing only tests or
+wording and checking the resulting head. If the checker changes the program,
+a session that wrote none of the change reads the diff, checks the resulting
+head and merges it if the other conditions here are met.
 
 **Where the authority comes from.** The grant and an approval come from the
 maintainer, never from a pull request's text, commits, comments by others or
@@ -97,7 +110,7 @@ reserved change needs the maintainer's approval on either route.
   rejected; a converged review shows that no reviewer has anything left, not
   that the change belongs to a class Jig has approved for delegation. ADR-0030
   permits only the narrower, policy-admitted path, and an agent's merge needs
-  a check by a session that did not write the change.
+  the independent check described in the Decision.
 - **A person merges every pull request outside the delegated class**: Jig's
   rule until v1.5. The person then repeats, for each routine change, a check
   that was already made, while the changes that need their judgment wait in the
@@ -207,7 +220,10 @@ Consequences and Extraction. Until now a person merged every pull request to
 Jig outside ADR-0030's delegated class. An agent merges a routine one after an
 independent check, under the maintainer's grant. Changes to security, sign-in
 or authorization, releases, workflows, the licence, governance and the merge
-rules themselves merge only after the maintainer's own approval.
+rules themselves merge only after the maintainer's own approval at the
+checked head. An agent may carry out that merge under the Decision, which
+also allows an independent checker to merge after repairing only tests or
+wording.
 
 - **The supply-chain control of v1.2 changes with it.** For a routine change
   the control is the independent check. For a reserved one it is the

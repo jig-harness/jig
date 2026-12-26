@@ -4,8 +4,9 @@
 # Posture: every automated reviewer on Jig's pull requests, this one and the
 # review bots alike, only comments. This reviewer's required check ends
 # neutral whatever it finds, and the bots post comments without a check, so
-# none of them blocks a merge. Each finding is decided in the review loop;
-# who merges is docs/adr/ADR-0003-a-person-merges.md's.
+# none of them blocks a merge. Each finding is decided in the review loop.
+# The Decision in main's copy of docs/adr/ADR-0003-a-person-merges.md says
+# who merges.
 #
 # Bar to block: a reviewer, or one of its rules, may become blocking only when
 # at least 90% of its own findings prove real over at least 30 of its own

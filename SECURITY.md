@@ -32,13 +32,16 @@ script.
 
 Most machines install the plugin from a
 [release channel](plugin/README.md#release-channels), not from `main`. Under
-the maintainer's grant, an agent may merge a routine change to Jig that it did
-not write, after an independent check of the commit it merges. A change to
-security, sign-in or authorization, the release process, workflows, the
-licence, governance or the merge rules merges only after the maintainer's own
-approval ([ADR-0003](docs/adr/ADR-0003-a-person-merges.md)). These are working rules:
-GitHub requires green checks and resolved review threads, not an approving
-review. The dispatcher's
+the maintainer's grant, an agent may merge a change to Jig after an
+independent check of the exact head under
+[ADR-0003](docs/adr/ADR-0003-a-person-merges.md#decision). A checker may
+repair tests or wording and merge after checking the resulting head.
+Changes to security, sign-in or authorization, the release process,
+workflows, the licence, governance or the merge rules are reserved.
+An agent may merge a reserved change only after the maintainer approves
+that pull request at the checked head. In doubt, treat the change as
+reserved. GitHub requires green checks and resolved review threads, not an
+approving review. The dispatcher's
 [delegated merge](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
 is a separate path, and its merge writes are currently closed. Every path
 starts the same publishing sequence below; a merge alone does not update a

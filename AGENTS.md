@@ -97,10 +97,9 @@ Details in [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Parallel worktrees**: reuse a branch before creating one, never use
   `git stash`, install only with `bun install`.
 - **Pull requests** open as drafts and drive until every thread resolves. Do not
-  merge. Only a session the maintainer, never a pull request, set to merge may,
-  and only as `main`'s copy of
-  [ADR-0003](docs/adr/ADR-0003-a-person-merges.md) allows: another session's
-  routine change, independently checked at that head; if in doubt, not.
+  merge unless the maintainer set you to and `main`'s
+  [ADR-0003](docs/adr/ADR-0003-a-person-merges.md#decision) allows it.
+  Check the exact head. In doubt, treat the change as reserved.
   After merge, [`/jig:followup`](plugin/skills/followup/SKILL.md) settles
   remaining arms (including Jig's `followup.arms` in `.config/jig.yaml`).
 - **File issues through `/jig:file-issue`** (or `do-item tracker create` after

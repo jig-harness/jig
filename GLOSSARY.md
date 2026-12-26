@@ -1835,8 +1835,8 @@ make, use the entry's term instead.
   change that merges only after the maintainer's own approval: security,
   sign-in or authorization, releases, workflows, the licence, governance or
   the merge rules. A change that may be one is treated as one.
-  [ADR-0003](docs/adr/ADR-0003-a-person-merges.md) says when an agent may
-  merge any other change.
+  [ADR-0003](docs/adr/ADR-0003-a-person-merges.md#decision) says when an
+  agent may merge it after approval of the checked head.
 - **Red-team review** (adversarial review) — a review that reads a document
   on purpose against it, looking for what is wrong, missing or unclear
   rather than confirming what is there. The reviewer starts in **fresh

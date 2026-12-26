@@ -29,8 +29,9 @@ person would use to merge. Repositories need a way to delegate that narrow
 decision while retaining separate approval for sensitive work and changes to
 the policy itself. This is a narrow exception to the default that a person
 merges. In Jig's own repository
-[ADR-0003](ADR-0003-a-person-merges.md) says who merges a pull request outside
-the eligible class.
+[ADR-0003](ADR-0003-a-person-merges.md#decision) governs an agent carrying
+out a merge, including after approval of a reserved change at the checked
+head. This authority does not admit a head for delegated merge.
 
 ## Decision
 
@@ -160,7 +161,6 @@ Review verifies those properties when the merge transport changes.
 window and a post-merge verification stop.
 
 **2026-12-24** — Touches the Context section only.
-[ADR-0003 v1.5](ADR-0003-a-person-merges.md) lets an agent merge a routine
-pull request to Jig after an independent check, so that record is no longer
-the default that a person merges. Delegated merge, its admission and its
-exclusions are unchanged.
+[ADR-0003 v1.5](ADR-0003-a-person-merges.md#decision) governs when an
+agent may merge a pull request to Jig, including an approved reserved
+change. Delegated merge, its admission and its exclusions are unchanged.
