@@ -37,6 +37,7 @@ import {
   noteChanging,
   noteFile,
   RecoveryLogFault,
+  rewriteWal,
   syncDirectory,
 } from "./sqlite-place.ts";
 
@@ -264,9 +265,7 @@ function entriesArePrefix(
   return true;
 }
 
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return Buffer.compare(a, b) === 0;
-}
+const sameBytes = (a: Uint8Array, b: Uint8Array) => Buffer.compare(a, b) === 0;
 
 function payloadsArePrefix(
   older: Database,
@@ -819,6 +818,7 @@ export function reconcileCopyOnOpen(
       )
         return undefined;
       if (result instanceof RecoveryLogFault) throw result;
+      rewriteWal(primaryPath); // The copy holds nothing the log could lose.
       try {
         copyStateIntoTarget(primary, copy, result, primaryChanges);
         copy.run("COMMIT");

@@ -164,6 +164,12 @@ It survives a crash, a power cut, and a damaged, lost or restored database. It
 does not survive its disk, which it usually shares with the database: losing
 that disk loses the Hub.
 
+After a write error of the disk, the Hub stops deciding. Check the disk, then
+start the Hub again. The system may have dropped what it could not write, and
+still show it to every program until the next power cut. So each start first
+writes the end of the log, and of its copy, to the disk again, and only then
+relies on it. A disk that fails again there refuses the start.
+
 With `recoveryCopyPath`, a second SQLite file on another disk keeps a
 synchronous copy of the log. Every append, erasure and fence move is synced in
 the copy before the Hub acknowledges it, and a copy that cannot be written
