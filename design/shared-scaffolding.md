@@ -9,7 +9,7 @@ person-approved version, and a person can use the same parts at their desk.
 This is the first, smaller version of `OP-EXT-16`
 ([jig#3587](https://github.com/jig-harness/jig/issues/3587)) and
 [the pilot's shared tools](post-hub-providers.md#supply-the-pilots-shared-tools), extending
-[plan.md](plan.md) items 49 and 59. Nothing is built yet: the
+the [hub](control-plane.md) (retired item 49) and [plan item 59](plan.md). Nothing is built yet: the
 [dispatcher](../packages/dispatcher/src/host/attempt-refusal.ts) and
 [harness](../packages/harness/src/prepare.ts) refuse work naming shared content.
 
@@ -75,9 +75,9 @@ Three layouts it has to fit:
 | A folder per team or language | One entry per team, `groups/payments/skills/*`, with `when` and `as` where names overlap |
 | A plugin marketplace repository | `plugins/writing/skills/*` for local skills in version 1; external or whole plugins use `imports` ([below](#importing-plugins)) |
 
-**Without the file** nothing can be approved; `jig shared init` finds `SKILL.md` folders and
-proposes a manifest for a person to edit. `hooks` is a known deferred kind. Unknown kinds are errors. `jig shared check` executes nothing,
-runs in CI, and any error blocks approval.
+**Without the file** nothing can be approved. `jig shared init` finds `SKILL.md` folders and proposes
+a manifest. `hooks` is a known deferred kind. Unknown kinds or fields and duplicate YAML keys fail
+`jig shared check`, which runs in CI and executes nothing. Any check error blocks approval.
 
 ## The kinds, and what each agent program does with them
 
@@ -138,29 +138,30 @@ Confirming records source, commit, digest, approved model providers for private 
 time. **Going back** approves an older commit; nothing follows the default branch automatically.
 
 **One approval for all machines; one version per drive.** The hub operator approves one version for
-all machines. The hub pins it at a drive's first offer; newer approvals
-apply when pinning a pull request for the first time. **Withdrawing (`jig shared withdraw <commit>`)**
-stops further launches using that version. The pull request keeps its pin:
+all machines. The hub pins it at a drive's first offer. Newer approvals apply to unpinned pull
+requests. **Withdrawing (`jig shared withdraw <commit>`)** keeps the pin and blocks new admission:
 
 - The hub stops new offers, refuses claims of open offers, **and fences launch admission
   (`effect.reserve` and `effect.consume` for `launch`)**, including **later review pages under the
   same claim** ([review page admission](hub-protocol/ordering-and-recovery.md#review-page-admission)),
   even where cached.
-- Waiting drives pause. Work lists launches already admitted at `effect.consume`, including ones
-  that have yet to spawn, for a person to stop. Withdrawal and launch admission use the same
-  transaction boundary so a concurrent withdrawal has a defined cutoff.
+- Waiting drives pause. Withdrawal and launch admission share a transaction boundary. Work lists
+  consumed launches. The hub signals their hosts to stop, and each host serializes stop with spawn,
+  burns unused receipts and cancels started workers. Uncertain launches stay in reconciliation.
 - The operator may restore the same version if it passes approval again. If it cannot safely be
   restored, the operator ends the managed drive with a recorded reason and fences its open claim
-  in the same transaction. A person finishes the pull request without the shared version's runs or
-  opens a replacement on a safe version. The original pull request keeps its pin.
+  in the same transaction. Before resuming a paused drive or handing an ended drive to a person,
+  confirm every consumed launch cannot spawn or has stopped. A person finishes the pull request
+  without the shared version's runs or opens a replacement on a safe version. The pin stays fixed.
 
 **Authority and named decision record.** The hub operator approves and withdraws for the hub; each
 person does so for their desk (hub withdrawal does not reach desks). Each machine sets limits the
 hub cannot lift (accepted shared repo, allowed import sources, allowed code repos, script and native
 import opt-ins). Moving version selection out of per-repo policy (`OP-EXT-16`, `OP-ID-10`) needs
-**Shared version and import authority**, a decision record before step 3. It covers repository
-opt-in, model routes for private content and import approval and withdrawal. Changing a drive's pin
-in place would require a new decision in that record naming who may do it and how.
+**Shared version and import authority** before step 3. It records who sets and limits pins,
+withdraws or restores versions and ends drives, and how recovery is settled. It also covers
+repository opt-in, private model routes and import approval and withdrawal. Changing a pin in place
+would require a new decision in that record naming who may do it and how.
 
 ## Delivery
 
@@ -300,7 +301,8 @@ A run never starts without the shared content it should have. It waits, and Work
 | --- | --- | --- |
 | GitHub unreachable, version cached | Runs | Nothing |
 | GitHub unreachable, not cached | Another machine may take it; else bounded backoff (at most 5 retries within 1 hour per work item), then waits for a person | "Shared content acme@3f2a91c is not on this machine, and GitHub did not answer" |
-| Commit missing, unmerged, source refused, or digest differs | Waits for a person | Which failed, and the command to inspect |
+| Machine refuses source or its cached digest differs | Try another eligible machine within the retry cap, then wait | Machine, cause and command to inspect |
+| Commit missing or unmerged, or fetched bytes fail digest verification | Waits for a person | Which failed, and the command to inspect |
 | No approved version, or drive's version withdrawn | No offer, claim or launch admitted | "No approved version of acme/agent-kit", or withdrawn commit and actor |
 | Too big, or final-name clash | Approval or start refuses | Limit and largest files, or both names/paths |
 | No program here takes shared content, or unnamed part missing | Waits / refuses start | Reason, part and program |
@@ -325,8 +327,8 @@ The explicit `--rules-file-pointer` opt-in records that mode and requires a read
 - Two additive optional changes ([ADR-0020](../docs/adr/ADR-0020-protocol-chapters-are-generated-and-gated.md),
   [ADR-0034](../docs/adr/ADR-0034-rolling-upgrades-after-hub-activation.md)): (1) machines advertise
   shared-content support so the hub offers such work nowhere else; (2) `bundle-unavailable` carries
-  a closed cause, giving transient causes a **bounded** retry cap before waiting for a person, while
-  permanent causes wait at once. Count retries across machines and dispatcher restarts.
+  a closed cause when the receiving hub supports it. Retry transient causes up to the **bounded**
+  cap across machines and dispatcher restarts. Permanent causes wait at once.
 
 ## Build order
 
@@ -348,8 +350,9 @@ The explicit `--rules-file-pointer` opt-in records that mode and requires a read
    out of native discovery, and read ordinary and nested instructions from the trusted base
    revision ([`working-rules.ts`](../packages/harness/src/working-rules.ts)); a contradicting
    repository rule wins; the patch stays clean; withdrawal holds between offer and claim **and** at
-   launch admission (including later review pages under one claim); restoring the same pin and
-   ending a drive with its claim fenced are tested, as are every failure row and the retry cap.
+   launch admission, including later review pages. Test same-pin restoration, ending and fencing
+   an open claim, and withdrawal after consume but before spawn: prove receipt cancellation or
+   worker exit before handoff. Test every failure row and the retry cap.
 
 **Later, in order:** if the first adopter's daily work depends on **agents or commands**, ship
 those next before calling that rollout complete. Step 4 adds passive imports. Step 5 adds hooks,
@@ -439,12 +442,9 @@ with shell controls in a live session, OpenCode MCP and commands, and model prec
 
 ## Review
 
-Independent reviews on 2026-12-26 examined
-`d55c19579aa9b0c5157b1ce9b31472a2c2740892`
-([first reading](https://github.com/jig-harness/jig/pull/5428#issuecomment-8091064644)) and
-`17717632e4890b454b823ab8a85d0d958b13c338`
-([second reading](https://github.com/jig-harness/jig/pull/5428#issuecomment-8091391576)). Codex
-independently read `aa4a0eb645c885eb0b0050ab3202f1ace1d6d883` and its diff on 2026-12-26,
-checked the earlier readings, author reply, Jig code and client docs, and repeated offline trials
-([independent reading](https://github.com/jig-harness/jig/pull/5428#issuecomment-8098168557)).
-The AI reviewer examined `4952e2ef1b1ae10093fa26b8c0262118a69e2404` on 2026-12-26.
+On 2026-12-26 independent reviewers examined
+[`d55c19579aa9b0c5157b1ce9b31472a2c2740892`](https://github.com/jig-harness/jig/pull/5428#issuecomment-8091064644) and
+[`17717632e4890b454b823ab8a85d0d958b13c338`](https://github.com/jig-harness/jig/pull/5428#issuecomment-8091391576).
+Codex examined [`aa4a0eb645c885eb0b0050ab3202f1ace1d6d883`](https://github.com/jig-harness/jig/pull/5428#issuecomment-8098168557).
+The AI reviewer examined `4952e2ef1b1ae10093fa26b8c0262118a69e2404` and
+`e98824963b3bb83277dfc6f571b9f819ebc5a803`.
