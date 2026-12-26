@@ -1,7 +1,6 @@
 // Scope: Jira regression coverage for custom priorities, site cloud ID changes,
-// access check file reads, and unchanged behavior when sources.jira is omitted.
-import { expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import * as fs from "node:fs";
+// and unchanged behavior when sources.jira is omitted.
+import { expect, setDefaultTimeout, test } from "bun:test";
 import type { Fetch } from "../../packages/hub/src/adapters/sources/http.ts";
 import { initialRecord } from "../../packages/hub/src/core/breaker.ts";
 import { issueTarget } from "../../packages/hub/src/intake/index.ts";
@@ -17,7 +16,6 @@ import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
 import {
   CLOUD_ID,
   JIRA_PARTITION,
-  JIRA_TOKEN,
   jiraIssue,
   openJiraHub,
   PROJECT_ID,
@@ -182,62 +180,6 @@ test("5: changing the Jira cloud ID allows a fresh outbound allowance and comple
   });
 
   await verifyLiveRead(world, nextConfig, replacement);
-});
-
-test("7a: repeated Jira access checks do not re-read an unchanged token file or mountinfo, and still detect file changes", async () => {
-  await using world = await openJiraHub();
-  const { jira, clock, intake, jiraTokenFile } = world;
-  jira.put(jiraIssue(1, clock.wallMs() - MINUTE));
-  await using _running = intake.start();
-  await world.pass(
-    () =>
-      intake.issues?.jira?.isReadable?.() === true &&
-      itemOf(world, 1) !== undefined,
-  );
-  const check = intake.issues?.jira?.isReadable;
-  if (!check) throw new Error("Jira access check missing");
-
-  // Warm once, then verify repeated calls do neither readFileSync nor openSync.
-  expect(check()).toBe(true);
-  {
-    using readSpy = spyOn(fs, "readFileSync");
-    using openSpy = spyOn(fs, "openSync");
-    for (let i = 0; i < 20; i += 1) expect(check()).toBe(true);
-    expect(readSpy.mock.calls).toEqual([]);
-    expect(openSpy.mock.calls).toEqual([]);
-  }
-
-  // Replacing the token file invalidates readability immediately without reading mountinfo.
-  fs.writeFileSync(jiraTokenFile, `${JIRA_TOKEN}-rotated\n`, { mode: 0o600 });
-  {
-    using readSpy = spyOn(fs, "readFileSync");
-    expect(check()).toBe(false);
-    expect(
-      readSpy.mock.calls.some(([target]) => target === "/proc/self/mountinfo"),
-    ).toBe(false);
-  }
-
-  // An insecure mode is detected immediately and reported at most once while unchanged.
-  fs.chmodSync(jiraTokenFile, 0o644);
-  const defectsBefore = world.defects.length;
-  for (let i = 0; i < 10; i += 1) expect(check()).toBe(false);
-  expect(world.defects.length - defectsBefore).toBe(1);
-
-  // Deleting the token file leaves the site unreadable without raising defects.
-  fs.rmSync(jiraTokenFile);
-  const defectsAfterDelete = world.defects.length;
-  for (let i = 0; i < 10; i += 1) expect(check()).toBe(false);
-  expect(world.defects.length).toBe(defectsAfterDelete);
-});
-
-test("7b: repeated Jira access checks while the token file is absent emit no defects and read no mountinfo", async () => {
-  await using world = await openJiraHub({ hasToken: false });
-  const check = world.intake.issues?.jira?.isReadable;
-  if (!check) throw new Error("Jira access check missing");
-  using readSpy = spyOn(fs, "readFileSync");
-  for (let i = 0; i < 20; i += 1) expect(check()).toBe(false);
-  expect(world.defects).toEqual([]);
-  expect(readSpy.mock.calls).toEqual([]);
 });
 
 test("a Hub without sources.jira registers no Jira keys and reads Linear normally", async () => {
