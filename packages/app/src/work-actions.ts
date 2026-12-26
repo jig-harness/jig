@@ -3,24 +3,22 @@
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { mayStartAgain } from "./direct-dispatch.ts";
 import { h } from "./dom.ts";
-import { HubActions } from "./hub-actions.ts";
+import { HubActions, mayOperate } from "./hub-actions.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import {
   dispatchFault,
   hubDispatchIssue,
+  type Outcome,
   type PersonalWrites,
 } from "./personal-write.ts";
 import { SendPanel } from "./send-panel.ts";
 
 /** Whether dispatch (or its held/stopped recovery guidance) belongs on this row. */
-function isDispatchable(row: ViewerRowUpdate, state: LiveState): boolean {
+function isDispatchable(row: ViewerRowUpdate, hosted: boolean): boolean {
   if (row.issueKey === undefined || row.prNumber !== undefined) return false;
-  if (!hubDispatchIssue(row))
+  if (!hosted)
     return row.workflowState === "queued" || row.workflowState === "backlogged";
-  const { authority } = state;
   return (
-    authority?.principalKind === "human" &&
-    authority.capabilities.includes("work.operate") &&
     (row.state === "waiting" || row.state === "stopped") &&
     (row.driveState === undefined ||
       row.driveState === "held" ||
@@ -29,6 +27,23 @@ function isDispatchable(row: ViewerRowUpdate, state: LiveState): boolean {
     mayStartAgain(row) &&
     !row.blockerKinds?.includes("human-decision")
   );
+}
+
+function dispatchRights(
+  state: LiveState,
+  repoId: string,
+  hosted: boolean,
+  saved: Outcome["attempt"] | undefined,
+) {
+  const canOperate = (repo: string) =>
+    state.authority?.principalKind === "human" && mayOperate(state, repo);
+  const allowed = !hosted || canOperate(repoId);
+  const recoveryAllowed =
+    allowed &&
+    (saved?.kind !== "dispatch" ||
+      !saved.hosted ||
+      canOperate(saved.place.repo));
+  return { allowed, recoveryAllowed };
 }
 
 export class WorkActions {
@@ -49,14 +64,22 @@ export class WorkActions {
     this.root.hidden = !row;
     this.#hub.update(state, row);
     this.#writes.lapse();
-    const subject = row && this.#writes.dispatchSubject(row);
-    const hosted = row !== undefined && hubDispatchIssue(row);
+    if (!row) {
+      this.#dispatch.update(undefined);
+      return;
+    }
+    const subject = this.#writes.dispatchSubject(row);
+    const outcome = this.#writes.outcome(subject);
+    const hosted = hubDispatchIssue(row);
+    const { allowed, recoveryAllowed } = dispatchRights(
+      state,
+      row.repoId,
+      hosted,
+      outcome?.attempt,
+    );
     const offered =
-      row !== undefined &&
-      subject !== undefined &&
       state.view?.listed === undefined &&
-      (isDispatchable(row, state) ||
-        this.#writes.outcome(subject) !== undefined);
+      ((allowed && isDispatchable(row, hosted)) || outcome !== undefined);
     this.#dispatch.update(
       offered
         ? {
@@ -68,7 +91,10 @@ export class WorkActions {
               state.view?.health.quarantineActive,
             ]),
             repo: hosted ? row.repoId : (row.issueRef?.namespace ?? row.repoId),
-            fault: dispatchFault(row, state),
+            fault: allowed
+              ? dispatchFault(row, state)
+              : "Your Jig access does not allow dispatch.",
+            recoveryAllowed,
             action: "Dispatch",
             hideWhenBlocked: true,
             needsToken: !hosted,

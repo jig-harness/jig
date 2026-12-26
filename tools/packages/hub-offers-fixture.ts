@@ -132,7 +132,7 @@ export async function openOffers({
   /** Optional GitHub pickup label protected from follow-up label removals. */
   pickupLabel?: string;
   /** The repositories configured in the Hub, by ID and offer name. */
-  repositories?: readonly { repositoryId: string; repoId: string }[];
+  repositories?: NonNullable<Parameters<typeof openHub>[2]>["repositories"];
   /** The repository names the joining host's grant allows. */
   scope?: typeof SCOPE;
   /** The hosts whose agents are known not to reach the dashboard. */

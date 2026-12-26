@@ -123,6 +123,25 @@ async function card(
   return { ...on, show, text, named, choose, answers, list, detail, root };
 }
 
+test("an agent question is read-only where the viewer only reads the repository", async () => {
+  const on = await card();
+  try {
+    const authority = { ...hello, repositories: [REPO, "example/other"] };
+    on.show(undefined, undefined, {
+      authority: { ...authority, operateRepositories: [REPO] },
+    });
+    expect(on.named("Preview answer")).toBeDefined();
+    on.show(undefined, undefined, {
+      authority: { ...authority, operateRepositories: ["example/other"] },
+    });
+    expect(on.detail.querySelector("input[type=radio]")).toBeNull();
+    expect(on.named("Preview answer")).toBeUndefined();
+    expect(on.text()).toContain("Your access does not allow an answer here");
+  } finally {
+    on.view.dispose();
+  }
+});
+
 test("an answer goes to the Hub with what the card shows, and leaves a receipt that follows the work", async () => {
   const on = await card();
   expect(on.detail.querySelector("h2")?.textContent).toBe(

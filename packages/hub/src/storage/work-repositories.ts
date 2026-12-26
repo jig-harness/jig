@@ -1,16 +1,49 @@
 // Forge work belongs to a repository partition. Tracker work carries an
 // association to a native repository in the row itself.
+import { createHash } from "node:crypto";
 import { type SQL, sql } from "drizzle-orm/sql";
+import type { TrackerKeys } from "./awaited-issue.ts";
+import type { SourceItemView } from "./source-model.ts";
 import { sourceItemOf } from "./work-id.ts";
 
 interface PartitionedRepository {
   readonly repositoryId: string;
   readonly partition: string;
   readonly trackerWork?: boolean;
+  readonly trackerKeys?: (() => TrackerKeys) | undefined;
 }
 
 /** ID-only scopes are used by existing readers of native repositories. */
 export type WorkRepository = string | PartitionedRepository;
+
+/** What this merge's own repository knows of its trackers' prefixes. */
+export function trackerKeysOf(
+  item: Pick<SourceItemView, "state" | "partition" | "repositoryId">,
+  repositories: readonly WorkRepository[] = [],
+): TrackerKeys | undefined {
+  if (item.state !== "merged") return undefined;
+  for (const binding of repositories) {
+    if (
+      typeof binding !== "string" &&
+      binding.partition === item.partition &&
+      binding.repositoryId === item.repositoryId
+    )
+      return binding.trackerKeys?.();
+  }
+  return undefined;
+}
+
+/** Tracker key reads can change Work's reasons without a storage decision. */
+export function trackerKeyStamp(repositories: readonly WorkRepository[]) {
+  const keys = repositories.flatMap((binding) => {
+    const known =
+      typeof binding === "string" ? undefined : binding.trackerKeys?.();
+    return known ? [[known.prefixes, String(known.saidAtMs)]] : [];
+  });
+  return keys.length
+    ? createHash("sha256").update(JSON.stringify(keys)).digest("base64url")
+    : undefined;
+}
 
 const idList = (ids: readonly string[]) =>
   sql`(SELECT value FROM json_each(${JSON.stringify(ids)}))`;

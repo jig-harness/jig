@@ -1,7 +1,11 @@
 // Scope: pull-request publication, settlement and opening-base state for a Work row.
 import type { PullJudgment } from "../core/pull-readiness.ts";
 import type { Queries } from "./connection.ts";
-import { type AwaitedIssue, followupAwaits } from "./awaited-issue.ts";
+import {
+  type AwaitedIssue,
+  followupAwaits,
+  type TrackerKeys,
+} from "./awaited-issue.ts";
 import { type FollowupState, followupState } from "./followup.ts";
 import { wasDoneOutside } from "./outside-work.ts";
 import type { PublicationLinks } from "./publication-links.ts";
@@ -146,12 +150,15 @@ function pullState(
   branch: string | undefined,
   managed?: readonly { readonly hostId?: string; readonly repoId: string }[],
   sharedOpenings?: SharedPullOpenings,
+  trackerKeys?: TrackerKeys,
 ): PullState {
   const autoMergeUntilMs = standingUntil(db, workId, nowMs);
   const own = managed ?? managedPulls(db, ref, sharedOpenings?.pulls);
   const { approval } = item;
   const awaits =
-    own.length || sharedOpenings ? undefined : followupAwaits(db, item, nowMs);
+    own.length || sharedOpenings
+      ? undefined
+      : followupAwaits(db, item, nowMs, trackerKeys);
   const baseChanged =
     approval && !matchesOpeningBase(db, ref, approval.baseRef, sharedOpenings);
   const repoIds = own.flatMap(({ hostId, repoId }) =>
@@ -185,6 +192,7 @@ export function publicationFields(
   sharedOpenings?: SharedPullOpenings,
   judgment?: Pick<PullJudgment, "headBranch">,
   grantedAtMs?: number,
+  trackerKeys?: TrackerKeys,
 ): PullState & { readonly settled?: SettledPull } {
   const links = managed ? (managed.get(workId) ?? []) : undefined;
   const settled = (links ? links.length > 0 : published)
@@ -201,6 +209,7 @@ export function publicationFields(
           judgment?.headBranch?.name,
           links,
           sharedOpenings,
+          trackerKeys,
         )
       : {}),
     ...(settled ? { settled } : {}),

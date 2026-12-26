@@ -162,6 +162,80 @@ async function openHosted(options?: {
   return { fixture, actions, calls, confirm, reload };
 }
 
+test("hosted Dispatch is hidden where the viewer only reads the repository", async () => {
+  const { fixture, actions } = await openHosted();
+  try {
+    expect(find(actions.root, "Dispatch")?.disabled).toBe(false);
+    actions.update(
+      fixture.set({
+        authority: {
+          ...hello,
+          githubPickupLabel: "jig:hub-pickup",
+          repositories: [REPO, "example/other"],
+          operateRepositories: ["example/other"],
+        },
+      }),
+      hostedRow,
+    );
+    expect(find(actions.root, "Dispatch")).toBeUndefined();
+  } finally {
+    actions.dispose();
+  }
+});
+
+test.each([
+  {
+    outcome: "a lost dispatch reply",
+    action: "Repeat the same dispatch",
+    status: "Dispatch outcome unknown",
+    onChange: async () => {
+      throw new TypeError("connection lost");
+    },
+  },
+  {
+    outcome: "a failed pickup label",
+    action: "Add label jig:hub-pickup",
+    status: "Dispatched by Jig",
+    onChange: async () => appliedReply(),
+  },
+  {
+    outcome: "an uncertain pickup label",
+    action: "Check GitHub",
+    status: "Dispatched by Jig",
+    onChange: async () => appliedReply(),
+  },
+])(
+  "hosted recovery follows the repository grant after $outcome",
+  async ({ action, status, onChange }) => {
+    const { fixture, actions, confirm } = await openHosted({ onChange });
+    fixture.github.onWrite = () =>
+      action === "Check GitHub"
+        ? Promise.reject(new TypeError("connection lost"))
+        : Response.json({}, { status: 403 });
+    try {
+      await confirm();
+      await until(() => !!find(actions.root, action));
+      const authority = { ...hello, githubPickupLabel: "jig:hub-pickup" };
+      actions.update(
+        fixture.set({
+          authority: {
+            ...authority,
+            repositories: [REPO, "example/other"],
+            operateRepositories: ["example/other"],
+          },
+        }),
+        hostedRow,
+      );
+      expect(actions.root.textContent).toContain(status);
+      expect(find(actions.root, action)).toBeUndefined();
+      actions.update(fixture.set({ authority }), hostedRow);
+      expect(find(actions.root, action)?.disabled).toBe(false);
+    } finally {
+      actions.dispose();
+    }
+  },
+);
+
 test("hosted Dispatch sends work.dispatch to the Hub first, then adds jig:hub-pickup on GitHub", async () => {
   const order: string[] = [];
   const { fixture, actions, calls, confirm } = await openHosted({
