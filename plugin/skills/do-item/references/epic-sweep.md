@@ -62,7 +62,9 @@ or one naming another digest is refused.
   scope input, by the title the report gave it: `remainder` with its issue
   when it was filed, or `declined` when the person turned it down or filed it
   under another title (name that issue in `remainder` too). The command
-  checks and prints both. Unlike a waiver's remainder, a filed one may already
+  checks and prints both. A verdict whose report neither lists proposals nor
+  says that nothing is proposed, as one recorded by an earlier version may,
+  is refused and needs a fresh `/jig:accept-epic`. Unlike a waiver's remainder, a filed one may already
   be started or done.
 
   ```json

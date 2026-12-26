@@ -190,8 +190,10 @@ Write the report to `.context/scratch/accept-epic-report.md`:
 Closing the epic asks a person to file or decline each proposed bug and
 follow-up by its title, so write every one as a numbered item opening with its
 own bold title, as above. When an `ACCEPT-WITH-FOLLOWUPS` proposes neither, say
-so under a `### Nothing proposed` heading in their place. The script refuses an
-accepting report that does neither.
+so under a `### Nothing proposed` heading in their place, and only when an open
+child or an issue already filed holds every gap the report names. The script
+refuses an accepting report that does neither; it cannot tell whether the
+statement is true.
 Leave out the sections that do not apply, but never "Unmet or unproven" when
 a criterion or the main promise is. Gap sub-issues belong to `REJECT` and
 hold only what the main promise needs; the other gaps stay proposed bugs and
