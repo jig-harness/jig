@@ -4,6 +4,7 @@ import {
   isWorldReadRequest,
   type WorldReadReply,
 } from "@jig/protocol/contract";
+import { withPlainComments } from "@jig/protocol/author-trust";
 import type { IdentityContext } from "../identity/context.ts";
 import { reply } from "../identity/joins.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
@@ -73,13 +74,14 @@ export function worldHandlers(
     hostId: string,
     repositories: readonly string[],
     signal: AbortSignal,
+    takesTrust = false,
   ) {
     const running = hub.runningFollowup(workId, hostId);
     if (!running) return undefined;
     const { repo, prNumber, mergeSha, evidenceRevision } = running;
     if (!repositories.includes(repo)) throw new RequestRefusal("outside-scope");
     const repositoryId = workId.split(":")[2] ?? "";
-    const threads = await followupThreads?.(
+    const read = await followupThreads?.(
       repositoryId,
       prNumber,
       mergeSha,
@@ -88,6 +90,8 @@ export function worldHandlers(
     const still = hub.runningFollowup(workId, hostId);
     if (still?.evidenceRevision !== evidenceRevision)
       throw new RequestRefusal("stale-revision");
+    // A host of an older release refuses a reply with the new fields.
+    const threads = takesTrust ? read : read?.map(withPlainComments);
     return { workId, repo, evidenceRevision, ...(threads ? { threads } : {}) };
   }
   return {
@@ -98,7 +102,8 @@ export function worldHandlers(
       const found = hub.findCredential(principal.credentialId);
       if (!found?.live) throw new RequestRefusal("credential-revoked");
       const { hostId, scope } = found.enrollment;
-      const { workId, include, reviewContinuation } = message.payload;
+      const { workId, include, reviewContinuation, authorTrust } =
+        message.payload;
       // Nothing else is served yet, and leaving it out would state its absence.
       if (
         reviewContinuation ||
@@ -111,6 +116,7 @@ export function worldHandlers(
           hostId,
           scope.repositories,
           signal,
+          authorTrust,
         );
         if (followup) return snapshot(message, followup);
       }

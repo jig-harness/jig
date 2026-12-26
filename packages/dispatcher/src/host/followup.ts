@@ -3,6 +3,7 @@
 // already filed. The host reads it with its own gh, and a worker sees it only
 // in the attempt's snapshot, as data that other people wrote.
 import { issueItemOfBranch, issueOfBranch } from "@jig/protocol/attempt-branch";
+import { githubAuthorTrust } from "@jig/protocol/author-trust";
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import {
   DEFAULT_HOLD_LABELS,
@@ -15,7 +16,14 @@ import { marksOf } from "../publisher/marks.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import { type GhArgs, ghCall, type GhCallValues } from "../gh-calls.ts";
 import type { HostConfig } from "./config.ts";
-import { clip, CUT, type Issue, IssueIneligible, readIssue } from "./issue.ts";
+import {
+  clip,
+  CUT,
+  IssueIneligible,
+  type Issue,
+  readIssue,
+  snapshotComment,
+} from "./issue.ts";
 import { ProgramFailed } from "./process.ts";
 import { readGitHub, untilLimited } from "./request-limit.ts";
 import type { Offer } from "./slot.ts";
@@ -25,7 +33,6 @@ export type FollowupTarget = Extract<
   Offer["target"],
   { targetKind: "followup" }
 >;
-type Comment = NonNullable<Issue["comments"]>[number];
 type Json = Readonly<Record<string, unknown>>;
 
 /** The skill a worker follows. */
@@ -33,7 +40,6 @@ export const FOLLOWUP_PROCEDURE = "followup";
 
 const TITLE_LIMIT = 256;
 const BODY_LIMIT = 32_768;
-const COMMENT_LIMIT = 8_192;
 
 const object = (value: unknown): Json =>
   typeof value === "object" && value !== null ? (value as Json) : {};
@@ -41,12 +47,22 @@ const list = (value: unknown): readonly Json[] =>
   Array.isArray(value) ? value.map(object) : [];
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
-function commentOf({ user, body, created_at: at }: Json): Comment {
-  return {
-    author: clip(text(object(user).login) || "ghost", 128),
-    body: clip(text(body).trim(), COMMENT_LIMIT, CUT) || "(no text)",
-    createdAtMs: Temporal.Instant.from(text(at)).epochMilliseconds,
-  };
+function commentOf({
+  user,
+  body,
+  created_at: at,
+  author_association: authorAssociation,
+}: Json) {
+  const { login, type } = object(user);
+  return snapshotComment(
+    text(login) || "ghost",
+    text(body),
+    Temporal.Instant.from(text(at)).epochMilliseconds,
+    githubAuthorTrust({
+      author: { __typename: type, login },
+      authorAssociation,
+    }),
+  );
 }
 
 /** Throw `IssueIneligible` when `labels` carry a configured hold label. The
@@ -171,17 +187,20 @@ async function read(
         }),
       ),
     );
-  const comments = written.slice(-FOLLOWUP_COMMENTS).map(commentOf);
+  const comments = written.slice(-FOLLOWUP_COMMENTS).flatMap(commentOf);
   const directory = publisherDirectory(state);
   const { key } = marksOf(directory, repo, prNumber, mergeSha);
-  const filed = list(
+  const alreadyFiled = list(
     await ask("followupFiledIssuesRead", {
       repo,
       since: String(mergedAt),
     }),
   )
     .filter((one) => text(one.body).includes(key))
-    .map((one) => `- #${Number(one.number)} ${text(one.title)}`);
+    .map((one) => ({
+      issueNumber: Number(one.number),
+      title: clip(text(one.title), TITLE_LIMIT),
+    }));
   return {
     pr: {
       prNumber,
@@ -193,26 +212,12 @@ async function read(
       title: clip(text(title), TITLE_LIMIT),
       body: clip(text(body), BODY_LIMIT, CUT),
     },
-    tracker: {
-      ...issue,
-      comments: [
-        ...comments,
-        ...(filed.length
-          ? [
-              {
-                author: "jig",
-                body: clip(
-                  `An earlier follow-up of this merge already filed:\n${filed.join("\n")}`,
-                  COMMENT_LIMIT,
-                  CUT,
-                ),
-                createdAtMs: mergedAt.epochMilliseconds,
-              },
-            ]
-          : []),
-      ],
+    tracker: { ...issue, comments },
+    followup: {
+      mergeSha,
+      owedArms,
+      ...(alreadyFiled.length ? { alreadyFiled } : {}),
     },
-    followup: { mergeSha, owedArms },
   };
 }
 

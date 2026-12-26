@@ -1,6 +1,10 @@
 // Scope: bounded review evidence for a merged pull request. Comment bodies are
 // data for the worker. They never grant authority for a tracker write.
 import type { WorldReadReply } from "@jig/protocol/contract";
+import {
+  githubAuthorTrust,
+  THREAD_COMMENT_AUTHOR,
+} from "@jig/protocol/author-trust";
 import { object } from "../server/wire.ts";
 import { members, wholeList } from "./graphql.ts";
 import { instantMs, stableId, type Json } from "./values.ts";
@@ -10,7 +14,7 @@ type Thread = FollowupThreads[number];
 
 const THREAD_LIMIT = 40;
 const BODY_LIMIT = 2048;
-const COMMENT = "body author { login } createdAt updatedAt";
+const COMMENT = `body ${THREAD_COMMENT_AUTHOR} createdAt updatedAt`;
 
 export const FOLLOWUP_THREADS_QUERY = `query JigFollowupThreads($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -30,6 +34,7 @@ export const FOLLOWUP_THREADS_QUERY = `query JigFollowupThreads($owner: String!,
   }
 }`;
 
+/** A comment and its revision. One without a text says nothing to a worker. */
 function commentOf(value: unknown) {
   const comment = object(value);
   const createdAtMs = instantMs(comment?.createdAt);
@@ -40,17 +45,20 @@ function commentOf(value: unknown) {
   const login = object(comment?.author)?.login;
   return {
     revision,
-    comment: {
-      author:
-        typeof login === "string" && login
-          ? login.slice(0, 128).toWellFormed()
-          : "ghost",
-      body:
-        body.length > BODY_LIMIT
-          ? `${body.slice(0, BODY_LIMIT - 16).toWellFormed()} [text clipped]`
-          : body.toWellFormed() || "(no text)",
-      createdAtMs,
-    },
+    comments: body.trim()
+      ? [
+          {
+            author:
+              typeof login === "string" && login
+                ? login.slice(0, 128).toWellFormed()
+                : "ghost",
+            body: body.slice(0, BODY_LIMIT).toWellFormed(),
+            createdAtMs,
+            authorTrust: githubAuthorTrust(comment),
+            ...(body.length > BODY_LIMIT ? { clipped: true as const } : {}),
+          },
+        ]
+      : [],
   };
 }
 
@@ -75,8 +83,8 @@ function threadOf(node: Json): Thread | undefined {
     resolved: node.isResolved,
     comments:
       first.totalCount === 1
-        ? [opening.comment]
-        : [opening.comment, answer.comment],
+        ? opening.comments
+        : [...opening.comments, ...answer.comments],
   };
 }
 

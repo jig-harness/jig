@@ -7,6 +7,7 @@ import { type HostClock, randomId } from "@jig/protocol/hub-client";
 import type { AppliedProof } from "../effects/journal.ts";
 import type { AttemptLease, Effect, HandedOver } from "../effects/ledger.ts";
 import { attemptCleanup, attemptRelease } from "./attempt-cleanup.ts";
+import { evidenceFor } from "./author-trust.ts";
 import type { HostConfig, Runner } from "./config.ts";
 import { givenTo, keepFailure } from "./failures.ts";
 import {
@@ -248,6 +249,7 @@ export function hostAttempts(
   const { refuse, unfit, unroutable, unavailableRunner, checkHarness } =
     offerRefusals(ports, seats, runners, place);
   const withHolds = holdLabelReads(config);
+  const fitted = evidenceFor(config.harness);
   const readGithubIssue = issueReads(config, withHolds, clock.now);
   const wishOf = offerRoutes(ports, readGithubIssue, {
     signal: shutdown,
@@ -788,8 +790,9 @@ export function hostAttempts(
         isRunning || offer.target.targetKind === "pickup"
           ? await evidence(signal)
           : await readFromHub(claimed, evidence, signal);
+      const told = await fitted(said, signal);
       description ??= said.tracker?.body;
-      return workspace.freeze(name, offer, grant, said, clock.now());
+      return workspace.freeze(name, offer, grant, told, clock.now());
     };
     const prevented = new ProgramFailed("The attempt can no longer launch");
     let refusal: (() => Promise<void>) | undefined;

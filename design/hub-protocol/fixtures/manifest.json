@@ -109,6 +109,16 @@
       "description": "Scoped hub read probe and hold requiring operator action"
     },
     {
+      "path": "rejected/worker-snapshot-unknown-trust.json",
+      "schemaRef": "worker.schema.json#/$defs/workerSnapshotFile",
+      "expect": "reject",
+      "description": "A snapshot names no level of trust but the four",
+      "expectedKeywords": [
+        "enum"
+      ],
+      "expectedInstancePath": "/threads/0/comments/0/authorTrust"
+    },
+    {
       "path": "rejected/health-private-lease.json",
       "schemaRef": "identity.schema.json#/$defs/healthCheckReply",
       "expect": "reject",
@@ -2203,6 +2213,24 @@
       "schemaRef": "worker.schema.json#/$defs/harnessHandshakeRequest",
       "expect": "accept",
       "description": "A dispatcher asks whether the harness lets the agent of a follow-up ask a person"
+    },
+    {
+      "path": "accepted/harness-handshake-author-trust.json",
+      "schemaRef": "worker.schema.json#/$defs/harnessHandshakeRequest",
+      "expect": "accept",
+      "description": "A dispatcher asks whether the harness takes a snapshot that says how far each author is trusted"
+    },
+    {
+      "path": "accepted/world-read-author-trust.json",
+      "schemaRef": "host.schema.json#/$defs/worldReadRequest",
+      "expect": "accept",
+      "description": "A host asks for the threads of a merge with the level of trust of each author"
+    },
+    {
+      "path": "accepted/worker-snapshot-author-trust.json",
+      "schemaRef": "worker.schema.json#/$defs/workerSnapshotFile",
+      "expect": "accept",
+      "description": "A snapshot with levels of trust, a summary, a path of another form and what an earlier follow-up filed"
     },
     {
       "path": "accepted/host-feed-followup-questions.json",
