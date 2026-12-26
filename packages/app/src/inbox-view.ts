@@ -2,11 +2,7 @@
 // (escalated writes, publications waiting for approval, handed-off rounds and
 // follow-ups, merge-ready pull requests, then remaining items), apart from
 // structured questions and answers sent from this page.
-import type {
-  ViewerDecision,
-  ViewerInboxItem,
-  ViewerRowUpdate,
-} from "@jig/protocol/contract";
+import type { ViewerDecision, ViewerInboxItem } from "@jig/protocol/contract";
 import { h, link, notice, paint, replaceWithFocus, timestamp } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
 import { asksHub, endedText, mayAnswer, stillHeld } from "./hub-question.ts";
@@ -44,6 +40,8 @@ import { SendPanel } from "./send-panel.ts";
 import { type SentAnswer, SentAnswers } from "./sent-answers.ts";
 import { stable } from "./stable.ts";
 import { answerable, IN_WORDS, orderedOptions } from "./structured-answer.ts";
+import { behindBaseLine, decisionsLine } from "./unasked-lines.ts";
+import { unaskedWork } from "./unasked-work.ts";
 import { deviceNow } from "./wall-time.ts";
 import { hostText } from "./work-detail.ts";
 
@@ -100,62 +98,6 @@ type Group = {
   /** Whether the Hub reports such items completely, so none means zero. */
   readonly known?: boolean;
 };
-
-/** Work that waits for a decision while the Hub sends no Inbox item covering
- * that wait (approvals and handed-off rounds are covered by their Inbox items). */
-export function unasked(view: LiveState["view"]): ViewerRowUpdate[] {
-  const known = new Set(
-    [...(view?.inbox.values() ?? [])]
-      .filter(
-        ({ category }) =>
-          category === "needs-decision" ||
-          category === "review-ready" ||
-          category === "budget-exhausted",
-      )
-      .map(({ workId }) => workId),
-  );
-  return [...(view?.rows.values() ?? [])].filter(
-    ({ workId, blockerKinds }) =>
-      blockerKinds?.includes("human-decision") && !known.has(workId),
-  );
-}
-
-function unaskedLine(waiting: readonly ViewerRowUpdate[]): HTMLElement[] {
-  const [first, ...more] = waiting;
-  if (!first) return [];
-  const open = ({ workId }: ViewerRowUpdate, words: string) => {
-    const node = link(words, relayHref("work", workId));
-    node.dataset.focus = `unasked ${workId}`;
-    return node;
-  };
-  if (!more.length)
-    return [
-      h(
-        "p",
-        "inbox-unasked",
-        `“${first.title ?? first.workId}” waits for a person, and Jig sends no question for it. `,
-        open(first, "Open it in Work"),
-      ),
-    ];
-  return [
-    h(
-      "div",
-      "inbox-unasked",
-      h(
-        "p",
-        "",
-        `${waiting.length} items in Work wait for a person, and Jig sends no question for them.`,
-      ),
-      h(
-        "ul",
-        "",
-        ...waiting.map((row) =>
-          h("li", "", open(row, row.title ?? row.workId)),
-        ),
-      ),
-    ),
-  ];
-}
 
 function byUrgency(a: ViewerInboxItem, b: ViewerInboxItem): number {
   return (
@@ -491,6 +433,7 @@ export class InboxView {
       paint(this.root, [...paused, notice("Waiting for Jig.")]);
       return;
     }
+    const unasked = unaskedWork(view);
     const degraded = view.health.degradedSources;
     const truncated = degraded.includes(INBOX_TRUNCATED);
     const sources = degraded.filter((source) => source !== INBOX_TRUNCATED);
@@ -533,7 +476,8 @@ export class InboxView {
                   ),
                 )
               : h("p", "muted", empty),
-            ...(id === "answers" ? unaskedLine(unasked(view)) : []),
+            ...(id === "answers" ? decisionsLine(unasked) : []),
+            ...(id === "actions" ? behindBaseLine(unasked) : []),
           ),
         ),
     ]);
