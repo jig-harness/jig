@@ -143,10 +143,10 @@ interface ChangesBelow {
   readonly claims: readonly Change[];
 }
 
-/** Where everything that was reported of a run, and of the runs below it, is
- * counted. A parent that includes its children changes what they add, and with it
- * which of the other claims of their charges stands, on whatever day. The line
- * down goes on past runs whose reports were trimmed. */
+/** Where the reports of a run and of the runs below it are counted, and where
+ * the claims of their charges are. A parent that includes its children changes
+ * what they add, and with it which of the other claims of their charges stands,
+ * on whatever day. The line down goes on past runs whose reports were trimmed. */
 function changesBelow(
   tx: Queries,
   boundaries: BoundaryReader,
@@ -168,7 +168,8 @@ function changesBelow(
             WHERE json_extract(n.lineage,'$.run') IS NOT NULL)
         SELECT DISTINCT COALESCE(o.occurred_ms,o.observed_ms) AS at,o.work_id,o.boundary,
           CASE WHEN substr(o.event_id,1,10)='["charge",' THEN o.event_id END AS charge
-        FROM below JOIN observation AS o ON o.run_id=below.run WHERE o.p='work'`,
+        FROM below JOIN observation AS o ON o.run_id=below.run WHERE o.p='work'
+          AND substr(o.event_id,1,10) IN ('["result",','["charge",')`,
   );
   const charges = new Map(
     below.flatMap(({ charge }) => {
@@ -180,10 +181,12 @@ function changesBelow(
       return [[canonicalJson(named), named] as const];
     }),
   );
-  const reports = below.map(({ at, work_id, boundary }) => ({
-    atMs: storedInteger(at, "counted time"),
-    boundary: boundary ?? boundaryKey(boundaries.ofInputs(work_id)),
-  }));
+  const reports = below
+    .filter(({ charge }) => charge === null)
+    .map(({ at, work_id, boundary }) => ({
+      atMs: storedInteger(at, "counted time"),
+      boundary: boundary ?? boundaryKey(boundaries.ofInputs(work_id)),
+    }));
   const placeOf = ({ atMs, boundary }: Change) =>
     canonicalJson([dayOf(atMs), boundary]);
   const known = new Set(reports.map(placeOf));
