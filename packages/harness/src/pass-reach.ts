@@ -41,6 +41,17 @@ const FIX =
  * host turned that off. A tool's permission rules are no such boundary: a
  * command they allow runs as this account.
  */
+function sandboxReason(mode: string | null): string | undefined {
+  if (
+    mode === "no sandbox, no approvals" ||
+    mode === "sandbox danger-full-access"
+  )
+    return undefined;
+  return mode?.startsWith("sandbox ")
+    ? "this account reaches it, but drive.codex_pass_args sets a sandbox for a pass's commands, and the doctor cannot look from inside one"
+    : "this account reaches it, but Codex's own configuration decides whether a sandbox holds a pass's commands, and the doctor cannot look from inside one";
+}
+
 function ownSandbox(tool: string): string | undefined {
   const harness = harnessOfRuntime(tool);
   if (!harness?.capabilities.readOnlySandbox) return undefined;
@@ -50,10 +61,7 @@ function ownSandbox(tool: string): string | undefined {
       ...(codexBypassSetting() ? [CODEX_BYPASS] : []),
       ...(codexPassArgsSetting() ?? []),
     ]);
-    return mode === "no sandbox, no approvals" ||
-      mode === "sandbox danger-full-access"
-      ? undefined
-      : "this account reaches it, but Codex's own configuration decides whether a sandbox holds a pass's commands, and the doctor cannot look from inside one";
+    return sandboxReason(mode);
   } catch {
     // The error can quote the setting; the configuration's own check names it.
     return "this account reaches it, but the drive's settings do not read, so whether Codex's own sandbox applies is unknown";

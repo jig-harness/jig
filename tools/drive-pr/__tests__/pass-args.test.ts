@@ -271,6 +271,44 @@ describe("effectivePassArgs", () => {
         configured,
       ).permission.mode,
     ).toBe("sandbox read-only");
+    const codexPerm = (...extra: string[]) =>
+      effectivePassArgs(
+        ["codex", "exec", ...extra, "/jig:drive-pr 7"],
+        undefined,
+        configured,
+      ).permission;
+    expect(
+      codexPerm(
+        "--sandbox",
+        "workspace-write",
+        "--sandbox",
+        "danger-full-access",
+      ),
+    ).toEqual({
+      mode: "sandbox danger-full-access",
+      source: "the pass command's --sandbox",
+    });
+    expect(codexPerm("-c", 'sandbox_mode="danger-full-access"')).toEqual({
+      mode: "sandbox danger-full-access",
+      source: "the pass command's -c sandbox_mode",
+    });
+    for (const extra of [
+      ["--config", "sandbox_mode=danger-full-access"],
+      ["--config=sandbox_mode=danger-full-access"],
+      ["-c=sandbox_mode='danger-full-access'"],
+      ["-csandbox_mode=danger-full-access"],
+      ["-c", "sandbox_mode=read-only", "-c", "sandbox_mode=danger-full-access"],
+    ])
+      expect(codexPerm(...extra).mode).toBe("sandbox danger-full-access");
+    expect(
+      codexPerm(
+        "--sandbox",
+        "workspace-write",
+        "-c",
+        "sandbox_mode=danger-full-access",
+      ).mode,
+    ).toBe("sandbox workspace-write");
+    expect(codexPerm("-c", 'sandbox_mode=""').mode).toBe("inherited");
     expect(
       effectivePassArgs(
         ["codex", "exec", "--", "-summarize PR 7"],
