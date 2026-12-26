@@ -630,6 +630,7 @@ const DYNAMIC_CASE_PATTERNS: ReadonlyArray<[RegExp, string]> = [
     /^a follow-up killed at every step after its agent files, comments and closes once \((?:reserve|consume)\)$/,
     '"a follow-up killed at every step after its agent files, comments and closes once (%s)"',
   ],
+  [/, with the log in PostgreSQL$/, ", with the log in $" + "{log}`"],
   [
     /^recover an approved attempt after SIGKILL /,
     '"recover an approved attempt after SIGKILL %s"',

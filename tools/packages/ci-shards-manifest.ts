@@ -3,19 +3,19 @@
  *
  * A shard has a PostgreSQL pair of its own and runs its two halves at once,
  * each a list of whole files (`ci-shard-halves.ts`, which also has the seconds
- * of each file). About 400 s of files keep the job of a shard to four or five
+ * of each file). About 450 s of files keep the job of a shard to about five
  * minutes, its setup included. A shard has its name from the walkthroughs that
  * lead it; the others fill it up:
  * - `boundary`: package boundary checks with Turborepo cache (no PostgreSQL)
- * - `first-run`: an issue from its offer to one draft
+ * - `first-run`: an issue from its offer to one draft, also after a kill
  * - `repair-rounds`: review, checks and conflict rounds, and the store's cases
  * - `repair-base`: repairs whose base changes, and the owners' first run
  * - `after-merge`: what follows a merge
  * - `program`: the Hub's own walkthroughs, retry cases and checkpoint tests,
  *   and every other PostgreSQL test file that no shard names
- * - `hub-postgres`: outages of a host or the Hub, first runs that are held, and
- *   the Hub's database in PostgreSQL: its start on a long log, and every
- *   `hub-postgres-*` and `postgres-*` file that no shard names
+ * - `hub-postgres`: outages of a host or the Hub, and the Hub's database in
+ *   PostgreSQL: its start on a long log, and every `hub-postgres-*` and
+ *   `postgres-*` file that no shard names
  *
  * The storage tests' second run (`hub-postgres-storage-<number>`) keeps three
  * cores busy, so no shard has two parts of it.
@@ -54,6 +54,8 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/first-run-kills.test.ts",
           "tools/packages/first-run-waits.test.ts",
           "tools/packages/first-run-outages.test.ts",
+          "tools/packages/first-run-held.test.ts",
+          "tools/packages/first-run-recovery.test.ts",
           "tools/packages/first-run-recovery-changes.test.ts",
           "tools/packages/hub-postgres-storage-1.test.ts",
         ],
@@ -70,6 +72,15 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           ],
           "tools/packages/first-run-outages.test.ts": [
             "a result that waits for approval outlives a restart of the dispatcher",
+          ],
+          "tools/packages/first-run-held.test.ts": [
+            "recover an approved attempt after SIGKILL with a hold",
+          ],
+          "tools/packages/first-run-recovery.test.ts": [
+            "recover an approved attempt after SIGKILL before the push was admitted",
+            "recover an approved attempt after SIGKILL after the push",
+            "recover an approved attempt after SIGKILL after the forge accepted the draft",
+            "recover an approved attempt after SIGKILL before the Hub heard of the draft",
           ],
           "tools/packages/first-run-recovery-changes.test.ts": [
             "recover an approved attempt after SIGKILL before the push",
@@ -247,7 +258,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/hub-shipped-routes.test.ts",
           "tools/packages/hub-restore-bindings.test.ts",
           "tools/packages/hub-merge-readiness.test.ts",
-          "tools/packages/first-run-recovery.test.ts",
+          "tools/packages/hub-stop-flushes-postgres.test.ts",
           "tools/packages/hub-postgres-storage-4.test.ts",
         ],
         requiredCases: {
@@ -285,11 +296,10 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "readiness keeps a complete pinned comparison including previous paths",
             "a Hub restart keeps the comparison and original readiness expiry",
           ],
-          "tools/packages/first-run-recovery.test.ts": [
-            "recover an approved attempt after SIGKILL before the push was admitted",
-            "recover an approved attempt after SIGKILL after the push",
-            "recover an approved attempt after SIGKILL after the forge accepted the draft",
-            "recover an approved attempt after SIGKILL before the Hub heard of the draft",
+          "tools/packages/hub-stop-flushes-postgres.test.ts": [
+            "a stop flushes only what records its end, and the next start folds, with the log in PostgreSQL",
+            "a kill at any flush of a stop or of the next start loses nothing, with the log in PostgreSQL",
+            "a power cut during a stop loses nothing, whatever reached the disk, with the log in PostgreSQL",
           ],
           "tools/packages/hub-postgres-storage-4.test.ts": [
             "every storage test of part 4 passes on PostgreSQL",
@@ -334,7 +344,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
         files: [
           "tools/packages/host-outage.test.ts",
           "tools/packages/host-outage-kept.test.ts",
-          "tools/packages/first-run-held.test.ts",
           "tools/packages/hub-postgres-store-breaks.test.ts",
           "tools/packages/hub-postgres-storage-5.test.ts",
         ],
@@ -345,9 +354,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/host-outage-kept.test.ts": [
             "a result that the Hub knows stays with its host while that host is away",
             "a result that ended while the Hub was killed is published by its own host, also when that one is back last",
-          ],
-          "tools/packages/first-run-held.test.ts": [
-            "recover an approved attempt after SIGKILL with a hold",
           ],
           "tools/packages/hub-postgres-store-breaks.test.ts": [
             "a store that cannot learn what became of a decision decides and reads nothing more",
