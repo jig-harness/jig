@@ -1,16 +1,40 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { constants as osConstants, tmpdir } from "node:os";
-import { join } from "node:path";
-import { signalExitCode } from "../../../packages/harness/src/shared/drive-pass-shim.ts";
+import { delimiter, join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
+import {
+  installPassGuardShims,
+  PASS_GUARD_SHIM_DIR_ENV,
+  realBinaryForAuthorizedCall,
+  signalExitCode,
+} from "../../../packages/harness/src/shared/drive-pass-shim.ts";
 import { prepareChildLaunch } from "../../../packages/harness/src/shared/drive-pass-shim-git.ts";
+import { realGhForAuthorizedCall } from "../../../packages/harness/src/shared/review-threads/gh.ts";
+import { PASS_GUARD_ENV } from "../drive-pass-guard.ts";
+import { spawnSync, withoutLeakyGitEnv } from "../guarded-git-spawn.ts";
 
 const roots: string[] = [];
+const cleanups: Array<() => void> = [];
 
 afterEach(() => {
+  for (const fn of cleanups.splice(0)) fn();
   for (const root of roots.splice(0))
     rmSync(root, { recursive: true, force: true });
 });
+
+function writeExecutable(path: string, body: string): void {
+  writeFileSync(path, body, "utf8");
+  chmodSync(path, 0o755);
+}
 
 function scratch(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -74,4 +98,128 @@ describe("drive-pass-shim platform helpers", () => {
       ),
     ).toThrow(/Windows batch argument forwarding/);
   });
+
+  it.skipIf(
+    skipsOnWindows(
+      "file-system",
+      "POSIX directory mode 0o000, symlink loops, and executable mode bits differ on Windows",
+    ),
+  )(
+    "skips inaccessible, non-directory, symlink-loop, and non-executable PATH entries to find a later real gh",
+    () => {
+      const root = scratch("pass-shim-unreadable-path-");
+      const shimDir = join(root, "shim");
+      const noAccessDir = join(root, "no-access");
+      const nonDirFile = join(root, "not-a-dir");
+      const loopA = join(root, "loop-a");
+      const loopB = join(root, "loop-b");
+      const nonExecDir = join(root, "non-exec");
+      const otherExecOnlyDir = join(root, "other-exec-only");
+      const binDir = join(root, "real-bin");
+      mkdirSync(shimDir);
+      mkdirSync(noAccessDir);
+      chmodSync(noAccessDir, 0o000);
+      cleanups.push(() => chmodSync(noAccessDir, 0o700));
+      writeFileSync(nonDirFile, "not a directory\n", "utf8");
+      symlinkSync(loopB, loopA);
+      symlinkSync(loopA, loopB);
+      mkdirSync(nonExecDir);
+      writeFileSync(join(nonExecDir, "gh"), "#!/bin/sh\nexit 0\n", "utf8");
+      chmodSync(join(nonExecDir, "gh"), 0o644);
+      mkdirSync(otherExecOnlyDir);
+      writeFileSync(
+        join(otherExecOnlyDir, "gh"),
+        "#!/bin/sh\nexit 0\n",
+        "utf8",
+      );
+      chmodSync(join(otherExecOnlyDir, "gh"), 0o001);
+      cleanups.push(() => chmodSync(join(otherExecOnlyDir, "gh"), 0o644));
+      mkdirSync(binDir);
+      const realGh = join(binDir, "gh");
+      writeExecutable(realGh, "#!/bin/sh\nexit 0\n");
+
+      const badEntries = [
+        noAccessDir,
+        nonDirFile,
+        join(nonDirFile, "nested"),
+        loopA,
+        nonExecDir,
+        ...(typeof process.getuid === "function" && process.getuid() !== 0
+          ? [otherExecOnlyDir]
+          : []),
+      ];
+      for (const badEntry of badEntries) {
+        const env = {
+          PATH: [shimDir, badEntry, binDir].join(delimiter),
+          [PASS_GUARD_SHIM_DIR_ENV]: shimDir,
+        };
+        expect(realBinaryForAuthorizedCall("gh", env)).toBe(realGh);
+        expect(realGhForAuthorizedCall(env)).toBe(realGh);
+      }
+
+      const onlyBadEnv = {
+        PATH: [shimDir, noAccessDir, nonDirFile, loopA, nonExecDir].join(
+          delimiter,
+        ),
+        [PASS_GUARD_SHIM_DIR_ENV]: shimDir,
+      };
+      expect(realBinaryForAuthorizedCall("gh", onlyBadEnv)).toBeNull();
+      expect(realGhForAuthorizedCall(onlyBadEnv)).toBe("gh");
+    },
+  );
+
+  it.skipIf(
+    skipsOnWindows(
+      "powershell",
+      "process-boundary PATH shims use POSIX shell wrappers",
+    ),
+  )(
+    "installs shims and forwards guarded calls past inaccessible and non-directory PATH entries",
+    () => {
+      const root = scratch("pass-shim-install-unreadable-");
+      const tree = join(root, "repo");
+      mkdirSync(tree);
+      const init = spawnSync("git", ["init", "-q"], {
+        cwd: tree,
+        env: withoutLeakyGitEnv(process.env),
+        encoding: "utf8",
+      });
+      expectSpawnExit({ ...init, exitCode: init.status }, 0, "git init");
+      const noAccessDir = join(root, "no-access");
+      const nonDirFile = join(root, "not-a-dir");
+      mkdirSync(noAccessDir);
+      chmodSync(noAccessDir, 0o000);
+      cleanups.push(() => chmodSync(noAccessDir, 0o700));
+      writeFileSync(nonDirFile, "not a directory\n", "utf8");
+
+      const baseEnv = withoutLeakyGitEnv(process.env);
+      const basePath = baseEnv.PATH ?? "/usr/bin:/bin";
+      const installed = installPassGuardShims(
+        {
+          ...baseEnv,
+          [PASS_GUARD_ENV]: "1",
+          PATH: [noAccessDir, nonDirFile, basePath].join(delimiter),
+        },
+        tree,
+      );
+      expect(installed.ok).toBe(true);
+      if (!installed.ok) throw new Error(installed.reason);
+      cleanups.push(installed.cleanup);
+
+      const r = spawnSync("git", ["--version"], {
+        cwd: tree,
+        env: {
+          ...installed.env,
+          GIT_CONFIG_GLOBAL: "/dev/null",
+        },
+        encoding: "utf8",
+      });
+      expectSpawnExit(
+        { ...r, exitCode: r.status },
+        0,
+        "git --version past unreadable and non-directory PATH entries",
+      );
+      expect(r.stdout).toStartWith("git version");
+    },
+  );
 });

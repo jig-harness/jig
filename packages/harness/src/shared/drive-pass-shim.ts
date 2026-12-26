@@ -36,7 +36,9 @@
 
 import { spawnSync } from "node:child_process";
 import {
+  accessSync,
   chmodSync,
+  constants as fsConstants,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -66,7 +68,7 @@ import {
   runGitProbe,
   safeRealpath,
 } from "./drive-pass-shim-git.ts";
-import { swallow } from "../../../../plugin/shared/errors.ts";
+import { errnoCode, swallow } from "../../../../plugin/shared/errors.ts";
 import {
   gitAliasCapableConfigEnv,
   gitIdentityEnv,
@@ -212,9 +214,21 @@ function shellQuote(value: string): string {
 }
 
 function isExecutableFile(path: string): boolean {
-  const stat = statSync(path, { throwIfNoEntry: false });
-  if (!stat?.isFile()) return false;
-  return process.platform === "win32" || (stat.mode & 0o111) !== 0;
+  try {
+    const stat = statSync(path, { throwIfNoEntry: false });
+    if (!stat?.isFile()) return false;
+    if (process.platform === "win32") return true;
+    if ((stat.mode & 0o111) === 0) return false;
+    accessSync(path, fsConstants.X_OK);
+    return true;
+  } catch (error) {
+    if (errnoCode(error) === undefined) throw error;
+    swallow(
+      error,
+      "PATH binary lookup skips an unreadable or non-executable entry",
+    );
+    return false;
+  }
 }
 
 /**
