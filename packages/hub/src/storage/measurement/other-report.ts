@@ -165,7 +165,8 @@ export function otherOf(tx: Queries, row: Evidence): Other {
 }
 
 /** What a report that is about to be trimmed counts for those of the other
- * event that `stays` keeps. */
+ * event that `stays` keeps. Also nothing is worth a record: a proposal that
+ * gave no time still was one. */
 export function countedFor(
   tx: Queries,
   report: Evidence,
@@ -174,7 +175,7 @@ export function countedFor(
   if (report.kind !== "run") return [];
   return storedUnder(tx, report)
     .filter(stays)
-    .flatMap((row): CountedFor[] => {
+    .map((row): CountedFor => {
       const parts =
         row.runId === report.runId
           ? PARTS.filter((part) => countsInstead(tx, report, row, part))
@@ -182,13 +183,10 @@ export function countedFor(
       const asked = proposalFor(row, knownUnder(tx, row))?.stored;
       const durationMs =
         asked?.revision === report.revision ? durationMsIn(asked) : null;
-      if (parts.length === 0 && durationMs === null) return [];
-      return [
-        {
-          revision: row.revision,
-          parts,
-          ...(durationMs === null ? {} : { durationMs }),
-        },
-      ];
+      return {
+        revision: row.revision,
+        parts,
+        ...(durationMs === null ? {} : { durationMs }),
+      };
     });
 }

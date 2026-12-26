@@ -309,8 +309,15 @@ test("of two proposals for other runs neither gives its time once one is trimmed
   ];
   const report = { completedAtMs: DAY_TWO + HOUR, ...took(9_000) };
   const late = [{ work: GAMMA, report }];
-  const whole = await totalsAfter(cases, 0, late);
-  expect(await totalsAfter(cases, 1, late)).toEqual({ ...whole, left: 2 });
+  // On the last day of the second one, the day of the first is not kept.
+  for (const [days, portions] of [
+    [40, 1],
+    [401, 2],
+  ] as const) {
+    const whole = await totalsAfter(cases, 0, late, { days });
+    const found = await totalsAfter(cases, portions, late, { days });
+    expect(found).toEqual({ ...whole, left: 2 });
+  }
 });
 
 test("a run counts once when the day of its first report is no longer kept", async () => {
