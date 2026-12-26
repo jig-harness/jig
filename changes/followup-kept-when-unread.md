@@ -1,0 +1,7 @@
+---
+release: patch
+---
+
+### Fixed
+
+- A finished follow-up of a merge is no longer lost because its evidence could not be read (#5449). Before, a spent request budget at the end of a run counted as "the evidence changed": the result was dropped, and one of its three tries was gone. Now the Hub refuses with `dependency-unavailable` and names the cause, and the host keeps the result, waits and asks again until the run's own deadline. Evidence that did change is still refused. A follow-up whose host stops or whose lease lapses gets that try once more, but only once in a row, so a person still takes over in the end. When an attempt failed while the merge or its issue could not be read, the Hub now reads them again itself and offers the follow-up again; before, an issue that was closed by then could hold it for good. After twelve attempts in a row that never started an agent, a person takes over too. **Consumer action:** advised at machine. Update the Hub and its hosts. With an older one on either side, a finished result can still be lost.

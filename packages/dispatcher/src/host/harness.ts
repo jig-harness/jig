@@ -33,6 +33,7 @@ import {
   type WorkerCancelNotice,
   type WorkerRefusedReply,
 } from "@jig/protocol/contract";
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { type HostClock, randomId } from "@jig/protocol/hub-client";
 import {
   type Group,
@@ -41,6 +42,7 @@ import {
   ProgramFailed,
   StillRunning,
 } from "./process.ts";
+import { RequestLimited } from "./request-limit.ts";
 
 /** What the harness gets to end its agent after a cancel. */
 export const CLEANUP_MS = 15_000;
@@ -111,6 +113,12 @@ export type Answer =
   | { readonly kind: "asked"; readonly question: Question }
   /** The session ended without a word. */
   | { readonly kind: "ended" };
+
+/** How soon a harness asks again for evidence whose reader named no time. */
+const ASK_AGAIN_MS = 30_000;
+const DAY_MS = 24 * 60 * 60_000;
+const askAgainMs = ({ waitMs = ASK_AGAIN_MS }: RequestLimited) =>
+  Math.min(DAY_MS, Math.max(0, Math.ceil(waitMs)));
 
 const installationToolName = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
@@ -361,7 +369,19 @@ export async function startHarness(
     } catch (error) {
       const said = error instanceof Error ? error.message : "unknown";
       const reason = said.slice(0, 256);
-      send("error", { code: "dependency-unavailable", reason }, asked);
+      const isStale =
+        error instanceof HubRefusal && error.code === "stale-revision";
+      send(
+        "error",
+        {
+          code: isStale ? "stale-revision" : "dependency-unavailable",
+          reason,
+          ...(error instanceof RequestLimited
+            ? { retryMs: askAgainMs(error) }
+            : {}),
+        },
+        asked,
+      );
     }
   }
 

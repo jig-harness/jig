@@ -8,6 +8,9 @@ import { marksOf } from "../publisher/marks.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import { type FollowupTarget, readMerge } from "./followup.ts";
 import { IssueIneligible } from "./issue.ts";
+import { RequestLimited, untilReadable } from "./request-limit.ts";
+import type { Offer } from "./slot.ts";
+import { readFor } from "./unread.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "jig-followup-read-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -34,6 +37,8 @@ async function read(
     /** The node IDs that GitHub says the publisher's account wrote. */
     readonly own?: readonly string[];
     readonly asked?: (readonly string[])[];
+    /** What GitHub answers in place of the sample, by path. */
+    readonly answers?: Readonly<Record<string, unknown>>;
   } = {},
 ) {
   const comments = Array.from({ length: count }, (_, at) => ({
@@ -79,6 +84,7 @@ async function read(
       pull_request: {},
       labels: options.pullLabels ?? [],
     };
+  Object.assign(answers, options.answers);
   const gh = join(scratch, "gh");
   const reqFile = join(scratch, "requests.log");
   writeFileSync(reqFile, "");
@@ -318,3 +324,26 @@ console.log(JSON.stringify({
   );
   expect(ok.tracker?.itemId).toBe("lin-42");
 });
+
+test.each([
+  ["pulls/41", {}],
+  ["issues/12", {}],
+  ["issues/12", []],
+  ["issues/12/comments?per_page=50&page=1", { message: "?" }],
+] as const)(
+  "a damaged answer for %s is unread for a launch and for a finished result",
+  async (path, damaged) => {
+    const readDamaged = () => read(1, AT, { answers: { [path]: damaged } });
+    await expect(untilReadable(readDamaged)).rejects.toBeInstanceOf(
+      RequestLimited,
+    );
+    const offer = (targetKind: string) =>
+      ({ target: { targetKind } }) as unknown as Offer;
+    await expect(
+      readFor(offer("followup"), readDamaged)(),
+    ).rejects.toBeInstanceOf(RequestLimited);
+    await expect(
+      readFor(offer("pickup"), readDamaged)(),
+    ).rejects.not.toBeInstanceOf(RequestLimited);
+  },
+);

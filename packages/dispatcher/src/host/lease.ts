@@ -81,6 +81,9 @@ const endOfUnstarted = (reason: unknown) =>
       ? "stopped"
       : "lease-lapsed";
 
+/** The Hub gave no answer for the evidence in time. */
+export class HubReadTimeout extends ProgramFailed {}
+
 export class HubReadCancelled extends ProgramFailed {
   readonly releaseReason: ReturnType<typeof endOfUnstarted>;
 
@@ -126,7 +129,7 @@ export async function untilHubRead<T>(
     }
   }
   if (lease.aborted) throw new HubReadCancelled(lease.reason);
-  throw new ProgramFailed("The Hub evidence read timed out");
+  throw new HubReadTimeout("The Hub evidence read timed out");
 }
 
 /** How often a report that nothing waits for may fail in the hub itself. */

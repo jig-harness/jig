@@ -43,6 +43,10 @@ export class ToolFailed extends ProgramFailed {
   }
 }
 
+/** A tool ended well, but what it printed is damaged or not whole. That says
+ * nothing of what it was asked about. */
+export class AnswerUnreadable extends ToolFailed {}
+
 function startOf(pid: number): string | undefined {
   let stat: string;
   try {

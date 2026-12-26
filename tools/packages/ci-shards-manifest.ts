@@ -14,7 +14,8 @@
  *   (~445s of tests), and every other PostgreSQL test file that no shard names
  * - `hub-postgres`: the Hub's database in PostgreSQL. It holds every
  *   `hub-postgres-*` and `postgres-*` file that no shard names, and the
- *   walkthroughs of an outage of one of two hosts, which fit beside them (~150s)
+ *   walkthroughs of an outage of one of two hosts and of a follow-up that keeps
+ *   its result, which fit beside them (~450s)
  *
  * The storage tests' second run (`hub-postgres-storage-<number>`) keeps three
  * cores busy, so no shard has two parts of it, and `repair-rounds`, the longest
@@ -267,9 +268,19 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
         kind: "walkthrough",
         files: [
           "tools/packages/host-outage.test.ts",
+          "tools/packages/followup-kept.test.ts",
           "tools/packages/hub-postgres-storage-5.test.ts",
         ],
         requiredCases: {
+          "tools/packages/followup-kept.test.ts": [
+            "a result whose evidence cannot be read waits for the request budget and lands once, also when the Hub dies meanwhile (SQLite)",
+            "a result whose evidence cannot be read waits for the request budget and lands once, also when the Hub dies meanwhile (PostgreSQL)",
+            "a result whose evidence changed while it could not be read is refused, and the next follow-up sees the change (SQLite)",
+            "a result whose evidence changed while it could not be read is refused, and the next follow-up sees the change (PostgreSQL)",
+            "a follow-up whose host is killed on the last try gets it once more, and not for ever (SQLite)",
+            "a follow-up whose host is killed on the last try gets it once more, and not for ever (PostgreSQL)",
+            "a stop of the host before the launch, and a budget that comes back after the run's own deadline, cost no try",
+          ],
           "tools/packages/host-outage.test.ts": [
             "an issue whose host is away past its lease gets one draft, from the host that took it over",
             "a result that the Hub knows stays with its host while that host is away",

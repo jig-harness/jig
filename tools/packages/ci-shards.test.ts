@@ -630,6 +630,18 @@ const DYNAMIC_CASE_PATTERNS: ReadonlyArray<[RegExp, string]> = [
     /^a follow-up killed at every step after its agent files, comments and closes once \((?:reserve|consume)\)$/,
     '"a follow-up killed at every step after its agent files, comments and closes once (%s)"',
   ],
+  [
+    /^a result whose evidence cannot be read waits for the request budget and lands once, also when the Hub dies meanwhile \((?:SQLite|PostgreSQL)\)$/,
+    '"a result whose evidence cannot be read waits for the request budget and lands once, also when the Hub dies meanwhile (%s)"',
+  ],
+  [
+    /^a result whose evidence changed while it could not be read is refused, and the next follow-up sees the change \((?:SQLite|PostgreSQL)\)$/,
+    '"a result whose evidence changed while it could not be read is refused, and the next follow-up sees the change (%s)"',
+  ],
+  [
+    /^a follow-up whose host is killed on the last try gets it once more, and not for ever \((?:SQLite|PostgreSQL)\)$/,
+    '"a follow-up whose host is killed on the last try gets it once more, and not for ever (%s)"',
+  ],
 ];
 
 test("checkpoint and retry phases exist explicitly and every required case matches its own test file", () => {

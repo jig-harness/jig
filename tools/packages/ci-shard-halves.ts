@@ -27,6 +27,14 @@ const splitFiles: Readonly<
     }
   >
 > = {
+  "tools/packages/followup-kept.test.ts": {
+    names: [
+      "a result whose evidence cannot be read waits for the request budget and lands once, also when the Hub dies meanwhile (PostgreSQL)",
+      "a result whose evidence changed while it could not be read is refused, and the next follow-up sees the change (PostgreSQL)",
+      "a follow-up whose host is killed on the last try gets it once more, and not for ever (PostgreSQL)",
+    ],
+    seconds: [145, 150],
+  },
   "tools/packages/repair-base.test.ts": {
     names: [
       "review repair with a recorded base SHA: advance",
@@ -142,7 +150,7 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/hub-dispatch-program.test.ts": 10,
   "tools/packages/hub-shipped-routes.test.ts": 3,
   "tools/packages/hub-restore-bindings.test.ts": 3,
-  "tools/packages/hub-takeover-program.test.ts": 114,
+  "tools/packages/hub-takeover-program.test.ts": 160,
   "tools/packages/hub-merge-readiness.test.ts": 13,
   "tools/packages/hub-retry.test.ts": 22,
   "tools/packages/hub-postgres-store.test.ts": 69,

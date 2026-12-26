@@ -10,9 +10,14 @@ import {
   gitHubWaitMs,
   LinearRateLimited,
 } from "../publisher/problem.ts";
-import type { Grant } from "./hub.ts";
+import { type Grant, mayAnswerLater } from "./hub.ts";
 import type { GhArgs } from "../gh-calls.ts";
-import { ProgramFailed, runGh, ToolFailed } from "./process.ts";
+import {
+  AnswerUnreadable,
+  ProgramFailed,
+  runGh,
+  ToolFailed,
+} from "./process.ts";
 
 interface Limits {
   readonly signal: AbortSignal;
@@ -114,6 +119,10 @@ export async function readGitHub(
   }
 }
 
+/** No answer of GitHub's that says anything of what was asked. */
+export const isUnread = (error: unknown): error is ToolFailed =>
+  error instanceof GitHubUnanswered || error instanceof AnswerUnreadable;
+
 /** Read, and let a refusal for a request limit end the attempt at no cost. */
 export async function untilLimited<T>(read: () => Promise<T>): Promise<T> {
   try {
@@ -123,6 +132,18 @@ export async function untilLimited<T>(read: () => Promise<T>): Promise<T> {
       throw new RequestLimited(error.message, error.retryAfterMs);
     if (error instanceof GitHubLimited)
       throw new RequestLimited(error.message, error.waitMs);
+    throw error;
+  }
+}
+
+/** Read evidence for work that has an agent. One that could not be read now
+ * says nothing of whether it changed, so the finished result can wait for it. */
+export async function untilReadable<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await untilLimited(read);
+  } catch (error) {
+    if (isUnread(error) || mayAnswerLater(error))
+      throw new RequestLimited((error as Error).message);
     throw error;
   }
 }

@@ -24,8 +24,13 @@ import {
   readIssue,
   snapshotComment,
 } from "./issue.ts";
-import { ProgramFailed } from "./process.ts";
-import { readGitHub, untilLimited } from "./request-limit.ts";
+import { AnswerUnreadable, ProgramFailed } from "./process.ts";
+import {
+  readGitHub,
+  RequestLimited,
+  untilLimited,
+  untilReadable,
+} from "./request-limit.ts";
 import type { Offer } from "./slot.ts";
 import type { Evidence } from "./workspace.ts";
 
@@ -73,7 +78,7 @@ async function filedIssues(
   own: (nodeIds: readonly string[]) => Promise<ReadonlySet<string>>,
 ) {
   // GitHub lists pull requests as issues. A follow-up opens none.
-  const marked = list(shown).filter(
+  const marked = answered(shown).filter(
     (one) => !one.pull_request && text(one.body).includes(mark),
   );
   if (!marked.length) return [];
@@ -120,7 +125,12 @@ type FollowupReader = Pick<HostConfig, "gh" | "state"> & {
 };
 
 const damaged = () =>
-  new ProgramFailed("The forge's answer about the merge is damaged");
+  new AnswerUnreadable("The forge's answer about the merge is damaged");
+/** A list that GitHub answered, or an error when it answered something else. */
+const answered = (value: unknown): readonly Json[] => {
+  if (!Array.isArray(value)) throw damaged();
+  return list(value);
+};
 
 /** What the follow-up works from, or an error that says why it cannot start. */
 export async function readMerge(
@@ -162,6 +172,7 @@ async function read(
   );
   const { head, base, merged, merge_commit_sha: merge, title, body } = pull;
   const { ref, sha: headSha } = object(head);
+  if (typeof merged !== "boolean") throw damaged();
   const branch = text(ref);
   const linear = linearWorkOf(issueWorkId);
   if (linear) {
@@ -217,7 +228,7 @@ async function read(
   const written: Json[] = [];
   for (const page of last > 1 ? [last - 1, last] : [last])
     written.push(
-      ...list(
+      ...answered(
         await ask("followupCommentsRead", {
           repo,
           item: itemId,
@@ -278,6 +289,9 @@ async function readMergeWithThreads(
     // Older Hubs can still serve the tracker arm.
     if (error instanceof HubRefusal && error.code === "not-found")
       return undefined;
+    // The Hub could not read it either, and may say until when.
+    if (error instanceof HubRefusal && error.code === "dependency-unavailable")
+      throw new RequestLimited(error.message, error.retryMs);
     throw error;
   });
   if (
@@ -335,6 +349,6 @@ export function readFollowupEvidence(
           ),
         isRunning,
       );
-    return isRunning ? readNow() : untilLimited(readNow);
+    return isRunning ? untilReadable(readNow) : untilLimited(readNow);
   };
 }

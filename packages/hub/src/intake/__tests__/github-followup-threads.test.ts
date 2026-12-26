@@ -17,8 +17,8 @@ const written = (author: object, pushes?: boolean, body = "Later.") => ({
     ? {}
     : { pullRequestReview: { author, authorCanPushToRepository: pushes } }),
 });
-const threadsOf = (first: object, last?: object) =>
-  followupThreadsOf(
+const threadsOf = (first: object, last?: object) => {
+  const threads = followupThreadsOf(
     {
       merged: true,
       mergeCommit: { oid: MERGE },
@@ -37,6 +37,8 @@ const threadsOf = (first: object, last?: object) =>
     },
     MERGE,
   );
+  return threads === "over-limit" ? undefined : threads;
+};
 
 test("each comment says what GitHub vouches for about its author", () => {
   const app = { __typename: "Bot", login: "some-app" };

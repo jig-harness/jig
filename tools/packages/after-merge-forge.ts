@@ -186,7 +186,19 @@ export function openTracker(forge: Forge, repo: string) {
         baseRefOid: forge.baseSha,
         baseRefName: pull.base,
         mergeable: "UNKNOWN",
-        mergeCommit: end?.state === "MERGED" ? { oid: end.sha } : null,
+        mergedAt: end?.state === "MERGED" ? end.at : null,
+        mergeCommit:
+          end?.state === "MERGED"
+            ? {
+                oid: end.sha,
+                parents: {
+                  nodes: forge
+                    .show("-s", "--format=%P", end.sha)
+                    .split(" ")
+                    .map((oid) => ({ oid })),
+                },
+              }
+            : null,
         followupThreads: state.followupThreads,
       };
     },

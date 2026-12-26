@@ -28,7 +28,14 @@ import { isWorkerSnapshotFile } from "../../../packages/protocol/src/worker-file
 import { Defect } from "../../../plugin/shared/outcome.ts";
 import { git } from "./git-fixture.ts";
 import type { AuthorTrust } from "../../../packages/protocol/src/author-trust.ts";
-import { BASE, HEAD, MERGE, message, newAttempt } from "./session.ts";
+import {
+  BASE,
+  type Frame,
+  HEAD,
+  MERGE,
+  message,
+  newAttempt,
+} from "./session.ts";
 
 type Fields = Record<string, unknown>;
 
@@ -95,6 +102,10 @@ describe("evidence that is refreshed before a proposal", () => {
     what: keyof typeof ORDERS,
     tracker: Fields,
     pull: Fields = {},
+    /** What the dispatcher answers first, one after the other. */
+    first: readonly Frame[] = [],
+    /** What comes beside an answer. */
+    beside: readonly Frame[] = [],
   ) => {
     const { kind, own, pr } = ORDERS[what];
     const attempt = newAttempt({ scratch }, Bun.randomUUIDv7());
@@ -108,28 +119,32 @@ describe("evidence that is refreshed before a proposal", () => {
     if (!snapshot.ok) throw new Defect(snapshot.reason);
     const input = new PassThrough();
     const inbox = new Inbox(input, 1 << 16);
+    const errors = [...first];
     const session = {
       inbox,
       root: attempt.root,
       say: () => undefined,
       write: async (asked: string, body: string) => {
         expect(asked).toBe("worker.evidence.refresh");
+        const error = errors.shift();
         const answer = {
-          ...message("worker.evidence.updated", {
-            workId: "w7",
-            attempt: 3,
-            snapshot: attempt.deliver("refreshed.json", {
-              ...taken,
-              snapshotId: "2".repeat(32),
-              evidenceRevision: 82,
-              observedAtMs: TAKEN_AT + 60_000,
-              pr: pr && { ...pr, ...pull },
-              tracker: { ...TRACKER, ...tracker },
-            }),
-          }),
+          ...(error ??
+            message("worker.evidence.updated", {
+              workId: "w7",
+              attempt: 3,
+              snapshot: attempt.deliver("refreshed.json", {
+                ...taken,
+                snapshotId: "2".repeat(32),
+                evidenceRevision: 82,
+                observedAtMs: TAKEN_AT + 60_000,
+                pr: pr && { ...pr, ...pull },
+                tracker: { ...TRACKER, ...tracker },
+              }),
+            })),
           replyTo: JSON.parse(body).id,
         };
-        input.write(`${JSON.stringify(answer)}\n`);
+        for (const frame of [answer, ...beside])
+          input.write(`${JSON.stringify(frame)}\n`);
         return { ok: true, value: undefined };
       },
     } as unknown as Session;
@@ -186,6 +201,57 @@ describe("evidence that is refreshed before a proposal", () => {
       );
     },
   );
+
+  const unread = (retryMs?: number) =>
+    message("error", {
+      code: "dependency-unavailable",
+      reason: "The Hub could not read the review threads: rate-limited",
+      ...(retryMs === undefined ? {} : { retryMs }),
+    });
+
+  test("a follow-up waits for evidence that cannot be read, and is judged by what it then says", async () => {
+    const twice = [unread(0), unread(0)];
+    expect(await endingAfter("followup", {}, {}, twice)).toBeUndefined();
+    expect(
+      await endingAfter("followup", { state: "closed" }, {}, [unread(0)]),
+    ).toEqual(refusal("tracker.state"));
+  });
+
+  test.each([
+    ["names no time", unread()],
+    ["comes back after the deadline", unread(120_000)],
+  ])(
+    "a follow-up whose evidence %s is refused without a word of a change",
+    async (_, error) => {
+      expect(await endingAfter("followup", {}, {}, [error])).toEqual(
+        refuse(
+          "dependency-unavailable",
+          "the dispatcher could not refresh the evidence (dependency-unavailable: The Hub could not read the review threads: rate-limited)",
+        ),
+      );
+    },
+  );
+
+  test("a refresh that the Hub refuses as stale is a change", async () => {
+    const stale = message("error", { code: "stale-revision", reason: "held" });
+    expect(await endingAfter("followup", {}, {}, [stale])).toEqual(
+      refusal("held"),
+    );
+  });
+
+  test("a cancel ends the wait for evidence", async () => {
+    const cancel = [
+      message("worker.cancel", {
+        workId: "w7",
+        attempt: 3,
+        reason: "work-stopped",
+        cleanupDeadlineAtMs: Temporal.Now.instant().epochMilliseconds + 1_000,
+      }),
+    ];
+    expect(
+      await endingAfter("followup", {}, {}, [unread(50_000)], cancel),
+    ).toMatchObject({ exit: expect.any(Number) });
+  });
 });
 
 describe("the facts a follow-up does not outlive", () => {

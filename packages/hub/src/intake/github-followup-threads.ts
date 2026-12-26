@@ -109,14 +109,16 @@ export const threadsForOlderHost = (
     }),
   }));
 
-/** A missing or over-limit list is unknown. A complete empty list is evidence. */
+/** The threads, or that there are more than one read holds. Undefined for an
+ * answer that does not say all of it. A complete empty list is evidence. */
 export function followupThreadsOf(
   pull: Json,
   mergeSha: string,
-): FollowupThreads | undefined {
+): FollowupThreads | "over-limit" | undefined {
   if (pull.merged !== true || object(pull.mergeCommit)?.oid !== mergeSha)
     return undefined;
   const connection = object(pull.reviewThreads);
+  if (Number(connection?.totalCount) > THREAD_LIMIT) return "over-limit";
   const threads = wholeList(members(connection, threadOf, THREAD_LIMIT));
   return threads && threads.length === connection?.totalCount
     ? [...threads]
