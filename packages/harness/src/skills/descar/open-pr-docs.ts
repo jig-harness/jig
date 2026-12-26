@@ -33,8 +33,11 @@
  *   3,000 files there: a list that stays shorter than the file count aborts
  *   the census rather than scoping against it. So does a pull request whose
  *   head, base branch, base commit or file count differs once its pages are
- *   read: a file can move between pages unseen. The current pull request is
- *   removed first, so its size never matters.
+ *   read: a file can move between pages unseen. Reading the base commit needs
+ *   Contents read; when GitHub refuses it (403 or 404) the pass goes on with
+ *   the pull request's own head, base name and file count, and says on stderr
+ *   that the base could not be checked and which right allows it. The
+ *   current pull request is removed first, so its size never matters.
  * - `gh pr list` returns at most `--limit` pull requests. A list that reaches
  *   the limit may have left some out, so it aborts the census instead of
  *   reporting documents as safe that an omitted pull request changes.
@@ -175,13 +178,20 @@ function jsonPath(line: string, number: number): string {
   );
 }
 
-/** The commit the base branch is at, or null when it cannot be read. */
+/** GitHub withheld the base branch for a missing right. */
+const REFUSED = Symbol("refused");
+
+/**
+ * The commit the base branch is at; REFUSED when GitHub answers 403 or 404
+ * (a Git reference needs Contents read, the file list only Pull requests
+ * read; a rate limit is not a refusal); null when it cannot be read.
+ */
 function baseTip(
   pr: OpenPr,
   runner: Runner,
   host: string,
   repository: string,
-): string | null {
+): string | typeof REFUSED | null {
   const branch = String(pr.baseRefName)
     .split("/")
     .map(encodeURIComponent)
@@ -194,11 +204,15 @@ function baseTip(
     "--jq",
     ".object.sha",
   ]);
-  return result.status === 0 ? result.stdout.trim() : null;
+  if (result.status === 0) return result.stdout.trim();
+  return /\(HTTP 40[34]\)/.test(result.stderr) &&
+    !/rate limit/i.test(result.stderr)
+    ? REFUSED
+    : null;
 }
 
 /** The paths of a pull request `gh pr list` cut short, or a CensusError. */
-function allFiles(pr: OpenPr, runner: Runner): string[] {
+function allFiles(pr: OpenPr, runner: Runner, notes: string[]): string[] {
   const address =
     typeof pr.url === "string"
       ? /^https:\/\/([^/]+)\/([^/]+\/[^/]+)\/pull\/\d+$/.exec(pr.url)
@@ -254,18 +268,24 @@ function allFiles(pr: OpenPr, runner: Runner): string[] {
     now.status !== 0 ||
     now.stdout.trim() !== listed ||
     tip === null ||
-    baseTip(pr, runner, host, repository) !== tip
+    (tip !== REFUSED && baseTip(pr, runner, host, repository) !== tip)
   )
     throw new CensusError(
       `pull request #${pr.number} changed while its file list was read, or could not be read again; aborting rather than scoping against an incomplete census: run again`,
     );
+  if (tip === REFUSED)
+    notes.push(
+      `pull request #${pr.number}: GitHub refused to show its base branch ${String(pr.baseRefName)}, so whether it moved while the file list was read could not be checked; its head, base name and file count were the same before and after. Contents read on ${repository} allows that check.`,
+    );
   return paths;
 }
 
+/** `notes` collects what the census could not check but did not need to stop for. */
 export function openPrDocs(
   docsDir: string,
   runner: Runner = run,
   cwd: string = process.cwd(),
+  notes: string[] = [],
 ): string[] {
   const prefix = docsPrefix(docsDir, repoTop(runner), cwd);
   const current = currentPrNumber(runner);
@@ -312,7 +332,7 @@ export function openPrDocs(
     ...new Set(
       others.flatMap((pr) =>
         (pr.changedFiles > pr.files.length
-          ? allFiles(pr, runner)
+          ? allFiles(pr, runner, notes)
           : pr.files.map((file) => file.path)
         ).filter((path) => path.startsWith(prefix)),
       ),
@@ -330,8 +350,10 @@ export async function command(): Promise<number> {
     return 2;
   }
   try {
-    const paths = openPrDocs(docsDir);
+    const notes: string[] = [];
+    const paths = openPrDocs(docsDir, run, process.cwd(), notes);
     for (const path of paths) console.log(path);
+    for (const note of notes) console.error(`open-pr-docs: ${note}`);
     console.error(
       `open-pr-docs: ${paths.length} document(s) under ${docsDir}/ changed by other open pull requests`,
     );

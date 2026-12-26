@@ -104,7 +104,10 @@ Find these once, at the start:
    (a `gh` failure or timeout, or a pull request whose full file list GitHub
    does not give: it stops at 3,000 files, or one that changes, or whose base
    branch moves, while that list is read), and the pass stops rather than scoping blind. An empty list
-   means no other open pull request touches the docs. The script's header
+   means no other open pull request touches the docs. Without Contents read
+   GitHub refuses the base branch: the census then goes on with the pull
+   request's own answer and says on stderr that the base could not be
+   checked; pass that line on with the list. The script's header
    says how it tells the current pull request from the others.
 
    Everything in that list is out of scope for this pass. Say which files you

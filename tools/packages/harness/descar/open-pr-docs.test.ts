@@ -174,6 +174,14 @@ describe("open-pr-docs", () => {
     ["moves", [ok("base-1\n"), ok("base-2\n")]],
     ["cannot be read first", [err("HTTP 502"), ok("base-1\n")]],
     ["cannot be read again", [ok("base-1\n"), err("HTTP 502")]],
+    [
+      "is gone on the second read",
+      [ok("base-1\n"), err("gh: Not Found (HTTP 404)")],
+    ],
+    [
+      "is held back by a rate limit",
+      [err("gh: API rate limit exceeded for installation (HTTP 403)")],
+    ],
   ])("aborts when the base branch %s while the list is read", (_, tips) => {
     const api = pages([...source, "src/last.ts"]);
     const r = runner({ list: cut(101), api, tips });
@@ -181,6 +189,61 @@ describe("open-pr-docs", () => {
     expect(r.calls).toContain(
       "api --hostname github.com repos/octo/repo/git/ref/heads/main --jq .object.sha",
     );
+  });
+
+  const refusals = [
+    ["Not Found (HTTP 404)", err("gh: Not Found (HTTP 404)")],
+    [
+      "Resource not accessible (HTTP 403)",
+      err("gh: Resource not accessible by integration (HTTP 403)"),
+    ],
+  ] as const;
+
+  it.each(refusals)(
+    "goes on, saying so, when GitHub refuses the base branch: %s",
+    (_, refusal) => {
+      const api = pages([...source, "docs/past-the-first-page.md"]);
+      const r = runner({ list: cut(101), api, tips: [refusal] });
+      const notes: string[] = [];
+      expect(openPrDocs("docs", r, process.cwd(), notes)).toEqual([
+        "docs/past-the-first-page.md",
+      ]);
+      expect(notes).toHaveLength(1);
+      expect(notes[0]).toMatch(
+        /#3.*base branch main.*could not be checked.*Contents read on octo\/repo/,
+      );
+      // Refused once, it is not asked again.
+      expect(
+        r.calls.filter((call) => call.includes("/git/ref/heads/")),
+      ).toEqual([
+        "api --hostname github.com repos/octo/repo/git/ref/heads/main --jq .object.sha",
+      ]);
+    },
+  );
+
+  it.each(refusals)(
+    "still aborts on a change it sees when the base branch is refused: %s",
+    (_, refusal) => {
+      const api = pages([...source, "src/last.ts"]);
+      for (const now of [
+        state("head-new", "main", 101),
+        state("head-3", "other", 101),
+        state("head-3", "main", 102),
+        err("HTTP 502"),
+      ]) {
+        const r = runner({ list: cut(101), api, now, tips: [refusal] });
+        expect(() => openPrDocs("docs", r, process.cwd(), [])).toThrow(
+          /#3.*incomplete census/,
+        );
+      }
+    },
+  );
+
+  it("notes nothing when the base branch could be checked", () => {
+    const api = pages([...source, "docs/past-the-first-page.md"]);
+    const notes: string[] = [];
+    openPrDocs("docs", runner({ list: cut(101), api }), process.cwd(), notes);
+    expect(notes).toEqual([]);
   });
 
   it("aborts when a large pull request carries no usable address", () => {
