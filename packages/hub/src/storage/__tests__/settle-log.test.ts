@@ -15,6 +15,7 @@ import { connect } from "../connection.ts";
 import { databaseOf } from "../database.ts";
 import { provision } from "../program.ts";
 import { openSqliteStore } from "../recover.ts";
+import * as readers from "../sqlite-reader.ts";
 import { HUB_SCHEMA_VERSION } from "../version.ts";
 
 const configOf = (databasePath: string) => ({
@@ -132,6 +133,29 @@ test(
     }
     expect(readFileSync(databasePath).equals(main)).toBe(true);
     expect(readFileSync(`${databasePath}-wal`).equals(log)).toBe(true);
+  }),
+);
+
+test(
+  "a store that cannot open closes its reading connection too",
+  onDatabase((config) => {
+    const opened = spyOn(readers, "openSqlite");
+    const added = spyOn(Database.prototype, "function").mockImplementation(
+      () => {
+        throw new Error("out of memory");
+      },
+    );
+    try {
+      expect(() => openSqliteStore(config)(1, "reconcile")).toThrow(
+        "out of memory",
+      );
+      expect(opened).toHaveBeenCalledTimes(1);
+      const reader = opened.mock.results[0]?.value as Database;
+      expect(() => reader.run("SELECT 1")).toThrow("closed");
+    } finally {
+      added.mockRestore();
+      opened.mockRestore();
+    }
   }),
 );
 

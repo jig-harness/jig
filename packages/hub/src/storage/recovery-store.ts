@@ -131,17 +131,18 @@ export function sqliteStore(
     reader.close();
   };
   let run: ReturnType<typeof runCommits>;
+  let rows: ReturnType<typeof recoveryRows>;
   try {
     // From its first read on it keeps `sqlite` from being the last to close.
     // That is before the first fold: Linux reports a flush that failed in
     // another program once, so after a fold that failed the next would succeed.
     reader.prepare("SELECT 1 FROM main.sqlite_schema").get();
     run = runCommits(sqlite, databasePath, fence, main);
+    rows = recoveryRows(sqlite);
   } catch (error) {
     close();
     throw error;
   }
-  const rows = recoveryRows(sqlite);
   return {
     db,
     read: drizzle(reader),
