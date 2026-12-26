@@ -297,9 +297,8 @@ the sign-in file (the refresh token, the account ID, the site and the scopes),
 and the consent command replaces that file under the same lock. The Hub and the
 dispatcher, which run all the time, read only the access-token file.
 So two Hub processes side by side during an upgrade are two readers, not two
-renewers. The sign-in file and the secret lie in a directory of their own that
-only root can enter, never beside the access token: the renewal gives a file
-the owner of its directory, and the token's directory is its reader's.
+renewers. All files of a sign-in lie in its one fixed folder, which only root
+may change ([where root writes](#where-root-writes)).
 
 `renew-tokens` is set up today on the machine that runs the Hub. A dispatcher
 on another machine gets the same program, unit and timer for its write app,
@@ -338,9 +337,8 @@ One renewal:
 | Somebody copies the files to a second machine | Both would renew, and Atlassian would end the sign-in for both. Moving is allowed, copying is not, and a rehearsal of a restore leaves these files out. |
 | Atlassian refuses with `invalid_grant` | Under the lock, the sign-in has ended. The program stops trying and records it. Every other refusal keeps the token and is retried. |
 
-The files are private to the account that runs the renewal, the access-token
-file to its reader. No token, code or secret is ever in a log, an error or an
-export.
+The files are root's, the access-token file its reader's. No token, code or
+secret is ever in a log, an error or an export.
 
 **When consent ends.** It ends when the account revokes it, an administrator
 uninstalls the app, the account's password changes, or nothing renewed for 90
@@ -402,16 +400,14 @@ Atlassian Administration, and root on the machine does the others.
    can be revoked alone. Scopes
    [cannot be changed later](https://support.atlassian.com/atlassian-ai-gateway/docs/authenticate-with-a-service-account/).
    Look on the account's Credentials tab whether it names an end.
-4. **For each holder, on its machine,** make the two directories as for a 3LO
-   app, and write the configuration of `renew-tokens`. It has `"signIn": "service-account"`,
-   and the `app`, `cloudId`, `projects`, `signInDirectory` and `tokenFile` that
-   a 3LO app's has; `clientId` and `callback` are refused. Without `signIn` a
-   configuration means a 3LO app. A Hub and a dispatcher on one machine run as
-   two accounts of that machine, each with a token directory that the other
-   cannot enter.
-5. **Hand the credential over** in the file `credential.next` in the sign-in
-   directory, owned by root with mode 600: the client ID on the first line, the
-   secret on the second.
+4. **For each holder, on its machine,** write the configuration of
+   `renew-tokens`: `"signIn": "service-account"` and the `app`, `cloudId`,
+   `projects` and `reader` that a 3LO app's has; `clientId` and `callback` are
+   refused. Without `signIn` a configuration means a 3LO app. A Hub and a
+   dispatcher on one machine run as two accounts of that machine.
+5. **Hand the credential over** in the file `credential.next` in the sign-in's
+   [folder](#where-root-writes), owned by root with mode 600: the client ID on
+   the first line, the secret on the second.
 6. **Run `sign-in-jira <configuration> --ends <date or none>`,** on the Hub's
    machine first. A dispatcher's needs `--account <account ID>` too, with the
    ID that the Hub's run showed. The command checks, then shows the site, the
@@ -420,15 +416,14 @@ Atlassian Administration, and root on the machine does the others.
    no other Hub, no dispatcher outside this one and no skill host.
 7. **Turn on the timer** that a 3LO app has: the same unit, once a minute.
 
-**Where the secret lies.** `sign-in.json` in the sign-in directory, which only
-root can enter, holds the client ID and secret together with the account, the
-site, the served projects, the credential's end and the last renewal. The two
-are in one file so that they are replaced at once. Only `sign-in-jira` and
-`renew-tokens` read it.
+**Where the secret lies.** `sign-in.json` in the sign-in's folder holds the
+client ID and secret together with the account, the site, the served projects,
+the credential's end and the last renewal. The two are in one file so that they
+are replaced at once. Only `sign-in-jira` and `renew-tokens` read it.
 The Hub or the dispatcher reads the access-token file and the hold beside it
 ([below](#the-calls-and-what-they-cost)), so what
 it can lose is a token of an hour. The Hub never has a dispatcher's credential.
-The directory stays out of backups and copies, and no secret or token is in a
+The folder stays out of backups and copies, and no secret or token is in a
 log, an error, the status file or an export. The token file is on the
 dispatcher's list of files that no agent may see.
 
@@ -453,9 +448,9 @@ the same questions in this order. A token is handed on only after all of them.
 - **No answer,** a 408, a 429 or a 5xx, is not a refusal. The new token is
   dropped, and the old one, which passed these checks, stays until its end.
 - **The credential's known end** removes the access file by itself: the first run
-  after the end that `--ends` names takes it away, asks Atlassian and Jira
-  nothing and writes `refused` with that end as the reason, also while neither
-  can be reached.
+  after the end that `--ends` names writes `refused` with that end as the
+  reason, then takes the file away, and asks Atlassian and Jira nothing, also
+  while neither can be reached.
 - **The served projects belong to the sign-in.** `sign-in.json` keeps the
   `app`, the `cloudId` and the key and ID of each project that setup checked.
   When the configuration names others, the sign-in no longer holds: the
@@ -490,39 +485,33 @@ The checks of projects and rights hold for a 3LO app's account too.
 
 ##### Where root writes
 
-`sign-in-jira` and `renew-tokens` write with more rights than the reader of the
-token has. So these rules hold at every write, every removal and before a lock
-is opened, not only at the start:
+`sign-in-jira`, the consent command and `renew-tokens` write with more rights
+than the reader of the token has, so no setting names a path. This holds for
+both kinds of sign-in, on the Hub's machine and on a dispatcher's:
 
-- **The way to each file is fixed.** Its directory is named without links. Every
-  directory above it belongs to root and only root may write to it, so nobody
-  else can move or rename a directory on the way; a directory that others may
-  write to is refused even with the sticky bit, as `/tmp`, since the reader could
-  move its own directory there. The reader owns only the last directory, the
-  token's, and nobody else may write there.
-- **A file is replaced, never opened for writing.** The new text goes to a new
-  file beside it, which must not exist yet and is not reached through a link.
-  It is synced and moved over the old one. This is how the token, the status,
-  the hold and `sign-in.json` are written.
-- **Each path has one owner on the machine.** The directory
-  `/var/lib/jig-jira-sign-ins`, which only root can enter, is the same for all
-  Jira sign-ins of a machine, of both kinds. A list there names every path that
-  a sign-in uses: `credential.next`, the sign-in, token, status and lock files,
-  both hold files, and the new file beside each. The list's own file and the
-  record of requests [below](#the-calls-and-what-they-cost) stand in it for all
-  sign-ins together, so no sign-in may name them. Setup refuses a path that
-  stands there for another sign-in, or twice for its own, and enters its paths
-  under the list's lock. Every write and removal looks there first. So no
-  configuration can replace or remove a file of another. A sign-in that moves
-  gives its old paths free when its setup succeeds, and one whose sign-in
-  directory is gone holds none.
+- **One fixed folder for each sign-in.** All sign-ins of a machine lie below
+  `/var/lib/jig-jira`, which belongs to root and which only root may change.
+  Each has one folder there, named from the site and the account's role:
+  `<cloudId>-read` for the Hub, `<cloudId>-write` for a dispatcher. The folder is
+  root's, and nobody else may write in it. It holds `sign-in.json`,
+  `status.json`, `setup-held.json`, the lock and `credential.next`, or a 3LO
+  app's `client-secret`, all root's with mode 600, and `token`, which belongs
+  to the reader with mode 600. The only place the reader may write is the
+  subfolder `holder`, for its hold; root only reads there.
+- **The setting names only who may read:** `reader`, the number of the machine's
+  account that runs the Hub or the dispatcher.
+- **A link or `..` is refused before anything else.** At every write, every
+  removal and before the lock is opened, each part of the way must be a
+  directory that is no link, belongs to root and that nobody else may change,
+  and the `cloudId` a plain identifier.
+- **A file is replaced, never opened for writing:** a new file beside it, which
+  must not exist yet, synced and moved over the old one.
 
 If one of these fails, nothing is sent, and nothing is written or removed there.
 The token that lies there ends within the hour. On the Hub's machine the program
-tells the Hub over the administration socket, and the page raises a need at once
-that names the directory. On a dispatcher's machine the run ends with an error in
-the journal, and the page raises its need when the token has less than ten
-minutes left.
+tells the Hub over the administration socket, and the page raises a need at
+once. On a dispatcher's machine the run ends with an error in the journal, and
+the page raises its need when the token has less than ten minutes left.
 
 ##### The calls and what they cost
 
@@ -541,14 +530,14 @@ after the exchange have 30 seconds together.
 | Atlassian's sign-in does not answer | 14 in the first hour, then 12: one for each run |
 | Jira does not answer | 42 in the first hour, then 36, when it is `accessible-resources` that gets no answer. 98, then 84, when only the last check gets none |
 | The credential is refused | 6 in the first hour, then 1; 42, then 7, when it is the last check that refuses |
-| The projects have changed, a path is not fixed, or the credential was withdrawn here | None |
+| The projects have changed, a path is refused, the credential has passed its known end or was withdrawn here | None |
 | One setup | 8, at most 17, within one minute in all, before the operator is asked |
 
 **One allowance.** All sign-ins of a machine have 240 requests an hour, whoever
 starts them, and each is taken from it before it is sent. On the Hub's machine
 the allowance is part of the Hub's outbound budget, which is asked over the
 administration socket. Root's own record counts every request too. It is one
-database for the machine, beside the list of paths above, with the shared
+database for the machine, in `/var/lib/jig-jira` itself, with the shared
 library's budget and cost ledger (`plugin/shared/outbound/`). The allowance has
 one key there that all sign-ins draw on, so two that run at once cannot spend
 more together. The ledger names each call with its time and result, under a hash
@@ -561,7 +550,7 @@ the next hour, and the status says `waiting`.
 - **After a refusal** one minute, then twice as long each time, up to an hour.
 - **After no answer** one, two and four minutes, then five each time. A token
   that is renewed at half of its life has about half an hour left then.
-- **After its reader lost the token file** the renewal writes a new one at once.
+- **After its reader changed the token file** the renewal writes a new one at once.
   If that happens again before half of the token's life, it waits as after a
   refusal, so a reader cannot make it send without end.
 
@@ -579,12 +568,13 @@ have a hold each:
   one. While it is held the status says `waiting`.
 - **Jira** (`api.atlassian.com`) is read by the checks and by the
   credential's holder, so a hold passes both ways, in two files without a secret
-  beside the token: root's programs write `<tokenFile>.setup-held.json`, the holder
-  `<tokenFile>.held.json`. Each is replaced whole and holds the time until which
+  in the sign-in's folder: root's programs write `setup-held.json`, the holder
+  `holder/held.json`. Each is replaced whole and holds the time until which
   nothing is sent, also when Jira named none, and the time it was written. Both
   sides look at the other's file before every request to Jira and send nothing
-  before that time; one request may already be under way when the hold appears. A setup that meets a hold ends and says until when. Root reads
-  the holder's file as it reads the token file: plain, small and no link. A
+  before that time; one request may already be under way when the hold appears.
+  A setup that meets a hold ends and says until when. Root reads the holder's
+  file plain, small and not through a link. A
   hold ends at the time named, and at the latest a day after it was written. A
   file that cannot be read, or was written in the future, holds nothing. So a
   damaged file cannot stop a side for good.
@@ -625,27 +615,31 @@ the dispatcher read the token file for each request, so nothing restarts.
 
 ##### When a sign-in is refused or withdrawn
 
-**The access file goes first.** As soon as a run knows that the credential was
-refused or has passed its known end, that a check refuses the new token or that
-the served projects have changed, it takes the access-token file away, and only
-then writes `refused`, the time and the reason. A kill between the two leaves a
-reader without a token, never with a wrong one. The Hub or the dispatcher then
-sends Jira nothing more, except a request already under way.
+**Written down first.** As soon as a run knows that the credential was refused
+or has passed its known end, that a check refuses the new token or that the
+served projects have changed, it writes `refused`, the time and the reason into
+`sign-in.json` and the status, synced, and only then takes the access-token file
+away. A run that finds `refused` written and the access file still there, as
+after a kill between the two, takes the file away first and asks Atlassian and
+Jira nothing. The Hub or the dispatcher then sends Jira nothing more, except a
+request already under way.
 
 **One card in the Hub** says so at the same time and stays one card, however
 often the renewal is refused again. The runs go on with the growing wait above.
 If a later one passes every check, for example because a right was given back,
-it hands its token on and the card closes. A sign-in whose projects changed, or
-that was withdrawn on the machine, waits for `sign-in-jira`.
+it hands its token on and the card closes. A sign-in whose projects changed,
+that passed its known end or was withdrawn on the machine, waits for
+`sign-in-jira`.
 
 **If a file is stolen.** An access-token file gives its thief that holder's
 rights in Jira until the token ends, an hour at most, and cannot be renewed.
 `sign-in.json` or `credential.next` gives new tokens until the credential is
 revoked or ends. The Hub's database and its backups hold neither. In each case
 the operator, in this order: runs `sign-in-jira <configuration> --withdraw`,
-which takes the access file away, forgets the secret and asks Atlassian nothing;
-revokes that credential in Atlassian Administration, which leaves the other
-holders' alone; and sets up a new one with every check, as for the first time.
+which writes the withdrawal down, then takes the access file away, forgets the
+secret and asks Atlassian nothing; revokes that credential in Atlassian
+Administration, which leaves the other holders' alone; and sets up a new one
+with every check, as for the first time.
 None of this ends the copy of a token that Atlassian has already given out. The
 pages do not say when that stops, so count on up to an hour. To stop it sooner,
 take the account's Jira role away until the hour is over; that stops every
@@ -661,12 +655,12 @@ dispatcher reports its own as for a 3LO app.
 | When | Row | Need for the operator |
 | --- | --- | --- |
 | 30 days before the credential's end | "The Jira credential ends on" and the date | One, open until a new credential is in |
-| Refused by the exchange or introspection | "Jira refused the service account's credential", with the time, and the end if it has passed | One, at once. It closes when a renewal comes through. |
+| Refused by the exchange or introspection | "Jira refused the service account's credential", with the time | One, at once. It closes when a renewal comes through. |
 | Refused by another check, or the projects have changed | "The Jira sign-in no longer passes its checks", with the check and the time | One, at once. It closes when a renewal or a setup comes through. |
-| Withdrawn on the machine | "The Jira sign-in was withdrawn", with the time | One, until a new credential is in |
+| Withdrawn on the machine, or past the credential's known end | "The Jira sign-in was withdrawn", with the time, or "The Jira credential ended on" and the date | One, until `sign-in-jira` comes through |
 | Waiting without an answer | "Jira does not answer" once the token has ended | None |
 | Waiting for the allowance | "The Jira sign-in has used its requests for this hour" | One, once the token has less than ten minutes left |
-| Waiting because of the machine's own files | "The Jira sign-in cannot be renewed", with the reason | One, at once, or as [above](#where-root-writes) for a dispatcher's directory |
+| Waiting because of the machine's own files | "The Jira sign-in cannot be renewed", with the reason | One, at once, or as [above](#where-root-writes) for a dispatcher's folder |
 | Signed in, but the token has less than ten minutes left | "Nothing renews the Jira sign-in", as when the timer is off or a lock does not end | One, until a renewal comes through |
 
 What stops and what goes on then is the same as
@@ -800,12 +794,12 @@ and Linear issues as before.
    row of the renewal's table; a kill before and after each write and each
    removal; two processes at once; every refusal of the checks, at setup and at
    a renewal, with the access file gone and one card after the second; a
-   changed list of projects; a directory that the reader can exchange, at each
-   write; the number of requests in every row of
-   [the table of costs](#the-calls-and-what-they-cost); one allowance for two
-   sign-ins that run at once, with the Hub running and stopped; a hold in each
-   direction, with a time and without; two configurations that share any path;
-   and planted secrets that appear in no log, error or status file.
+   changed list of projects; a link, a `..` or a directory on the way that
+   another account may change, at each write; the number of requests in every
+   row of [the table of costs](#the-calls-and-what-they-cost); one allowance for
+   two sign-ins that run at once, with the Hub running and stopped; a hold in
+   each direction, with a time and without; and planted secrets that appear in
+   no log, error or status file.
    - It shares with step 5 the lock and the replacing of files, the setup
      check's requests, the status file, the unit and the fake server. Step 5's
      first part brings these and goes in first; step 8 can be built on that
@@ -815,6 +809,8 @@ and Linear issues as before.
      [Atlassian's answer](#open-before-the-first-customer) about such apps.
    - The page's row and its needs require step 4. Whichever of steps 5 and 8
      comes to them first builds them for both ways.
+   - It merges only after a live site has shown whether `permissions/check`
+     answers its scopes ([above](#what-only-a-live-site-answers)).
    - A scoped API token is a pull request of its own, after the live proof.
 9. **Webhooks,** the administrator's form, after steps 4 and 8.
 
