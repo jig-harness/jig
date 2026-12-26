@@ -70,7 +70,7 @@ const logHints: Readonly<Record<LogFaultCode, string>> = {
 };
 
 const unusableCopyHint =
-  "this synchronous copy of the recovery log is damaged or no recovery log, and the log itself is whole. If recoveryCopyPath names the wrong file, correct it. Otherwise do the following, but only if neither the database nor the log was put back from a backup or a snapshot, because only the copy could show what they miss then. Stop the Hub, move this file and its -wal, -shm and -note files away and keep them, run: main.js provision <configuration>, which makes a new copy from the log, and start again";
+  "this synchronous copy of the recovery log is damaged or no recovery log, and no damage was found in the log itself. If recoveryCopyPath names the wrong file, correct it. Otherwise do the following, but only if neither the database nor the log was put back from a backup or a snapshot, because only the copy could show what they miss then. Stop the Hub. Move this file and its -wal, -shm and -note files away and keep them. If recoveryCopyPath is a symbolic link, move the link away too. Run main.js provision <configuration> to make a new copy from the log, then start again";
 
 // Keep the original error for diagnosis. Only closed codes and the server's
 // fixed bind description may cross the command boundary.

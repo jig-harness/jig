@@ -667,6 +667,10 @@ test("a damaged copy beside a whole log is made again by the steps that its refu
     for (const command of ["start", "provision", "restore"]) {
       const refusal = run(command, overrides, "log-invalid");
       expect(refusal).toContain(`log-invalid: ${copy}: `);
+      expect(refusal).toContain("no damage was found in the log itself");
+      expect(refusal).toContain(
+        "If recoveryCopyPath is a symbolic link, move the link away too.",
+      );
       expect(refusal).toContain("main.js provision <configuration>");
       expect(refusal).not.toContain("rebuild-log");
     }

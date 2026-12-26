@@ -296,10 +296,10 @@ function isUnusable(
 }
 
 /** Why the copy of a log that opened was refused. An error of SQLite while the
- * two are compared does not say which of them it met. The operator is told to
- * make the copy again from the log, so every entry of the log and all its
- * evidence are checked first.
- * This reads the copy once more, and the log only if the copy is unusable. */
+ * two are compared does not say which of them it met. This checks the copy's
+ * format and SQLite structure again. If the copy fails, it checks the log's
+ * format and structure, entries, payloads and evidence before advising the
+ * operator to make the copy again. */
 function faultBesideLog(
   fault: RecoveryLogFault,
   path: string,
