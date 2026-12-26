@@ -10,8 +10,10 @@ import { takeoverOf } from "./pull-takeover.ts";
 import type { SourceItemView } from "./source-model.ts";
 import { workIdOf } from "./work-id.ts";
 
-/** As Linear or Jira shows it. A Jira project key may hold an underscore. */
-const KEYS = /(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9_]*-\d+(?![A-Za-z0-9])/g;
+/** A key number, with any word or underscore characters right before it. */
+const NUMBERED = /-(\d+)(?![A-Za-z0-9])/g;
+const PREFIX_CHAR = /[A-Za-z0-9_]/;
+const STARTS_WITH_LETTER = /^[A-Z]/;
 /** A longer number, such as a date with a time, counts no issues. */
 const MAX_DIGITS = 9;
 
@@ -32,17 +34,55 @@ export function keyParts(key: string) {
   return { prefix: key.slice(0, dash), number: key.slice(dash + 1) };
 }
 
-/** The text in a title or a branch that looks like an issue key. */
-export const namedKeys = (
+function resolveKey(
+  head: string,
+  number: string,
+  knownUnderscore: (prefix: string) => boolean,
+): string | undefined {
+  if (!head) return undefined;
+  if (!head.includes("_"))
+    return STARTS_WITH_LETTER.test(head) ? `${head}-${number}` : undefined;
+  for (let i = 0; i < head.length; i += 1) {
+    if (i > 0 && head[i - 1] !== "_") continue;
+    const prefix = head.slice(i);
+    if (!STARTS_WITH_LETTER.test(prefix)) continue;
+    if (!prefix.includes("_") || knownUnderscore(prefix))
+      return `${prefix}-${number}`;
+  }
+  return undefined;
+}
+
+/** The text in a title or a branch that looks like an issue key. Underscores
+ * separate words unless a configured or stored tracker uses an underscore
+ * prefix, as Jira Cloud may. */
+export function namedKeys(
   title: string | null,
   branch: string,
-): readonly string[] => [
-  ...new Set(
-    (`${title ?? ""} ${branch}`.match(KEYS) ?? []).map((key) =>
-      key.toUpperCase(),
-    ),
-  ),
-];
+  knownUnderscore: (prefix: string) => boolean = () => false,
+): readonly string[] {
+  const text = `${title ?? ""} ${branch}`;
+  const found: string[] = [];
+  let floor = 0;
+  for (const match of text.matchAll(NUMBERED)) {
+    const dash = match.index;
+    const number = match[1];
+    if (number === undefined) continue;
+    let start = dash;
+    while (start > floor) {
+      const char = text[start - 1];
+      if (char === undefined || !PREFIX_CHAR.test(char)) break;
+      start -= 1;
+    }
+    floor = dash + match[0].length;
+    const key = resolveKey(
+      text.slice(start, dash).toUpperCase(),
+      number,
+      knownUnderscore,
+    );
+    if (key !== undefined) found.push(key);
+  }
+  return [...new Set(found)];
+}
 
 /** The issues of one repository with this number or tracker key. */
 export function issuesNamed(
@@ -70,6 +110,14 @@ const hasPrefix = (db: Queries, repositoryId: string, prefix: string) =>
         AND i.repo=${repositoryId} LIMIT 1`,
   ) !== undefined;
 
+/** Whether a configured or stored tracker of the repository uses `prefix`. */
+export const hasKeyPrefix = (
+  db: Queries,
+  repositoryId: string,
+  prefix: string,
+  prefixes: readonly string[] = [],
+) => prefixes.includes(prefix) || hasPrefix(db, repositoryId, prefix);
+
 /** The first issue key that the pull request names and that no issue of the
  * repository has, although one of the repository's trackers writes such keys. */
 export function awaitedKey(
@@ -80,13 +128,13 @@ export function awaitedKey(
   { prefixes, saidAtMs }: TrackerKeys = NO_TRACKER,
 ): string | undefined {
   const saidBefore = closedAtMs !== null && closedAtMs > saidAtMs;
-  return namedKeys(title, branch).find((key) => {
+  const known = (prefix: string) =>
+    hasKeyPrefix(db, repositoryId, prefix, prefixes);
+  return namedKeys(title, branch, known).find((key) => {
     const { prefix, number } = keyParts(key);
     return (
       number.length <= MAX_DIGITS &&
-      (saidBefore ||
-        prefixes.includes(prefix) ||
-        hasPrefix(db, repositoryId, prefix)) &&
+      (saidBefore || known(prefix)) &&
       !issuesNamed(db, repositoryId, key).length
     );
   });

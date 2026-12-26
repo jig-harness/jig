@@ -490,3 +490,200 @@ test("a Jira project key with an underscore is parsed whole and awaited", async 
   await on.seesPull(8, { ...botMerge(on.at(2)), title: "Do it (ONE-42)" });
   expect(on.issueOf(nearMiss)).toBe(nearMiss.replace("pull:", "issue:"));
 });
+
+const underscoreCaseGroups = (prefix: string) =>
+  [
+    [
+      "branch middle",
+      [
+        // First case runs before the tracker has answered.
+        { number: 42, more: { headRefName: `fix_${prefix}-42-details` } },
+        { number: 43, more: { headRefName: `fix/${prefix}-43_details` } },
+        { number: 44, more: { headRefName: `fix_${prefix}-44_details` } },
+      ],
+    ],
+    [
+      "branch start",
+      [
+        { number: 45, more: { headRefName: `_${prefix}-45` } },
+        { number: 46, more: { headRefName: `${prefix}-46_details` } },
+        { number: 47, more: { headRefName: `_${prefix}-47_details` } },
+      ],
+    ],
+    [
+      "branch end",
+      [
+        { number: 48, more: { headRefName: `fix_${prefix}-48` } },
+        { number: 49, more: { headRefName: `fix/${prefix}-49_` } },
+        { number: 50, more: { headRefName: `fix/_${prefix}-50_` } },
+      ],
+    ],
+    [
+      "title",
+      [
+        { number: 51, more: { title: `_${prefix}-51` } },
+        { number: 52, more: { title: `fix_${prefix}-52 details` } },
+        { number: 53, more: { title: `${prefix}-53_details` } },
+        { number: 54, more: { title: `_${prefix}-54_` } },
+        { number: 55, more: { title: `fix_${prefix}-55_details` } },
+      ],
+    ],
+  ] as const;
+
+for (const projectKey of ["PROJ_ONE", "PROJ"]) {
+  for (const [place, cases] of underscoreCaseGroups(projectKey)) {
+    test(`with Jira on (${projectKey}), underscores around keys in ${place} still find held Jira issues`, async () => {
+      await using on = await openJiraAdoption({ projectKey });
+      await on.look();
+      for (const { number } of cases) {
+        on.putJira(
+          makeJiraIssue({
+            id: String(20_000 + number),
+            key: `${projectKey}-${number}`,
+            projectKey,
+            labels: ["jig:hold"],
+          }),
+        );
+      }
+
+      for (const [index, { number, more }] of cases.entries()) {
+        const pr = 7 + index;
+        const workId = PULL_WORK.replace(/\d+$/, String(pr));
+        await on.seesPull(pr, { ...botMerge(on.at(1)), ...more });
+        expect({
+          workId,
+          more,
+          issue: on.issueOf(workId),
+          followups: on.followups(),
+        }).toEqual({
+          workId,
+          more,
+          issue: `issue:${JIRA_INSTANCE}:${PROJECT_ID}:${20_000 + number}`,
+          followups: [],
+        });
+      }
+
+      if (projectKey === "PROJ_ONE" && place === "title") {
+        const nearMissPr = 7 + cases.length;
+        const nearMiss = PULL_WORK.replace(/\d+$/, String(nearMissPr));
+        await on.seesPull(nearMissPr, {
+          ...botMerge(on.at(1)),
+          title: "Do it (ONE-56)",
+        });
+        expect(on.issueOf(nearMiss)).toBe(nearMiss.replace("pull:", "issue:"));
+      }
+    });
+  }
+}
+
+test("with Linear and Jira (underscore key) both on, underscore-delimited keys resolve to each tracker", async () => {
+  await using on = await openJiraAdoption({
+    withLinear: true,
+    projectKey: "PROJ_ONE",
+  });
+  await on.look();
+  on.reads.answer("JigLinearIssueNumber", ({ variables }) => {
+    const number = Number(variables.number);
+    return number === 42 || number === 43
+      ? numberedLinear("ENG", `issue-${number}`)
+      : numberedLinear("ENG");
+  });
+  on.reads.answer("JigLinearIssue", ({ variables }) => {
+    const id = String(variables.issue);
+    const number = id.replace(/^issue-/, "");
+    return linearAnswer(
+      linearIssue({
+        id,
+        identifier: `ENG-${number}`,
+        url: `https://tracker.example/issue/ENG-${number}`,
+        labels: list([{ name: "jig:hold" }]),
+      }),
+    );
+  });
+  for (const number of [44, 45]) {
+    on.putJira(
+      makeJiraIssue({
+        id: String(20_000 + number),
+        key: `PROJ_ONE-${number}`,
+        projectKey: "PROJ_ONE",
+        labels: ["jig:hold"],
+      }),
+    );
+  }
+
+  const mixed = [
+    {
+      pr: 7,
+      more: { headRefName: "fix_ENG-42-details" },
+      issue: `issue:${WORKSPACE}:${TEAM}:issue-42`,
+    },
+    {
+      pr: 8,
+      more: { title: "_ENG-43_" },
+      issue: `issue:${WORKSPACE}:${TEAM}:issue-43`,
+    },
+    {
+      pr: 9,
+      more: { headRefName: "fix_PROJ_ONE-44_details" },
+      issue: `issue:${JIRA_INSTANCE}:${PROJECT_ID}:20044`,
+    },
+    {
+      pr: 10,
+      more: { title: "_PROJ_ONE-45_" },
+      issue: `issue:${JIRA_INSTANCE}:${PROJECT_ID}:20045`,
+    },
+  ];
+  for (const { pr, more, issue } of mixed) {
+    const workId = PULL_WORK.replace(/\d+$/, String(pr));
+    await on.seesPull(pr, { ...botMerge(on.at(1)), ...more });
+    expect(on.issueOf(workId)).toBe(issue);
+    expect(on.followups()).toEqual([]);
+  }
+});
+
+test("with Linear team ONE and Jira project PROJ_ONE both present, PROJ_ONE-46 resolves only to Jira", async () => {
+  await using on = await openJiraAdoption({
+    withLinear: true,
+    projectKey: "PROJ_ONE",
+  });
+  await on.look();
+  on.reads.answer("JigLinearIssueNumber", ({ variables }) =>
+    Number(variables.number) === 46
+      ? numberedLinear("ONE", "issue-46")
+      : numberedLinear("ONE"),
+  );
+  on.reads.answer("JigLinearIssue", () =>
+    linearAnswer(
+      linearIssue({
+        id: "issue-46",
+        identifier: "ONE-46",
+        url: "https://tracker.example/issue/ONE-46",
+      }),
+    ),
+  );
+  expect(
+    (
+      await on.reads.refresher.refresh({
+        partition: LINEAR_PARTITION,
+        target: `["${TEAM}","issue-46"]`,
+      })
+    ).kind,
+  ).toBe("refreshed");
+  on.putJira(
+    makeJiraIssue({
+      id: "20046",
+      key: "PROJ_ONE-46",
+      projectKey: "PROJ_ONE",
+      labels: ["jig:hold"],
+    }),
+  );
+
+  await on.seesPull(7, {
+    ...botMerge(on.at(1)),
+    title: "Do it (PROJ_ONE-46)",
+  });
+  expect(on.issueOf(PULL_WORK)).toBe(
+    `issue:${JIRA_INSTANCE}:${PROJECT_ID}:20046`,
+  );
+  expect(on.followups()).toEqual([]);
+});
