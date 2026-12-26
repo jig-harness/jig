@@ -27,7 +27,7 @@ const onLinux = test.concurrent.skipIf(process.platform !== "linux");
 
 /** Which file's flush fails, and whether the log has a synchronous copy. */
 type Setup = readonly [copied: boolean, broken: "log" | "copy" | "hub"];
-type CutsCommand = "cuts" | "cuts-lagging";
+type CutsCommand = "cuts" | "cuts-lagging" | "cuts-of-rebuild";
 type Command =
   | CutsCommand
   | "killed"
@@ -212,6 +212,31 @@ onLinux(
       "cuts-lagging",
     );
     expect(damaged).toBeGreaterThan(0);
+  },
+  120_000,
+);
+
+onLinux(
+  "a write error in the synchronous copy and a power cut while rebuild-log folds it lose nothing",
+  async () => {
+    const setup = [true, "copy"] as const;
+    const directory = mkdtempSync(join(tmpdir(), "jig-lost-flush-"));
+    try {
+      const all = await run<Cuts>("cuts-of-rebuild", directory, setup);
+      // The copy is folded once the new log is in its place.
+      const cuts = all.cuts.filter(
+        (cut) => !cut.neverWrittenAgain && "log.sqlite" in cut.files,
+      );
+      expect(cuts.length).toBeGreaterThan(5);
+      const outcomes: (string | number)[] = [];
+      for (const cut of cuts) {
+        putBack(directory, cut);
+        outcomes.push(summary(await run("restore", directory, setup), cut));
+      }
+      expect(outcomes).toEqual(outcomes.map(() => 0));
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   },
   120_000,
 );

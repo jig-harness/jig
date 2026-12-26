@@ -250,6 +250,10 @@ async function cutNextStart(reason: "reconcile" | "restore" = "reconcile") {
     for (const viewer of VIEWERS)
       acknowledged[viewer] = await next.grant(viewer);
   }
+  saveCuts();
+}
+
+function saveCuts() {
   cutting = false;
   const result: Cuts = { cuts, foldedLost };
   writeFileSync(at("cuts.json"), JSON.stringify(result));
@@ -282,6 +286,11 @@ if (command === "cuts" || command === "cuts-lagging") {
   }
   if (command === "cuts-lagging") await serveWithoutCopy();
   await cutNextStart();
+} else if (command === "cuts-of-rebuild") {
+  await (await meetWriteError())[Symbol.asyncDispose]();
+  cutting = true;
+  await hub.rebuildLog();
+  saveCuts();
 } else if (command === "killed") {
   await meetWriteError();
   const left = { acknowledged, onDisk: onDisk.toString("base64") };
