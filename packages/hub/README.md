@@ -644,18 +644,42 @@ such an error could leave a database whose pages or indexes do not fit each
 other. No start looks for that, since the check reads the whole file: a Hub can
 serve from a damaged index. `backup` refuses when the damage is in the data or
 its indexes. It checks its copy, which leaves unused pages out, so damage in
-those shows only in step 2. To look at the whole file, or to repair it:
+those shows only in step 2.
+
+After a write error the log can hold a commit that is on no disk. Any program
+that opens the database to write, such as `sqlite3` without `-readonly`, moves
+that commit into the database when it closes, and a power failure then damages
+it. So do these steps in this order, as the service account:
 
 1. Stop the Hub, keep it from starting again by itself, and keep a copy of the
    database with its `-wal` and `-run` files.
-2. As the service account, make every index again and check the result:
+2. Look at the whole file without changing it:
+
+   ```sh
+   sqlite3 -readonly /var/lib/hub/hub.sqlite 'PRAGMA integrity_check;'
+   ```
+
+   If the answer is `ok`, there is nothing to repair: start the Hub.
+3. Put a copy of the log that is on the disk in its place. Without a `-wal`
+   file, go on with step 4. If this reports an error, the disk still refuses:
+   repair or replace it before you go on.
+
+   ```sh
+   cd /var/lib/hub &&
+     cp -p hub.sqlite-wal hub.sqlite-wal.new &&
+     sync hub.sqlite-wal.new &&
+     mv hub.sqlite-wal.new hub.sqlite-wal &&
+     sync .
+   ```
+
+4. Make every index again and check the result:
 
    ```sh
    sqlite3 /var/lib/hub/hub.sqlite 'REINDEX; PRAGMA integrity_check;'
    ```
 
-3. If the answer is `ok`, start the Hub and take a new backup.
-4. With any other answer or an error, put back a backup made before the damage,
+5. If the answer is `ok`, start the Hub and take a new backup.
+6. With any other answer or an error, put back a backup made before the damage,
    or delete the database with its `-wal` and `-shm` files and `provision` a new
    one. Then run `restore`, which replays from the recovery log what is missing,
    as [Back up and restore](#back-up-and-restore) says.

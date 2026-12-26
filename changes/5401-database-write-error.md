@@ -12,4 +12,5 @@
   seconds for each gigabyte.
   **Consumer action:** advised at machine. If a Hub ever paused with `storage-error`, take a backup
   now. If it is refused, follow "After the database is damaged" in the Hub's
-  README.
+  README, in its order: don't open the database with `sqlite3` to write before
+  its log is on the disk again.
