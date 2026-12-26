@@ -207,10 +207,10 @@ Keep these rules, because no database server enforces them:
 - **Leave the file alone.** The Hub refuses it for good after it was copied
   back or renamed, after its mode or owner changed, and after another program
   wrote to it. Changing it back does not help. Without a synchronous copy, that
-  refusal is not certain after a cut-short fold of `-wal` into the log until
-  the next whole fold finishes
+  refusal is not certain after a cut-short move of the write-ahead log (`-wal`)
+  into the main file until the next whole move finishes
   ([#5395](https://github.com/jig-harness/jig/issues/5395)). Never write a
-  backup over a recovery log in place: one taken since the last whole fold is
+  backup over a recovery log in place: one taken since the last whole move is
   accepted then, and what was acknowledged after that backup is missing without
   warning. The files beside it whose names begin with its name belong to it.
   Open it only read-only, for example with `sqlite3 -readonly`.

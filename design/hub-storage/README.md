@@ -987,8 +987,11 @@ enforces its rules then, so the
   log is refused, and a Hub that serves stops at its next append or signature.
 - The main file changes only while the write lock is held and the note says so.
   A kill or a power cut during the change therefore does not look like a copy.
-  The note then holds how many changes the file had counted before, so an older
-  copy is still refused.
+  The note then holds how many changes the file had counted before, so a copy
+  from before that last finished change is still refused; without a synchronous
+  copy, a backup taken since then and written over the log in place is accepted
+  while this note stands
+  ([#5395](https://github.com/jig-harness/jig/issues/5395)).
   A change that was cut off keeps this note until a later one has ended: what
   it wrote may be on no disk yet, and a power cut would take the file back.
 - Opening the log and its copy opens both or neither. A connection that stays
