@@ -17,49 +17,49 @@
 // definition labels and full reference link labels are also blanked when Bun
 // consumes their probe markers without leaking them into rendered output.
 //
-// Limit: a 999-byte hidden label (definition or full-reference key) made almost
-// entirely of backticks, backslashes, or whitespace — leaving fewer than 3
-// other UTF-8 bytes to trim for a 3-byte probe marker — cannot be verified by
-// the hidden-label probe and stays unblanked.
+// Limit: a 999-byte hidden label (definition or full-reference key) with fewer
+// than 3 trimmable bytes outside backticks, brackets, escapes, and single
+// interior spaces cannot fit a 3-byte probe marker and stays unblanked.
 
 import {
+  addDefinition,
+  applyBlanks,
   applyInsertionsAndTrims,
+  CONTAINERS,
   type CodeBlock,
   type CodeRender,
   EOL,
   EOL_ALL,
+  FENCE_LINE,
+  fenceListIndent,
+  fenceQuoteDepth,
+  findLineIndex,
+  isClosingFenceLine,
   keepOutline,
   type LabelInsertion,
+  leadingBackslashes,
+  MARKDOWN_OPTIONS,
+  MAX_LABEL_LEN,
   type MarkerCodec,
   markAlphabet,
   markerCodec,
   planLabelTrims,
+  prependDefinitions,
+  QUOTE_MARKERS,
   RENDER_KINDS,
   renderCodePass,
   renderStructure,
+  type SourceLine,
   sourceLinesOf,
   type TrimRange,
+  utf8Bytes,
 } from "./markdown-marks.ts";
 import {
-  addDefinition,
-  applyBlanks,
   collectLinkRefs,
-  CONTAINERS,
-  FENCE_LINE,
-  fenceQuoteDepth,
-  findLineIndex,
   flattenLabel,
-  isClosingFenceLine,
-  leadingBackslashes,
   type LinkDef,
   type LinkRefs,
-  MARKDOWN_OPTIONS,
-  MAX_LABEL_LEN,
-  prependDefinitions,
-  QUOTE_MARKERS,
   type RefLabel,
-  type SourceLine,
-  utf8Bytes,
 } from "./markdown-refs.ts";
 
 export { EOL, MARKDOWN_OPTIONS, RENDER_KINDS };
@@ -792,6 +792,7 @@ function closingFenceLineOf(
     lines[candidate]?.text ?? "",
     openMark,
     fenceQuoteDepth(openText),
+    fenceListIndent(openText),
   )
     ? candidate
     : undefined;

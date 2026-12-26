@@ -572,3 +572,43 @@ test("blankCode masks 999-byte definition and full-reference labels padded with 
     ],
   ]);
 });
+
+test("blankCode closes list-contained fences and HTML blocks on unindented lines", () => {
+  expectBlanked([
+    [
+      "- ```\n  x\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "     \n   \n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "- item\n\n  ```\n  x\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "- item\n\n     \n   \n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "> - ```\n>   x\n> [`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      ">      \n>    \n> [                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "- <!--\n  x\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "- <!--\n  x\n[                ]: /u\n\n[                ]\n",
+    ],
+    ["- ```\n  a\n```\nb\n```\n", "     \n   \n   \n \n   \n"],
+    // Near-miss: a top-level 2-space indented fence is not in a list, so unindented lines stay inside it.
+    [
+      "  ```\n  x\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "     \n   \n                      \n\n                  \n",
+    ],
+  ]);
+});
+
+test("blankCode masks 999-byte hidden labels padded with spaces", () => {
+  const head = "`a`";
+  const label = `${head}${" ".repeat(999 - head.length)}`;
+  const blank = `${" ".repeat(head.length)}${" ".repeat(999 - head.length)}`;
+  expectBlanked([
+    [`[${label}]: /test\n`, `[${blank}]: /test\n`],
+    [
+      `[click][${label}]\n\n[${label}]: /test\n`,
+      `[click][${blank}]\n\n[${blank}]: /test\n`,
+    ],
+  ]);
+});

@@ -1,11 +1,167 @@
 // Scope: Private Use Area markers and outline-preserving binary halving shared
 // by Markdown readers that recover source offsets from `Bun.markdown.render`.
 
-import {
-  MARKDOWN_OPTIONS,
-  type SourceLine,
-  utf8Bytes,
-} from "./markdown-refs.ts";
+// Blockquote and list-item markers before a fence. Each whitespace run belongs
+// to exactly one `[ \t]*` (a list marker only looks ahead at its space), so a
+// failing suffix backtracks through one split of the prefix, not exponentially
+// many.
+export const CONTAINERS = String.raw`(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t])))*[ \t]*`;
+export const FENCE_LINE = new RegExp(
+  String.raw`^${CONTAINERS}(\`{3,}|~{3,})(.*)$`,
+);
+// The blockquote markers at a line's start, which blanking keeps so a blanked
+// quoted block still separates the prose around it.
+export const QUOTE_MARKERS = /^(?:[ \t]*>)*/;
+export const QUOTE_PREFIX_STRIP = /^(?:[ \t]*>[ \t]?)+/;
+const LIST_INDENT_PREFIX = /^([ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]+)/;
+export const MAX_LABEL_LEN = 999;
+/** The CommonMark+GFM options every shared Markdown reader parses with. */
+export const MARKDOWN_OPTIONS: Bun.markdown.Options = {
+  tables: true,
+  strikethrough: true,
+  tasklists: false,
+};
+const UTF8_ENCODER = new TextEncoder();
+
+export function utf8Bytes(text: string): number {
+  return UTF8_ENCODER.encode(text).length;
+}
+
+export interface SourceLine {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export function findLineIndex(lines: SourceLine[], offset: number): number {
+  let low = 0;
+  let high = lines.length - 1;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if ((lines[mid]?.start ?? 0) <= offset) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
+export function leadingBackslashes(content: string, index: number): number {
+  let count = 0;
+  for (let p = index - 1; p >= 0 && content[p] === "\\"; p--) count++;
+  return count;
+}
+
+export function countQuotes(text: string, end = text.length): number {
+  let depth = 0;
+  for (let i = 0; i < end; i++) if (text[i] === ">") depth += 1;
+  return depth;
+}
+
+function columnWidth(text: string): number {
+  let col = 0;
+  for (const ch of text) col += ch === "\t" ? 4 - (col % 4) : 1;
+  return col;
+}
+
+export function leadingColumn(text: string): number {
+  let col = 0;
+  for (const ch of text) {
+    if (ch === " ") col += 1;
+    else if (ch === "\t") col += 4 - (col % 4);
+    else break;
+  }
+  return col;
+}
+
+export function listIndentAfterQuotes(text: string): number {
+  const afterQuotes = text.replace(QUOTE_PREFIX_STRIP, "");
+  const m = LIST_INDENT_PREFIX.exec(afterQuotes);
+  return m?.[1] === undefined ? 0 : columnWidth(m[1]);
+}
+
+export function fenceQuoteDepth(text: string): number {
+  const match = FENCE_LINE.exec(text);
+  if (!match?.[1]) return 0;
+  return countQuotes(text, text.indexOf(match[1]));
+}
+
+export function fenceListIndent(text: string): number {
+  const match = FENCE_LINE.exec(text);
+  if (!match?.[1]) return 0;
+  return listIndentAfterQuotes(text.slice(0, text.indexOf(match[1])));
+}
+
+export function isClosingFenceLine(
+  text: string,
+  openMark: string,
+  openQuoteDepth?: number,
+  openListIndent = 0,
+): boolean {
+  const match = FENCE_LINE.exec(text);
+  if (!match) return false;
+  const [, mark = "", rest = ""] = match;
+  if (openQuoteDepth !== undefined && fenceQuoteDepth(text) !== openQuoteDepth)
+    return false;
+  if (
+    openListIndent > 0 &&
+    leadingColumn(text.replace(QUOTE_PREFIX_STRIP, "")) < openListIndent
+  )
+    return false;
+  return (
+    mark[0] === openMark[0] &&
+    mark.length >= openMark.length &&
+    rest.trim() === ""
+  );
+}
+
+export function mergeRanges(ranges: [number, number][]): [number, number][] {
+  if (ranges.length === 0) return [];
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged: [number, number][] = [sorted[0] as [number, number]];
+  for (let i = 1; i < sorted.length; i++) {
+    const [start, end] = sorted[i] as [number, number];
+    const prev = merged[merged.length - 1] as [number, number];
+    if (start <= prev[1]) prev[1] = Math.max(prev[1], end);
+    else merged.push([start, end]);
+  }
+  return merged;
+}
+
+/** `out` with the `synthetic` definitions before it, after any byte order mark. */
+export function prependDefinitions(out: string, synthetic: string[]): string {
+  if (synthetic.length === 0) return out;
+  const bom = out.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const body = bom ? out.slice(1) : out;
+  return `${bom}${synthetic.join("\n")}\n\n${body}`;
+}
+
+/** Add the definition `[flat]: tail` once; an empty label adds nothing. */
+export function addDefinition(
+  seen: Set<string>,
+  out: string[],
+  flat: string,
+  tail: string,
+): void {
+  if (flat === "" || seen.has(flat)) return;
+  seen.add(flat);
+  out.push(`[${flat}]: ${tail}`);
+}
+
+/** `content` with every range in `ranges` blanked to spaces, line endings kept. */
+export function applyBlanks(
+  content: string,
+  ranges: [number, number][],
+): string {
+  const merged = mergeRanges(ranges);
+  if (merged.length === 0) return content;
+  let out = "";
+  let cursor = 0;
+  for (const [start, end] of merged) {
+    out += content.slice(cursor, start);
+    out += content.slice(start, end).replace(/[^\r\n]/g, " ");
+    cursor = end;
+  }
+  return out + content.slice(cursor);
+}
 
 /** A Markdown file whose places cannot be marked because it holds every PUA character. */
 class UnmarkableMarkdownError extends Error {}
@@ -426,6 +582,16 @@ function pushInteriorAlnum(
   }
 }
 
+function isRedundantHorizSpace(c: LabelChar, length: number): boolean {
+  if (c.ch !== " " && c.ch !== "\t") return false;
+  return c.prev === " " || c.prev === "\t" || c.start === 0 || c.end === length;
+}
+
+function isFallbackPunct(c: LabelChar, length: number): boolean {
+  if (!UNTRIMMABLE_PUNCT.test(c.ch) && c.prev !== "\\") return true;
+  return isRedundantHorizSpace(c, length);
+}
+
 function pushFallbackChars(
   text: string,
   inside: boolean[],
@@ -433,15 +599,11 @@ function pushFallbackChars(
   punct: TrimRange[],
 ): void {
   for (const c of labelChars(text)) {
+    const range = { start: c.start, end: c.end };
     if (inside[c.start] === true) {
-      if (c.ch !== "`" && !/\s/.test(c.ch))
-        target.push({ start: c.start, end: c.end });
-      continue;
-    }
-    if (LETTER.test(c.ch) && c.safe)
-      target.push({ start: c.start, end: c.end });
-    else if (!UNTRIMMABLE_PUNCT.test(c.ch) && c.prev !== "\\")
-      punct.push({ start: c.start, end: c.end });
+      if (c.ch !== "`" && !/\s/.test(c.ch)) target.push(range);
+    } else if (LETTER.test(c.ch) && c.safe) target.push(range);
+    else if (isFallbackPunct(c, text.length)) punct.push(range);
   }
 }
 
