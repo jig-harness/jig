@@ -52,14 +52,15 @@ export function authorsIn(root: string, range: string, path: string): string[] {
 /**
  * What the history of `revision` says about the note at `path`: the reference
  * to the change and the people who wrote it. A note that is not committed yet
- * has neither.
+ * has neither. A caller with several notes passes each one's `landing`, found
+ * for all of them at once.
  */
 export function creditOf(
   root: string,
   path: string,
   revision = "HEAD",
+  landing = landings(root, [path], revision).get(path) ?? null,
 ): Credit & { committed: boolean; bots: boolean } {
-  const landing = landings(root, [path], revision).get(path) ?? null;
   // Every commit that touched the file since it was last added: those of the
   // merged branch and any that changed the note afterwards.
   const hasParent =
