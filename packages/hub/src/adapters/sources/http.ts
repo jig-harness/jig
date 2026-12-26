@@ -586,16 +586,17 @@ async function repeat(
 /** Send a read, and once more when the first met an outage. A failure that
  * remains has spent every attempt, which is what opens the circuit breaker.
  * A server fault of one query can be told apart: "split" leaves the repeat to
- * smaller queries, and "isolate" repeats without opening the breaker. */
+ * smaller queries, and "isolate" repeats without opening the breaker. With
+ * "isolate-all" no failure opens it, also when no answer came. */
 export async function sendRead(
   options: HttpOptions,
   request: HttpRequest,
-  faults: "retry" | "split" | "isolate" = "retry",
+  faults: "retry" | "split" | "isolate" | "isolate-all" = "retry",
 ): Promise<SendResult<HttpAnswer>> {
   const isolated = (answer: SendResult<HttpAnswer>) =>
     faults !== "retry" &&
     answer.kind === "remote-failure" &&
-    answer.cause === "server-fault";
+    (faults === "isolate-all" || answer.cause === "server-fault");
   const first = await sendOnce(options, request);
   if (
     first.kind !== "remote-failure" ||

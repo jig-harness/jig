@@ -259,6 +259,64 @@ describe("a transparent follow-up", () => {
     ).toBe(true);
   });
 
+  // Each opener and each verb of the closed set, as a whole reply: taking
+  // one out of the set turns its row red.
+  test.each([
+    "Acknowledge.",
+    "Acknowledged.",
+    "Confirm.",
+    "Confirmed.",
+    "Confirming.",
+    "Thank.",
+    "Thanks.",
+    "Thanks a lot.",
+    "Thanks so much.",
+    "Thank you.",
+    "Thank you very much.",
+    "Thank you so much.",
+    "Understood.",
+    "Got it.",
+    "Sounds good.",
+    "I'll recheck.",
+    "I'll re-check.",
+    "I'll reverify.",
+    "I'll re-verify.",
+    "I'll verify.",
+    "I'll check.",
+    "I'll confirm.",
+    "I'll review.",
+    "I'll take a look.",
+    "I'll take another look.",
+    "I will review.",
+  ])("accepts %s alone", (prose) => {
+    expect(
+      transparent("coderabbitai", `${CODERABBIT_CHAT_MARKER}\n${prose}`),
+    ).toBe(true);
+  });
+
+  test.each([
+    "Acknowledgement.",
+    "Confirms.",
+    "Confirmation.",
+    "Notes.",
+    "Thankful.",
+    "Thanks you.",
+    "Understand.",
+    "Got.",
+    "Sound good.",
+    "Sounds great.",
+    "Make sense.",
+    "I review.",
+    "I'll approve.",
+    "I'll reviewed.",
+    "I'll review everything.",
+    "Confirmed broken.",
+  ])("does not accept the near miss %s", (prose) => {
+    expect(
+      transparent("coderabbitai", `${CODERABBIT_CHAT_MARKER}\n${prose}`),
+    ).toBe(false);
+  });
+
   test("the acknowledgement prose cap is 400 characters", () => {
     const unit = "Thanks for the update.";
     let short = unit;

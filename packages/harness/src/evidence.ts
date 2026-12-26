@@ -8,6 +8,7 @@ import {
 } from "@jig/protocol/hold-labels";
 import { isMapping } from "../../../plugin/shared/config-layers.ts";
 import { swallow } from "../../../plugin/shared/errors.ts";
+import { carriedLabel } from "../../../plugin/shared/pr-labels/projection.ts";
 import { canonicalJson } from "./digest.ts";
 import { GitObjects } from "./git-objects.ts";
 import { readBaseConfig } from "./pr-guidance.ts";
@@ -32,6 +33,13 @@ const isSame = (one: unknown, other: unknown): boolean =>
 const keysOf = (one: object, other: object): string[] => [
   ...new Set([...Object.keys(one), ...Object.keys(other)]),
 ];
+
+/** A snapshot without its levels of trust. They grant nothing, so no work is
+ * built on one, and a source may fail to tell one that it told before. */
+const withoutTrust = (snapshot: Snapshot): Snapshot =>
+  JSON.parse(JSON.stringify(snapshot), (key, value: unknown) =>
+    key === "authorTrust" ? undefined : value,
+  );
 
 /** The facts that differ, such as `threads` or `tracker.state`. */
 function changedFacts(before: Snapshot, after: Snapshot): string[] {
@@ -63,7 +71,7 @@ function beyond(
 /**
  * Whether comments were only added since `before` was taken. Trackers list them
  * in either order. An added one that is older than the snapshot is an edited
- * comment, or the dispatcher's word that this merge has a follow-up already.
+ * comment.
  * Every original comment must still be visible: a truncated snapshot cannot
  * establish that a missing comment was unchanged.
  */
@@ -92,7 +100,7 @@ function holdLabelsAt(
   }
 }
 
-/** Whether the item has the hold labels it had. */
+/** Whether the item has the hold labels it had, in any case. */
 function keepsHolds(
   before: Snapshot,
   after: Snapshot,
@@ -100,18 +108,19 @@ function keepsHolds(
 ): boolean {
   if (holds === undefined) return false;
   const [was, is] = [before, after].map(({ tracker }) =>
-    holds.filter((label) => tracker?.labels.includes(label)),
+    holds.filter((label) => carriedLabel(tracker?.labels, label) !== undefined),
   );
   return isSame(was, is);
 }
 
-/** The facts whose change ends work on `order`, by field name; none when the work still stands on `after`. */
+/** The facts whose change ends work on `order`, by field name; none when the work still stands on `refreshed`. */
 export function staleFacts(
   order: Order,
-  before: Snapshot,
-  after: Snapshot,
+  taken: Snapshot,
+  refreshed: Snapshot,
   commonDir: string,
 ): string[] {
+  const [before, after] = [withoutTrust(taken), withoutTrust(refreshed)];
   const changed = changedFacts(before, after);
   if (after.evidenceRevision < before.evidenceRevision)
     changed.push("evidenceRevision");

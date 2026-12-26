@@ -47,7 +47,11 @@ export function viewerRefusal({
     code,
     code === "hub-busy" ? 1_000 : retryMs,
     undefined,
-    code === "budget-exhausted" || code === "work-stopped" || choices
+    code === "budget-exhausted" ||
+      code === "work-stopped" ||
+      code === "hub-busy" ||
+      code === "payload-too-large" ||
+      choices
       ? reason
       : undefined,
   );

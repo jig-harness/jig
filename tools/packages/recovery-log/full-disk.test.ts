@@ -1,0 +1,139 @@
+// The disk is full while the recovery log or its copy is made. Making room and
+// running the command again has to give a log that works, and a log that ever
+// held a change is never made anew.
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  truncateSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { withProgram } from "../hub-program-install.ts";
+import type { Making, Outcome } from "./full-disk-process.ts";
+
+// The full disk replaces functions of the C library, and finds the name of an
+// open file in /proc.
+const compiler = process.platform === "linux" ? Bun.which("cc") : null;
+const withFullDisk = test.skipIf(compiler === null);
+
+let directory: string;
+let disk: string;
+
+beforeAll(() => {
+  directory = mkdtempSync(join(tmpdir(), "jig-full-disk-"));
+  disk = join(directory, "full-disk.so");
+  if (compiler === null) return;
+  const source = join(import.meta.dirname, "full-disk.c");
+  const built = Bun.spawnSync(
+    [compiler, "-shared", "-fPIC", "-o", disk, source, "-ldl"],
+    { timeout: 30_000 },
+  );
+  expectSpawnExit(built, 0, "cc");
+});
+afterAll(() => rmSync(directory, { recursive: true, force: true }));
+
+withFullDisk.each([
+  ["a new Hub's log and its copy", "new"],
+  ["the copy of a log that holds changes", "copy"],
+  ["a lost log, from its copy", "rebuild"],
+] as const)(
+  "a disk that is full at any write while it makes %s can be repaired by making room",
+  async (_, making: Making) => {
+    const program = join(import.meta.dirname, "full-disk-process.ts");
+    const child = Bun.spawn(
+      [process.execPath, "--no-env-file", program, making, directory, disk],
+      {
+        env: { ...process.env, LD_PRELOAD: disk },
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 100_000,
+      },
+    );
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expectSpawnExit({ exitCode, stdout, stderr }, 0, making);
+    const { points, refused, unrepaired }: Outcome = JSON.parse(stdout);
+    expect(unrepaired).toEqual([]);
+    // The disk was full, and the command said so.
+    expect(points).toBeGreaterThan(50);
+    expect(refused).toBeGreaterThan(points);
+  },
+  110_000,
+);
+
+withFullDisk(
+  "the installed Hub starts after a provision that a full disk ended was run again",
+  async () => {
+    await withProgram(async ({ cwd, run, runBeside, serve }) => {
+      let refused = 0;
+      for (let from = 1; ; from += 25) {
+        const at = (name: string) => join(cwd, `${name}-${from}.sqlite`);
+        const overrides = {
+          databasePath: at("hub"),
+          recoveryLogPath: at("recovery-log"),
+          recoveryCopyPath: at("recovery-copy"),
+          recoveryUrlFile: undefined,
+          recoveryOperatorUrlFile: undefined,
+        };
+        const { exitCode, stderr } = await runBeside("provision", {
+          overrides,
+          env: {
+            LD_PRELOAD: disk,
+            FULL_DISK_PREFIX: join(cwd, "recovery-"),
+            FULL_DISK_FROM: String(from),
+          },
+        });
+        if (exitCode === 0) break;
+        // SQLite reports a refused flush as an error of the disk.
+        expect(stderr).toMatch(/^log-(full|unavailable): /m);
+        refused += 1;
+        run("provision", overrides);
+        await serve(() => Promise.resolve(), { overrides });
+      }
+      expect(refused).toBeGreaterThan(4);
+    });
+  },
+  110_000,
+);
+
+test("a log or copy that held a change is refused when it is cut short, and stays as it is", async () => {
+  await withProgram(async ({ cwd, run, serve }) => {
+    const at = (name: string) => join(cwd, name);
+    const overrides = {
+      recoveryLogPath: at("recovery-log.sqlite"),
+      recoveryCopyPath: at("recovery-copy.sqlite"),
+      recoveryUrlFile: undefined,
+      recoveryOperatorUrlFile: undefined,
+    };
+    run("provision", overrides);
+    await serve(() => Promise.resolve(), { overrides });
+    // Opening a file without its write-ahead log makes an empty one.
+    const stored = () =>
+      Object.fromEntries(
+        readdirSync(cwd)
+          .filter((name) => /^recovery-.*(?<!-shm)$/.test(name))
+          .filter((name) => statSync(at(name)).size > 0)
+          .sort()
+          .map((name) => [name, Bun.hash(readFileSync(at(name))).toString()]),
+      );
+    // First the copy, then the log too: as a full disk once left a new one.
+    for (const name of ["recovery-copy.sqlite", "recovery-log.sqlite"]) {
+      truncateSync(at(name), 4096);
+      rmSync(at(`${name}-wal`), { force: true });
+      rmSync(at(`${name}-shm`), { force: true });
+      const before = stored();
+      for (const action of ["provision", "start"])
+        run(action, overrides, "log-");
+      run("rebuild-log", overrides, "log-exists");
+      expect(stored()).toEqual(before);
+    }
+  });
+}, 60_000);

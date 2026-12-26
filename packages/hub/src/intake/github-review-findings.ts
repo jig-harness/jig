@@ -33,6 +33,7 @@ import {
 import { parseDeclaredUnanchored } from "../../../../plugin/shared/review-summary/unanchored.ts";
 import { reviewerProfile } from "../../../../plugin/shared/reviewer-profiles.ts";
 import type { ReviewPermission } from "./github-review-permission.ts";
+import { namesSevere, saysIncomplete } from "./github-review-prose.ts";
 import {
   currentSummaries,
   isReviewer,
@@ -316,6 +317,23 @@ function inCodeRabbitFormat(
   return withoutThread(found, found, open);
 }
 
+/** Whether the record or a finding line of a review holds a severe finding. That
+ * one blocks by itself, and a thread or a person's answer can clear it. */
+function reportsSevere({ body, author }: Summary, policy: MergePolicy) {
+  const login = String(author.login);
+  const formats = [...(policy.severityFormats ?? []), ...BUILTIN_FORMATS];
+  return (
+    decodeUnfencedBacklog(body).some(({ severity }) =>
+      isSevere(severity.toLowerCase()),
+    ) ||
+    parseBodyFindings(body).some(
+      ({ text: written }) =>
+        isSevere(severityIn(written, login, formats)) ||
+        isSevere(jigSeverityOf(written)),
+    )
+  );
+}
+
 /** Whether a text ends as Jig's reviewer ends it: the line that names the
  * commit it reviewed, its notes on that review, and its record as the last
  * line. A record anywhere else is a mention or an example of one. */
@@ -344,11 +362,18 @@ function inReview(
     return inCodeRabbitFormat(summary, policy, anchors);
   const { body } = summary;
   // The reviewer writes no such comment in its own words, only its record.
-  const isKnown = /<!--\s*ai-review-backlog/i.test(body)
+  const hasRecord = /<!--\s*ai-review-backlog/i.test(body);
+  const isKnown = hasRecord
     ? endsInRecord(body, policy, head)
     : parseBodyFindings(body).length > 0;
   if (!isKnown)
     throw new Unreadable("The review has a text of no known format");
+  if (
+    hasRecord &&
+    (saysIncomplete(body) ||
+      (namesSevere(body) && !reportsSevere(summary, policy)))
+  )
+    throw new Unreadable("The review's words say more than its record");
   return inJigFormat(summary, policy, anchors, head);
 }
 

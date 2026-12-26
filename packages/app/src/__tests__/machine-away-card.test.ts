@@ -1,5 +1,5 @@
 // Scope: the Inbox card of a machine that stays away with a result it has not
-// published, or with a write of unknown outcome beside its open pull request:
+// published, or with a write of unknown outcome that no stop settles:
 // what it asks, which machine it names and to whom, and that it offers no press
 // of its own.
 import { expect, test } from "bun:test";
@@ -103,10 +103,13 @@ test("a write of unknown outcome has words of its own, which do not advise a sto
   });
   const text = view.detail.textContent ?? "";
   expect(text).toContain("#22 / Machine away");
-  expect(text).toContain("could not confirm whether another write");
+  expect(text).toContain("could not confirm whether a write of this machine");
   expect(text).toContain("revoke the machine");
   expect(text).toContain("Stop does not settle the write");
   expect(text).not.toContain("finished work that it has not published");
+  // The card stays after a stop, also of work that has no pull request yet.
+  expect(text).toContain("Jig starts nothing more for this work");
+  expect(text).not.toContain("opened the pull request");
   expect(text).not.toContain("choose Stop");
   expect(view.detail.querySelectorAll("button")).toHaveLength(0);
   view.dispose();

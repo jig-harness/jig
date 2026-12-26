@@ -644,17 +644,25 @@ export function hostHub(
       threadsOnly = false,
       limits?: RequestLimits,
     ): Promise<WorldReadReply["payload"]> {
-      const { payload } = await ask(
-        "/v1/read",
-        "world.read",
-        {
-          workId,
-          include: threadsOnly ? ["threads"] : ["pr", "threads", "ci"],
-        },
-        isWorldReadReply,
-        limits,
-      );
-      return payload;
+      const read = async (include: readonly string[], more: object = {}) =>
+        (
+          await ask(
+            "/v1/read",
+            "world.read",
+            { workId, include, ...more },
+            isWorldReadReply,
+            limits,
+          )
+        ).payload;
+      if (!threadsOnly) return await read(["pr", "threads", "ci"]);
+      try {
+        return await read(["threads"], { authorTrust: true });
+      } catch (error) {
+        // An older Hub refuses the field, and does not know the levels.
+        if (error instanceof HubRefusal && error.code === "invalid-request")
+          return await read(["threads"]);
+        throw error;
+      }
     },
 
     async gcCandidates(

@@ -48,6 +48,8 @@ type Kind = keyof typeof KINDS;
 const isKind = (value: unknown): value is Kind =>
   typeof value === "string" && Object.hasOwn(KINDS, value);
 const MOST_SLOTS = 200;
+export const DEFAULT_INPUT_DAYS = 90;
+const MOST_INPUT_DAYS = 3_650;
 const STAGES = ["pickup", "repair", "followup", "review"] as const;
 const TIERS = ["simple", "standard", "complex"] as const;
 export type RunnerStage = (typeof STAGES)[number];
@@ -117,6 +119,8 @@ export interface HostConfig {
    * commit out and installs its dependencies, which writes much in a short
    * time. The next attempt waits for its turn. One when the file says none. */
   readonly preparations?: number;
+  /** For how many days the input of a failed run is kept beside its cause. */
+  readonly failureInputDays?: number;
   /** Without it the host's memory limits nothing. */
   readonly memory?: MemorySettings;
   /** Without it nothing limits one agent but the unit. */
@@ -669,6 +673,7 @@ export function parseHostConfig(value: unknown): HostConfig {
     "runners",
     "limit",
     "preparations",
+    "failureInputDays",
     "memory",
     "agentLimits",
     "git",
@@ -712,6 +717,10 @@ export function parseHostConfig(value: unknown): HostConfig {
       config.preparations === undefined
         ? 1
         : count(config, "preparations", MOST_SLOTS),
+    failureInputDays:
+      config.failureInputDays === undefined
+        ? DEFAULT_INPUT_DAYS
+        : count(config, "failureInputDays", MOST_INPUT_DAYS),
     ...(config.memory === undefined
       ? {}
       : { memory: readMemorySettings(config.memory) }),

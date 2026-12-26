@@ -1,5 +1,7 @@
 // A full lane refuses at once, unless the Hub is waiting for its own disk.
 import { expect, test } from "bun:test";
+import { Socket } from "node:net";
+import { withinRequestDeadline } from "../../packages/hub/src/server/deadline.ts";
 import { createLanes } from "../../packages/hub/src/server/lanes.ts";
 
 const open = () => new AbortController().signal;
@@ -84,4 +86,85 @@ test("a lane of long polls refuses at once, also while the Hub writes", async ()
     await expect(execution(lane, open())).rejects.toThrow("lane is full");
     leave();
   }
+});
+
+const GONE = "The request is invalid";
+
+/** One place in the lane, and a disk that hangs until it answers. */
+function hangingDisk() {
+  const disk = Promise.withResolvers<void>();
+  const { execution } = createLanes({ webhooks: 1 }, () => true);
+  const stored: string[] = [];
+  const defects: unknown[] = [];
+  return {
+    stored,
+    defects,
+    answers: disk.resolve,
+    /** A complete delivery. Its failure is what its sender would be told. */
+    deliver(name: string, timeoutMs: number, mebibytes = 0) {
+      const socket = new Socket();
+      const reply = withinRequestDeadline(
+        socket,
+        0,
+        timeoutMs,
+        async ({ deadline, check, outlive }) => {
+          outlive();
+          const bytes = mebibytes * 1024 * 1024;
+          const leave = await execution("webhooks", deadline.signal, bytes);
+          try {
+            check();
+            await disk.promise;
+            stored.push(name);
+          } finally {
+            leave();
+          }
+        },
+        (cause) => defects.push(cause),
+      );
+      const failure = reply.then(
+        () => undefined,
+        (error: Error) => error.message,
+      );
+      return { failure, hangUp: () => socket.destroy() };
+    },
+  };
+}
+
+test("a complete delivery in line keeps its room and is done although its sender hung up", async () => {
+  const hub = hangingDisk();
+  const started = hub.deliver("started", 40_000);
+  const left = hub.deliver("left", 40_000, 30);
+  left.hangUp();
+  expect(await left.failure).toBe(GONE);
+  // Its room is still taken.
+  expect(await hub.deliver("too much", 40_000, 3).failure).toBe(
+    "The request lane is full",
+  );
+  const next = hub.deliver("next", 40_000);
+  hub.answers();
+  expect(await Promise.all([started.failure, next.failure])).toEqual([
+    undefined,
+    undefined,
+  ]);
+  expect(hub.stored).toEqual(["started", "left", "next"]);
+  expect(hub.defects).toEqual([]);
+});
+
+test("a delivery whose sender hung up gives its room back at its deadline, unless it has started", async () => {
+  const hub = hangingDisk();
+  const started = hub.deliver("started", 50);
+  const left = hub.deliver("left", 50, 30);
+  started.hangUp();
+  left.hangUp();
+  expect(await Promise.all([started.failure, left.failure])).toEqual([
+    GONE,
+    GONE,
+  ]);
+  await Bun.sleep(100);
+  // The disk still hangs, and a sender that waits finds room.
+  const waits = hub.deliver("waits", 40_000, 30);
+  hub.answers();
+  expect(await waits.failure).toBeUndefined();
+  expect(hub.stored).toEqual(["started", "waits"]);
+  expect(hub.defects).toEqual([]);
 });

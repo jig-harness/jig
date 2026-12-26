@@ -10,6 +10,7 @@ import {
   type HttpOptions,
   type HttpRequest,
   namedQuotaReset,
+  onCurrentCredential,
   type QuotaReset,
   sendOnce,
   sendRead,
@@ -79,11 +80,12 @@ function isSafeBase(base: string): boolean {
   );
 }
 
-export function createRestTransport(options: RestTransportOptions): {
+export function createRestTransport(given: RestTransportOptions): {
   readonly send: SourceTransport<RestPage>;
   readonly probe: ProbeRequest["send"];
   readonly quotaResetAtMs: () => number | undefined;
 } {
+  const options = onCurrentCredential(given, given.authorization);
   const { base, key } = options;
   const probeUrl = addressOf(base, options.probePath);
   if (!isSafeBase(base) || probeUrl === undefined)
@@ -110,17 +112,21 @@ export function createRestTransport(options: RestTransportOptions): {
   });
   return {
     async send(call) {
-      const { path, query, deadline, budgetKey, priority, onSend } = call;
+      const { path, query, deadline, budgetKey, priority, isolated, onSend } =
+        call;
       onSend?.(null);
       const url =
         call.destination === base ? addressOf(base, path, query) : undefined;
       if (url === undefined)
         return { kind: "refused", code: "invalid-reply", unsent: true };
-      const answer = await quota.send(() =>
-        sendRead(
-          options,
-          request(url, deadline, { budgetKey, priority, onSend }),
-        ),
+      const answer = await quota.send(
+        () =>
+          sendRead(
+            options,
+            request(url, deadline, { budgetKey, priority, onSend }),
+            isolated ? "isolate-all" : "retry",
+          ),
+        isolated,
       );
       return answer.kind === "success"
         ? { kind: "success", value: { data: answer.value.body } }

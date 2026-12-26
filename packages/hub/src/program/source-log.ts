@@ -5,8 +5,10 @@ import type {
   LogField,
   LogInput,
 } from "../core/log-record.ts";
+import type { BoundedLogger } from "../core/logger.ts";
 import { safeIdentifier } from "../core/redact.ts";
 import type { IntakeDefect } from "../intake/index.ts";
+import type { Config } from "./config.ts";
 import type { CredentialChange } from "./credential-refusals.ts";
 import { parseTarget } from "../intake/targets.ts";
 import { commitSha, stableId } from "../intake/values.ts";
@@ -41,7 +43,7 @@ export const SOURCE_LOG_EVENTS = {
     itemId: "identifier",
   },
   "hub.source-credential": {
-    source: { labels: ["github", "registry", "linear"] },
+    source: { labels: ["github", "registry", "linear", "jira"] },
     ownerId: "identifier",
     state: { codes: ["refused", "answered"] },
     action: { codes: ["replace-token"] },
@@ -135,4 +137,17 @@ export function sourceDefect({
       ...(target === undefined ? {} : targetFields(partition, target)),
     },
   };
+}
+
+/** Say whether GitHub is asked to send the deliveries this Hub missed again. */
+export function logDeliveryRepair(
+  logger: Pick<BoundedLogger, "log">,
+  { sources }: Pick<Config, "sources">,
+) {
+  if (sources?.github)
+    logger.log({
+      level: "info",
+      event: "hub.delivery-repair",
+      fields: { state: sources.github.app ? "on" : "off" },
+    });
 }

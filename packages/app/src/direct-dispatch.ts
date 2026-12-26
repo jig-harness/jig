@@ -22,6 +22,7 @@ import {
   type GitHubTarget,
   isGitHubRepositoryId,
 } from "./github.ts";
+import { mayOperate } from "./hub-actions.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic, ViewerError, ViewerRefusal } from "./protocol.ts";
 import { issueNumber } from "./structured-answer.ts";
@@ -263,8 +264,7 @@ function hostedDispatchFault(
   row: ViewerRowUpdate,
   state: LiveState,
 ): string | undefined {
-  const { authority } = state;
-  if (!authority?.capabilities.includes("work.operate"))
+  if (!mayOperate(state, row.repoId))
     return "Your Jig access does not allow dispatch.";
   if (state.view?.health.quarantineActive)
     return "Jig is recovering and not starting new work yet. Try again in a few minutes.";
@@ -314,6 +314,7 @@ const HUB_DISPATCH_REASONS: Readonly<Record<string, string>> = {
     "The issue changed, or an attempt started or ended, since this page showed it. Review it again.",
   "dependency-unavailable":
     "Jig cannot dispatch this issue right now: every machine is paused, busy or offline, or the source could not be read.",
+  "hub-busy": "Jig was busy and did not take this. Press again in a moment.",
   "not-found": "Jig could not find this issue.",
   "csrf-failed": "The browser session check failed. Reload and try again.",
 };

@@ -1,13 +1,6 @@
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import {
-  closeSync,
-  existsSync,
-  linkSync,
-  openSync,
-  realpathSync,
-  rmSync,
-} from "node:fs";
+import { closeSync, existsSync, openSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import anchorSchema from "./anchor.sql" with { type: "text" };
 import {
@@ -27,6 +20,7 @@ import {
   type RecoveryFence,
   type RecoveryResult,
 } from "./port.ts";
+import { dropDraft, placeDraft, settleDraft } from "./sqlite-draft.ts";
 import { validCopySuffix } from "./sqlite-entries.ts";
 import fileSchema from "./sqlite.sql" with { type: "text" };
 import {
@@ -37,6 +31,7 @@ import {
   noteChanging,
   noteFile,
   RecoveryLogFault,
+  rewriteWal,
   syncDirectory,
 } from "./sqlite-place.ts";
 
@@ -264,9 +259,7 @@ function entriesArePrefix(
   return true;
 }
 
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return Buffer.compare(a, b) === 0;
-}
+const sameBytes = (a: Uint8Array, b: Uint8Array) => Buffer.compare(a, b) === 0;
 
 function payloadsArePrefix(
   older: Database,
@@ -783,6 +776,14 @@ function compareCopySnapshots(
   return prefix.fence;
 }
 
+/** Whether every entry of a log follows from the one before it, up to the heads
+ * that the log names. */
+export function entriesAreWhole(db: Database, path: string): boolean {
+  const { fence } = readSingleCoordinator(db, path);
+  const heads = readHeadsMap(db, fence.instanceId);
+  return Boolean(heads && validCopySuffix(db, fence, new Map(), heads));
+}
+
 /** Compare WAL snapshots without holding write locks. When their counters
  * differ, take the writer's locks in primary-then-copy order and recheck the
  * counters before acting. A commit between the snapshots can look like lag. */
@@ -819,6 +820,8 @@ export function reconcileCopyOnOpen(
       )
         return undefined;
       if (result instanceof RecoveryLogFault) throw result;
+      rewriteWal(primaryPath); // The copy holds nothing the log could lose.
+      rewriteWal(copyPath); // The fold below relies on all of it.
       try {
         copyStateIntoTarget(primary, copy, result, primaryChanges);
         copy.run("COMMIT");
@@ -907,20 +910,7 @@ function writeDraftCopy(
     db.run("INSERT INTO log_home VALUES (1,?,?,0)", [targetPath, file]);
     copyStateIntoTarget(sourceDb, db, coordinator, targetChanges);
   }).immediate();
-}
-
-function publishDraft(draft: string, targetPath: string, support: CopySupport) {
-  try {
-    linkSync(draft, targetPath);
-  } catch (error) {
-    if (existsSync(targetPath))
-      throw new RecoveryLogFault("log-exists", targetPath, error);
-    throw error;
-  }
-  rmSync(draft);
-  syncDirectory(targetPath);
-  noteChanged(targetPath);
-  support.connect(targetPath).close();
+  settleDraft(db, draft);
 }
 
 /** Build and atomically publish a copy of `sourceGiven` at `targetGiven`.
@@ -983,13 +973,20 @@ export function buildCopyFromSource(
     rollbackQuietly(source.db);
     source.close();
     source = undefined;
-    publishDraft(draft, targetPath, support);
+    placeDraft(draft, targetPath, targetChanges);
+    syncDirectory(targetPath);
+    // Another process may open the file by now, so this note is written like
+    // each later one.
+    const placed = support.connect(targetPath);
+    try {
+      placed.db.transaction(() => noteChanged(targetPath)).immediate();
+    } finally {
+      placed.close();
+    }
     draft = undefined;
     return success(targetFence);
   } catch (error) {
-    if (draft)
-      for (const suffix of ["", "-wal", "-shm"])
-        rmSync(draft + suffix, { force: true });
+    if (draft) dropDraft(draft);
     throw faultOf(error, faultPath);
   } finally {
     if (source) {

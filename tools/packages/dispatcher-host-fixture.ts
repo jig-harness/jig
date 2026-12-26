@@ -39,7 +39,10 @@ import {
 } from "./hub-enrollment-fixture.ts";
 import { OFFER, workIdOf, workOffers } from "./hub-offer-fixture.ts";
 
-import { registerPackageTestUnit } from "./package-test-units.ts";
+import {
+  fixtureUnitLimits,
+  startGuardedUnit,
+} from "./package-test-unit-owner.ts";
 
 export { joinUntilAnswered };
 
@@ -391,13 +394,9 @@ export async function openExecutionHost(
   writeFileSync(callsFile, "");
 
   const started: Bun.Subprocess[] = [];
-  const units: string[] = [];
-  const command = [
-    process.execPath,
-    "--no-env-file",
-    `${program}/main.js`,
-    configFile,
-  ];
+  const units = new Map<string, Disposable>();
+  const executable = join(program, "main.js");
+  const command = [process.execPath, "--no-env-file", executable, configFile];
   const eventIn = (output: string) => (event: string) =>
     eventually(`the event ${event}`, () =>
       readLines(output, names("event")).find((each) => each.event === event),
@@ -406,30 +405,33 @@ export async function openExecutionHost(
   /** Start the dispatcher as its unit does, under a name of this test's own. */
   function startUnit() {
     const output = at("events-unit.jsonl");
-    const unit = `jig-host-test-${crypto.randomUUID()}`;
-    units.push(unit);
-    registerPackageTestUnit(`${unit}.service`);
-    const { exitCode, stdout, stderr } = Bun.spawnSync([
-      "systemd-run",
-      "--user",
-      "--quiet",
-      "--collect",
-      `--unit=${unit}`,
-      ...Object.entries(homeEnv(suite, home.home)).map(
-        ([name, value]) => `--setenv=${name}=${value}`,
-      ),
-      ...[
-        ...unitProperties(),
-        `StandardOutput=append:${output}`,
-        `StandardError=append:${at("errors-unit.txt")}`,
-      ].flatMap((property) => ["-p", property]),
-      ...command,
-    ]);
-    expectSpawnExit(
-      { exitCode, stdout: String(stdout), stderr: String(stderr) },
-      0,
-      "systemd-run",
+    const unit = `jig-host-test-${crypto.randomUUID()}.service`;
+    const owner = startGuardedUnit(
+      unit,
+      { directory: scratch.directory, program: executable },
+      (dependencies) => {
+        const ran = Bun.spawnSync([
+          "systemd-run",
+          "--user",
+          "--quiet",
+          "--collect",
+          `--unit=${unit}`,
+          ...Object.entries(homeEnv(suite, home.home)).map(
+            ([name, value]) => `--setenv=${name}=${value}`,
+          ),
+          ...[
+            ...unitProperties(),
+            ...dependencies,
+            ...fixtureUnitLimits,
+            `StandardOutput=append:${output}`,
+            `StandardError=append:${at("errors-unit.txt")}`,
+          ].flatMap((property) => ["-p", property]),
+          ...command,
+        ]);
+        expectSpawnExit(ran, 0, "systemd-run");
+      },
     );
+    units.set(unit, owner);
     return {
       event: eventIn(output),
       /** Kill the dispatcher alone. The rest is left to systemd. */
@@ -569,7 +571,8 @@ export async function openExecutionHost(
       // With a failed test these say how far the host came.
       for (const index of started.keys())
         console.error(readFileSync(at(`events-${index}.jsonl`), "utf8"));
-      for (const unit of units) {
+      for (const [unit, owner] of units) {
+        owner[Symbol.dispose]();
         userManager("stop", unit);
         userManager("reset-failed", unit);
       }

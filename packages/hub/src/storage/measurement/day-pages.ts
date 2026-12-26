@@ -4,7 +4,7 @@
 // between has stored nothing of the day and counts it again from the start.
 import { sql } from "drizzle-orm/sql";
 import { type Queries, storedInteger } from "../connection.ts";
-import { countedSql } from "./model.ts";
+import { countedOrder, countedSql } from "./model.ts";
 import { DAY_MS } from "./periods.ts";
 import { type Openings, openingsOf } from "./samples.ts";
 import {
@@ -15,9 +15,18 @@ import {
   type Total,
 } from "./totals.ts";
 
-/** How many stored facts one decision reads the keys of, whatever they are. A
- * run or a claim asks for its relatives one by one, so work has fewer. */
-const pageOf = (partition: string) => (partition === "work" ? 25 : 200);
+/** What the facts that one decision counts may cost together. A run or a claim
+ * asks for its relatives one by one, and a merge for the work behind it, so
+ * each costs as much as several others. */
+const PAGE_COST = 200;
+const costOf = (partition: string, source: string) =>
+  partition === "work" || source === "forge-landed" ? 8 : 1;
+/** No page holds more keys than this. */
+const mostKeys = (partition: string) => PAGE_COST / costOf(partition, "");
+
+/** How many neighbouring pages are kept as one, so that the last decision has
+ * few to add up and a late fact few to count again. */
+const FOLDED_PAGES = 32;
 
 interface Position extends FactKey {
   readonly atMs: number;
@@ -31,6 +40,7 @@ interface Span {
 }
 
 interface CountedPage extends Span {
+  readonly pages: number;
   readonly totals: ReadonlyMap<string, Total>;
 }
 
@@ -62,10 +72,10 @@ function keysIn(
     .all<{ source: string; event_id: string; revision: bigint; at: bigint }>(
       sql`SELECT o.source,o.event_id,o.revision,${countedSql} AS at
         FROM observation AS o INDEXED BY observation_counted
-        WHERE o.p=${partition} AND ${countedSql}>=${after?.atMs ?? startMs}
-          AND ${through ? sql`${countedSql}<=${through.atMs} AND ${PLACE}<=${place(through)}` : sql`${countedSql}<${startMs + DAY_MS}`}
+        WHERE o.p=${partition} AND COALESCE(o.occurred_ms,o.observed_ms)>=${after?.atMs ?? startMs}
+          AND ${through ? sql`COALESCE(o.occurred_ms,o.observed_ms)<=${through.atMs} AND ${PLACE}<=${place(through)}` : sql`COALESCE(o.occurred_ms,o.observed_ms)<${startMs + DAY_MS}`}
           ${after ? sql`AND ${PLACE}>${place(after)}` : sql.empty()}
-        ORDER BY ${countedSql},o.source,o.event_id,o.revision LIMIT ${pageOf(partition)}`,
+        ${countedOrder} LIMIT ${mostKeys(partition)}`,
     )
     .map(({ source, event_id, revision, at }) => ({
       source,
@@ -75,19 +85,53 @@ function keysIn(
     }));
 }
 
+/** The first of these keys whose facts one decision may count. */
+function affordable(partition: string, keys: readonly Position[]) {
+  let cost = 0;
+  const end = keys.findIndex(({ source }) => {
+    cost += costOf(partition, source);
+    return cost > PAGE_COST;
+  });
+  return end < 0 ? keys : keys.slice(0, end);
+}
+
+/** Keep a counted page, as one with the page right before it while that is
+ * small. */
+function keepPage(day: DayPages, page: CountedPage) {
+  const before = day.counted.at(-1);
+  if (
+    !before?.through ||
+    before.through !== page.after ||
+    before.pages >= FOLDED_PAGES
+  ) {
+    day.counted.push(page);
+    return;
+  }
+  day.counted[day.counted.length - 1] = {
+    after: before.after,
+    through: page.through,
+    pages: before.pages + page.pages,
+    totals: sumTotals([...before.totals.values(), ...page.totals.values()]),
+  };
+}
+
 /** Count the first page of what is left. A read that fails leaves it there. */
 function countPage(tx: Queries, partition: string, day: DayPages) {
   const [span] = day.left;
   if (!span) return;
   const { startMs, openings } = day;
-  const keys = keysIn(tx, partition, startMs, span);
+  const found = keysIn(tx, partition, startMs, span);
+  const keys = affordable(partition, found);
   const totals = factTotals(tx, partition, startMs, keys, openings);
-  const last = keys.length === pageOf(partition) ? keys.at(-1) : undefined;
+  const isWhole =
+    keys.length === found.length && found.length < mostKeys(partition);
+  const last = isWhole ? undefined : keys.at(-1);
   day.left.shift();
   if (last) day.left.unshift({ after: last, through: span.through });
-  day.counted.push({
+  keepPage(day, {
     after: span.after,
     through: last ?? span.through,
+    pages: 1,
     totals,
   });
 }

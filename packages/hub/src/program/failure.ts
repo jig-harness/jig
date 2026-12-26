@@ -1,13 +1,18 @@
 import type { Failure, HubStartupFailureCode } from "../server.ts";
 import type { LogFaultCode, RecoveryLogFault } from "../recovery-log/sqlite.ts";
-import { ForeignInstance } from "../storage/connection.ts";
+import { UnusableCopy } from "../recovery-log/sqlite-place.ts";
+import {
+  type DamagedDatabase,
+  ForeignInstance,
+} from "../storage/connection.ts";
 
-type Code =
+export type Code =
   | HubStartupFailureCode
   | LogFaultCode
   | "log-foreign"
   | "log-older"
   | "unprovisioned-database"
+  | "unfinished-first-start"
   | "storage-unavailable"
   | "foreign-database"
   | "relay-incompatible"
@@ -17,6 +22,7 @@ type Code =
   | "backup-exists"
   | "hub-busy"
   | "hub-not-stopped"
+  | "pause-over"
   | "database-in-use"
   | "hub-unreachable"
   | "insecure-secret-file";
@@ -36,7 +42,7 @@ const registryHint =
   "the binding of a configured source could not be read from its registry, so nothing was restored and the Hub stays closed. The lines above name each source. Make its registry reachable, replace the token in registryTokenFile, or take the source out of the configuration. That token only has to read: a restore needs no registry-write credential. Then run again: main.js restore <configuration>";
 
 const newHub =
-  'Without a synchronous copy, no command repairs or replaces it: set up a new Hub, as the README\'s section "After the recovery log is lost" says';
+  'Only a synchronous copy, which recoveryCopyPath names, can make the log again: with one, follow the README\'s section "After the recovery log is lost", which uses main.js rebuild-log <configuration>. Without one, no command repairs or replaces the log: set up a new Hub, as the same section says';
 
 /** What happened to a recovery log in a file, and what to do next. */
 const logHints: Readonly<Record<LogFaultCode, string>> = {
@@ -45,7 +51,7 @@ const logHints: Readonly<Record<LogFaultCode, string>> = {
   "log-exists":
     "another command made this recovery log just now. Run again: main.js provision <configuration>",
   "log-leftovers":
-    "this file is left from a recovery log that is gone. If the log was only moved, put its directory back. Otherwise move this file away, and run again: main.js provision <configuration>",
+    "this file is left from a recovery log that is gone. If the log was only moved, put its directory back. Otherwise move this file away, and run the command again",
   "log-invalid": `this is not a recovery log, or it is damaged. Correct recoveryLogPath or recoveryCopyPath. If this is the Hub's log, stop. ${newHub}`,
   "log-moved":
     "this recovery log was made at another path and only works there. Name the original in recoveryLogPath, or move its whole directory back",
@@ -62,6 +68,9 @@ const logHints: Readonly<Record<LogFaultCode, string>> = {
   "log-unavailable":
     "the recovery log or its synchronous copy cannot be read or written. Check the disk, the directory and their permissions, and run this again",
 };
+
+const unusableCopyHint =
+  "this synchronous copy of the recovery log is damaged or no recovery log, and no damage was found in the log itself. If recoveryCopyPath names the wrong file, correct it. Otherwise do the following, but only if neither the database nor the log was put back from a backup or a snapshot, because only the copy could show what they miss then. Stop the Hub. Move this file and its -wal, -shm and -note files away and keep them. If recoveryCopyPath is a symbolic link, move the link away too. Run main.js provision <configuration> to make a new copy from the log, then start again";
 
 // Keep the original error for diagnosis. Only closed codes and the server's
 // fixed bind description may cross the command boundary.
@@ -83,15 +92,42 @@ export class Refusal extends Error {
   static busy(cause?: unknown, detail = busyHint) {
     return new Refusal("hub-busy", cause, detail);
   }
+  static damaged(path: string, cause: DamagedDatabase) {
+    return new Refusal(
+      "storage-unavailable",
+      cause,
+      `${path}: this database is damaged, so no backup was written. Keep the backups you have, stop the Hub, and follow the README's section "After the database is damaged"`,
+    );
+  }
   static log(fault: RecoveryLogFault, cause: unknown = fault) {
     const { code, path } = fault;
-    return new Refusal(code, cause, `${path}: ${logHints[code]}`);
+    const hint =
+      fault instanceof UnusableCopy ? unusableCopyHint : logHints[code];
+    return new Refusal(code, cause, `${path}: ${hint}`);
+  }
+  /** The Hub ends itself with this, so that its service manager starts it. */
+  static pauseOver() {
+    return new Refusal(
+      "pause-over",
+      undefined,
+      "a write had failed and paused the Hub. The database and the recovery log were checked and a start can go on from them, so the Hub ends now for its service manager to start it again. If none does, start it yourself",
+    );
   }
   static lostLog(path: string) {
     return new Refusal(
       "log-missing",
       undefined,
       `${path}: there is no recovery log, and the database holds decisions that a new one would forget. Correct recoveryLogPath or mount its disk. If the log is lost: ${newHub}`,
+    );
+  }
+  static unfinishedStart(path: string, absent: string[], cause: unknown) {
+    const mountFirst = absent.length
+      ? ` There is no ${absent.join(" and no ")}. If this Hub had a recovery log, first mount its disk or correct its path, and start again.`
+      : "";
+    return new Refusal(
+      "unfinished-first-start",
+      cause,
+      `${path}: a kill or a power failure ended the first start of this Hub, and left ${path}-journal.${mountFirst} Move these two files away and keep them. If this Hub has never served, run: main.js provision <configuration>, and start again. If it has, put back a backup of its database and run: main.js restore <configuration>`,
     );
   }
   static foreignLog(path: string) {
@@ -124,14 +160,14 @@ export class Refusal extends Error {
 
 /** The innermost code of a failure. A code is one closed word, while a message
  * may name a path or hold data, so no message is read. */
-function problemOf(failure: unknown): string {
+export function problemOf(failure: unknown): string {
   let problem = "an unknown problem";
   let at = failure;
   for (let depth = 0; depth < 8 && typeof at === "object" && at; depth++) {
     if (
       "code" in at &&
       typeof at.code === "string" &&
-      /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(at.code)
+      /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(at.code)
     )
       problem = at.code;
     at = "cause" in at ? at.cause : undefined;

@@ -849,7 +849,8 @@ drive:
 **What you accept.** With bypass on, a pass can do anything this host's
 account can: use every credential it holds, push wherever those credentials
 may push, change any other checkout on the machine, and call anything the
-network lets it reach. So opt in after checking what that account reaches.
+network lets it reach. So opt in after checking what that account reaches:
+[`jig doctor` reports it](#what-a-pass-can-reach-from-this-host).
 Claude Code's `bypassPermissions` still honours explicit ask rules, tools that
 need a person and the checks before removing critical paths; Codex's flag runs
 with no sandbox and no approvals at all. The drive's command hook refuses
@@ -897,6 +898,43 @@ chose. As of Claude Code 2.1.311, in a directory it has not been told to trust,
 hooks there run and a `permissions.defaultMode` of `acceptEdits` applies, while
 `bypassPermissions` there and allow rules do not. Treat a drive of a pull request
 you do not trust as running that pull request's code on this host.
+
+### What a pass can reach from this host
+
+`jig doctor` probes what the pass of a standalone drive could reach if the
+drive were started from the same shell, for each recorded tool a drive has a
+pass for. Three checks per tool, `pass:<tool>:places`, `:network` and
+`:environment`, say what is:
+
+- **reachable** (a warning): a private place in the home directory opens for
+  reading (the tool's own folder, with its sign-in, among them), a connection to an address outside opens, or a variable named like
+  a credential is set;
+- **denied**: the probe itself was refused, or, on Linux, the pass has no
+  network interface but loopback. For the network this speaks of a direct connection
+  to that one address, not of others or of a relay inside the confinement;
+- **could not be tested**: the probe had no answer, a folder cannot be listed
+  but may still give a file by name, a place, or a folder a link to it leads through, is closed only by a mode that this
+  account owns and can change, a variable names a proxy where no direct
+  connection opens, or the tool's own configuration can put a
+  sandbox around a pass's commands (Codex without `drive.codex_bypass`), which
+  the doctor cannot look into.
+
+To ask about the network, each run opens one connection to `1.1.1.1`, port 443,
+sends nothing and closes it. With `jig doctor --offline`, Jig opens no
+connection of its own and asks the tools it starts not to; the network check
+then says "could not be tested (switched off)", never "denied". Without it,
+Claude Code can go online when the doctor has it list its plugins.
+
+A place that does not exist is listed as not there. The list of places is
+fixed: a tool's folder moved by a variable such as `CODEX_HOME` is not on it.
+The doctor opens a place and closes it unread, and prints names, never a value. The report changes no exit code and
+stops no drive. It is probed on Linux and macOS and skipped elsewhere.
+
+It says what the operating system lets the pass do. Claude Code's permission
+rules can still refuse a single call, but a command they allow runs with the
+whole account's reach; a sandbox set in Claude Code's own settings is not
+looked at. A drive the dispatcher's service starts has that service's
+environment, not this shell's.
 
 ## `autonomy`
 

@@ -266,6 +266,8 @@ function innerKey(file: Buffer): number {
 test("a payload that a lookup can no longer reach is not covered by the sweep", async () => {
   const heads = await filled();
   using log = openSqliteRecoveryLog(path);
+  // The first write of a run moves everything into the main file.
+  expect(await log.recordRun(initialFence, null)).toMatchObject({ ok: true });
   const file = readFileSync(path);
   const at = innerKey(file);
   expect(file[at]).toBeGreaterThan(1);

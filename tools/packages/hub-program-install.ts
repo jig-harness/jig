@@ -2,11 +2,21 @@ import { expect } from "bun:test";
 import { SQL } from "bun";
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { LEAST_RUN_MS } from "../../packages/hub/src/program/pause-watch.ts";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../packages/hub/src/recovery-log/port.ts";
 import {
   keyFingerprint,
@@ -188,11 +198,71 @@ export async function openHostForwarder() {
   };
 }
 
-export async function withProgram(check: (hub: Program) => Promise<void>) {
+type CheckProgram = (hub: Program) => Promise<void>;
+
+async function buildPrograms(cwd: string) {
+  await prepareProtocol();
+  const [relay, hub, dispatcher] = await Promise.all([
+    buildPackage(root, "packages/app", join(cwd, "relay")),
+    buildPackage(root, "packages/hub", join(cwd, "hub")),
+    buildPackage(root, "packages/dispatcher", join(cwd, "dispatcher")),
+  ]);
+  return { relay, hub, dispatcher };
+}
+
+async function snapshotPrograms() {
+  const cwd = mkdtempSync(join(tmpdir(), "jig-hub-program-build-"));
+  try {
+    const builds = await buildPrograms(cwd);
+    const files = Object.entries(builds).map(([directory, build]) => ({
+      directory,
+      files: build.files.map((file) => {
+        const path = join(cwd, directory, file);
+        return {
+          file,
+          bytes: readFileSync(path),
+          mode: statSync(path).mode & 0o777,
+        };
+      }),
+    }));
+    return { builds, files };
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+let sharedSnapshot: ReturnType<typeof snapshotPrograms> | undefined;
+
+/** Reuse the built bytes across cases in this test process. Each case still
+ * installs its own copies with original modes so it can mutate its program or
+ * relay without affecting any other test. Databases, signing keys, clocks,
+ * listeners and subprocesses are created afresh by withProgram. */
+async function installSharedPrograms(cwd: string) {
+  sharedSnapshot ??= snapshotPrograms().catch((error) => {
+    sharedSnapshot = undefined;
+    throw error;
+  });
+  const { builds, files } = await sharedSnapshot;
+  for (const { directory, files: artifacts } of files) {
+    const destination = join(cwd, directory);
+    mkdirSync(destination);
+    for (const { file, bytes, mode } of artifacts) {
+      const path = join(destination, file);
+      writeFileSync(path, bytes);
+      chmodSync(path, mode);
+    }
+  }
+  return builds;
+}
+
+export async function withProgram(
+  check: CheckProgram,
+  prepare = installSharedPrograms,
+) {
   const cwd = mkdtempSync(join(tmpdir(), "jig-hub-program-"));
   try {
     await using forwarder = await openHostForwarder();
-    await check(await install(cwd, forwarder));
+    await check(await install(cwd, forwarder, await prepare(cwd)));
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -208,7 +278,7 @@ interface ServeOptions {
   /** End the program without a chance to finish anything. */
   readonly crash?: boolean;
   readonly fault?: (
-    child: Pick<Bun.Subprocess, "exited" | "signalCode">,
+    child: Pick<Bun.Subprocess, "exitCode" | "exited" | "signalCode">,
     stderr: Promise<string>,
   ) => Promise<void>;
   /** How long the start may take, for a case whose start itself has to wait. */
@@ -236,17 +306,9 @@ export type Program = Awaited<ReturnType<typeof install>>;
 async function install(
   cwd: string,
   forwarder: Awaited<ReturnType<typeof openHostForwarder>>,
+  { relay, hub, dispatcher }: Awaited<ReturnType<typeof buildPrograms>>,
 ) {
-  await prepareProtocol();
   const relayPath = join(cwd, "relay");
-  const installed = join(cwd, "hub");
-  const relay = await buildPackage(root, "packages/app", relayPath);
-  const hub = await buildPackage(root, "packages/hub", installed);
-  const dispatcher = await buildPackage(
-    root,
-    "packages/dispatcher",
-    join(cwd, "dispatcher"),
-  );
   const config = {
     instanceId: "hub",
     generation: 1,
@@ -267,7 +329,7 @@ async function install(
       feed: loopback,
       auth: loopback,
     },
-    shutdownMs: 2000,
+    shutdownMs: 10_000,
   };
   const signer = generateKeyPairSync("ed25519").privateKey;
   const hubKeyFingerprint = keyFingerprint(
@@ -317,6 +379,23 @@ async function install(
       ...args,
     ];
   }
+  /** A start whose log is away waits for it. This one has run for as long as
+   * it may, so it ends with its first refusal. */
+  function late() {
+    const path = join(cwd, "late.js");
+    writeFileSync(
+      path,
+      `const now = performance.now.bind(performance);
+let late = 0;
+Object.defineProperty(performance, "now", { value: () => {
+  const at = now() + late;
+  late = ${LEAST_RUN_MS};
+  return at;
+} });
+`,
+    );
+    return path;
+  }
   function run(
     action: string,
     overrides: object = {},
@@ -328,7 +407,9 @@ async function install(
     const ports =
       error && error !== "listener-bind-failed" ? freeListeners : {};
     const configured = { ...ports, ...overrides };
-    const result = Bun.spawnSync(command(action, configured, undefined, args), {
+    const isAway = action === "start" && error === "recovery-unavailable";
+    const preload = isAway ? late() : undefined;
+    const result = Bun.spawnSync(command(action, configured, preload, args), {
       cwd,
       env,
       timeout: 15000,
@@ -431,7 +512,8 @@ async function install(
       // The child enforces its shutdown budget after receiving SIGTERM.
       // A 2.2 s scheduling stall reproduced a false timeout. Allow the
       // parent another 3 s to observe delivery and exit on a busy runner.
-      const exitCode = await within(child.exited, config.shutdownMs + 3_000);
+      const { shutdownMs } = { ...config, ...overrides };
+      const exitCode = await within(child.exited, shutdownMs + 3_000);
       if (exitCode === undefined)
         throw new HubFixtureError("Hub shutdown exceeded its deadline");
       const stderr = await errors;

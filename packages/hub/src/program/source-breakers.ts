@@ -8,7 +8,11 @@ import {
 import { GITHUB_READS } from "./github-source-budget.ts";
 import { Refusal } from "./failure.ts";
 import { ownerKeys } from "./source-owners.ts";
-import type { SourcesConfig, TypedSource } from "./sources-config.ts";
+import {
+  jiraBase,
+  type SourcesConfig,
+  type TypedSource,
+} from "./sources-config.ts";
 
 export const KEYS = {
   registry: "source-registry",
@@ -18,6 +22,10 @@ export const KEYS = {
   linearBackground: "linear-reads.background",
   linearDelivery: "linear-reads.delivery",
   linearPolling: "linear-reads.polling",
+  jira: "jira-reads",
+  jiraBackground: "jira-reads.background",
+  jiraDelivery: "jira-reads.delivery",
+  jiraPolling: "jira-reads.polling",
 } as const;
 
 export const PROBE_LEASE_MS = 15_000;
@@ -40,7 +48,8 @@ export function breakerRegistry(config: SourcesConfig): BreakerRegistry {
   });
   const perOwner = (base: string, destination: string) =>
     ownerKeys(config, base).map((key) => entry(key, destination));
-  // A kind keeps its keys also while no source of it is configured.
+  // GitHub and Linear keep their keys also while no source of them is
+  // configured. A Jira site has an address of its own, so its key needs one.
   const byKind = {
     github: [
       ...perOwner(KEYS.registry, "https://api.github.com"),
@@ -48,6 +57,7 @@ export function breakerRegistry(config: SourcesConfig): BreakerRegistry {
       entry(KEYS.deliveries, "https://api.github.com/app/hook/deliveries"),
     ],
     linear: [entry(KEYS.linear, GRAPHQL_URL.linear)],
+    jira: config.jira ? [entry(KEYS.jira, jiraBase(config.jira))] : [],
   } satisfies Record<TypedSource["kind"], unknown>;
   const registry = createRegistry(Object.values(byKind).flat());
   if (!registry.ok) throw new Refusal("invalid-configuration", registry);

@@ -138,6 +138,22 @@ const WAIT_WORDS: Record<MergeReason, string> = {
   "jig-working": "Jig to finish its change",
 };
 
+const waitingFor = (reason: MergeReason) =>
+  `Waiting for ${WAIT_WORDS[reason]}.`;
+
+/** What a person has to do before the merge, whatever the checks say, or that
+ * the Hub lacks the facts to know. The Inbox tells by these sentences whether a
+ * pull request waits only for its base. */
+export const personSentences = (
+  work: WorkItem,
+  nowMs: number,
+): readonly string[] => {
+  const reasons = workReasons(work, nowMs) ?? ["evidence"];
+  return (["human-gate", "changes-requested", "evidence"] as const)
+    .filter((reason) => reasons.includes(reason))
+    .map(waitingFor);
+};
+
 export function mergeSentences(
   work: WorkItem,
   readiness: Readiness | undefined,
@@ -146,8 +162,7 @@ export function mergeSentences(
   if (!readiness) return [];
   const { item } = work;
   const reasons = workReasons(work, nowMs);
-  if (reasons?.length)
-    return reasons.map((reason) => `Waiting for ${WAIT_WORDS[reason]}.`);
+  if (reasons?.length) return reasons.map(waitingFor);
   if (reasons && readiness === "ready") return [];
   const threads = item.unresolvedThreadCount ?? 0;
   return [
@@ -214,13 +229,23 @@ export function pullState(item: SourceItemView): LinkedPullSummary["state"] {
   return item.isDraft ? "draft" : "open";
 }
 
-/** Where a person opens an item of GitHub. No source reports a link. */
+/** The web address of each Jira site by its instance ID. */
+export type IssueSites = Readonly<Record<string, string>>;
+
+/** Where a person opens an item of GitHub, or an issue of a configured Jira
+ * site by its key. No source reports a link. */
 export function linkTo(
   workId: string,
   repoId: string,
+  { issueKey }: Pick<SourceItemView, "issueKey">,
+  sites: IssueSites = {},
 ): { readonly url?: string } {
-  const [kind, source, , number] = workId.split(":");
-  if (source !== "github.com" || !sourceItemOf(workId)) return {};
+  const [kind, source = "", , number] = workId.split(":");
+  if (!sourceItemOf(workId)) return {};
+  const site = Object.hasOwn(sites, source) ? sites[source] : undefined;
+  if (site && issueKey)
+    return { url: `${site}/browse/${encodeURIComponent(issueKey)}` };
+  if (source !== "github.com") return {};
   const page = kind === "pull" ? "pull" : "issues";
   return { url: `https://github.com/${repoId}/${page}/${number}` };
 }

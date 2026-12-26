@@ -50,6 +50,9 @@ export interface PageCall {
   readonly deadline: Deadline;
   readonly budgetKey?: string | undefined;
   readonly priority?: boolean | undefined;
+  /** A failure speaks for this page only. It opens no circuit breaker, and a
+   * refusal for a spent quota that names no end holds nothing else back. */
+  readonly isolated?: boolean | undefined;
   /** A transport that tracks sends first reports null, then timestamps each send. */
   readonly onSend?: ((atMs: number | null) => void) | undefined;
 }
@@ -95,6 +98,8 @@ export interface GovernedSource<Page = PageRequest> {
   readonly pageCost?: number;
   readonly budgetKey?: string | undefined;
   readonly priority?: boolean | undefined;
+  /** What `PageCall` says of it, for every page of a read. */
+  readonly isolated?: boolean;
   readonly timeoutMs?: number;
   readonly backgroundBudgetKey?: string | undefined;
   readonly additionalSubjects?: readonly SourceSubject[];
@@ -188,7 +193,7 @@ export interface SourceReader {
   read(
     target: SourceTarget,
     signal?: AbortSignal,
-    priority?: "pickup" | "repair" | "poll",
+    priority?: "pickup" | "offer" | "repair" | "poll",
   ): Promise<ReadOutcome<TargetAnswer>>;
   /** One page of every item in a scope, from `cursor`. */
   list(
@@ -332,6 +337,7 @@ export function startRead<Page = PageRequest>(
             destination,
             budgetKey,
             priority,
+            isolated: source.isolated,
             deadline,
             onSend: (atMs) => {
               sentAtMs = atMs;

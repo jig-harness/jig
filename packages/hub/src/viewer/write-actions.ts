@@ -1,6 +1,8 @@
 // Scope: the two answers a person has to a write whose outcome nobody saw. Only
 // who may operate its repository, and sees the machine that sent it, may look
-// at it here and answer. Each look and each answer reads GitHub again.
+// at it here and answer. Each look and each answer reads GitHub again. The text
+// that was sent goes to nobody else.
+import type { SentText } from "@jig/protocol/sent-text";
 import type {
   WriteCheckRequest,
   WriteSettleRequest,
@@ -59,6 +61,16 @@ export function writeActions({
     return { access, reservationId };
   }
 
+  /** What was sent, as GitHub shows it: without the marks hidden in it. */
+  async function textOf(
+    reservationId: string,
+  ): Promise<{ text?: SentText | null }> {
+    const sent = await hub.readSentText(reservationId);
+    if (!sent) return sent === null ? { text: null } : {};
+    const text = sent.text.replace(/<!--[\s\S]*?(-->|$)/g, "").trim();
+    return { text: { ...sent, text } };
+  }
+
   const replied = (
     kind: string,
     replyTo: string,
@@ -92,11 +104,15 @@ export function writeActions({
         withinMs: LOOK_MS,
         signal,
       });
+      const text =
+        request.writeText && checked?.state === "waiting"
+          ? await textOf(reservationId)
+          : {};
       // GitHub can be slow, and the grant may have ended meanwhile.
       viewerValue(viewers.verifyAccess(access));
       if (!checked || !reservationOf(access, payload.inboxId))
         throw new RequestRefusal("not-found");
-      return replied("write.check", id, access, checked);
+      return replied("write.check", id, access, { ...checked, ...text });
     },
     async "write.settle"(request) {
       const { signal } = request;

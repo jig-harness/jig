@@ -1,4 +1,4 @@
-import { holdsOn } from "./access.ts";
+import { holds, holdsOn, operatesOn } from "./access.ts";
 import type {
   RequestRecordedReply,
   RequestStatusReply,
@@ -246,6 +246,34 @@ function precondition(request: WorkRequest, work: ScopedWork, now: number) {
   return unnamedTarget(request, work);
 }
 
+/** Why this access may ask for nothing of this kind, in any repository. */
+function outsideGrant(access: ViewerAccess, kind: WorkRequest["kind"]) {
+  const may =
+    holds(access, "work.operate") &&
+    holds(access, "work.read") &&
+    ((kind !== "work.stop" && kind !== "work.release") ||
+      access.principalKind === "human");
+  return may
+    ? undefined
+    : refuse(
+        "outside-scope",
+        "The operator request is outside the viewer's grant.",
+      );
+}
+
+const absentWork = () =>
+  refuse("not-found", "No such work is visible to the viewer.");
+
+/** Why this access may not ask this of work in the repository, in the words
+ * that work which does not exist gets. */
+export const rightsRefusal = (
+  access: ViewerAccess,
+  kind: WorkRequest["kind"],
+  repoId: string,
+) =>
+  outsideGrant(access, kind) ??
+  (operatesOn(access, repoId) ? undefined : absentWork());
+
 export function createWorkRequests(store: ViewerWorkStore) {
   return {
     async record(
@@ -254,15 +282,8 @@ export function createWorkRequests(store: ViewerWorkStore) {
       signal: AbortSignal,
       options?: { readonly attribution?: WorkRequestAttribution },
     ): Promise<ViewerResult<RequestReceipt>> {
-      if (
-        !access.capabilities.includes("work.operate") ||
-        ((request.kind === "work.stop" || request.kind === "work.release") &&
-          access.principalKind !== "human")
-      )
-        return refuse(
-          "outside-scope",
-          "The operator request is outside the viewer's grant.",
-        );
+      const outside = outsideGrant(access, request.kind);
+      if (outside !== undefined) return outside;
       const { payload } = request;
       if (
         Object.values(payload).some(
@@ -301,7 +322,7 @@ export function createWorkRequests(store: ViewerWorkStore) {
           const prior = transaction.replay(key);
           if (!prior.ok) return prior;
           if (prior.value !== undefined) {
-            if (!holdsOn(access, "work.operate", prior.value.repoId))
+            if (!operatesOn(access, prior.value.repoId))
               return refuse(
                 "not-found",
                 "No such request is visible to the viewer.",
@@ -315,11 +336,7 @@ export function createWorkRequests(store: ViewerWorkStore) {
           }
           const work = transaction.work(payload.workId);
           if (!work.ok) return work;
-          if (!holdsOn(access, "work.operate", work.value.repoId))
-            return refuse(
-              "not-found",
-              "No such work is visible to the viewer.",
-            );
+          if (!operatesOn(access, work.value.repoId)) return absentWork();
           const now = transaction.nowMs;
           const problem = precondition(request, work.value, now);
           if (problem !== undefined) return problem;

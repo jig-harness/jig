@@ -7,7 +7,9 @@ import { type HostClock, randomId } from "@jig/protocol/hub-client";
 import type { AppliedProof } from "../effects/journal.ts";
 import type { AttemptLease, Effect, HandedOver } from "../effects/ledger.ts";
 import { attemptCleanup, attemptRelease } from "./attempt-cleanup.ts";
+import { evidenceFor } from "./author-trust.ts";
 import type { HostConfig, Runner } from "./config.ts";
+import { givenTo, keepFailure } from "./failures.ts";
 import {
   executionDetails,
   type FinishPorts,
@@ -39,9 +41,11 @@ import {
 import {
   FOLLOWUP_PROCEDURE,
   type FollowupTarget,
+  type OwnIssues,
+  type ReadLinearIssue,
   readFollowupEvidence,
 } from "./followup.ts";
-import { type Issue, IssueIneligible } from "./issue.ts";
+import { IssueIneligible } from "./issue.ts";
 import {
   type ClaimRecord,
   freeEnd,
@@ -187,14 +191,11 @@ export interface HostPorts extends FinishPorts {
     signal: AbortSignal,
     afterAdmission: boolean,
   ) => Promise<(() => Promise<void>) | undefined>;
+  /** Which issues the publisher's account wrote. */
+  readonly ownIssues: OwnIssues;
   /** Optional Linear pickup reader and idempotent claim handler. */
   readonly linear?: {
-    readonly readIssue: (
-      workId: string,
-      repo: string,
-      limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
-      options: { readonly openOnly: boolean },
-    ) => Promise<Issue>;
+    readonly readIssue: ReadLinearIssue;
     readonly claim: (
       offer: Offer,
       grant: Grant,
@@ -247,6 +248,7 @@ export function hostAttempts(
   const { refuse, unfit, unroutable, unavailableRunner, checkHarness } =
     offerRefusals(ports, seats, runners, place);
   const withHolds = holdLabelReads(config);
+  const fitting = evidenceFor(config.harness);
   const readGithubIssue = issueReads(config, withHolds, clock.now);
   const wishOf = offerRoutes(ports, readGithubIssue, {
     signal: shutdown,
@@ -429,7 +431,7 @@ export function hostAttempts(
       // The base branch has it already.
       base: mergeSha,
       read: readFollowupEvidence(
-        config,
+        { ...config, ownIssues: ports.ownIssues },
         hub,
         workId,
         grant.evidenceRevision,
@@ -641,7 +643,10 @@ export function hostAttempts(
       throw error;
     });
     if (session && order && outcome.state === "running")
-      return { session, order, runId, mismatch };
+      return {
+        ...{ session, order, runId, mismatch },
+        given: givenTo(seat.runner(), signIn, frozen.snapshot),
+      };
     await session?.end();
     const { state, code } = outcome;
     log("launch-refused", { workId, attempt, state, code });
@@ -774,6 +779,7 @@ export function hostAttempts(
     });
     saveWorkspace({ identity: claimed.workspace?.identity, setupEnded: true });
     let reads = 0;
+    const fitted = fitting();
     let description: string | undefined;
     const read = async (timeoutMs: number, isRunning = false) => {
       reads += 1;
@@ -784,8 +790,9 @@ export function hostAttempts(
         isRunning || offer.target.targetKind === "pickup"
           ? await evidence(signal)
           : await readFromHub(claimed, evidence, signal);
+      const told = await fitted(said, signal);
       description ??= said.tracker?.body;
-      return workspace.freeze(name, offer, grant, said, clock.now());
+      return workspace.freeze(name, offer, grant, told, clock.now());
     };
     const prevented = new ProgramFailed("The attempt can no longer launch");
     let refusal: (() => Promise<void>) | undefined;
@@ -817,7 +824,7 @@ export function hostAttempts(
         ? "source-ineligible"
         : "refused-before-launch";
     }
-    const { session, order, runId, mismatch } = started;
+    const { session, order, runId, mismatch, given } = started;
     const runner = seat.runner();
     log("started", {
       workId,
@@ -851,14 +858,14 @@ export function hostAttempts(
     const elapsedMs = endedAtMs - beganAtMs;
     seat.agentEnded();
     log("ended", { workId, attempt, answer: answer.kind, exitCode });
+    const held = { offer, grant, answer, signal };
+    const ended = { ...held, given, session, mismatch };
+    await using _kept = keepFailure(ports, ended);
     lease.workerEnded();
-    return finishExecution(
+    return await finishExecution(
       ports,
       {
-        offer,
-        grant,
-        answer,
-        signal,
+        ...held,
         ...(description === undefined ? {} : { description }),
         ...executionDetails(hub, order.payload.execution, exitCode, elapsedMs),
       },

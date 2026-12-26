@@ -236,7 +236,8 @@ test("the poll of a team notices that an issue's label names another repository 
   await until("the relabelled issue", () =>
     env.shown([OTHER_REPO_ID]).includes(workId("iss-1")),
   );
-  expect(env.shown([REPO_ID])).toEqual([]);
+  // The intake reads GitHub as well, whose own items belong here.
+  expect(env.shown([REPO_ID])).not.toContain(workId("iss-1"));
 });
 
 test("the dispatch command follows the label and refuses with the same reasons", async () => {
