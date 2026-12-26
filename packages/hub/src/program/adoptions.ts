@@ -1,5 +1,6 @@
 // Scope: taking over listed authors' pull requests when they need repair or
 // when a merge needs follow-up. Storage decides from the governed source read.
+import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import { observeLoopPass } from "../adapters/loop-stalls.ts";
 import type { HubClock } from "../core/clock.ts";
 import type { BoundedLogger } from "../core/logger.ts";
@@ -11,13 +12,14 @@ import type {
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import { ENDS_PASS } from "../intake/issue-listing.ts";
+import type { TrackerKeys } from "../storage/awaited-issue.ts";
 import { MERGE_LOOKBACK_MS } from "../storage/merge-author-policy.ts";
 import { pullItem } from "../storage/source-facts.ts";
 import type { SourceTarget } from "../storage/source-model.ts";
 import { repoPartition } from "../storage/records.ts";
 import { sourceItemOf } from "../storage/work-id.ts";
 import { RefusedCommand } from "./administration-input.ts";
-import { createAwaitedIssues } from "./awaited-issues.ts";
+import { createAwaitedIssues, trackerKeysFor } from "./awaited-issues.ts";
 import { type IssueSource, repoName } from "./issue-offers.ts";
 import type { TakeOver, TakeOverRequest } from "./take-over.ts";
 
@@ -173,6 +175,24 @@ async function readLinkedIssue(
   return result.kind === "refreshed";
 }
 
+/** Work reads the same repository-specific key knowledge that adoption uses. */
+export function adoptionTrackers(source: IssueSource | undefined) {
+  const teamKeys = new Map<string, TrackerKeys>();
+  return {
+    options: { source, teamKeys },
+    repositories: (native: readonly BoundRepository[]): BoundRepository[] =>
+      native.map((repository) =>
+        repository.trackerWork
+          ? {
+              ...repository,
+              trackerKeys: () =>
+                trackerKeysFor(source, repository.repositoryId, teamKeys),
+            }
+          : repository,
+      ),
+  };
+}
+
 export interface AdoptionOptions {
   readonly storage: Pick<
     RecoveredHubStorage,
@@ -192,6 +212,8 @@ export interface AdoptionOptions {
   readonly clock: Pick<HubClock, "wallMs" | "sleep">;
   readonly source: IssueSource | undefined;
   readonly takeOver: TakeOver;
+  /** The latest prefixes reported by each team, also read by the Work view. */
+  readonly teamKeys?: Map<string, TrackerKeys>;
   /** What became of a pull request. A refusal is told when its reason changes,
    * and one because the repair places are full names the pull requests that
    * hold them. */
@@ -254,10 +276,16 @@ export function createAdoptions({
   source,
   takeOver,
   onAnswer,
+  teamKeys = new Map(),
 }: Omit<AdoptionOptions, "onDefect">) {
   const refusals = new Map<string, { code: string; againAtMs: number }>();
   const scans = new Map<string, { cursor: string | null; dueAtMs: number }>();
-  const awaited = createAwaitedIssues(storage, clock.wallMs, onAnswer);
+  const awaited = createAwaitedIssues(
+    storage,
+    clock.wallMs,
+    onAnswer,
+    teamKeys,
+  );
   let configured = false;
 
   async function configure() {

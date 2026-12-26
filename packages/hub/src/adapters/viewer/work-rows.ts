@@ -48,6 +48,7 @@ import {
   readinessOf,
   sourceEnd,
 } from "./merge-facts.ts";
+import type { TrackerKeys } from "../../storage/awaited-issue.ts";
 import type { WorkRepository } from "../../storage/work-repositories.ts";
 import { changeAreasOf } from "./change-area-row.ts";
 import { askedRetryText } from "./retry-text.ts";
@@ -62,6 +63,8 @@ export interface BoundRepository {
   readonly repoId: string;
   readonly workPartition?: string;
   readonly trackerWork?: boolean;
+  /** What this native repository's mapped trackers know of issue prefixes. */
+  readonly trackerKeys?: () => TrackerKeys;
   /** Where people open the issues of the trackers that name no link. */
   readonly issueSites?: IssueSites;
 }
@@ -489,14 +492,16 @@ export function repositoryNameOf(repositories: readonly BoundRepository[]) {
 export function repositoryScope(
   repositories: readonly BoundRepository[],
 ): WorkRepository[] {
-  return repositories.map(({ repositoryId, workPartition, trackerWork }) =>
-    workPartition
-      ? {
-          repositoryId,
-          partition: workPartition,
-          trackerWork: trackerWork ?? false,
-        }
-      : repositoryId,
+  return repositories.map(
+    ({ repositoryId, workPartition, trackerWork, trackerKeys }) =>
+      workPartition
+        ? {
+            repositoryId,
+            partition: workPartition,
+            trackerWork: trackerWork ?? false,
+            ...(trackerKeys ? { trackerKeys } : {}),
+          }
+        : repositoryId,
   );
 }
 
