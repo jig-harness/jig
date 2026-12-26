@@ -649,7 +649,9 @@ those shows only in step 2.
 After a write error the log can hold a commit that is on no disk. Any program
 that opens the database to write, such as `sqlite3` without `-readonly`, moves
 that commit into the database when it closes, and a power failure then damages
-it. So do these steps in this order, as the service account:
+it. So do these steps in this order, as the service account. They need the
+`sqlite3` program (on Debian and Ubuntu the package `sqlite3`); if you can't
+install it, do step 1 and then step 6, which needs none:
 
 1. Stop the Hub, keep it from starting again by itself, and keep a copy of the
    database with its `-wal` and `-run` files.
@@ -661,16 +663,22 @@ it. So do these steps in this order, as the service account:
 
    If the answer is `ok`, there is nothing to repair: start the Hub.
 3. Put a copy of the log that is on the disk in its place. Without a `-wal`
-   file, go on with step 4. If this reports an error, the disk still refuses:
-   repair or replace it before you go on.
+   file, go on with step 4. Only if the last line is `done` is the copy on the
+   disk. Otherwise the disk still refuses: repair or replace it, mount its file
+   system again if it became read-only, and begin this step again.
 
    ```sh
    cd /var/lib/hub &&
      cp -p hub.sqlite-wal hub.sqlite-wal.new &&
-     sync hub.sqlite-wal.new &&
+     dd if=hub.sqlite-wal of=hub.sqlite-wal.new bs=1M conv=notrunc,fsync &&
      mv hub.sqlite-wal.new hub.sqlite-wal &&
-     sync .
+     dd if=/dev/null of=hub.sqlite-wal conv=notrunc,fsync &&
+     echo done
    ```
+
+   The second `dd` writes nothing into the log. It makes the disk take the new
+   name, and reports an error. Don't use `sync` instead: on some systems, such
+   as Ubuntu 26.04, it reports none.
 
 4. Make every index again and check the result:
 
