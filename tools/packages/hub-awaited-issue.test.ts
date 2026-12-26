@@ -3,6 +3,7 @@
 import { expect, test } from "bun:test";
 import type { WorkShowReply } from "../../packages/protocol/src/contract/entry.ts";
 import {
+  FOREIGN_REPO_ID,
   LINEAR_PARTITION,
   REPO_ID,
   TEAM,
@@ -33,7 +34,11 @@ const TARGET = {
 const NAMED = { title: "Do it (ENG-42)" };
 
 async function openLinear(repositoryId = String(REPO_ID)) {
-  const on = await openAdoption(undefined, false, repositoryId);
+  const on = await openAdoption(
+    undefined,
+    repositoryId !== String(REPO_ID),
+    repositoryId,
+  );
   expect((await on.store().addPartition(LINEAR_PARTITION)).ok).toBe(true);
   return on;
 }
@@ -131,6 +136,42 @@ test("a repository without a Linear team asks nothing about such text", async ()
   await on.sees({ more: { ...botMerge(on.at(1)), ...NAMED } });
   expect(on.followups()).toEqual([PULL_WORK]);
   expect(asked(on, "JigLinearIssueNumber")).toBe(0);
+});
+
+test.each([
+  ["another repository's tracker", String(FOREIGN_REPO_ID), 0],
+  ["a tracker that has ruled out the prefix", String(REPO_ID), 1],
+] as const)(
+  "Work does not guess an issue key from %s",
+  async (_name, repo, reads) => {
+    await using on = await openLinear(repo);
+    await on.look();
+    on.reads.answer("JigLinearIssueNumber", () => numbered());
+    await on.sees({
+      more: {
+        ...botMerge(on.at(1)),
+        title: "Read UTF-8",
+        closingIssuesReferences: list([
+          { number: 10, repository: { databaseId: REPO_ID } },
+          { number: 11, repository: { databaseId: REPO_ID } },
+        ]),
+      },
+    });
+    expect(on.isTaken()).toBe(false);
+    expect(asked(on, "JigLinearIssueNumber")).toBe(reads);
+    expect(await reasonOf(on)).not.toContain("UTF-8");
+  },
+);
+
+test("Work shows a real unread key once the tracker names its prefix", async () => {
+  await using on = await openLinear();
+  await on.look();
+  on.reads.answer("JigLinearIssueNumber", () => numbered());
+  await on.sees({
+    more: { ...botMerge(on.at(1)), title: "Read UTF-8 (ENG-42)" },
+  });
+  expect(on.isTaken()).toBe(false);
+  expect(await reasonOf(on)).toContain("Its follow-up waits for ENG-42");
 });
 
 test("a merge that waits is shown to a person and costs few reads", async () => {

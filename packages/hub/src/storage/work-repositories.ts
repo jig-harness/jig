@@ -1,16 +1,36 @@
 // Forge work belongs to a repository partition. Tracker work carries an
 // association to a native repository in the row itself.
 import { type SQL, sql } from "drizzle-orm/sql";
+import type { TrackerKeys } from "./awaited-issue.ts";
+import type { SourceItemView } from "./source-model.ts";
 import { sourceItemOf } from "./work-id.ts";
 
 interface PartitionedRepository {
   readonly repositoryId: string;
   readonly partition: string;
   readonly trackerWork?: boolean;
+  readonly trackerKeys?: (() => TrackerKeys) | undefined;
 }
 
 /** ID-only scopes are used by existing readers of native repositories. */
 export type WorkRepository = string | PartitionedRepository;
+
+/** What this merge's own repository knows of its trackers' prefixes. */
+export function trackerKeysOf(
+  item: Pick<SourceItemView, "state" | "partition" | "repositoryId">,
+  repositories: readonly WorkRepository[] = [],
+): TrackerKeys | undefined {
+  if (item.state !== "merged") return undefined;
+  for (const binding of repositories) {
+    if (
+      typeof binding !== "string" &&
+      binding.partition === item.partition &&
+      binding.repositoryId === item.repositoryId
+    )
+      return binding.trackerKeys?.();
+  }
+  return undefined;
+}
 
 const idList = (ids: readonly string[]) =>
   sql`(SELECT value FROM json_each(${JSON.stringify(ids)}))`;

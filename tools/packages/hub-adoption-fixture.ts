@@ -6,6 +6,8 @@ import {
   createAdoptions,
   logAdoption,
 } from "../../packages/hub/src/program/adoptions.ts";
+import { trackerKeysFor } from "../../packages/hub/src/program/awaited-issues.ts";
+import type { TrackerKeys } from "../../packages/hub/src/storage/awaited-issue.ts";
 import { createTakeOver } from "../../packages/hub/src/program/take-over.ts";
 import {
   FOREIGN_REPO_ID,
@@ -53,17 +55,23 @@ export async function openAdoption(
     linearRepository === undefined
       ? undefined
       : new Map([[TEAM, linearRepository]]);
+  const teamKeys = new Map<string, TrackerKeys>();
+  const trackerKeys = () => trackerKeysFor(source, String(REPO_ID), teamKeys);
   const on = await openTakeover({
     takeOverAuthors,
     ...(teamRepositories ? { teamRepositories } : {}),
-    ...(secondRepository
-      ? {
-          repositories: [
-            { repositoryId: String(REPO_ID), repoId: REPO },
-            { repositoryId: OTHER.repositoryId, repoId: OTHER_REPO },
-          ],
-        }
-      : {}),
+    repositories: [
+      {
+        repositoryId: String(REPO_ID),
+        repoId: REPO,
+        workPartition: PULL.partition,
+        trackerWork: true,
+        trackerKeys,
+      },
+      ...(secondRepository
+        ? [{ repositoryId: OTHER.repositoryId, repoId: OTHER_REPO }]
+        : []),
+    ],
   });
   const told: string[] = [];
   const entries: LogInput[] = [];
@@ -74,7 +82,13 @@ export async function openAdoption(
   };
   const linear = teamRepositories && {
     organizationId: WORKSPACE,
-    teams: [{ teamId: TEAM, repository: REPOSITORY }],
+    teams: [
+      {
+        teamId: TEAM,
+        repository:
+          linearRepository === OTHER.repositoryId ? OTHER : REPOSITORY,
+      },
+    ],
     issueNumbered: on.reads.linear.issueNumbered,
   };
   const source = {
@@ -91,6 +105,7 @@ export async function openAdoption(
       storage,
       clock,
       source,
+      teamKeys,
       takeOver: createTakeOver({ storage, clock, source }),
       onAnswer: (workId, refused, holders) => {
         log(workId, refused, holders);
@@ -107,6 +122,7 @@ export async function openAdoption(
     look: () => look(never),
     async restart() {
       await on.hub.restart();
+      teamKeys.clear();
       look = adoptions();
     },
     /** The first read shows who opened it, and the next one reads it whole. */
