@@ -35,7 +35,12 @@ import {
   type Outcome,
 } from "../../../../plugin/shared/outcome.ts";
 import { shellQuote } from "../../../../plugin/shared/cli.ts";
-import { loadedPluginRoot, PLUGIN_NAME, skillSearch } from "./skill-resolve.ts";
+import {
+  loadedPluginRoot,
+  localSettingsRoot,
+  PLUGIN_NAME,
+  skillSearch,
+} from "./skill-resolve.ts";
 
 /** Seconds a hook run may take: the limit the plugin's own registration sets. */
 const HOOK_LIMIT_SEC = 15;
@@ -213,10 +218,14 @@ function hooksOff(
   { cwd, env }: PassPlace,
 ): string | undefined {
   if (settings?.disableAllHooks === true) return "the pass's --settings";
-  return [
-    join(skillSearch(cwd, env).claudeDir, "settings.json"),
-    join(cwd, ".claude", "settings.local.json"),
-  ].find((file) => read(file)?.disableAllHooks === true);
+  const search = skillSearch(cwd, env);
+  // A linked worktree has the main checkout's local settings beside its own.
+  const local = [cwd, localSettingsRoot(search)].map((root) =>
+    join(root, ".claude", "settings.local.json"),
+  );
+  return [join(search.claudeDir, "settings.json"), ...local].find(
+    (file) => read(file)?.disableAllHooks === true,
+  );
 }
 
 const isInline = (value: string): boolean => value.trimStart().startsWith("{");

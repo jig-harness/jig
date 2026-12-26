@@ -179,7 +179,7 @@ function enablement(file: string, id: string): boolean | undefined {
 }
 
 /** Where `settings.local.json` lives: the main checkout, except on Windows, which keeps it in the worktree. */
-const localSettingsRoot = (search: SkillSearch): string =>
+export const localSettingsRoot = (search: SkillSearch): string =>
   (search.platform ?? process.platform) === "win32"
     ? search.root
     : mainCheckout(search.root);

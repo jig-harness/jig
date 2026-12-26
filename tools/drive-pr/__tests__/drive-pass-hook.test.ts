@@ -316,6 +316,27 @@ describe.skipIf(
     },
   );
 
+  it("reads the main checkout's own settings for a pass in a linked worktree", async () => {
+    const h = host();
+    const main = join(h.dir, "main");
+    const git = (...args: string[]) =>
+      expect(
+        spawnSync("git", ["-C", main, ...args], {
+          env: { ...h.env, GIT_CONFIG_GLOBAL: "/dev/null" } as never,
+        }).status,
+      ).toBe(0);
+    mkdirSync(join(main, ".claude"), { recursive: true });
+    git("init", "-q");
+    const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    git(...who, "commit", "-q", "--allow-empty", "-m", "x");
+    git("worktree", "add", "-q", join(h.dir, "linked"));
+    const file = join(main, ".claude", "settings.local.json");
+    writeFileSync(file, HOOKS_OFF);
+    const pass = await startPass({ ...h, cwd: join(h.dir, "linked") });
+    expect(pass.started).toBeNull();
+    expect(pass.said).toContain(`${file} turns hooks off`);
+  });
+
   it("does not start the pass when its --settings turn hooks off", async () => {
     const pass = await startPass(host(), ["--settings", HOOKS_OFF]);
     expect(pass.started).toBeNull();
