@@ -85,8 +85,10 @@ test("a priority counts by Jira's own name for it", () => {
     ),
   ).toEqual([1, 2, 3, 4, 4, 1]);
   expect(priorityOf(null)).toBeNull();
-  // A site's own name has no known place in the order.
-  expect(priorityOf({ name: "Expedite" })).toBeUndefined();
+  // A site's own name clears a previously stored rank; missing or blank says nothing.
+  expect(priorityOf({ name: "Expedite" })).toBeNull();
+  expect(priorityOf({})).toBeUndefined();
+  expect(priorityOf({ name: "   " })).toBeUndefined();
   expect("priority" in factsOf({}).observation).toBe(false);
 });
 

@@ -863,7 +863,11 @@ test("the administration channel passes a Linear key or a GitHub issue to the di
       ).json()) as { ok: boolean; code?: string };
     expect(await send("eng-42")).toMatchObject({ ok: true });
     expect(await send("Example-Owner/Sample#12")).toMatchObject({ ok: true });
-    expect(await send("ENG-0")).toMatchObject({ code: "invalid-request" });
+    expect(await send("ENG-0")).toMatchObject({
+      code: "invalid-request",
+      reason:
+        "name the issue as <owner>/<repository>#<number>, or by its Linear key",
+    });
     expect(named).toEqual([
       { key: "ENG-42" },
       { repo: "example-owner/sample", number: "12" },
@@ -872,4 +876,79 @@ test("the administration channel passes a Linear key or a GitHub issue to the di
     await channel[Symbol.asyncDispose]();
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+async function refusalError(answer: Promise<unknown>) {
+  try {
+    await answer;
+  } catch (error) {
+    return error as RefusedCommand;
+  }
+  throw new Error("Expected RefusedCommand");
+}
+
+test("dispatch refusal messages match main when Jira is off and include Jira when Jira is on", async () => {
+  const { env, seed } = await openLinearDispatch();
+  await using _env = env;
+  await seed("backlog");
+  const dispatchLinearOnly = command(env);
+  const dispatchWithJira = createDispatch({
+    storage: env.storage,
+    clock: { wallMs: env.scratch.clock.now },
+    random: randomBytes,
+    inTurn: env.inTurn,
+    source: {
+      ...env.source,
+      jira: { organizationId: "jira.example", teams: [] },
+    },
+  });
+
+  const linearUnknown = await refusalError(
+    dispatchLinearOnly({ key: "PROJ-999" }),
+  );
+  expect([linearUnknown.code, linearUnknown.message]).toEqual([
+    "not-found",
+    "no Linear team that maps to a repository of this Hub has an issue with this key",
+  ]);
+  const jiraUnknown = await refusalError(dispatchWithJira({ key: "PROJ-999" }));
+  expect([jiraUnknown.code, jiraUnknown.message]).toEqual([
+    "not-found",
+    "no Linear team or Jira project that maps to a repository of this Hub has an issue with this key",
+  ]);
+
+  // Store a second issue with the same key so dispatch refuses ambiguity.
+  const secondItem = "c00757f0-2480-4491-93dc-902ada43d812";
+  const secondTarget = JSON.stringify([TEAM, secondItem]);
+  const partition = trackerPartition(WORKSPACE);
+  env.reads.answer("JigLinearIssue", () =>
+    linearAnswer(
+      linearIssue({
+        id: secondItem,
+        identifier: "ENG-42",
+        number: 42,
+        state: { name: "Our backlog", type: "backlog" },
+      }),
+    ),
+  );
+  await env.hub.hub.recordWebhookDelivery({
+    partition,
+    target: secondTarget,
+    authenticatedIdentity: `linear-${randomBytes(4).toString("hex")}`,
+    bodyDigest: DIGEST,
+    receivedAtMs: env.scratch.clock.now(),
+  });
+  expect(
+    await env.reads.refresher.refresh({ partition, target: secondTarget }),
+  ).toMatchObject({ kind: "refreshed" });
+
+  const linearDup = await refusalError(dispatchLinearOnly({ key: "ENG-42" }));
+  expect([linearDup.code, linearDup.message]).toEqual([
+    "several-issues",
+    "the Hub has read several Linear issues with this key; dispatch one from Work",
+  ]);
+  const jiraDup = await refusalError(dispatchWithJira({ key: "ENG-42" }));
+  expect([jiraDup.code, jiraDup.message]).toEqual([
+    "several-issues",
+    "the Hub has read several issues with this key; dispatch one from Work",
+  ]);
 });

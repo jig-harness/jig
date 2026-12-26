@@ -90,7 +90,13 @@ import {
   createSourceBindingCommands,
   type SourceBindingCommands,
 } from "./source-binding-commands.ts";
-import { breakerRegistry, KEYS, PROBE_LEASE_MS } from "./source-breakers.ts";
+import {
+  breakerRegistry,
+  jiraKey,
+  jiraKeys,
+  KEYS,
+  PROBE_LEASE_MS,
+} from "./source-breakers.ts";
 import { createDeliveryTimes } from "./delivery-times.ts";
 import { sourceHealth } from "./source-health.ts";
 import { createSourceReads } from "./source-reads.ts";
@@ -183,13 +189,7 @@ const LINEAR_KEYS = {
   delivery: KEYS.linearDelivery,
   polling: KEYS.linearPolling,
 } as const;
-const JIRA_KEYS = {
-  all: KEYS.jira,
-  background: KEYS.jiraBackground,
-  delivery: KEYS.jiraDelivery,
-  polling: KEYS.jiraPolling,
-} as const;
-
+const jiraOf = (c: SourcesConfig) => (c.jira ? { jira: jiraKey(c.jira) } : {});
 const HOUR_MS = 3_600_000;
 /** GitHub takes 5,000 requests an hour from one token. */
 const REGISTRY_CALLS_PER_HOUR = 4_500;
@@ -224,11 +224,12 @@ export function governance({
   const outbound = kept && { ...kept, clock, registry };
   const github = githubBudgetLimits(config);
   const linear = trackerBudget(LINEAR_KEYS, trackerShares(config.linear));
-  const jira = trackerBudget(JIRA_KEYS, trackerShares(config.jira));
+  const site = config.jira;
+  const jira = site && trackerBudget(jiraKeys(site), trackerShares(site));
   const parents = new Map([
     ...github.parents,
     ...linear.parents,
-    ...(config.jira ? jira.parents : []),
+    ...(jira?.parents ?? []),
   ]);
   return {
     clock,
@@ -252,7 +253,7 @@ export function governance({
         ...github.limits,
         [KEYS.deliveries]: 600,
         ...linear.perHour,
-        ...(config.jira ? jira.perHour : {}),
+        ...(jira?.perHour ?? {}),
       },
     }),
   };
@@ -854,7 +855,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       storage,
       perOwner: [KEYS.registry, KEYS.github],
       linear: KEYS.linear,
-      jira: KEYS.jira,
+      ...jiraOf(config),
       sources,
       short: () => schedule?.short() ?? [],
       nowMs,
