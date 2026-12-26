@@ -6,11 +6,15 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ghCall } from "../gh-calls.ts";
-import { ToolFailed } from "./process.ts";
+import { Unanswered } from "../publisher/problem.ts";
+import { ProgramFailed, ToolFailed } from "./process.ts";
 import {
   GitHubLimited,
   GitHubUnanswered,
+  linearReadFailure,
   readGitHub,
+  RequestLimited,
+  untilReadable,
 } from "./request-limit.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "jig-request-limit-"));
@@ -112,4 +116,20 @@ test("a read that the host stopped is not a read without an answer", async () =>
   const error = await stopped;
   expect(error).toBeInstanceOf(ToolFailed);
   expect(error).not.toBeInstanceOf(GitHubUnanswered);
+});
+
+test.each([
+  [
+    "no answer of Linear's leaves the evidence unread",
+    new Unanswered("?"),
+    true,
+  ],
+  ["another failure is one", new Error("Linear token file"), false],
+  ["and a refusal stays", new ProgramFailed("No such team"), false],
+])("%s", (_, error, isLimited) => {
+  const read = untilReadable(() => Promise.reject(linearReadFailure(error)));
+  const failure = expect(read).rejects;
+  return isLimited
+    ? failure.toBeInstanceOf(RequestLimited)
+    : failure.not.toBeInstanceOf(RequestLimited);
 });

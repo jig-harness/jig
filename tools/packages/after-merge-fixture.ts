@@ -128,11 +128,18 @@ export async function withMerges(
   publisher: object = { followupApproval: true },
   /** Where the Hub keeps its own database, when not in a file. */
   storeIn: (directory: string) => object = () => ({}),
+  slots = 1,
 ) {
   await withProgram(async (program: Program) => {
     const { config, clock, cwd } = program;
     Object.assign(config, storeIn(cwd));
-    await using world = await openFirstRun(suite, program, publisher);
+    await using world = await openFirstRun(
+      suite,
+      program,
+      publisher,
+      undefined,
+      slots,
+    );
     const { forge, apis, sources } = world;
     if (baseBranch !== "main") {
       forge.fork(baseBranch, "The integration branch.\n");

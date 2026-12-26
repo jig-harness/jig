@@ -97,6 +97,8 @@ export async function openFirstRun(
   program: Program,
   publisher: object = {},
   extra?: InstalledWith & { runner: Runner },
+  /** How many agents the host runs at once. */
+  slots = 1,
 ) {
   const { cwd, config, enrollment } = program;
   const at = (...parts: string[]) => join(cwd, ...parts);
@@ -139,10 +141,12 @@ export async function openFirstRun(
   // The owner's own `gh`, which the agent never sees, reads the issue.
   const gh = at("gh");
   const env = at("gh.env");
+  const slowGh = at("gh-slow");
   writeFileSync(
     gh,
     `#!/bin/sh
 /usr/bin/env >> '${env}'
+[ ! -e '${slowGh}' ] || /bin/sleep 0.4
 for last; do :; done
 case "$2 $last" in
   graphql*) exec /bin/cat '${cwd}/threads.json' ;;
@@ -162,7 +166,7 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
     model: "claude-sonnet-5-5",
     procedure: "do-item",
     minutes: 5,
-    slots: 1,
+    slots,
     ...(name === "unsigned" ? { signIn: at("no-sign-in.env") } : {}),
   }));
   if (extra) runners.splice(1, 0, extra.runner);
@@ -179,7 +183,7 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
       },
       repositories: { [REPO]: forge.clone },
       runners,
-      limit: 1,
+      limit: slots,
       git: suite.git,
       gh,
     }),
@@ -429,7 +433,12 @@ globalThis.setTimeout = Object.assign(
     },
     /** Enroll the host, and give its owner a token for the controls. */
     async enroll() {
-      await programs().join();
+      await programs().join({
+        role: "dispatcher",
+        label: "runner",
+        scope: { repositories: [REPO], queues: ["default"] },
+        slots,
+      });
       writeFileSync(
         at("owner.json"),
         JSON.stringify({
@@ -561,6 +570,13 @@ globalThis.setTimeout = Object.assign(
     holdExitReport: () => writeFileSync(exitReport, ""),
     releaseExitReport: () => rmSync(exitReport, { force: true }),
     exitReportWaiting: () => existsSync(`${exitReport}.waiting`),
+    /** Each call of the host's gh takes 0.4 seconds longer until released. */
+    slowGh() {
+      writeFileSync(slowGh, "");
+      return {
+        [Symbol.dispose]: () => rmSync(slowGh, { force: true }),
+      };
+    },
     /** Hold world reads until their real request deadlines or until released. */
     holdHubReads() {
       writeFileSync(heldReads, "");

@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { confirm } from "../../../packages/harness/src/confirm.ts";
+import { confirm, waitAfter } from "../../../packages/harness/src/confirm.ts";
 import { staleFacts } from "../../../packages/harness/src/evidence.ts";
 import { Inbox } from "../../../packages/harness/src/inbox.ts";
 import type {
@@ -106,6 +106,11 @@ describe("evidence that is refreshed before a proposal", () => {
     first: readonly Frame[] = [],
     /** What comes beside an answer. */
     beside: readonly Frame[] = [],
+    /** All that comes after each question, by the questions so far, instead. */
+    answers?: (
+      asked: readonly string[],
+      updated: (tracker: Fields, replyTo?: string) => Frame,
+    ) => readonly Frame[],
   ) => {
     const { kind, own, pr } = ORDERS[what];
     const attempt = newAttempt({ scratch }, Bun.randomUUIDv7());
@@ -120,31 +125,34 @@ describe("evidence that is refreshed before a proposal", () => {
     const input = new PassThrough();
     const inbox = new Inbox(input, 1 << 16);
     const errors = [...first];
+    const ids: string[] = [];
+    const updated = (changed: Fields, replyTo = ids.at(-1) ?? ""): Frame => ({
+      ...message("worker.evidence.updated", {
+        workId: "w7",
+        attempt: 3,
+        snapshot: attempt.deliver(`${Bun.randomUUIDv7()}.json`, {
+          ...taken,
+          snapshotId: "2".repeat(32),
+          evidenceRevision: 82,
+          observedAtMs: TAKEN_AT + 60_000,
+          pr: pr && { ...pr, ...pull },
+          tracker: { ...TRACKER, ...changed },
+        }),
+      }),
+      replyTo,
+    });
     const session = {
       inbox,
       root: attempt.root,
       say: () => undefined,
       write: async (asked: string, body: string) => {
         expect(asked).toBe("worker.evidence.refresh");
-        const error = errors.shift();
-        const answer = {
-          ...(error ??
-            message("worker.evidence.updated", {
-              workId: "w7",
-              attempt: 3,
-              snapshot: attempt.deliver("refreshed.json", {
-                ...taken,
-                snapshotId: "2".repeat(32),
-                evidenceRevision: 82,
-                observedAtMs: TAKEN_AT + 60_000,
-                pr: pr && { ...pr, ...pull },
-                tracker: { ...TRACKER, ...tracker },
-              }),
-            })),
-          replyTo: JSON.parse(body).id,
-        };
-        for (const frame of [answer, ...beside])
-          input.write(`${JSON.stringify(frame)}\n`);
+        ids.push(JSON.parse(body).id);
+        const frames = answers?.(ids, updated) ?? [
+          { ...(errors.shift() ?? updated(tracker)), replyTo: ids.at(-1) },
+          ...beside,
+        ];
+        for (const frame of frames) input.write(`${JSON.stringify(frame)}\n`);
         return { ok: true, value: undefined };
       },
     } as unknown as Session;
@@ -231,6 +239,45 @@ describe("evidence that is refreshed before a proposal", () => {
       );
     },
   );
+
+  test("a late answer to an earlier look is not taken for the next one", async () => {
+    const closed = { state: "closed" };
+    // Nobody answers the first look in time. The word on it, that the issue is
+    // closed, comes with the answer to the second, and the other way round.
+    const endingWith = (late: Fields, answer: Fields) =>
+      endingAfter("followup", {}, {}, [], [], ([first, second], updated) =>
+        second ? [updated(late, first), updated(answer, second)] : [],
+      );
+    expect(
+      await Promise.all([endingWith(closed, {}), endingWith({}, closed)]),
+    ).toEqual([undefined, refusal("tracker.state")]);
+  }, 60_000);
+
+  test.each([2, 60, 720])(
+    "ten looks reach up to the deadline of a run of %d minutes",
+    (minutes) => {
+      let leftMs = minutes * 60_000;
+      const waits: number[] = [];
+      for (let look = 1; look < 10; look += 1) {
+        const waitMs = waitAfter(look, 5_000, leftMs);
+        waits.push(waitMs);
+        leftMs -= waitMs;
+      }
+      // The last look has its own forty seconds.
+      expect(leftMs).toBe(40_000);
+      expect(waits.toSorted((a, b) => a - b)).toEqual(waits);
+    },
+  );
+
+  test("an answer to a question that nobody asked ends the session", async () => {
+    expect(
+      await endingAfter("followup", {}, {}, [], [], (_, updated) => [
+        updated({}, "another"),
+      ]),
+    ).toEqual({
+      broken: refuse("invalid-request", "the answer is to another refresh"),
+    });
+  });
 
   test("a refresh that the Hub refuses as stale is a change", async () => {
     const stale = message("error", { code: "stale-revision", reason: "held" });

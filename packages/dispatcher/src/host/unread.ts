@@ -28,15 +28,23 @@ export const readFor =
     }
   };
 
-/** Remembers why the last look at the evidence of a running attempt got no
- * answer. */
-export function lastLook<T>(read: () => Promise<T>) {
+/** All reads of one look. The harness waits 40 seconds for its answer. */
+const LOOK_MS = 35_000;
+
+/** Looks at the evidence of a running attempt, each time until `over` ends it,
+ * and remembers why the last look got no answer. */
+export function lastLook<T>(
+  read: (over: AbortSignal) => Promise<T>,
+  /** Until the run's own deadline, after which an answer helps nobody. */
+  leftMs: () => number,
+) {
   let unread: RequestLimited | undefined;
   return {
     async refresh(): Promise<T> {
       unread = undefined;
       try {
-        return await read();
+        const ms = Math.max(0, Math.min(LOOK_MS, Math.ceil(leftMs())));
+        return await read(AbortSignal.timeout(ms));
       } catch (error) {
         if (error instanceof RequestLimited) unread = error;
         throw error;

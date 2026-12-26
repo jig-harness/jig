@@ -30,10 +30,12 @@ const splitFiles: Readonly<
   "tools/packages/followup-kept.test.ts": {
     names: [
       "a result whose evidence cannot be read waits for the request budget and lands once, also when the Hub dies meanwhile (PostgreSQL)",
+      "a result lands once when the last look at its evidence is slow in all, also when the Hub is silent for twelve seconds (PostgreSQL)",
+      "two results that wait on one host at the same time land once each (PostgreSQL)",
       "a result whose evidence changed while it could not be read is refused, and the next follow-up sees the change (PostgreSQL)",
       "a follow-up whose host is killed on the last try gets it once more, and not for ever (PostgreSQL)",
     ],
-    seconds: [145, 150],
+    seconds: [265, 270],
   },
   "tools/packages/repair-base.test.ts": {
     names: [

@@ -33,6 +33,7 @@ function fixture() {
   const budget = createGithubBudget(clock.wallMs);
   const paths: string[] = [];
   const queries: string[] = [];
+  const budgetKeys: (string | undefined)[] = [];
   let generation = 1;
   const admissions: {
     budgetKey: string | undefined;
@@ -93,6 +94,7 @@ function fixture() {
     key: TRACKER,
     governed,
     transport(request) {
+      budgetKeys.push(request.budgetKey);
       if (request.query === "")
         admissions.push({
           budgetKey: request.budgetKey,
@@ -113,6 +115,14 @@ function fixture() {
     paths,
     queries,
     admissions,
+    budgetKeys,
+    followupThreads: () =>
+      reader.followupThreads(
+        REPOSITORY.repositoryId,
+        7,
+        "f".repeat(40),
+        new AbortController().signal,
+      ),
     rebind: () => {
       generation++;
     },
@@ -387,4 +397,11 @@ test("the per-pull bound still reaches a writer behind previously checked strang
     ),
     `/repositories/${REPOSITORY.repositoryId}/collaborators/writer/permission`,
   ]);
+});
+
+test("the review threads of a merge are read from the reserved share", async () => {
+  const run = fixture();
+  await run.followupThreads();
+  expect(run.queries).toHaveLength(1);
+  expect(run.budgetKeys).toEqual(["reserve"]);
 });

@@ -15,7 +15,7 @@
  * - `hub-postgres`: the Hub's database in PostgreSQL. It holds every
  *   `hub-postgres-*` and `postgres-*` file that no shard names, and the
  *   walkthroughs of an outage of one of two hosts and of a follow-up that keeps
- *   its result, which fit beside them (~450s)
+ *   its result, which fit beside them (~690s)
  *
  * The storage tests' second run (`hub-postgres-storage-<number>`) keeps three
  * cores busy, so no shard has two parts of it, and `repair-rounds`, the longest
@@ -275,6 +275,10 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/followup-kept.test.ts": [
             "a result whose evidence cannot be read waits for the request budget and lands once, also when the Hub dies meanwhile (SQLite)",
             "a result whose evidence cannot be read waits for the request budget and lands once, also when the Hub dies meanwhile (PostgreSQL)",
+            "a result lands once when the last look at its evidence is slow in all, also when the Hub is silent for twelve seconds (SQLite)",
+            "a result lands once when the last look at its evidence is slow in all, also when the Hub is silent for twelve seconds (PostgreSQL)",
+            "two results that wait on one host at the same time land once each (SQLite)",
+            "two results that wait on one host at the same time land once each (PostgreSQL)",
             "a result whose evidence changed while it could not be read is refused, and the next follow-up sees the change (SQLite)",
             "a result whose evidence changed while it could not be read is refused, and the next follow-up sees the change (PostgreSQL)",
             "a follow-up whose host is killed on the last try gets it once more, and not for ever (SQLite)",

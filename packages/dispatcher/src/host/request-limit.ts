@@ -9,6 +9,7 @@ import {
   gitHubRateLimit,
   gitHubWaitMs,
   LinearRateLimited,
+  Unanswered,
 } from "../publisher/problem.ts";
 import { type Grant, mayAnswerLater } from "./hub.ts";
 import type { GhArgs } from "../gh-calls.ts";
@@ -119,7 +120,15 @@ export async function readGitHub(
   }
 }
 
-/** No answer of GitHub's that says anything of what was asked. */
+/** Why an issue of Linear's could not be read, as the host tells it apart. */
+export const linearReadFailure = (error: unknown): Error =>
+  error instanceof ProgramFailed || error instanceof LinearRateLimited
+    ? error
+    : new (error instanceof Unanswered ? AnswerUnreadable : ToolFailed)(
+        error instanceof Error ? error.message : String(error),
+      );
+
+/** No answer of the tracker's that says anything of what was asked. */
 export const isUnread = (error: unknown): error is ToolFailed =>
   error instanceof GitHubUnanswered || error instanceof AnswerUnreadable;
 

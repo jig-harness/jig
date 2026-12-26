@@ -18,6 +18,7 @@ import {
 import { eventually } from "./dispatcher-host-fixture.ts";
 import {
   agentLog,
+  isolatedAgents,
   planAgent,
   signalIsolatedAgent,
   USAGE_LINE,
@@ -46,7 +47,7 @@ const FIRST = "SELECT terminal FROM attempt WHERE work_id=";
 const LAST = " ORDER BY attempt_no";
 
 const stores = {
-  SQLite: (run: Kept) =>
+  SQLite: (run: Kept, slots?: number) =>
     withMerges(
       suite,
       (world, serve, databasePath) =>
@@ -57,8 +58,10 @@ const stores = {
         ),
       "main",
       {},
+      undefined,
+      slots,
     ),
-  PostgreSQL: async (run: Kept) => {
+  PostgreSQL: async (run: Kept, slots?: number) => {
     await using database = await disposableDatabase(
       process.env.JIG_HUB_POSTGRES_TEST_URL ?? "",
       "storage",
@@ -92,6 +95,7 @@ const stores = {
           statePath: join(own, "state"),
         };
       },
+      slots,
     );
   },
 };
@@ -178,6 +182,79 @@ test.skipIf(isSkipped).each(engines)(
         await world.says(12, "Its follow-up is done");
       });
     });
+  },
+  SLOW,
+);
+
+/** How many agents the host started for a pull request. */
+const agentsFor = (world: Merges, pull: number) =>
+  world
+    .events()
+    .filter(
+      ({ event, workId }) => event === "started" && workId === pullId(pull),
+    ).length;
+
+test.skipIf(isSkipped).each(engines)(
+  "a result lands once when the last look at its evidence is slow in all, also when the Hub is silent for twelve seconds (%s)",
+  async (engine) => {
+    await stores[engine](async (world, serve, ends) => {
+      await serve(async () => {
+        for (const [issue, hubMs] of [
+          [12, 3_400],
+          [13, 12_000],
+        ] as const) {
+          const { pull } = await underWay(world, issue);
+          {
+            using _gh = world.slowGh();
+            using held = world.holdHubReads();
+            signalIsolatedAgent(suite);
+            await eventually("the last look", () => held.attempts() > 0);
+            await Bun.sleep(hubMs);
+          }
+          await world.event("released", pullId(pull));
+          expect(await ends(pull)).toEqual(["completed"]);
+          expect(agentsFor(world, pull)).toBe(1);
+          expect(world.tracker.issue(issue)).toEqual(landed(issue));
+        }
+        expect(world.tracker.writes).toBe(4);
+      });
+    });
+  },
+  SLOW,
+);
+
+test.skipIf(isSkipped).each(engines)(
+  "two results that wait on one host at the same time land once each (%s)",
+  async (engine) => {
+    await stores[engine](async (world, serve, ends) => {
+      await serve(async () => {
+        const first = await underWay(world, 12);
+        const second = await underWay(world, 13);
+        const pulls = [first.pull, second.pull];
+        const agents = isolatedAgents(suite);
+        expect(agents).toHaveLength(2);
+        const budget = spendBudget(world, 30);
+        for (const pid of agents) process.kill(pid, "SIGTERM");
+        await eventually(
+          "both agents are done, and the Hub asks GitHub in vain",
+          () => budget.refusals() > 0 && !isolatedAgents(suite).length,
+        );
+        // Each asks for its evidence. After one refusal the Hub asks no more.
+        await Bun.sleep(5_000);
+        expect(await Promise.all(pulls.map(ends))).toEqual([[null], [null]]);
+        expect(world.tracker.writes).toBe(0);
+        for (const pull of pulls) await world.event("released", pullId(pull));
+        expect(now()).toBeGreaterThanOrEqual(budget.resetAtMs);
+        expect(await Promise.all(pulls.map(ends))).toEqual([
+          ["completed"],
+          ["completed"],
+        ]);
+        expect(pulls.map((pull) => agentsFor(world, pull))).toEqual([1, 1]);
+        for (const issue of [12, 13])
+          expect(world.tracker.issue(issue)).toEqual(landed(issue));
+        expect(world.tracker.writes).toBe(4);
+      });
+    }, 2);
   },
   SLOW,
 );
@@ -291,7 +368,7 @@ test.skipIf(isSkipped)(
           "released:host-shutdown",
           "released:tracker-rate-limited",
         ]);
-        await world.says(12, "Its follow-up waits for the tracker's request");
+        await world.says(12, "Its follow-up waits: the tracker's request");
         expect(tracker.writes).toBe(0);
       });
     });

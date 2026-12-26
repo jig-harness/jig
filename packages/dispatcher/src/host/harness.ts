@@ -115,7 +115,7 @@ export type Answer =
   | { readonly kind: "ended" };
 
 /** How soon a harness asks again for evidence whose reader named no time. */
-const ASK_AGAIN_MS = 30_000;
+const ASK_AGAIN_MS = 5_000;
 const DAY_MS = 24 * 60 * 60_000;
 const askAgainMs = ({ waitMs = ASK_AGAIN_MS }: RequestLimited) =>
   Math.min(DAY_MS, Math.max(0, Math.ceil(waitMs)));

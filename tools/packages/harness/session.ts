@@ -497,6 +497,15 @@ export class Dispatcher {
     return this.raw(`${JSON.stringify(frame)}\n`);
   }
 
+  /** The code of the next frame, a refusal that takes at least `leastMs`. */
+  async refusal(leastMs = 0) {
+    const sinceMs = performance.now();
+    const frame = await this.next();
+    if (performance.now() - sinceMs < leastMs)
+      throw new Defect("the harness refused too soon");
+    return frame?.payload.code;
+  }
+
   /** The next frame, or undefined when the program closed its output. */
   async next(waitMs = WAIT_MS): Promise<Message | undefined> {
     const line = await Promise.race([

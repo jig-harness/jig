@@ -2816,8 +2816,10 @@ before an agent starts also bring a person.
 
 A finished follow-up waits while its evidence cannot be read, for example
 because the request budget is spent. The host asks again when the budget is back,
-at most ten times and only until the attempt's own deadline, and the attempt
-keeps its place on the host meanwhile. The Hub then writes the result once. It
+at most ten times. It spreads these looks over the time up to the attempt's own
+deadline, and the attempt keeps its place on the host meanwhile. One look takes
+35 seconds at most; one that takes longer counts as not read, like one that
+failed. The Hub then writes the result once. It
 refuses the result when the evidence did change, and that costs the try. When
 the deadline comes first, the result is lost and the follow-up is offered again
 after the wait. Update the Hub and its hosts for all of this: with an older one

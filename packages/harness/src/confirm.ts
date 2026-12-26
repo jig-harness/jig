@@ -15,33 +15,45 @@ import { readSnapshot } from "./snapshot.ts";
 import { now } from "./time.ts";
 import { cancelled, type Ending } from "./watch.ts";
 
-const REFRESH_MS = 5_000;
-/** The least time after the first look at evidence that could not be read. It
- * doubles with each look, since an attempt has only so many. */
+/** Longer than the dispatcher takes for one look at the evidence. */
+const REFRESH_MS = 40_000;
 const LEAST_WAIT_MS = 1_000;
 const MAX_LOOKS = 10;
 
 /** The evidence could not be read now, which says nothing of whether it
- * changed. The dispatcher named when to ask again. */
+ * changed. */
 interface Unread {
   readonly unread: Refusal;
   readonly retryMs: number;
 }
 type Answered = Ending | Unread | undefined;
 
+/** How long a finished proposal waits after a look in vain. Each wait takes
+ * twice the part of the time left that the one before took, so that the last
+ * look comes just before the deadline, however long the evidence stays away. */
+export const waitAfter = (look: number, retryMs: number, leftMs: number) =>
+  Math.max(
+    LEAST_WAIT_MS,
+    retryMs,
+    (leftMs - REFRESH_MS) / 2 ** (MAX_LOOKS - 1 - look),
+  );
+
 /** What the dispatcher's answer to a refresh means for a finished proposal: nothing when it stands. */
 function refreshed(
   body: string,
-  id: string,
+  asked: readonly string[],
   order: Order,
   prepared: Prepared,
   root: string,
   commonDir: string,
-): Answered {
+): Answered | "late" {
   const read = readRefreshAnswer(body);
   if (!read.ok) return { broken: read };
   const answer = read.value;
-  if (answer.replyTo !== id)
+  const { replyTo = "" } = answer;
+  // The answer to an earlier look says nothing of now.
+  if (asked.slice(0, -1).includes(replyTo)) return "late";
+  if (replyTo !== asked.at(-1))
     return {
       broken: refuse("invalid-request", "the answer is to another refresh"),
     };
@@ -85,13 +97,15 @@ export async function confirm(
   /** The git directory that holds the order's commits. */
   commonDir: string,
 ): Promise<Ending | undefined> {
-  for (let look = 1; ; look += 1) {
-    const answered = await ask(order, prepared, session, commonDir);
+  const { deadlineAtMs } = order.payload.execution;
+  const asked: string[] = [];
+  for (;;) {
+    const answered = await ask(asked, order, prepared, session, commonDir);
     if (answered === undefined || !("unread" in answered)) return answered;
-    const leastMs = LEAST_WAIT_MS * 2 ** (look - 1);
-    const againAtMs = now() + Math.max(leastMs, answered.retryMs);
-    const { deadlineAtMs } = order.payload.execution;
-    if (look === MAX_LOOKS || againAtMs >= deadlineAtMs) return answered.unread;
+    const leftMs = deadlineAtMs - now();
+    const waitMs = waitAfter(asked.length, answered.retryMs, leftMs);
+    if (asked.length === MAX_LOOKS || waitMs >= leftMs) return answered.unread;
+    const againAtMs = now() + waitMs;
     session.say(`${answered.unread.reason}; the result waits`);
     const ended = await waitUntil(againAtMs, order, session);
     if (ended) return ended;
@@ -128,30 +142,33 @@ function endedBy(
 }
 
 async function ask(
+  /** The questions so far, which this one joins. */
+  asked: string[],
   order: Order,
   prepared: Prepared,
   session: Session,
   commonDir: string,
 ): Promise<Answered> {
   const id = newId();
+  asked.push(id);
   const { workId, attempt, snapshot, execution } = order.payload;
-  const asked = refreshBody(id, {
+  const question = refreshBody(id, {
     workId,
     attempt,
     knownEvidenceRevision: snapshot.evidenceRevision,
   });
-  if (!asked.ok) return asked;
+  if (!question.ok) return question;
   const sent = await session.write(
     "worker.evidence.refresh",
-    asked.value,
+    question.value,
     execution.deadlineAtMs,
   );
   if (!sent.ok) return sent;
-  return awaitRefresh(id, order, prepared, session, commonDir);
+  return awaitRefresh(asked, order, prepared, session, commonDir);
 }
 
 async function awaitRefresh(
-  id: string,
+  asked: readonly string[],
   order: Order,
   prepared: Prepared,
   session: Session,
@@ -166,18 +183,23 @@ async function awaitRefresh(
     if (arrival === undefined) continue;
     const ended = endedBy(arrival, order, session);
     if (ended) return ended;
-    if (arrival.on === "frame" && arrival.frame.kind !== "worker.cancel")
-      return refreshed(
+    if (arrival.on === "frame" && arrival.frame.kind !== "worker.cancel") {
+      const answered = refreshed(
         arrival.frame.body,
-        id,
+        asked,
         order,
         prepared,
         session.root,
         commonDir,
       );
+      if (answered !== "late") return answered;
+    }
   }
-  return refuse(
-    "dependency-unavailable",
-    "the dispatcher did not confirm the evidence in time",
-  );
+  return {
+    unread: refuse(
+      "dependency-unavailable",
+      "the dispatcher did not confirm the evidence in time",
+    ),
+    retryMs: 0,
+  };
 }

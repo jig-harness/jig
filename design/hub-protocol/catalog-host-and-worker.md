@@ -806,8 +806,8 @@ nothing else. No arm is settled and nothing is published by that attempt.
 - **State transition / Durable decision point:** If prerequisites still match (`headSha`, `baseSha`, `evidenceRevision` compatible), dispatcher stages a new immutable `workerSnapshotFile` and returns `worker.evidence.updated` (`workId`, `attempt`, `snapshot` carrying `evidenceRevision`, `snapshotDigest`, `snapshotRef`); if a prerequisite changed, dispatcher returns `worker.evidence.superseded` (`workId`, `attempt`, `currentEvidenceRevision`, `reason`), sends `OP-WORK-10` if worker does not exit promptly, and reports `work.result (terminal, aborted)`
 - **Allowed effects:** Keeps worker evidence current without exposing hub or forge credentials to the worker
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON request/reply
-- **Unread evidence:** When nobody could read the evidence now, the dispatcher answers with the error `dependency-unavailable` and `retryMs`. The harness keeps its finished proposal, waits and asks again, until the attempt's deadline or its last call. When the Hub says that the evidence changed, the error is `stale-revision`, and the harness refuses the proposal.
-- **Limits, Timeouts & Retries:** Max 10 refresh calls per attempt; 5s deadline
+- **Unread evidence:** When nobody could read the evidence now, the dispatcher answers with the error `dependency-unavailable` and `retryMs`. The harness keeps its finished proposal, waits and asks again. It spreads its calls over the time up to the attempt's deadline. A call without an answer in time counts as unread too, and a late answer to an earlier call is dropped. When the Hub says that the evidence changed, the error is `stale-revision`, and the harness refuses the proposal.
+- **Limits, Timeouts & Retries:** Max 10 refresh calls per attempt; 40s deadline, and the dispatcher ends its reads after 35s
 - **Coded failure modes:** `invalid-request`, `outside-scope`, `stale-revision`, `dependency-unavailable`, `deadline-passed`
 
 ### `OP-WORK-09` — `local.unmanaged.run` (`v: 1`)

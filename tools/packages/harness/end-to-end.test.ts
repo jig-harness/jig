@@ -238,9 +238,7 @@ describe.skipIf(
         expectSpawnExit(await jig(installed, ["verify"]), 0, "jig verify");
         const session = new Dispatcher(suite, installed, suite.checkout);
         await session.send(handshake(installed, true));
-        expect((await session.next())?.payload.code).toBe(
-          "version-incompatible",
-        );
+        expect(await session.refusal()).toBe("version-incompatible");
         expectRefused(await session.ended(), 4, "is not the one tested");
       } finally {
         rmSync(added);
@@ -608,14 +606,15 @@ describe.skipIf(
     });
 
     test(
-      "is refused when nobody confirms the evidence",
+      "waits until its deadline when nobody confirms the evidence",
       async () => {
         planAgent(suite, conflictPlan());
-        const session = await begin(newAttempt(suite, "unconfirmed"));
+        const attempt = newAttempt(suite, "unconfirmed");
+        const deadlineAtMs = Temporal.Now.instant().epochMilliseconds + 9_000;
+        const order = attempt.order({}, { deadlineAtMs });
+        const session = await begin(attempt, order);
         expect((await session.next())?.kind).toBe("worker.evidence.refresh");
-        expect((await session.next())?.payload.code).toBe(
-          "dependency-unavailable",
-        );
+        expect(await session.refusal(7_000)).toBe("dependency-unavailable");
         expectSpawnExit(await session.ended(), 1, "an unconfirmed order");
       },
       SLOW,
