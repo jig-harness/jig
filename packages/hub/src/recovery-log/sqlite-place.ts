@@ -63,8 +63,20 @@ export class PoorerCopy extends RecoveryLogFault {
   }
 }
 
-/** Neither the log nor its copy is a whole file that holds all the other one
- * tells of. So neither can be made again from the other. */
+/** One of the two files is whole, but the other one tells of something that it
+ * lacks. Nothing in the files shows whether the Hub ever acknowledged that, so
+ * only a person can decide to go on with the whole one. */
+export class LossyWay extends RecoveryLogFault {
+  readonly source: "log" | "copy";
+  constructor(fault: RecoveryLogFault, source: "log" | "copy") {
+    super(fault.code, fault.path, fault);
+    this.name = "LossyWay";
+    this.source = source;
+  }
+}
+
+/** Neither the log nor its copy is a whole file that a command could make the
+ * other one from. */
 export class NoWholeLog extends RecoveryLogFault {
   constructor(fault: RecoveryLogFault) {
     super(fault.code, fault.path, fault);

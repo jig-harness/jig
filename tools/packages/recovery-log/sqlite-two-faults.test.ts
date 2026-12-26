@@ -1,5 +1,6 @@
 // A fault in a recovery log and another one in its copy at once: whatever step
-// a refusal names loses no row that can still be read, and works to its end.
+// a refusal names works to its end, and says so when it loses a row that can
+// still be read.
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import {
@@ -127,16 +128,25 @@ function refusal({ log, copy }: Pair): string | undefined {
   }
 }
 
-/** Take the step that a refusal names. Gives the rows that it would lose. */
+/** Take the step that a refusal names. Gives the rows that it would lose without
+ * a word. A new Hub is only named when the copy cannot become a log. */
 async function follow(pair: Pair, says: string, written: Set<string>) {
   const { log, copy } = pair;
   const step = /main\.js (provision|rebuild-log)/.exec(says)?.[1];
-  if (!step) return { step, lost: [] };
+  if (!step) {
+    expect(says).toContain("set up a new Hub");
+    remove(log);
+    const rebuilt = rebuildSqliteRecoveryLog(log, copy, "hub");
+    await expect(rebuilt).rejects.toBeInstanceOf(RecoveryLogFault);
+    return { step, lost: [] };
+  }
   const [source, replaced] = step === "provision" ? [log, copy] : [copy, log];
   const kept = readable(source);
-  const lost = [...readable(replaced)].filter(
-    (row) => written.has(row) && !kept.has(row),
-  );
+  const lost = says.includes("holds is lost")
+    ? []
+    : [...readable(replaced)].filter(
+        (row) => written.has(row) && !kept.has(row),
+      );
   remove(replaced);
   if (step === "provision") createSqliteRecoveryCopy(log, copy);
   else
@@ -148,7 +158,7 @@ async function follow(pair: Pair, says: string, written: Set<string>) {
 }
 
 test.each(Object.entries(situations))(
-  "with a log %s, no two faults make a refusal name a step that loses a readable row",
+  "with a log %s, no two faults make a refusal name a step that loses a readable row without a word",
   async (_, arrange) => {
     const steps = new Set<string | undefined>();
     const wrong: string[] = [];

@@ -192,8 +192,8 @@ is brought up to date by the start.
 
 When the two files do not fit, the start checks both: SQLite's structure, the
 entries, payloads and evidence, and what each file tells of that the other one
-lacks. `provision` and `restore` do the same. Each refusal names the one step
-that loses nothing:
+lacks. `provision` and `restore` do the same. Each refusal names the next step,
+and says so when that step can lose something:
 
 - **The log is whole and holds all that the copy tells of.** The copy is damaged,
   lost something or was put back. The refusal is `log-invalid` or `log-replaced`
@@ -204,9 +204,15 @@ that loses nothing:
   log was put back from a backup or a snapshot.
 - **Otherwise, when the copy is whole and holds all that the log tells of,** follow
   [After the recovery log is lost](#after-the-recovery-log-is-lost).
-- **Neither.** The refusal says that neither file can be made again from the
-  other, and changes nothing. Keep both files. Put back the directory of the log
-  that the Hub used last, if it was only moved. Otherwise
+- **One file is whole, but the other one tells of something that it lacks.** The
+  Hub cannot tell a change that nobody was told of, as a power cut leaves it, from
+  one that is lost. The refusal says what the way by hand can lose. From a whole
+  copy: move the log away and follow
+  [After the recovery log is lost](#after-the-recovery-log-is-lost). From a whole
+  log: move the copy away and run `provision`. Keep the files that you move away.
+- **Neither is whole and as the Hub left it.** The refusal says that neither file
+  can be made again from the other, and changes nothing. Keep both files. Put back
+  the directory of the log that the Hub used last, if it was only moved. Otherwise
   [set up a new Hub](#after-the-recovery-log-is-lost).
 
 A start does not look for damage that both files share. The Hub warns with

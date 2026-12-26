@@ -45,6 +45,7 @@ import {
   faultOf,
   identity,
   locate,
+  LossyWay,
   matchesNote,
   noteChanged,
   noteChanging,
@@ -336,7 +337,7 @@ function isAsLeft(path: string): boolean {
  * SQLite while the two are compared does not say which of them it met, and a
  * difference does not say which of them lost something. So this asks of each
  * file whether it is whole and holds all that the other one tells of. Only then
- * may the other one be made again from it. */
+ * may the other one be made again from it without a word about what is lost. */
 function faultOfPair(
   fault: RecoveryLogFault,
   path: string,
@@ -349,19 +350,15 @@ function faultOfPair(
     const copyPath = locate(copyGiven);
     if (copyPath === path) return fault;
     const isCopyUnusable = isUnusable(copyPath);
-    if (
-      hasOpened &&
-      !tellsMore(copyPath, path) &&
-      !countsMore(copyPath, path) &&
-      !isUnusable(path)
-    )
+    const isLogWhole = hasOpened && !isUnusable(path);
+    if (isLogWhole && !tellsMore(copyPath, path) && !countsMore(copyPath, path))
       return isCopyUnusable
         ? new UnusableCopy(copyPath, fault)
         : new PoorerCopy(copyPath, fault);
     // Every refusal that stands here names `rebuild-log`.
-    return !isCopyUnusable && isAsLeft(copyPath) && !tellsMore(path, copyPath)
-      ? fault
-      : new NoWholeLog(fault);
+    if (!isCopyUnusable && isAsLeft(copyPath))
+      return tellsMore(path, copyPath) ? new LossyWay(fault, "copy") : fault;
+    return isLogWhole ? new LossyWay(fault, "log") : new NoWholeLog(fault);
   } catch (error) {
     // Without all answers no step is safe to name. Who runs the command again
     // may get them. Without a copy the first refusal stands.

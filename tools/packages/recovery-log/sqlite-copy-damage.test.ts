@@ -141,7 +141,7 @@ test.each(
     (["first", "second"] as const).map((opId) => [what, opId, change] as const),
   ),
 )(
-  "a copy with %s in the %s entry that is ahead of the log is never made again from it",
+  "a copy with %s in the %s entry that is ahead of the log is never made again from it without a word",
   async (_, opId, change) => {
     await appendWithEvidence("first");
     copyFileSync(path, join(directory, "older"));
@@ -159,8 +159,7 @@ test.each(
     expect(says).toStartWith(
       opId === "first" ? "log-replaced: " : "log-behind-copy: ",
     );
-    expect(says).toContain("set up a new Hub");
-    expect(says).not.toMatch(/rebuild-log|main\.js provision/);
+    expectLossNamed(says, "log");
   },
 );
 
@@ -198,14 +197,13 @@ async function partWays() {
   }
 }
 
-test("neither of two sound files that went different ways is made again from the other", async () => {
+test("neither of two sound files that went different ways is made again from the other without a word", async () => {
   await partWays();
   const { fault, says } = refusalOf(() =>
     openSqliteRecoveryLog(path, { copyPath }),
   );
   expect(fault).toMatchObject({ code: "log-replaced", path: copyPath });
-  expect(says).toContain("neither file can be made again from the other");
-  expect(says).not.toMatch(/rebuild-log|main\.js provision/);
+  expectLossNamed(says, "copy");
   // Without that log, all that is left is in the copy.
   removeLog();
   expect(await rebuildSqliteRecoveryLog(path, copyPath, "hub")).toMatchObject({
@@ -213,15 +211,14 @@ test("neither of two sound files that went different ways is made again from the
   });
 });
 
-test("a damaged copy that went another way, with as many changes, is never made again from the log", async () => {
+test("a damaged copy that went another way, with as many changes, is never made again from the log without a word", async () => {
   await partWays();
   damageRow(copyPath, unseenDamage[2][1], "first");
   const { fault, says } = refusalOf(() =>
     openSqliteRecoveryLog(path, { copyPath }),
   );
   expect(fault).not.toBeInstanceOf(UnusableCopy);
-  expect(says).toContain("set up a new Hub");
-  expect(says).not.toMatch(/rebuild-log|main\.js provision/);
+  expectLossNamed(says, "log");
 });
 
 test.each([
@@ -234,7 +231,7 @@ test.each([
     "INSERT OR REPLACE INTO recovery_run VALUES ('hub',1000,NULL)",
   ],
 ])(
-  "a damaged copy that alone names %s is never made again from the log",
+  "a damaged copy that alone names %s is never made again from the log without a word",
   async (_, change) => {
     await appendWithEvidence("first");
     {
@@ -246,8 +243,7 @@ test.each([
       openSqliteRecoveryLog(path, { copyPath }),
     );
     expect(fault).not.toBeInstanceOf(UnusableCopy);
-    expect(says).toContain("set up a new Hub");
-    expect(says).not.toMatch(/rebuild-log|main\.js provision/);
+    expectLossNamed(says, "log");
   },
 );
 
@@ -267,7 +263,7 @@ test.each([
     ["INSERT INTO purge_marker VALUES ('hub','first',1,1)"],
   ],
 ] as const)(
-  "a damaged copy is never made again from a log that lost %s",
+  "a damaged copy is never made again from a log that lost %s without a word",
   async (_, inCopy, inLog) => {
     await appendWithEvidence("first");
     for (const [file, changes] of [
@@ -284,8 +280,7 @@ test.each([
       openSqliteRecoveryLog(path, { copyPath }),
     );
     expect(fault).not.toBeInstanceOf(UnusableCopy);
-    expect(says).toContain("set up a new Hub");
-    expect(says).not.toMatch(/rebuild-log|main\.js provision/);
+    expectLossNamed(says, "log");
   },
 );
 
@@ -361,6 +356,78 @@ function expectNeither(says: string) {
   expect(says).not.toMatch(/rebuild-log|main\.js provision/);
 }
 
+/** One file is whole, and the refusal says what the way from it can lose. */
+function expectLossNamed(says: string, source: "log" | "copy") {
+  const steps =
+    source === "copy"
+      ? ["main.js rebuild-log", "main.js restore"]
+      : ["main.js provision"];
+  const other = source === "copy" ? "log" : "copy";
+  expect(says).toContain(`but what only the ${other} holds is lost`);
+  expect(says).toContain(`Move the ${other} and its -wal`);
+  for (const step of steps) expect(says).toContain(step);
+  expect(says).not.toContain("set up a new Hub");
+  expect(says).not.toContain(
+    source === "copy" ? "main.js provision" : "rebuild-log",
+  );
+}
+
+test.each([
+  ["another format number", (db: Database) => db.run("PRAGMA user_version=9")],
+  [
+    "a damaged piece of evidence",
+    (db: Database) => db.run("UPDATE recovery_evidence SET bytes=X'00'"),
+  ],
+  [
+    "a lost row",
+    (db: Database) =>
+      db.run("DELETE FROM recovery_evidence WHERE object_id='first'"),
+  ],
+] as const)(
+  "after a cut in an append, a log with %s is made again from the copy, without a new Hub",
+  async (_, damage) => {
+    await fillBoth();
+    const acknowledged = rowsOf(copyPath);
+    {
+      // The log is on the disk, and the copy had not committed yet.
+      using log = openSqliteRecoveryLog(path);
+      const next = entry("told to nobody", await readHead(log));
+      expect(await log.append(next)).toMatchObject({ ok: true });
+    }
+    {
+      using db = new Database(path);
+      damage(db);
+      db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+    }
+    noteChanged(path);
+    const { says } = refusalOfBoth();
+    expectLossNamed(says, "copy");
+    expect(says).toContain("the last change, which the Hub never acknowledged");
+    removeLog();
+    expect(await rebuildSqliteRecoveryLog(path, copyPath, "hub")).toMatchObject(
+      { ok: true },
+    );
+    openSqliteRecoveryLog(path, { copyPath })[Symbol.dispose]();
+    expect(rowsOf(path)).toEqual(acknowledged);
+  },
+);
+
+test("a copy in which one name was damaged is made again from the whole log, without a new Hub", async () => {
+  await fillBoth();
+  harm(
+    copyPath,
+    "UPDATE recovery_evidence SET object_id='firsu' WHERE object_id='first'",
+    "UPDATE recovery_evidence SET bytes=X'00' WHERE object_id='second'",
+  );
+  const before = rowsOf(path);
+  expectLossNamed(refusalOfBoth().says, "log");
+  for (const suffix of ["", "-wal", "-shm", "-note"])
+    rmSync(copyPath + suffix, { force: true });
+  createSqliteRecoveryCopy(path, copyPath);
+  openSqliteRecoveryLog(path, { copyPath })[Symbol.dispose]();
+  expect(rowsOf(path)).toEqual(before);
+});
+
 /** Take the one step that a refusal names for the copy, and lose nothing. */
 function remakeCopy(says: string) {
   expect(says).toContain(`${copyPath}: `);
@@ -434,11 +501,11 @@ test("a copy whose note does not fit is no source for the older log beside it", 
   writeFileSync(path, older);
   noteChanged(path);
   writeFileSync(`${copyPath}-note`, "changed by another program\n");
-  expectNeither(refusalOfBoth().says);
+  expectLossNamed(refusalOfBoth().says, "log");
 });
 
 test.each(losses.slice(0, 3))(
-  "a copy that is ahead of the log and lost %s is no source, and neither is the log",
+  "a copy that is ahead of the log and lost %s becomes the log only with a word about the loss",
   async (_, loss) => {
     await fillBoth();
     const older = readFileSync(path);
@@ -447,7 +514,7 @@ test.each(losses.slice(0, 3))(
     writeFileSync(path, older);
     noteChanged(path);
     harm(copyPath, loss);
-    expectNeither(refusalOfBoth().says);
+    expectLossNamed(refusalOfBoth().says, "copy");
   },
 );
 
@@ -517,7 +584,7 @@ test.each([
   await fillBoth();
   harm(copyPath, change);
   // What the copy names there cannot be read, so the log may lack it.
-  if (!isHeld) expectNeither(refusalOfBoth().says);
+  if (!isHeld) expectLossNamed(refusalOfBoth().says, "log");
   const kept = join(directory, "kept");
   renameSync(path, kept);
   removeLog(["-wal", "-shm"]);
@@ -582,18 +649,18 @@ test.each([
   ["a fence", "UPDATE coordinator SET coordinator_fence_token=9"],
   ["a recovery epoch", "UPDATE coordinator SET recovery_epoch=9"],
 ])(
-  "a damaged copy that alone tells of %s is never made again from the log",
+  "a damaged copy that alone tells of %s is never made again from the log without a word",
   async (_, change) => {
     await fillBoth();
     harm(copyPath, change);
     damageRow(copyPath, unseenDamage[2][1], "first");
     const { fault, says } = refusalOfBoth();
     expect(fault).not.toBeInstanceOf(UnusableCopy);
-    expectNeither(says);
+    expectLossNamed(says, "log");
   },
 );
 
-test("beside a log that does not open, only a copy that holds all it tells of is a source", async () => {
+test("beside a log that does not open, only a copy that holds all it tells of is a source without a word", async () => {
   await fillBoth();
   writeFileSync(`${path}-note`, "changed by another program\n");
   const { fault, says } = refusalOfBoth();
@@ -602,7 +669,7 @@ test("beside a log that does not open, only a copy that holds all it tells of is
   harm(copyPath, losses[0][1]);
   const poorer = refusalOfBoth();
   expect(poorer.fault).toMatchObject({ code: "log-replaced", path });
-  expectNeither(poorer.says);
+  expectLossNamed(poorer.says, "copy");
 });
 
 test("what can still be read of a damaged log counts, also behind a table that cannot", async () => {
@@ -614,7 +681,7 @@ test("what can still be read of a damaged log counts, also behind a table that c
     db.run("PRAGMA wal_checkpoint(TRUNCATE)");
   }
   noteChanged(path);
-  expectNeither(refusalOfBoth().says);
+  expectLossNamed(refusalOfBoth().says, "copy");
 });
 
 test("beside a log that does not open, a copy that was moved is no source", async () => {
@@ -661,7 +728,7 @@ test("a file whose format number is damaged still tells of what the other one la
   db.run("PRAGMA user_version=9");
   db.run("PRAGMA wal_checkpoint(TRUNCATE)");
   noteChanged(copyPath);
-  expectNeither(refusalOfBoth().says);
+  expectLossNamed(refusalOfBoth().says, "log");
 });
 
 test.each([
@@ -689,7 +756,7 @@ test.each([
       db.run("PRAGMA wal_checkpoint(TRUNCATE)");
     }
     noteChanged(path);
-    expectNeither(refusalOfBoth().says);
+    expectLossNamed(refusalOfBoth().says, "copy");
   },
 );
 
@@ -733,7 +800,7 @@ test("a head that names an entry which neither file holds any more still counts"
     "DELETE FROM recovery_evidence WHERE object_id='second'",
     "DELETE FROM recovery_entry WHERE seq=2",
   );
-  expectNeither(refusalOfBoth().says);
+  expectLossNamed(refusalOfBoth().says, "copy");
 });
 
 test("an entry that lost its digest tells of nothing, so the copy is made again", async () => {

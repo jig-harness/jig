@@ -1,6 +1,7 @@
 import type { Failure, HubStartupFailureCode } from "../server.ts";
 import type { LogFaultCode, RecoveryLogFault } from "../recovery-log/sqlite.ts";
 import {
+  LossyWay,
   NoWholeLog,
   PoorerCopy,
   UnusableCopy,
@@ -77,7 +78,13 @@ const unusableCopyHint =
   "this synchronous copy of the recovery log is damaged or no recovery log, and no damage was found in the log itself. If recoveryCopyPath names the wrong file, correct it. Otherwise do the following, but only if neither the database nor the log was put back from a backup or a snapshot, because only the copy could show what they miss then. Stop the Hub. Move this file and its -wal, -shm and -note files away and keep them. If recoveryCopyPath is a symbolic link, move the link away too. Run main.js provision <configuration> to make a new copy from the log, then start again";
 
 const noWholeLogHint =
-  'neither the recovery log nor its synchronous copy was found whole and with all that the other one tells of. So neither file can be made again from the other, and nothing was changed. If recoveryLogPath or recoveryCopyPath names the wrong file or a file of another Hub, correct it. Otherwise stop the Hub and keep both files with their -wal, -shm and -note files. If the directory of the log that this Hub used last was only moved, or its disk is not mounted, put it back. If that log is lost or damaged, no command makes it again: set up a new Hub, as the README\'s section "After the recovery log is lost" says';
+  'neither the recovery log nor its synchronous copy was found whole and as the Hub left it. So neither file can be made again from the other, and nothing was changed. If recoveryLogPath or recoveryCopyPath names the wrong file or a file of another Hub, correct it. Otherwise stop the Hub and keep both files with their -wal, -shm and -note files. If the directory of the log that this Hub used last was only moved, or its disk is not mounted, put it back. If that log is lost or damaged, no command makes it again: set up a new Hub, as the README\'s section "After the recovery log is lost" says';
+
+/** The way by hand from the one whole file, and what it can lose. */
+const lossyHints: Readonly<Record<LossyWay["source"], string>> = {
+  copy: "the synchronous copy is whole, but the recovery log is damaged or does not fit it, and tells of something that the copy lacks. Nothing was changed. If recoveryLogPath or recoveryCopyPath names the wrong file or a file of another Hub, correct it. If the directory of the log that this Hub used last was only moved, or its disk is not mounted, put it back. Otherwise the log can be made again from the copy, but what only the log holds is lost. After a power cut or a crash that is at most the last change, which the Hub never acknowledged. It is more if the copy was put back from a backup or a snapshot, or lost something itself. Stop the Hub and prevent automatic restart. Move the log and its -wal, -shm and -note files away and keep them. Run main.js rebuild-log <configuration>, then run: main.js restore <configuration> and start again",
+  log: "no damage was found in the recovery log, but its synchronous copy is damaged or not as the Hub left it, and tells of something that the log lacks. Nothing was changed. If recoveryLogPath or recoveryCopyPath names the wrong file or a file of another Hub, correct it. Otherwise the copy can be made again from the log, but what only the copy holds is lost. The Hub writes the log first, so that is only damage, unless the log was put back from a backup or a snapshot: then it is every change since. Stop the Hub. Move the copy and its -wal, -shm and -note files away and keep them. If recoveryCopyPath is a symbolic link, move the link away too. Run main.js provision <configuration> to make a new copy from the log, then start again",
+};
 
 const poorerCopyHint =
   "this synchronous copy is not as the Hub left it, or lost something that the recovery log still holds. No damage was found in the log itself, and it holds all that this copy tells of. If recoveryCopyPath names the wrong file, correct it. Otherwise make the copy again. Stop the Hub. Move this file and its -wal, -shm and -note files away and keep them. If recoveryCopyPath is a symbolic link, move the link away too. Run main.js provision <configuration> to make a new copy from the log, then start again";
@@ -115,6 +122,7 @@ export class Refusal extends Error {
     if (fault instanceof UnusableCopy) hint = unusableCopyHint;
     if (fault instanceof PoorerCopy) hint = poorerCopyHint;
     if (fault instanceof NoWholeLog) hint = noWholeLogHint;
+    if (fault instanceof LossyWay) hint = lossyHints[fault.source];
     return new Refusal(code, cause, `${path}: ${hint}`);
   }
   /** The Hub ends itself with this, so that its service manager starts it. */
