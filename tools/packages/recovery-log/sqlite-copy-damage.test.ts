@@ -365,6 +365,12 @@ function expectLossNamed(says: string, source: "log" | "copy") {
   const other = source === "copy" ? "log" : "copy";
   expect(says).toContain(`but what only the ${other} holds is lost`);
   expect(says).toContain(`Move the ${other} and its -wal`);
+  // The whole file may miss more than damage or a cut explains.
+  expect(says).toContain(
+    source === "copy"
+      ? "It is more if the Hub ran without the copy for a time, or if the copy was put back"
+      : "It is more if the log lost something itself",
+  );
   for (const step of steps) expect(says).toContain(step);
   expect(says).not.toContain("set up a new Hub");
   expect(says).not.toContain(
@@ -411,6 +417,22 @@ test.each([
     expect(rowsOf(path)).toEqual(acknowledged);
   },
 );
+
+test("a log that alone holds what the Hub acknowledged without its copy says that more can be lost", async () => {
+  await fillBoth();
+  for (const opId of ["without the copy", "and again"]) {
+    using log = openSqliteRecoveryLog(path);
+    const next = entry(opId, await readHead(log));
+    expect(await log.append(next)).toMatchObject({ ok: true });
+  }
+  {
+    using db = new Database(path);
+    db.run("PRAGMA user_version=9");
+    db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+  }
+  noteChanged(path);
+  expectLossNamed(refusalOfBoth().says, "copy");
+});
 
 test("a copy in which one name was damaged is made again from the whole log, without a new Hub", async () => {
   await fillBoth();
