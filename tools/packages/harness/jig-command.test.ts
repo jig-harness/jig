@@ -209,7 +209,9 @@ describe.skipIf(
     );
     const help = await sh(m, ["--help"]);
     expectSpawnExit(help, 0, "jig --help");
-    expect(help.stdout).toContain("jig doctor [--json] [COMPONENT...]");
+    expect(help.stdout).toContain(
+      "jig doctor [--offline] [--json] [COMPONENT...]",
+    );
     const gc = await sh(m, ["gc", "--json"]);
     expectSpawnExit(gc, 0, "jig gc --json");
     expect(JSON.parse(gc.stdout)).toHaveProperty("kinds");

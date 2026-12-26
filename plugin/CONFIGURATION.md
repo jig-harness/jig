@@ -909,8 +909,8 @@ pass for. Three checks per tool, `pass:<tool>:places`, `:network` and
 - **reachable** (a warning): a private place in the home directory opens for
   reading (the tool's own folder, with its sign-in, among them), a connection to an address outside opens, or a variable named like
   a credential is set;
-- **denied**: the probe itself was refused, or the pass has no network
-  interface but loopback. For the network this speaks of a direct connection
+- **denied**: the probe itself was refused, or, on Linux, the pass has no
+  network interface but loopback. For the network this speaks of a direct connection
   to that one address, not of others or of a relay inside the confinement;
 - **could not be tested**: the probe had no answer, a folder cannot be listed
   but may still give a file by name, a place is closed only by a mode that this
@@ -919,9 +919,13 @@ pass for. Three checks per tool, `pass:<tool>:places`, `:network` and
   sandbox around a pass's commands (Codex without `drive.codex_bypass`), which
   the doctor cannot look into.
 
-A place that does not exist is listed as not there. The doctor opens a place
-and closes it unread, sends nothing over the connection (to `1.1.1.1`, port
-443), and prints names, never a value. The report changes no exit code and
+To ask about the network, each run opens one connection to `1.1.1.1`, port 443,
+sends nothing and closes it. `jig doctor --offline` does not open it; the
+network check then says "could not be tested (switched off)", never "denied".
+
+A place that does not exist is listed as not there. The list of places is
+fixed: a tool's folder moved by a variable such as `CODEX_HOME` is not on it.
+The doctor opens a place and closes it unread, and prints names, never a value. The report changes no exit code and
 stops no drive. It is probed on Linux and macOS and skipped elsewhere.
 
 It says what the operating system lets the pass do. Claude Code's permission

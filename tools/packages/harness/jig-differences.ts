@@ -139,11 +139,28 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     edit: {
       text: [
         "Checks Bun's version, that claude and codex resolve outside every git checkout, the plugin in each harness and the channel it follows, Claude Code's project- and local-scope installs of it (Claude Code loads the user-scope copy where both exist; one older than that copy, or whose directory is gone, fails), the jig command's launcher copy, each component's machine file, launcher copy, programs and last run, and the repository's configuration fit (offline). Each failure names the command that fixes it; exits 1 when any check fails.",
-        "Checks that the installed harness, its record and its signed manifest verify; each recorded agent tool's program, its plugin tree, and that the tool loads that very copy; Claude Code's project- and local-scope installs of the plugin; the jig command's Bun and launcher copy; what a drive's pass can reach from here, which only warns; each component's machine file, programs and last run; and the repository's configuration fit (offline). Each failure names what fixes it; exits 4 when the installed set is not the tested one, 1 when any other check fails.",
+        "Checks that the installed harness, its record and its signed manifest verify; each recorded agent tool's program, its plugin tree, and that the tool loads that very copy; Claude Code's project- and local-scope installs of the plugin; the jig command's Bun and launcher copy; what a drive's pass can reach from here, which only warns and opens one connection to 1.1.1.1:443, sending nothing (--offline leaves it out); each component's machine file, programs and last run; and the repository's configuration fit (offline). Each failure names what fixes it; exits 4 when the installed set is not the tested one, 1 when any other check fails.",
       ],
     },
     reason:
       "doctor checks the installed harness, each recorded tool's program and plugin, the jig command and gc; it answers 4 when the installed set is not the tested one; the plugin channel checks, the path checks and the scheduled-upgrade check are retired",
+  },
+  {
+    edit: {
+      text: ["jig doctor [--json]", "jig doctor [--offline] [--json]"],
+    },
+    reason:
+      "doctor asks the network with one connection, which `--offline` leaves out",
+  },
+  {
+    edit: {
+      line: [
+        "  --json                      Print the checks as JSON.",
+        "  --offline                   Do not open the connection to 1.1.1.1:443 that asks whether a drive's pass reaches the network; that check then could not be tested.\n  --json                      Print the checks as JSON.",
+      ],
+    },
+    reason:
+      "doctor asks the network with one connection, which `--offline` leaves out",
   },
   {
     edit: {
@@ -241,7 +258,7 @@ export const REPLACED_HELP: Readonly<
     refusal: {
       stdout: "",
       stderr:
-        "Usage: jig --help\n       jig install\n       jig uninstall [--machine] [--yes]\n       jig upgrade --release FOLDER [--tool ID=ROOT,PROGRAM...] [--bun PATH] [--json]\n       jig verify\n       jig version\n       jig doctor [--json] [COMPONENT...]\n       jig status [--json] [COMPONENT...]\n       jig receipts COMPONENT [DATE|RUN-ID]\n       jig run\n       jig skill\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "Usage: jig --help\n       jig install\n       jig uninstall [--machine] [--yes]\n       jig upgrade --release FOLDER [--tool ID=ROOT,PROGRAM...] [--bun PATH] [--json]\n       jig verify\n       jig version\n       jig doctor [--offline] [--json] [COMPONENT...]\n       jig status [--json] [COMPONENT...]\n       jig receipts COMPONENT [DATE|RUN-ID]\n       jig run\n       jig skill\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
     },
     reason:
       "uninstall acts on the machine only; `jig gc install --uninstall --repo PATH --yes` removes one repository from collection",

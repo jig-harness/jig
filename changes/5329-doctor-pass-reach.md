@@ -9,6 +9,7 @@ release: minor
   address outside, and variables named like credentials. Each is reachable,
   denied, or could not be tested; a probe without an answer never counts as
   denied. It prints names and never a value, and it only warns: no exit code
-  changes and no drive stops
+  changes and no drive stops. It opens one connection to `1.1.1.1:443` and
+  sends nothing; `jig doctor --offline` leaves that out
   ([CONFIGURATION.md](../plugin/CONFIGURATION.md#what-a-pass-can-reach-from-this-host)).
   **Consumer action:** none.

@@ -113,6 +113,7 @@ export async function passReachChecks(
     platform = process.platform as string,
     probe = undefined as readonly string[] | undefined,
     timeoutSec = undefined as number | undefined,
+    offline = false,
   } = {},
 ): Promise<DoctorCheck[]> {
   const tools = record.tools.filter(({ id }) => harnessOfRuntime(id) !== null);
@@ -127,15 +128,15 @@ export async function passReachChecks(
       ),
     ];
   const [direct, places] = await Promise.all([
-    connectionReach(outside),
+    offline ? undefined : connectionReach(outside),
     placesReach(env, probe, timeoutSec),
   ]);
   const proxy = Object.keys(env).find((name) => env[name] && PROXY.test(name));
   const network =
-    direct.is === "denied" && proxy !== undefined
+    direct?.is === "denied" && proxy !== undefined
       ? untested(`no direct connection, but ${proxy} names a proxy`)
       : direct;
-  const address = `${outside.host}:${outside.port}, the one address asked, which no pass needs`;
+  const address = `${outside.host}:${outside.port}, the one address asked, which no pass needs; asked with one connection, nothing sent; --offline leaves it out`;
   return tools.flatMap(({ id }) => {
     const sandbox = ownSandbox(id);
     return [
@@ -144,7 +145,13 @@ export async function passReachChecks(
         places.map(([place, reach]) => [`~/${place}`, reach]),
         sandbox,
       ),
-      reported(`pass:${id}:network`, [[address, network]], sandbox),
+      network === undefined
+        ? check(
+            `pass:${id}:network`,
+            "skip",
+            "could not be tested (switched off)",
+          )
+        : reported(`pass:${id}:network`, [[address, network]], sandbox),
       environmentCheck(`pass:${id}:environment`, env),
     ];
   });

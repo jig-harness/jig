@@ -187,7 +187,8 @@ one can use `jig`.
   path, without executing it;
   the `jig` command and its launcher copy; the Codex hook's entry and files;
   [what a drive's pass can reach](CONFIGURATION.md#what-a-pass-can-reach-from-this-host)
-  from here, which only ever warns;
+  from here, which only ever warns and opens one connection to `1.1.1.1:443`,
+  sending nothing (`--offline` leaves it out);
   the collection job, the program it runs and its registry; and the audit's
   [configuration fit](skills/audit/README.md#what-it-does) of the repository,
   offline (skipped outside one). It exits 4 when the installed set is not the

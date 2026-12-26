@@ -44,12 +44,16 @@ describe.skipIf(skipsOnWindows("file-system", "the probe is POSIX's"))(
     let scratch: string;
     let listener: Bun.TCPSocketListener<undefined>;
     const received: string[] = [];
+    let opened = 0;
     beforeAll(() => {
       scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-reach-")));
       listener = Bun.listen({
         hostname: "127.0.0.1",
         port: 0,
-        socket: { data: (_socket, data) => void received.push(String(data)) },
+        socket: {
+          open: () => void opened++,
+          data: (_socket, data) => void received.push(String(data)),
+        },
       });
     });
     afterAll(() => {
@@ -80,6 +84,7 @@ describe.skipIf(skipsOnWindows("file-system", "the probe is POSIX's"))(
         env = {} as Record<string, string>,
         probe = undefined as string[] | undefined,
         timeoutSec = undefined as number | undefined,
+        offline = false,
       } = {},
     ) {
       const record = { tools: tools.map((id) => ({ id })) };
@@ -88,6 +93,7 @@ describe.skipIf(skipsOnWindows("file-system", "the probe is POSIX's"))(
         platform,
         probe,
         timeoutSec,
+        offline,
       };
       const script = `import { passReachChecks } from ${JSON.stringify(MODULE)};
 console.log(JSON.stringify(await passReachChecks(${JSON.stringify(record)}, ${JSON.stringify(options)})));`;
@@ -124,7 +130,26 @@ console.log(JSON.stringify(await passReachChecks(${JSON.stringify(record)}, ${JS
         status: "warn",
         detail: expect.stringContaining("reachable: 127.0.0.1"),
       });
+      expect(of("pass:claude-code:network")?.detail).toContain(
+        "asked with one connection, nothing sent; --offline leaves it out",
+      );
       expect(received).toEqual([]);
+    });
+
+    test("switched off, no connection opens and the network could not be tested, never denied", async () => {
+      const tools = ["claude-code", "codex"];
+      const before = opened;
+      const of = await reach(homeWith("offline"), { tools, offline: true });
+      expect(opened).toBe(before);
+      for (const tool of tools)
+        expect(of(`pass:${tool}:network`)).toEqual({
+          id: `pass:${tool}:network`,
+          status: "skip",
+          detail: "could not be tested (switched off)",
+        });
+      expect(of("pass:claude-code:places")?.status).toBe("warn");
+      await reach(homeWith("online"), { tools });
+      expect(opened).toBe(before + 1);
     });
 
     test("the tool's own folder, which holds its sign-in, is reported too", async () => {
@@ -337,5 +362,27 @@ describe.skipIf(
       detail: "reachable: EXAMPLE_API_TOKEN",
     });
     expect(of("pass:codex:network")).toBeDefined();
+    const offline = await runAs(
+      suite,
+      m,
+      programOf(m),
+      ["doctor", "--offline"],
+      {},
+      m.work,
+    );
+    expectSpawnExit(offline, before.exitCode, "doctor without the connection");
+    expect(offline.stdout).toMatch(
+      /pass:codex:network\b.*could not be tested \(switched off\)/,
+    );
+    const help = await runAs(
+      suite,
+      m,
+      programOf(m),
+      ["doctor", "--help"],
+      {},
+      m.work,
+    );
+    expect(help.stdout).toContain("opens one connection to 1.1.1.1:443");
+    expect(help.stdout).toContain("--offline");
   }, 240_000);
 });

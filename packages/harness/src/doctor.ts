@@ -86,7 +86,11 @@ const verifiedPluginRoot = (installed: Installed | undefined): string | null =>
   )?.pluginRoot ?? null;
 
 /** Every check, in order: the installed set, the command, what a drive's pass can reach, collection, then the repository's configuration fit. */
-async function checksOf(at: Place, home: string): Promise<DoctorCheck[]> {
+async function checksOf(
+  at: Place,
+  home: string,
+  offline: boolean,
+): Promise<DoctorCheck[]> {
   const read = readInstalled(at);
   const installed = read.ok ? read.value : undefined;
   const harness: DoctorCheck = read.ok
@@ -117,7 +121,7 @@ async function checksOf(at: Place, home: string): Promise<DoctorCheck[]> {
             : scopesCheck(installed.record),
           ...commandChecks(home, installed.record),
           hookCheck(home, installed.record),
-          ...(await passReachChecks(installed.record)),
+          ...(await passReachChecks(installed.record, { offline })),
         ]),
     ...(await gcChecks(await gcStatus(), installed?.record.harness.path)),
     await configFitCheck(verifiedPluginRoot(installed)),
@@ -126,11 +130,11 @@ async function checksOf(at: Place, home: string): Promise<DoctorCheck[]> {
 
 /** Runs `jig doctor`: 0 when every check passes, 4 when the installed set is not the tested one, 1 when only other checks fail. */
 export async function doctorMain(
-  args: { json: boolean; components?: readonly string[] },
+  args: { json: boolean; offline: boolean; components?: readonly string[] },
   at: Place,
 ): Promise<number> {
   const home = dirname(dirname(at.recordPath));
-  const all = await checksOf(at, home);
+  const all = await checksOf(at, home, args.offline);
   const selected = args.components ?? [];
   const checks =
     selected.length === 0
