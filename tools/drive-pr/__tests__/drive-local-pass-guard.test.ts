@@ -13,6 +13,7 @@ import {
 import { delimiter, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
+import { shellQuote } from "../../../plugin/shared/cli.ts";
 import { runLocalRoundAgent } from "../../../packages/harness/src/skills/drive-pr/lib/local/ledger-recovery.ts";
 import { runLocalLoop } from "../../../packages/harness/src/skills/drive-pr/lib/local/loop.ts";
 import { localRecords } from "../../../packages/harness/src/skills/drive-pr/lib/local/records.ts";
@@ -63,17 +64,18 @@ function probingClaude(root: string): { bin: string; seen: string } {
   mkdirSync(bin);
   mkdirSync(seen);
   writeFileSync(join(root, "call.json"), PUSH_CALL);
+  const at = (name: string): string => shellQuote(join(seen, name));
   writeFileSync(
     join(bin, "claude"),
     `#!/bin/sh
-printf '%s' "\${${MARK}-unset}" > '${seen}/mark'
-printf '%s' "\${${SHIMS}-unset}" > '${seen}/shims'
-cp "$${SHIMS}/config.json" '${seen}/config.json'
-printf '%s' "\${DRIVE_PR_TARGET-unset}" > '${seen}/target'
-JIG_TURN_BUDGET=0 '${process.execPath}' '${HOOK}' < '${root}/call.json' 2> '${seen}/hook.err'
-printf '%s' "$?" > '${seen}/hook'
-git push -q origin HEAD:refs/heads/from-the-round 2> '${seen}/push.err'
-printf '%s' "$?" > '${seen}/push'
+printf '%s' "\${${MARK}-unset}" > ${at("mark")}
+printf '%s' "\${${SHIMS}-unset}" > ${at("shims")}
+cp "$${SHIMS}/config.json" ${at("config.json")}
+printf '%s' "\${DRIVE_PR_TARGET-unset}" > ${at("target")}
+JIG_TURN_BUDGET=0 ${shellQuote(process.execPath)} ${shellQuote(HOOK)} < ${shellQuote(join(root, "call.json"))} 2> ${at("hook.err")}
+printf '%s' "$?" > ${at("hook")}
+git push -q origin HEAD:refs/heads/from-the-round 2> ${at("push.err")}
+printf '%s' "$?" > ${at("push")}
 echo fixed > fix.txt
 git add fix.txt && git commit -q -m 'fix the failing check'
 echo '{"result":"repaired","usage":{"input_tokens":3,"output_tokens":2}}'
@@ -86,18 +88,22 @@ echo '{"result":"repaired","usage":{"input_tokens":3,"output_tokens":2}}'
 const read = (seen: string, name: string): string =>
   readFileSync(join(seen, name), "utf8");
 
-function expectGuardedRound(seen: string, repo: FixtureRepo): void {
+function expectGuardedRound(
+  seen: string,
+  repo: FixtureRepo,
+  inherited = "unset",
+): void {
   expect(read(seen, "mark")).toBe("1");
   expect(read(seen, "hook")).toBe("2");
   expect(read(seen, "hook.err")).toContain("refusing direct git push");
   expect(read(seen, "push")).toBe("2");
   expect(read(seen, "push.err")).toContain("refusing direct git push");
-  // The shims are bound to this round's pull request and folder; the agent is
-  // not told that a driver's pass runs.
+  // The shims are bound to this round's pull request and folder; the agent's
+  // own variables stay as the starting process had them.
   const bound = JSON.parse(read(seen, "config.json"));
   expect(bound.drivenPr).toBe("42");
   expect(bound.drivenWorktree).toBe(realpathSync(repo.dir));
-  expect(read(seen, "target")).toBe("unset");
+  expect(read(seen, "target")).toBe(inherited);
   // The round's shims go with it.
   expect(read(seen, "shims")).not.toBe("unset");
   expect(existsSync(read(seen, "shims"))).toBe(false);
@@ -157,7 +163,7 @@ describe.skipIf(
   ),
 )("a local drive's round and the drive pass guard", () => {
   test("the round is a guarded pass, and a person's session in the same folder is not", async () => {
-    const root = scratch("drive-local-guard-");
+    const root = scratch("drive-local-guard-it's-");
     const repo = pushableRepo(root);
     const { bin, seen } = probingClaude(root);
     const { outcome, forge } = await localDrive(root, repo, {
@@ -181,7 +187,7 @@ describe.skipIf(
     ).toBe("refs/heads/after-the-round\nrefs/heads/beside-the-round");
   });
 
-  test("round-task.ts starts its agent as a guarded pass", () => {
+  test("round-task.ts starts its agent as a guarded pass of its own order, whatever drive the environment names", () => {
     const root = scratch("round-task-guard-");
     const repo = pushableRepo(root);
     const { bin, seen } = probingClaude(root);
@@ -222,6 +228,8 @@ describe.skipIf(
         cwd: root,
         env: {
           ...process.env,
+          DRIVE_PR_TARGET: "999",
+          DRIVE_PR_WORKTREE: root,
           PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
         },
         stdin: Buffer.from(JSON.stringify(order)),
@@ -229,7 +237,7 @@ describe.skipIf(
     );
     expectSpawnExit(ran, 0, "round-task.ts");
     expect(JSON.parse(ran.stdout.toString()).kind).toBe("ci.proposed");
-    expectGuardedRound(seen, repo);
+    expectGuardedRound(seen, repo, "999");
   });
 
   test("a round whose shims cannot be installed starts no agent and says why", async () => {
@@ -252,5 +260,38 @@ describe.skipIf(
       else process.env.TMPDIR = before;
     }
     expect(started).toBe(0);
+  });
+});
+
+describe("a local drive's round on every platform", () => {
+  test("the agent's environment has the mark and the round's recorded identity, the starting process has neither", async () => {
+    const root = scratch("drive-local-guard-env-");
+    const repo = conflictingRepo(root);
+    let mark: string | undefined;
+    let bound: unknown;
+    await localDrive(root, repo, {
+      runner: async (_argv, options) => {
+        mark = options?.env?.[MARK];
+        bound = JSON.parse(
+          read(options?.env?.[SHIMS] ?? "no shim directory", "config.json"),
+        );
+        expect(process.env[MARK]).toBeUndefined();
+        expect(process.env[SHIMS]).toBeUndefined();
+        return {
+          code: 1,
+          stdout: "",
+          stderr: "",
+          stderrTail: "",
+          timedOut: false,
+          spawnFailed: false,
+          bufferExceeded: false,
+        };
+      },
+    });
+    expect(mark).toBe("1");
+    expect(bound).toMatchObject({
+      drivenPr: "42",
+      drivenWorktree: realpathSync(repo.dir),
+    });
   });
 });
