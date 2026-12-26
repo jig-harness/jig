@@ -241,8 +241,8 @@ without the content.
 The existing fields carry the first version:
 
 - `contextBundles[]` on an offer names repository, commit, digest and `role`. A version sends one
-  entry for each role it uses (`acme.rules`, `acme.skills`, `acme.docs`), each with the digest of
-  its files and the manifest.
+  entry for each role it uses (`rules`, `skills`, `docs`), with an ID such as `acme.rules` and the
+  digest of its files and the manifest.
 - `contextMounts[]` on a work order names the read-only folders.
 - `work.decline` has the reason `bundle-unavailable`.
 - `appliedContextBundles[]` on a result records what ran, so
