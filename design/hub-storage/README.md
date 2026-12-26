@@ -987,13 +987,14 @@ enforces its rules then, so the
   log is refused, and a Hub that serves stops at its next append or signature.
 - The main file changes only while the write lock is held and the note says so.
   A kill or a power cut during the change therefore does not look like a copy.
-  The note then holds how many changes the file had counted before, so a copy
-  from before that last finished change is still refused; without a synchronous
-  copy, a backup taken since then and written over the log in place is accepted
-  while this note stands
-  ([#5395](https://github.com/jig-harness/jig/issues/5395)).
-  A change that was cut off keeps this note until a later one has ended: what
-  it wrote may be on no disk yet, and a power cut would take the file back.
+  The `changing` note records how many changes the main file held before the
+  move. A main file that can be read without its write-ahead log is refused
+  if its count is lower. A backup taken since the last completed move can pass
+  that check when written over the log in place. Without a synchronous copy,
+  the log may then open with acknowledged changes missing
+  ([#5395](https://github.com/jig-harness/jig/issues/5395)). During a later move
+  the Hub keeps the existing note until the checkpoint returns. A power cut
+  before the flush can take the main file back to the recorded count.
 - Opening the log and its copy opens both or neither. A connection that stays
   open after a failure would let SQLite fold the log when the process ends,
   without a note, and the next start would refuse it.
