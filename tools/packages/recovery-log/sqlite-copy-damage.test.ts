@@ -8,7 +8,9 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +24,7 @@ import {
 } from "../../../packages/hub/src/recovery-log/sqlite.ts";
 import {
   noteChanged,
+  PoorerCopy,
   UnusableCopy,
 } from "../../../packages/hub/src/recovery-log/sqlite-place.ts";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../../packages/hub/src/recovery-log/port.ts";
@@ -195,13 +198,15 @@ async function partWays() {
   }
 }
 
-test("a sound copy that went another way is refused as replaced, and can become a log", async () => {
+test("neither of two sound files that went different ways is made again from the other", async () => {
   await partWays();
   const { fault, says } = refusalOf(() =>
     openSqliteRecoveryLog(path, { copyPath }),
   );
   expect(fault).toMatchObject({ code: "log-replaced", path: copyPath });
-  expect(says).toContain("rebuild-log");
+  expect(says).toContain("neither file can be made again from the other");
+  expect(says).not.toMatch(/rebuild-log|main\.js provision/);
+  // Without that log, all that is left is in the copy.
   removeLog();
   expect(await rebuildSqliteRecoveryLog(path, copyPath, "hub")).toMatchObject({
     ok: true,
@@ -301,4 +306,301 @@ test("a copy with a damaged payload that no entry names never becomes a log", as
   expect(
     readdirSync(directory).filter((name) => name.startsWith("log.")),
   ).toEqual([]);
+});
+
+/** Change a file as damage does, past every trigger and foreign key. */
+function harm(file: string, ...changes: readonly string[]) {
+  {
+    using db = new Database(file);
+    db.run("PRAGMA foreign_keys=OFF");
+    db.exec(`DROP TRIGGER IF EXISTS recovery_entry_kept;
+      DROP TRIGGER IF EXISTS authority_advance_unchanged;
+      DROP TRIGGER IF EXISTS authority_advance_kept;`);
+    for (const change of changes) {
+      db.run(change);
+      expect(db.query("SELECT changes()").values()).not.toEqual([[0]]);
+    }
+    expect(db.query("PRAGMA integrity_check").values()).toEqual([["ok"]]);
+    db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+  }
+  noteChanged(file);
+}
+
+/** A log and a copy that both hold a row of every kind. */
+async function fillBoth() {
+  await appendWithEvidence("first");
+  await appendWithEvidence("second");
+  for (const file of [path, copyPath])
+    harm(
+      file,
+      "INSERT INTO purge_marker VALUES ('hub','gone',1,1)",
+      "INSERT OR REPLACE INTO recovery_run VALUES ('hub',1,NULL)",
+      "INSERT INTO authority_advance VALUES ('hub',2,1,1),('hub',3,1,2)",
+    );
+}
+
+const rowsOf = (file: string) => {
+  using db = new Database(file, { readonly: true });
+  return [
+    "anchor_head",
+    "recovery_entry",
+    "recovery_payload",
+    "recovery_evidence",
+    "purge_marker",
+    "recovery_run",
+    "authority_advance",
+  ].map((table) => db.query(`SELECT * FROM ${table} ORDER BY 1,2,3`).values());
+};
+
+const refusalOfBoth = () =>
+  refusalOf(() => openSqliteRecoveryLog(path, { copyPath }));
+
+function expectNeither(says: string) {
+  expect(says).toContain("neither file can be made again from the other");
+  expect(says).toContain("set up a new Hub");
+  expect(says).not.toMatch(/rebuild-log|main\.js provision/);
+}
+
+/** Take the one step that a refusal names for the copy, and lose nothing. */
+function remakeCopy(says: string) {
+  expect(says).toContain(`${copyPath}: `);
+  expect(says).toContain("main.js provision");
+  expect(says).not.toContain("rebuild-log");
+  const before = rowsOf(path);
+  for (const suffix of ["", "-wal", "-shm", "-note"])
+    rmSync(copyPath + suffix, { force: true });
+  createSqliteRecoveryCopy(path, copyPath);
+  openSqliteRecoveryLog(path, { copyPath })[Symbol.dispose]();
+  expect(rowsOf(path)).toEqual(before);
+  expect(rowsOf(copyPath)).toEqual(before);
+}
+
+/** What a copy can lose and still look whole by itself. */
+const losses = [
+  [
+    "a piece of evidence",
+    "DELETE FROM recovery_evidence WHERE object_id='first'",
+  ],
+  ["a purge mark", "DELETE FROM purge_marker"],
+  [
+    "the first of two authority advances",
+    "DELETE FROM authority_advance WHERE authority_generation=2",
+  ],
+  ["the run of the Hub", "DELETE FROM recovery_run"],
+] as const;
+
+test.each(losses)(
+  "a copy that lost %s is made again from the whole log beside it",
+  async (_, loss) => {
+    await fillBoth();
+    harm(copyPath, loss);
+    const { fault, says } = refusalOfBoth();
+    expect(fault).toBeInstanceOf(PoorerCopy);
+    expect(fault).toMatchObject({ code: "log-replaced", path: copyPath });
+    remakeCopy(says);
+  },
+);
+
+test("a copy that lost a partition with its entries is made again from the whole log beside it", async () => {
+  await fillBoth();
+  harm(
+    copyPath,
+    "DELETE FROM recovery_evidence",
+    "DELETE FROM recovery_entry",
+    "DELETE FROM anchor_head",
+  );
+  remakeCopy(refusalOfBoth().says);
+});
+
+test("a whole copy whose note does not fit is made again from the log, and never becomes one", async () => {
+  await fillBoth();
+  writeFileSync(`${copyPath}-note`, "changed by another program\n");
+  const { fault, says } = refusalOfBoth();
+  expect(fault).toMatchObject({ code: "log-replaced", path: copyPath });
+  expect(says).toContain("main.js provision");
+  expect(says).not.toContain("rebuild-log");
+  removeLog();
+  expectNeither(await rebuildRefusal("log-replaced"));
+  expect(readdirSync(directory).some((name) => name.startsWith("log."))).toBe(
+    false,
+  );
+});
+
+test("a copy whose note does not fit is no source for the older log beside it", async () => {
+  await fillBoth();
+  const older = readFileSync(path);
+  await appendWithEvidence("third");
+  removeLog(["-wal", "-shm", "-note"]);
+  writeFileSync(path, older);
+  noteChanged(path);
+  writeFileSync(`${copyPath}-note`, "changed by another program\n");
+  expectNeither(refusalOfBoth().says);
+});
+
+test.each(losses.slice(0, 3))(
+  "a copy that is ahead of the log and lost %s is no source, and neither is the log",
+  async (_, loss) => {
+    await fillBoth();
+    const older = readFileSync(path);
+    await appendWithEvidence("third");
+    removeLog(["-wal", "-shm", "-note"]);
+    writeFileSync(path, older);
+    noteChanged(path);
+    harm(copyPath, loss);
+    expectNeither(refusalOfBoth().says);
+  },
+);
+
+async function rebuildRefusal(code: string) {
+  let refused: unknown;
+  try {
+    await rebuildSqliteRecoveryLog(path, copyPath, "hub");
+  } catch (error) {
+    refused = error;
+  }
+  expect(refused).toMatchObject({ code, path: copyPath });
+  return Refusal.log(refused as RecoveryLogFault).message;
+}
+
+test.each([
+  [
+    "a piece of evidence of another instance",
+    "UPDATE recovery_evidence SET instance_id='other' WHERE object_id='first'",
+    true,
+  ],
+  [
+    "a purge mark of another instance",
+    "UPDATE purge_marker SET instance_id='other'",
+    true,
+  ],
+  [
+    "a run of another instance",
+    "UPDATE recovery_run SET instance_id='other'",
+    true,
+  ],
+  [
+    "an authority advance of another instance",
+    "UPDATE authority_advance SET instance_id='other' WHERE authority_generation=2",
+    true,
+  ],
+  [
+    "a payload of another instance that no entry names",
+    `INSERT INTO recovery_payload VALUES ('other','${evidenceOf("", new Uint8Array(1)).digest}',X'00')`,
+    true,
+  ],
+  [
+    "text for the revision of a purge",
+    "UPDATE purge_marker SET through_rev='damaged'",
+    false,
+  ],
+  [
+    "text for the time of a purge",
+    "UPDATE purge_marker SET recorded_ms='damaged'",
+    true,
+  ],
+  [
+    "text for the commits of a run",
+    "UPDATE recovery_run SET stopped_commits='damaged'",
+    false,
+  ],
+  [
+    "text for the fence of an authority advance",
+    "UPDATE authority_advance SET coordinator_fence_token='damaged'",
+    false,
+  ],
+  [
+    "text for the number of changes",
+    "UPDATE log_home SET changes='damaged'",
+    true,
+  ],
+] as const)("a copy with %s never becomes a log", async (_, change, isHeld) => {
+  await fillBoth();
+  harm(copyPath, change);
+  // What the copy names there cannot be read, so the log may lack it.
+  if (!isHeld) expectNeither(refusalOfBoth().says);
+  const kept = join(directory, "kept");
+  renameSync(path, kept);
+  removeLog(["-wal", "-shm"]);
+  renameSync(`${path}-note`, `${kept}-note`);
+  expectNeither(await rebuildRefusal("log-invalid"));
+  expect(
+    readdirSync(directory).filter((name) => name.startsWith("log.")),
+  ).toEqual([]);
+  if (!isHeld) return;
+  renameSync(kept, path);
+  noteChanged(path);
+  remakeCopy(refusalOfBoth().says);
+});
+
+/** Damage one letter of the copy's own description of its tables. */
+function renameTable() {
+  {
+    using db = new Database(copyPath);
+    db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+  }
+  const bytes = readFileSync(copyPath);
+  const at = bytes.indexOf("(instance_id,p) REFERENCES anchor_head");
+  expect(at).toBeGreaterThan(0);
+  bytes.write("x", at + "(instance_id,p) REFERENCES anchor_h".length);
+  writeFileSync(copyPath, bytes);
+  noteChanged(copyPath);
+  using db = new Database(copyPath, { readonly: true });
+  expect(db.query("PRAGMA integrity_check").values()).toEqual([["ok"]]);
+}
+
+test("a copy whose tables name one that is not there never becomes a log, and is made again from a whole one", async () => {
+  await fillBoth();
+  {
+    using log = openSqliteRecoveryLog(path);
+    const next = entry("not in the copy", await readHead(log));
+    expect(await log.append(next)).toMatchObject({ ok: true });
+  }
+  renameTable();
+  remakeCopy(refusalOfBoth().says);
+  renameTable();
+  removeLog();
+  expectNeither(await rebuildRefusal("log-invalid"));
+  expect(readdirSync(directory).some((name) => name.startsWith("log."))).toBe(
+    false,
+  );
+});
+
+test("a copy that no longer says which file it is is made again from the whole log", async () => {
+  await fillBoth();
+  harm(copyPath, "DELETE FROM log_home");
+  const { fault, says } = refusalOfBoth();
+  expect(fault).toMatchObject({ code: "log-invalid", path: copyPath });
+  remakeCopy(says);
+});
+
+test.each([
+  ["a number of changes", "UPDATE log_home SET changes=changes+50"],
+  [
+    "an authority advance",
+    "INSERT INTO authority_advance VALUES ('hub',4,1,3)",
+  ],
+  ["a fence", "UPDATE coordinator SET coordinator_fence_token=9"],
+  ["a recovery epoch", "UPDATE coordinator SET recovery_epoch=9"],
+])(
+  "a damaged copy that alone tells of %s is never made again from the log",
+  async (_, change) => {
+    await fillBoth();
+    harm(copyPath, change);
+    damageRow(copyPath, unseenDamage[2][1], "first");
+    const { fault, says } = refusalOfBoth();
+    expect(fault).not.toBeInstanceOf(UnusableCopy);
+    expectNeither(says);
+  },
+);
+
+test("beside a log that does not open, only a copy that holds all it tells of is a source", async () => {
+  await fillBoth();
+  writeFileSync(`${path}-note`, "changed by another program\n");
+  const { fault, says } = refusalOfBoth();
+  expect(fault).toMatchObject({ code: "log-replaced", path });
+  expect(says).toContain("main.js rebuild-log");
+  harm(copyPath, losses[0][1]);
+  const poorer = refusalOfBoth();
+  expect(poorer.fault).toMatchObject({ code: "log-replaced", path });
+  expectNeither(poorer.says);
 });

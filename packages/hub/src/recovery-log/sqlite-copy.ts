@@ -92,7 +92,7 @@ interface PurgeTableRow {
   readonly recorded_ms: number | bigint;
 }
 
-interface RunTableRow {
+export interface RunTableRow {
   readonly instance_id: string;
   readonly coordinator_fence_token: number | bigint;
   readonly stopped_commits: number | bigint | null;
@@ -254,7 +254,7 @@ function payloadsArePrefix(
   }
 }
 
-export function authorityAdvancesArePrefix(
+function authorityAdvancesArePrefix(
   older: Database,
   newer: Database,
   instanceId: string,
@@ -283,7 +283,7 @@ export function authorityAdvancesArePrefix(
   return true;
 }
 
-export function readPurgeMap(
+function readPurgeMap(
   db: Database,
   instanceId: string,
 ): Map<string, PurgeTableRow> | undefined {
@@ -300,7 +300,7 @@ export function readPurgeMap(
   return markers;
 }
 
-export function purgesArePrefix(
+function purgesArePrefix(
   olderMarkers: ReadonlyMap<string, PurgeTableRow>,
   newerMarkers: ReadonlyMap<string, PurgeTableRow>,
   exact: boolean,
@@ -378,7 +378,7 @@ function evidenceIsPrefix(
   }
 }
 
-function runRowFits(
+export function runRowFits(
   older: RunTableRow,
   newer: RunTableRow,
   exact: boolean,
@@ -397,7 +397,7 @@ function runRowFits(
   );
 }
 
-export function runIsPrefix(
+function runIsPrefix(
   older: Database,
   newer: Database,
   instanceId: string,
@@ -955,8 +955,10 @@ export function buildCopyFromSource(
   } catch (error) {
     if (draft) dropDraft(draft);
     const fault = faultOf(error, faultPath);
-    // A log is rebuilt because there is none.
-    throw advanceForInstance !== undefined && fault.code === "log-invalid"
+    // A log is rebuilt because there is none, and only from a copy that is whole
+    // and as the Hub left it.
+    throw advanceForInstance !== undefined &&
+      ["log-invalid", "log-replaced"].includes(fault.code)
       ? new NoWholeLog(fault)
       : fault;
   } finally {

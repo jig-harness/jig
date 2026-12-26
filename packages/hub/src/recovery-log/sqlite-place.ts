@@ -54,8 +54,17 @@ export class UnusableCopy extends RecoveryLogFault {
   }
 }
 
-/** The copy is damaged, and no whole log is there that holds all its changes. So
- * neither file can be made again from the other. */
+/** The synchronous copy looks whole by itself, but lost something or was put
+ * back. The log beside it is whole and holds all that the copy tells of. */
+export class PoorerCopy extends RecoveryLogFault {
+  constructor(copyPath: string, cause: unknown) {
+    super("log-replaced", copyPath, cause);
+    this.name = "PoorerCopy";
+  }
+}
+
+/** Neither the log nor its copy is a whole file that holds all the other one
+ * tells of. So neither can be made again from the other. */
 export class NoWholeLog extends RecoveryLogFault {
   constructor(fault: RecoveryLogFault) {
     super(fault.code, fault.path, fault);
@@ -71,7 +80,9 @@ export function faultOf(error: unknown, path: string): RecoveryLogFault {
     const primary = error.errno & 0xff;
     if (primary === 5 || primary === 6)
       return new RecoveryLogFault("log-busy", path, error);
-    if (primary === 11 || primary === 26)
+    // 1 is a statement that does not fit the tables. The Hub's own statements
+    // never change, so the tables are not those of a log.
+    if (primary === 1 || primary === 11 || primary === 26)
       return new RecoveryLogFault("log-invalid", path, error);
     if (primary === 13) return new RecoveryLogFault("log-full", path, error);
   }

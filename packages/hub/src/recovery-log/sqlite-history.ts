@@ -1,71 +1,91 @@
-// Scope: whether a recovery log holds what its damaged copy still tells.
+// Scope: whether one of a recovery log and its copy holds what the other one,
+// which may be damaged, still tells of.
 import type { Database } from "bun:sqlite";
-import {
-  authorityAdvancesArePrefix,
-  fenceIsPrefix,
-  purgesArePrefix,
-  readPurgeMap,
-  runIsPrefix,
-} from "./sqlite-copy.ts";
-import { readHeadsMap, readSingleCoordinator } from "./sqlite-whole.ts";
+import { fenceIsPrefix, runRowFits, type RunTableRow } from "./sqlite-copy.ts";
+import { readSingleCoordinator } from "./sqlite-whole.ts";
 
-/** Whether the log has, or has purged, each piece of evidence that the copy names.
- * The bytes in the copy may be what is damaged. */
-function holdsEvidenceOf(
-  copy: Database,
-  log: Database,
-  instanceId: string,
-  purges: NonNullable<ReturnType<typeof readPurgeMap>>,
+/** Whether `holds` accepts each row of a query. */
+function every<Row>(
+  db: Database,
+  query: string,
+  holds: (row: Row) => boolean,
 ): boolean {
-  using rows = copy.prepare<
-    { object_id: string; revision: number; digest: string },
-    []
-  >("SELECT object_id,revision,digest FROM recovery_evidence");
-  const kept = log.query<{ digest: string }, [string, string, number]>(
-    "SELECT digest FROM recovery_evidence WHERE instance_id=? AND object_id=? AND revision=?",
-  );
-  for (const { object_id: object, revision, digest } of rows.iterate()) {
-    if (kept.get(instanceId, object, revision)?.digest === digest) continue;
-    // SQLite can hold text for a number, which is neither smaller nor larger.
-    const isPurged =
-      Number(purges.get(object)?.through_rev) >= Number(revision);
-    if (!isPurged) return false;
-  }
+  using rows = db.prepare<Row, []>(query);
+  for (const row of rows.iterate()) if (!holds(row)) return false;
   return true;
 }
 
-/** Whether the log has every partition and piece of evidence of the copy, and
- * went through every checkpoint, fence, purge and run that the copy names. Each
- * entry's digest covers all entries before it, so the entry at a checkpoint of
- * the copy stands for them. The number of changes says nothing of that: two
- * files that went different ways can count the same. */
+/** Whether `other` has every partition, authority advance and piece of evidence
+ * of `one`, and went through every checkpoint, fence, purge and run that `one`
+ * names. Each entry's digest covers all entries before it, so the entry at a
+ * checkpoint stands for them. Evidence may be purged in `other`, and its bytes in
+ * `one` may be what is damaged. So may the instance of a row, which is why a row
+ * counts under any. The number of changes says nothing of all that: two files
+ * that went different ways can count the same. */
 export function holdsHistoryOf(
-  copy: Database,
-  copyPath: string,
-  log: Database,
-  path: string,
+  one: Database,
+  onePath: string,
+  other: Database,
+  otherPath: string,
 ): boolean {
-  const { fence } = readSingleCoordinator(copy, copyPath);
-  const { fence: logFence } = readSingleCoordinator(log, path);
-  const heads = readHeadsMap(copy, fence.instanceId);
-  const logHeads = readHeadsMap(log, fence.instanceId);
-  const purges = readPurgeMap(copy, fence.instanceId);
-  const logPurges = readPurgeMap(log, fence.instanceId);
-  if (!heads || !logHeads || !purges || !logPurges) return false;
-  const entry = log.query<{ entry_digest: string }, [string, string, number]>(
-    "SELECT entry_digest FROM recovery_entry WHERE instance_id=? AND p=? AND seq=?",
+  const { fence } = readSingleCoordinator(one, onePath);
+  const { fence: otherFence } = readSingleCoordinator(other, otherPath);
+  if (!fenceIsPrefix(fence, otherFence, false)) return false;
+  const { instanceId } = fence;
+  const partition = other.query<unknown, [string, string]>(
+    "SELECT 1 FROM anchor_head WHERE instance_id=? AND p=?",
   );
-  for (const [partition, { seq, digest }] of heads) {
-    if (!logHeads.has(partition)) return false;
-    if (seq === 0) continue;
-    const found = entry.get(fence.instanceId, partition, seq);
-    if (found?.entry_digest !== digest) return false;
-  }
+  const entry = other.query<unknown, [string, string, number, string]>(
+    "SELECT 1 FROM recovery_entry WHERE instance_id=? AND p=? AND seq=? AND entry_digest=?",
+  );
+  const purge = other.query<{ through_rev: number }, [string, string]>(
+    "SELECT through_rev FROM purge_marker WHERE instance_id=? AND object_id=?",
+  );
+  // SQLite can hold text for a number, which is neither smaller nor larger.
+  const isPurged = (object: string, revision: number) =>
+    Number(purge.get(instanceId, object)?.through_rev) >= Number(revision);
+  const advance = other.query<unknown, [string, number, number, number]>(
+    "SELECT 1 FROM authority_advance WHERE instance_id=? AND authority_generation=? AND coordinator_fence_token=? AND recovery_epoch=?",
+  );
+  const run = other
+    .query<RunTableRow, [string]>(
+      "SELECT * FROM recovery_run WHERE instance_id=?",
+    )
+    .get(instanceId);
+  const evidence = other.query<unknown, [string, string, number, string]>(
+    "SELECT 1 FROM recovery_evidence WHERE instance_id=? AND object_id=? AND revision=? AND digest=?",
+  );
   return (
-    fenceIsPrefix(fence, logFence, false) &&
-    purgesArePrefix(purges, logPurges, false) &&
-    authorityAdvancesArePrefix(copy, log, fence.instanceId, false) &&
-    runIsPrefix(copy, log, fence.instanceId, false) &&
-    holdsEvidenceOf(copy, log, fence.instanceId, logPurges)
+    every<{ p: string; seq: number; digest: string }>(
+      one,
+      "SELECT p,seq,digest FROM anchor_head",
+      ({ p, seq, digest }) =>
+        Boolean(
+          partition.get(instanceId, p) &&
+            (seq === 0 || entry.get(instanceId, p, seq, digest)),
+        ),
+    ) &&
+    every<{ object_id: string; through_rev: number }>(
+      one,
+      "SELECT object_id,through_rev FROM purge_marker",
+      (row) => isPurged(row.object_id, row.through_rev),
+    ) &&
+    every<{ generation: number; token: number; epoch: number }>(
+      one,
+      "SELECT authority_generation AS generation,coordinator_fence_token AS token,recovery_epoch AS epoch FROM authority_advance",
+      ({ generation, token, epoch }) =>
+        Boolean(advance.get(instanceId, generation, token, epoch)),
+    ) &&
+    every<RunTableRow>(one, "SELECT * FROM recovery_run", (row) =>
+      Boolean(run && runRowFits(row, run, false)),
+    ) &&
+    every<{ object_id: string; revision: number; digest: string }>(
+      one,
+      "SELECT object_id,revision,digest FROM recovery_evidence",
+      (row) =>
+        Boolean(
+          evidence.get(instanceId, row.object_id, row.revision, row.digest),
+        ) || isPurged(row.object_id, row.revision),
+    )
   );
 }
