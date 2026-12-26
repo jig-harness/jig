@@ -698,6 +698,13 @@ test("a damaged copy beside a whole log is made again by the steps that its refu
       expect(refusal).not.toContain("rebuild-log");
     }
 
+    const elsewhere = copyAt(at("no-log.sqlite"), copy);
+    const refusal = run("rebuild-log", elsewhere, "log-invalid");
+    expect(refusal).toContain(`log-invalid: ${copy}: `);
+    expect(refusal).toContain("neither file can be made again from the other");
+    expect(refusal).not.toMatch(/main\.js (?:rebuild-log|provision)/);
+    expect(existsSync(at("no-log.sqlite"))).toBe(false);
+
     for (const suffix of ["", "-wal", "-shm", "-note"])
       rmSync(copy + suffix, { force: true });
     run("provision", overrides);

@@ -54,6 +54,15 @@ export class UnusableCopy extends RecoveryLogFault {
   }
 }
 
+/** The copy is damaged, and no whole log is there that holds all its changes. So
+ * neither file can be made again from the other. */
+export class NoWholeLog extends RecoveryLogFault {
+  constructor(fault: RecoveryLogFault) {
+    super(fault.code, fault.path, fault);
+    this.name = "NoWholeLog";
+  }
+}
+
 /** The fault behind an error of SQLite or of the file system. */
 export function faultOf(error: unknown, path: string): RecoveryLogFault {
   if (error instanceof RecoveryLogFault) return error;

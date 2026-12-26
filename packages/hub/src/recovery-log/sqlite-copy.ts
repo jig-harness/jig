@@ -22,6 +22,7 @@ import {
 } from "./port.ts";
 import { dropDraft, placeDraft, settleDraft } from "./sqlite-draft.ts";
 import { validCopySuffix } from "./sqlite-entries.ts";
+import { evidenceIsWhole } from "./sqlite-payloads.ts";
 import fileSchema from "./sqlite.sql" with { type: "text" };
 import {
   faultOf,
@@ -30,6 +31,7 @@ import {
   noteChanged,
   noteChanging,
   noteFile,
+  NoWholeLog,
   RecoveryLogFault,
   rewriteWal,
   syncDirectory,
@@ -776,12 +778,19 @@ function compareCopySnapshots(
   return prefix.fence;
 }
 
-/** Whether every entry of a log follows from the one before it, up to the heads
- * that the log names. */
-export function entriesAreWhole(db: Database, path: string): boolean {
+/** Whether nothing in a log or its copy is known to be damaged: SQLite's own
+ * check, every entry with its payload up to the heads that the file names, and
+ * all evidence. */
+export function isWhole(db: Database, path: string): boolean {
+  const [found] = db.query("PRAGMA integrity_check(1)").values();
+  if (found?.[0] !== "ok") return false;
   const { fence } = readSingleCoordinator(db, path);
   const heads = readHeadsMap(db, fence.instanceId);
-  return Boolean(heads && validCopySuffix(db, fence, new Map(), heads));
+  return Boolean(
+    heads &&
+      validCopySuffix(db, fence, new Map(), heads) &&
+      evidenceIsWhole(db),
+  );
 }
 
 /** Compare WAL snapshots without holding write locks. When their counters
@@ -913,6 +922,24 @@ function writeDraftCopy(
   settleDraft(db, draft);
 }
 
+/** The fence under which a rebuilt log of this instance begins. */
+function fenceAfter(
+  { instanceId, coordinatorFenceToken, recoveryEpoch }: RecoveryFence,
+  expected: string,
+): RecoveryResult<RecoveryFence> {
+  if (instanceId !== expected) return failure("unknown-head");
+  if (
+    coordinatorFenceToken >= Number.MAX_SAFE_INTEGER ||
+    recoveryEpoch >= Number.MAX_SAFE_INTEGER
+  )
+    return failure("invalid-input");
+  return success({
+    instanceId,
+    coordinatorFenceToken: coordinatorFenceToken + 1,
+    recoveryEpoch: recoveryEpoch + 1,
+  });
+}
+
 /** Build and atomically publish a copy of `sourceGiven` at `targetGiven`.
  * When `advanceForInstance` is given, the coordinator fence and recovery epoch
  * are advanced in the draft before the file is linked into place. */
@@ -942,18 +969,11 @@ export function buildCopyFromSource(
     let targetFence = fence;
     let targetChanges = support.countChanges(source.db);
     if (advanceForInstance !== undefined) {
-      if (fence.instanceId !== advanceForInstance)
-        return failure("unknown-head");
-      if (
-        fence.coordinatorFenceToken >= Number.MAX_SAFE_INTEGER ||
-        fence.recoveryEpoch >= Number.MAX_SAFE_INTEGER
-      )
-        return failure("invalid-input");
-      targetFence = {
-        instanceId: advanceForInstance,
-        coordinatorFenceToken: fence.coordinatorFenceToken + 1,
-        recoveryEpoch: fence.recoveryEpoch + 1,
-      };
+      const advanced = fenceAfter(fence, advanceForInstance);
+      if (!advanced.ok) return advanced;
+      if (!isWhole(source.db, sourcePath))
+        throw new RecoveryLogFault("log-invalid", sourcePath);
+      targetFence = advanced.value;
       targetChanges += 1;
     }
     faultPath = targetPath;
@@ -987,7 +1007,11 @@ export function buildCopyFromSource(
     return success(targetFence);
   } catch (error) {
     if (draft) dropDraft(draft);
-    throw faultOf(error, faultPath);
+    const fault = faultOf(error, faultPath);
+    // A log is rebuilt because there is none.
+    throw advanceForInstance !== undefined && fault.code === "log-invalid"
+      ? new NoWholeLog(fault)
+      : fault;
   } finally {
     if (source) {
       rollbackQuietly(source.db);

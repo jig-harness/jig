@@ -31,7 +31,7 @@ import fileSchema from "./sqlite.sql" with { type: "text" };
 import {
   buildCopyFromSource,
   type CopySupport,
-  entriesAreWhole,
+  isWhole,
   reconcileCopyOnOpen,
   syncSqliteRecoveryCopyWith,
 } from "./sqlite-copy.ts";
@@ -41,7 +41,6 @@ import {
   placeDraft,
   settleDraft,
 } from "./sqlite-draft.ts";
-import { evidenceIsWhole } from "./sqlite-payloads.ts";
 import {
   faultOf,
   identity,
@@ -50,6 +49,7 @@ import {
   noteChanged,
   noteChanging,
   noteFile,
+  NoWholeLog,
   RecoveryLogFault,
   rewriteWal,
   stamp,
@@ -275,46 +275,52 @@ function closeAll(closes: readonly (() => void)[]) {
     }
 }
 
-/** Whether a file is no log at all: SQLite says that it is damaged, it is empty
- * or of another format, or `holds` refuses what is in it. A file that cannot be
- * read just now throws. */
-function isUnusable(
-  path: string,
-  holds: (db: Database) => boolean = () => true,
-): boolean {
+/** Whether a file is no log at all or damaged. A file that cannot be read just
+ * now throws. */
+function isUnusable(path: string): boolean {
   try {
     using db = new Database(path, { readonly: true });
     db.run(LOCK_WAIT);
     db.run("BEGIN");
     verifyFormat(db, path);
-    const [found] = db.query("PRAGMA integrity_check(1)").values();
-    return found?.[0] !== "ok" || !holds(db);
+    return !isWhole(db, path);
   } catch (error) {
     if (faultOf(error, path).code === "log-invalid") return true;
     throw error;
   }
 }
 
+/** Whether a damaged copy counts more changes than the log. One that cannot say
+ * so counts none. */
+function isAhead(copyPath: string, path: string): boolean {
+  try {
+    using copy = new Database(copyPath, { readonly: true });
+    verifyFormat(copy, copyPath);
+    using log = new Database(path, { readonly: true });
+    return countChanges(copy) > countChanges(log);
+  } catch (error) {
+    if (faultOf(error, copyPath).code === "log-invalid") return false;
+    throw error;
+  }
+}
+
 /** Why the copy of a log that opened was refused. An error of SQLite while the
- * two are compared does not say which of them it met. This checks the copy's
- * format and SQLite structure again. If the copy fails, it checks the log's
- * format and structure, entries, payloads and evidence before advising the
- * operator to make the copy again. */
+ * two are compared does not say which of them it met, and a difference does not
+ * say which of them is damaged. So this checks the copy, and when that fails the
+ * log. The operator is told to make the copy again only from a whole log that is
+ * not behind it, and to make a log only from a whole copy. */
 function faultBesideLog(
   fault: RecoveryLogFault,
   path: string,
   copyPath: string,
 ): RecoveryLogFault {
-  if (fault.code !== "log-invalid" && fault.code !== "log-replaced")
+  if (!["log-invalid", "log-replaced", "log-behind-copy"].includes(fault.code))
     return fault;
   try {
-    return isUnusable(copyPath) &&
-      !isUnusable(
-        path,
-        (db) => entriesAreWhole(db, path) && evidenceIsWhole(db),
-      )
-      ? new UnusableCopy(copyPath, fault)
-      : fault;
+    if (!isUnusable(copyPath)) return fault;
+    return isAhead(copyPath, path) || isUnusable(path)
+      ? new NoWholeLog(fault)
+      : new UnusableCopy(copyPath, fault);
   } catch {
     return fault; // Without both answers the first refusal stands.
   }

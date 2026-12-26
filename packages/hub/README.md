@@ -190,15 +190,22 @@ the Hub. A start refuses a log that is behind its copy, because the database and
 log may have been rolled back together. A copy that misses only the last entries
 is brought up to date by the start. When the copy is damaged, empty or no log at
 all and no damage was found in the log itself, the start refuses with
-`log-invalid` and names the copy. The Hub checks the log's format and SQLite
-structure, entries, payloads and evidence after the copy fails its own check.
+`log-invalid` and names the copy. For both files the Hub checks the format and
+SQLite structure, the entries, their payloads and the evidence.
 If `recoveryCopyPath` is right, stop the Hub and move the copy and its
 `-wal`, `-shm` and `-note` files away. If `recoveryCopyPath` is a symbolic
 link, move the link away too. Run `provision` to make a new copy from the log.
 Do this only if neither the database nor the log was put back from a backup
 or a snapshot. The Hub warns with `hub.recovery-copy` when the copy and the log
 share a file system. The copy covers a lost first disk, and
-`rebuild-log` makes the log again from it under a new recovery epoch.
+`rebuild-log` makes the log again from it under a new recovery epoch. It first
+checks the copy in the same way, and makes no log from a damaged one.
+
+When the copy is damaged and the log is damaged too, or misses changes that the
+copy counts, neither file can be made again from the other. The refusal says so
+and changes nothing. Keep both files. Put back the directory of the log that the
+Hub used last, if it was only moved. Otherwise
+[set up a new Hub](#after-the-recovery-log-is-lost).
 
 Keep these rules, because no database server enforces them:
 
