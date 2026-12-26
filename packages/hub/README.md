@@ -446,7 +446,7 @@ file, which reads every entry of the recovery log: a log that lost or changed
 an entry is found now, not when you need the backup. If the Hub is too busy
 writing or restarts during the backup, `backup` refuses as `hub-busy` without
 writing the file; try again. It also checks the whole copy with SQLite's
-`integrity_check`, which takes seconds for each GB, and writes no file when the
+`integrity_check`, which takes some seconds for each gigabyte, and writes no file when the
 database [is damaged](#after-the-database-is-damaged). Encrypt the file and
 store it away from the Hub machine.
 The backup does not contain the recovery log, and cannot be restored without it.

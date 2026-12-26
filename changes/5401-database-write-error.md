@@ -8,8 +8,8 @@
   database's write-ahead log to the disk again first, and refuses while the disk
   does.
 - `backup` checks the finished copy with SQLite's `integrity_check` and refuses
-  a damaged database instead of copying the damage. This takes seconds for each
-  GB.
-  **Consumer action:** if a Hub ever paused with `storage-error`, take a backup
+  a damaged database instead of copying the damage. This takes some
+  seconds for each gigabyte.
+  **Consumer action:** advised at machine. If a Hub ever paused with `storage-error`, take a backup
   now. If it is refused, follow "After the database is damaged" in the Hub's
   README.
