@@ -140,16 +140,31 @@ export function matchesTitlePattern(
 }
 
 /**
+ * Subjects written by automated release and changelog workflows, which carry
+ * no tracker key and follow their own template rather than pull-request titles.
+ */
+const RELEASE_SUBJECT = new RegExp(
+  String.raw`^(?:chore\(release\): v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?(?:\s+\[skip ci\])?|docs\(changelog\): write \d+ change note\(s\) under Unreleased)${SQUASH_SUFFIX}$`,
+);
+
+/** Whether `subject` is an automated release or changelog commit. */
+export function isReleaseCommitSubject(subject: string): boolean {
+  return RELEASE_SUBJECT.test(subject);
+}
+
+/**
  * How many of `subjects` follow `pattern`; callers pass non-merge commits
- * only. `null` when fewer than `TITLE_MIN_SUBJECTS`
- * remain: too little history to judge from.
+ * only, and automated release commits are skipped. `null` when fewer than
+ * `TITLE_MIN_SUBJECTS` remain: too little history to judge from.
  */
 export function titlePatternShare(
   pattern: string,
   subjects: readonly string[],
   form: KeyForm,
 ): { matching: number; total: number } | null {
-  const own = subjects.filter((s) => s.trim() !== "");
+  const own = subjects.filter(
+    (s) => s.trim() !== "" && !isReleaseCommitSubject(s),
+  );
   if (own.length < TITLE_MIN_SUBJECTS) return null;
   return {
     matching: own.filter((s) => matchesTitlePattern(pattern, s, form)).length,

@@ -329,6 +329,32 @@ describe("inferTitleFormat", () => {
       "conventional",
     );
   });
+  it("ignores automated release and changelog commits", () => {
+    const releases = Array.from(
+      { length: 20 },
+      (_, i) => `chore(release): 1.0.${i + 1}`,
+    );
+    const free = [
+      "Update readme",
+      "Fix login",
+      "Add tests",
+      "Trim output",
+      "Drop old flag",
+    ];
+    expect(inferTitleFormat([...free, ...releases])).toBe("free");
+    expect(
+      inferTitleFormat([
+        "feat: a",
+        "fix: b",
+        "docs: c",
+        ...releases.slice(0, 5),
+        "docs(changelog): write 2 change note(s) under Unreleased",
+      ]),
+    ).toBe("free");
+    expect(inferTitleFormat([...conv, ...releases.slice(0, 10)])).toBe(
+      "conventional",
+    );
+  });
 });
 
 describe("repository settings", () => {

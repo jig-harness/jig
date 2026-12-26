@@ -125,3 +125,35 @@ test("a history the clone cannot establish is left unchecked", () => {
   expect(found.map((f) => f.id)).toContain("unchecked:title-pattern");
   expect(found.map((f) => f.id)).not.toContain(CONTRADICTION);
 });
+
+test("20 pattern-following squash merges and 10 release commits raise no contradiction", () => {
+  const subjects: string[] = [];
+  for (let i = 1; i <= 20; i++) {
+    subjects.push(`ENG-${i}: change ${i} (#${i})`);
+    if (i % 2 === 0) {
+      const n = i / 2;
+      subjects.push(
+        n === 9
+          ? "chore(release): 1.0.9 (#29)"
+          : n === 10
+            ? "docs(changelog): write 2 change note(s) under Unreleased"
+            : `chore(release): 1.0.${n}`,
+      );
+    }
+  }
+  const found = findings(CONFIG, subjects);
+  expect(found.map((f) => f.id)).not.toContain(CONTRADICTION);
+  expect(found.map((f) => f.id)).not.toContain("unchecked:title-pattern");
+});
+
+test("too few non-release subjects is reported as unchecked", () => {
+  const subjects = [
+    "ENG-1: a (#1)",
+    "ENG-2: b (#2)",
+    "ENG-3: c (#3)",
+    ...Array.from({ length: 10 }, (_, i) => `chore(release): 1.0.${i + 1}`),
+  ];
+  const found = findings(CONFIG, subjects);
+  expect(found.map((f) => f.id)).toContain("unchecked:title-pattern");
+  expect(found.map((f) => f.id)).not.toContain(CONTRADICTION);
+});

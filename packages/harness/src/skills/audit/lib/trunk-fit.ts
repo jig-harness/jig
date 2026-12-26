@@ -63,7 +63,7 @@ export function behindIntegrationBranch(
 
 /**
  * `pull_requests.title_format: pattern` against the integration branch's
- * last thirty non-merge subjects. With squash merges a pull request's title
+ * last thirty non-merge subjects (excluding automated release commits). With squash merges a pull request's title
  * is the subject, so a pattern most recent subjects do not follow is a
  * declaration the history contradicts (or a convention not yet adopted).
  */

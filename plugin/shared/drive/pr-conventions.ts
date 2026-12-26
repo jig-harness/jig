@@ -15,6 +15,7 @@ import { isRecord } from "../guards.ts";
 import { parseRule, type Rule, reason, resolve } from "../rule-matcher.ts";
 import { conventionalCommitlintConfig } from "./commitlint.ts";
 import type { PrPolicy, TitleFormat } from "./pr-policy.ts";
+import { isReleaseCommitSubject } from "../title-pattern.ts";
 import { git } from "./proc.ts";
 
 const invalid = (message: string) => new JigError("pr-policy-invalid", message);
@@ -191,10 +192,10 @@ const CONVENTIONAL_SUBJECT = /^[a-z]+(\([^()\s][^()]*\))?!?: \S/;
 const CONVENTIONAL_SHARE = 0.8;
 
 /**
- * Which title convention recent trunk history follows. Merge commits are
- * skipped (their subjects are generated); fewer than five remaining subjects
- * is too little history to infer anything, so the answer is `free`. A
- * pattern is never inferred: it is declared.
+ * Which title convention recent trunk history follows. Merge and automated
+ * release commits are skipped (their subjects are generated); fewer than five
+ * remaining subjects is too little history to infer anything, so the answer
+ * is `free`. A pattern is never inferred: it is declared.
  */
 export function inferTitleFormat(
   subjects: string[],
@@ -202,7 +203,8 @@ export function inferTitleFormat(
   const own = subjects.filter(
     (s) =>
       s.trim() !== "" &&
-      !/^Merge (pull request|branch|remote-tracking)/.test(s),
+      !/^Merge (pull request|branch|remote-tracking)/.test(s) &&
+      !isReleaseCommitSubject(s),
   );
   if (own.length < 5) return "free";
   const conventional = own.filter((s) => CONVENTIONAL_SUBJECT.test(s)).length;
