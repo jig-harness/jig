@@ -46,6 +46,7 @@ const SECONDS: Readonly<Record<string, number>> = {
   admission: 21,
   "standing-waits": 20,
   "effect-outcomes": 19,
+  "measurement-portions": 18,
   inventory: 17,
   quarantine: 16,
   recovery: 14,

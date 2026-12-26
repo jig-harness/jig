@@ -43,29 +43,68 @@ export const otherReport = (
 const otherEvent = ({ workId, attempt, details }: Evidence) =>
   otherReport(workId, attempt, details.resultKind);
 
-/** The reports stored under the other event, one for each run it names. */
-const otherReports = (tx: Queries, row: Evidence) =>
-  readEvidence(
-    tx,
-    sql`o.p='work' AND o.source=${row.source} AND o.event_id=${otherEvent(row)} AND ${newestSql}`,
-  );
-
 /** What a trimmed report counted for the other one, which was still stored. */
 interface CountedFor {
   /** The revision of the other report. A later one says something new. */
   readonly revision: number;
   readonly parts: readonly Part[];
-  /** How long the run took, or null if it did not say. Only of the proposal
-   * that a terminal report asks for it. */
-  readonly durationMs?: number | null;
+  /** How long the run took, if the other report asks this one and it says so. */
+  readonly durationMs?: number;
 }
 
-/** The other report of a run, as far as it bears on what this one counts. */
-export interface Other {
-  /** The fact that counts this part instead, if the other report does. */
-  readonly counts: (part: Part) => Evidence | undefined;
-  /** How long the run took, as the proposal beside a terminal report says. */
-  readonly durationMs: number | null;
+/** What is left of a trimmed report. */
+interface Left {
+  readonly boundary: Evidence["boundary"];
+  readonly countedFor: readonly CountedFor[];
+}
+
+/** What is known of one run under an event: its report, or what is left of it. */
+interface Known {
+  readonly runId: string | null;
+  readonly stored?: Evidence;
+  readonly left?: Left;
+}
+
+const storedUnder = (tx: Queries, row: Evidence) =>
+  readEvidence(
+    tx,
+    sql`o.p='work' AND o.source=${row.source} AND o.event_id=${otherEvent(row)} AND ${newestSql}`,
+  );
+
+function leftUnder(tx: Queries, row: Evidence): Known[] {
+  return tx
+    .all<{ boundary: string; lineage: string | null }>(
+      sql`SELECT boundary,lineage FROM trimmed_evidence
+        WHERE p='work' AND source=${row.source} AND event_id=${otherEvent(row)} ORDER BY revision DESC`,
+    )
+    .flatMap(({ boundary, lineage }) => {
+      const said = fields(lineage && parseStoredJson(lineage));
+      // Rows from before the Hub kept lineage do not say which run it was.
+      if (!said || said.unknown === true) return [];
+      return [
+        {
+          runId: typeof said.run === "string" ? said.run : null,
+          left: {
+            boundary: storedBoundary(boundary),
+            countedFor: Array.isArray(said.countedFor)
+              ? (said.countedFor as CountedFor[])
+              : [],
+          },
+        },
+      ];
+    });
+}
+
+/** Every run that the attempt's other event ever named, as its newest report
+ * tells it. A stored report is newer than what is left of a trimmed one. */
+function knownUnder(tx: Queries, row: Evidence): readonly Known[] {
+  const newest = new Map<string | null, Known>();
+  for (const known of [
+    ...storedUnder(tx, row).map((stored) => ({ runId: stored.runId, stored })),
+    ...leftUnder(tx, row),
+  ])
+    if (!newest.has(known.runId)) newest.set(known.runId, known);
+  return [...newest.values()];
 }
 
 /** The terminal report counts a part, unless only the proposal states it. */
@@ -82,61 +121,46 @@ function countsInstead(
 }
 
 /** The proposal that says how long a terminal report's run took: that of the
- * same run, or the only one there is. */
-const proposalFor = (row: Evidence, proposals: readonly Evidence[]) =>
+ * same run, or the only one there ever was. */
+const proposalFor = (row: Evidence, known: readonly Known[]) =>
   row.details.resultKind === "terminal"
-    ? (proposals.find(({ runId }) => runId === row.runId) ??
-      (proposals.length === 1 ? proposals[0] : undefined))
+    ? (known.find(({ runId }) => runId === row.runId) ??
+      (known.length === 1 ? known[0] : undefined))
     : undefined;
 
-const durationMsIn = (proposal: Evidence | undefined) =>
-  !proposal || proposal.details.disputedBy !== undefined
-    ? null
-    : nonNegative(fields(proposal.details.execution)?.durationMs);
+const durationMsIn = (proposal: Evidence) =>
+  proposal.details.disputedBy === undefined
+    ? nonNegative(fields(proposal.details.execution)?.durationMs)
+    : null;
 
-/** What is left of a trimmed report that counted something for this one. */
-function trimmedOther(tx: Queries, row: Evidence) {
-  const left = tx.all<{ boundary: string; lineage: string | null }>(
-    sql`SELECT boundary,lineage FROM trimmed_evidence
-      WHERE p='work' AND source=${row.source} AND event_id=${otherEvent(row)} ORDER BY revision DESC`,
-  );
-  for (const { boundary, lineage } of left) {
-    const said = fields(lineage && parseStoredJson(lineage));
-    const counted = said?.countedFor;
-    const found = Array.isArray(counted)
-      ? (counted as CountedFor[]).find(
-          ({ revision }) => revision === row.revision,
-        )
-      : undefined;
-    if (found)
-      return {
-        ...found,
-        runId: said?.run ?? null,
-        boundary: storedBoundary(boundary),
-      };
-  }
-  return undefined;
+const countedBy = ({ left }: Known, { revision }: Evidence) =>
+  left?.countedFor.find((counted) => counted.revision === revision);
+
+/** The other report of a run, as far as it bears on what this one counts. */
+export interface Other {
+  /** The fact that counts this part instead, if the other report does. */
+  readonly counts: (part: Part) => Evidence | undefined;
+  /** How long the run took, as the proposal beside a terminal report says. */
+  readonly durationMs: number | null;
 }
 
 export function otherOf(tx: Queries, row: Evidence): Other {
-  const stored = otherReports(tx, row);
-  const other = stored.find(({ runId }) => runId === row.runId);
-  const left = other ? undefined : trimmedOther(tx, row);
-  // Beside a later proposal, one of another run is no longer the only one.
-  const isOnly = stored.length === 0 || left?.runId === row.runId;
+  const known = knownUnder(tx, row);
+  const other = known.find(({ runId }) => runId === row.runId);
+  const proposal = proposalFor(row, known);
   return {
     counts(part) {
-      if (other) return countsInstead(tx, other, row, part) ? other : undefined;
-      return left?.parts.includes(part)
+      if (!other) return undefined;
+      const { stored, left } = other;
+      if (stored)
+        return countsInstead(tx, stored, row, part) ? stored : undefined;
+      return left && countedBy(other, row)?.parts.includes(part)
         ? { ...row, boundary: left.boundary }
         : undefined;
     },
-    durationMs:
-      left?.durationMs === undefined
-        ? durationMsIn(proposalFor(row, stored))
-        : isOnly
-          ? left.durationMs
-          : null,
+    durationMs: proposal?.stored
+      ? durationMsIn(proposal.stored)
+      : ((proposal && countedBy(proposal, row)?.durationMs) ?? null),
   };
 }
 
@@ -148,21 +172,22 @@ export function countedFor(
   stays: (other: Evidence) => boolean,
 ): readonly CountedFor[] {
   if (report.kind !== "run") return [];
-  return otherReports(tx, report)
+  return storedUnder(tx, report)
     .filter(stays)
     .flatMap((row): CountedFor[] => {
       const parts =
         row.runId === report.runId
           ? PARTS.filter((part) => countsInstead(tx, report, row, part))
           : [];
-      const proposal = proposalFor(row, otherReports(tx, row));
-      const isAsked = proposal?.revision === report.revision;
-      if (parts.length === 0 && !isAsked) return [];
+      const asked = proposalFor(row, knownUnder(tx, row))?.stored;
+      const durationMs =
+        asked?.revision === report.revision ? durationMsIn(asked) : null;
+      if (parts.length === 0 && durationMs === null) return [];
       return [
         {
           revision: row.revision,
           parts,
-          ...(isAsked ? { durationMs: durationMsIn(proposal) } : {}),
+          ...(durationMs === null ? {} : { durationMs }),
         },
       ];
     });

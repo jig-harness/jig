@@ -5,7 +5,6 @@
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import {
-  ALPHA,
   BETA,
   DAY,
   DAY_ONE,
@@ -54,28 +53,61 @@ const FIGURES = {
 } satisfies Report;
 
 interface Case {
+  readonly work: Delivery;
   readonly older: Report;
   readonly newer: Report;
+  /** Another report of the attempt, sent after those two. */
+  readonly last?: Report;
 }
-const ORDERS: readonly (readonly [string, object, object])[] = [
-  ["a proposal and its last report", PROPOSAL, {}],
-  ["a last report and a proposal that ended later", {}, PROPOSAL],
-];
-const STATED: readonly (readonly [string, Report, Report])[] = [
-  ["without figures", {}, {}],
-  ["with figures in both", FIGURES, FIGURES],
-  ["with figures in the older one", FIGURES, {}],
-  ["with figures in the newer one", {}, FIGURES],
+const took = (durationMs: number) => ({
+  executionMeta: { ...FIGURES.executionMeta, durationMs },
+});
+/** Which of the two reports is older, and which of them states figures: none,
+ * both or one. Each is an attempt of its own, and all of them share a store. */
+const ORDERS = [
+  [PROPOSAL, {}],
+  [{}, PROPOSAL],
+] as const;
+const STATED = [
+  [{}, {}],
+  [FIGURES, FIGURES],
+  [FIGURES, {}],
+  [{}, FIGURES],
+] as const;
+const caseOf = (name: string, older: Report, newer: Report): Case => ({
+  work: {
+    ...deliveryOf(name, "repository", "d"),
+    leaseId: Buffer.from(name.padEnd(16)).toString("hex"),
+  },
+  older: { ...RUN, ...older },
+  newer: { ...RUN, ...newer },
+});
+const CASES = [
+  ...ORDERS.flatMap(([first, second], order) =>
+    STATED.map(([older, newer], stated) =>
+      caseOf(
+        `case-${order}-${stated}`,
+        { ...first, ...older },
+        { ...second, ...newer },
+      ),
+    ),
+  ),
+  // The only proposal says how long the attempt took, also for another run.
+  caseOf(
+    "duration",
+    { ...PROPOSAL, ...took(5_000), runEvidence: runOf("first") },
+    {},
+  ),
 ];
 
 /** More old facts than one portion takes, between the two reports. */
 const FILLER = 45;
-function fill(f: Fixture) {
+function fill(f: Fixture, count = FILLER) {
   const insert = f.db.query(`INSERT INTO observation
     (p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,details)
     VALUES ('work','["host","filler"]',?,1,'filler',NULL,?,'complete','{"version":1}')`);
   f.db.transaction(() => {
-    for (let check = 0; check < FILLER; check++)
+    for (let check = 0; check < count; check++)
       insert.run(`["check",${check}]`, DAY_ONE + 2 * HOUR + check);
   })();
 }
@@ -90,146 +122,131 @@ const runTotals = (f: Fixture) =>
     )
     .all();
 
-const reportsLeft = (f: Fixture) =>
+const reportsLeft = (f: Fixture, cases: readonly Case[]) =>
   f.db
-    .query<{ n: number }, []>(
-      `SELECT count(*) AS n FROM observation WHERE p='work' AND work_id='alpha'`,
+    .query<{ work_id: string }, []>(
+      "SELECT work_id FROM observation WHERE p='work' AND work_id IS NOT NULL",
     )
-    .get()?.n;
+    .all()
+    .filter(({ work_id }) => cases.some(({ work }) => work.workId === work_id))
+    .length;
 
-/** The report of other work that reaches the Hub weeks after its day. */
+/** A report that reaches the Hub weeks after its day. */
 interface Late {
   readonly work: Delivery;
-  readonly completedAtMs: number;
-  readonly kill?: boolean;
-  readonly rest?: Report;
+  readonly report: Report;
 }
 
-/** The totals once all old evidence is gone, when the late report arrives after
- * so many portions, and how many of the attempt's reports were left then. */
-async function totalsAfter(
-  { older, newer }: Case,
-  portions: number,
-  { work, completedAtMs, kill = false, rest = {} }: Late,
-) {
-  using f = recoveryFixture();
-  let m: MeasuredHub = await startedHub(f);
-  await m.readIssue(GAMMA);
-  await m.startAttempt(GAMMA, 1, [GAMMA.issue]);
-  await m.report(ALPHA, { completedAtMs: DAY_ONE + HOUR, ...RUN, ...older });
-  await m.report(ALPHA, { completedAtMs: DAY_TWO + HOUR, ...RUN, ...newer });
-  fill(f);
+async function startCases(m: MeasuredHub, cases: readonly Case[]) {
+  for (const work of [GAMMA, ...cases.map((each) => each.work)]) {
+    await m.readIssue(work);
+    await m.startAttempt(work, 1, [work.issue]);
+  }
+  for (const { work, older, newer, last } of cases) {
+    await m.report(work, { completedAtMs: DAY_ONE + HOUR, ...older });
+    await m.report(work, { completedAtMs: DAY_TWO + HOUR, ...newer });
+    if (last) await m.report(work, { completedAtMs: DAY_TWO + HOUR, ...last });
+  }
+}
+
+/** Store the days and the month, up to the first portion of old evidence. */
+async function untilTrimming(f: Fixture, m: MeasuredHub, days = 40) {
   m.clock.ms = DAY_ONE + 20 * DAY;
   await m.settle();
-  // The two months are stored, and the evidence of both days has had its time.
-  m.clock.ms = DAY_ONE + 40 * DAY;
+  m.clock.ms = DAY_ONE + days * DAY;
   for (;;) {
     const { day_ms, month_ms } = f.db
       .query<{ day_ms: number; month_ms: number }, []>(
         "SELECT day_ms,month_ms FROM measurement_progress WHERE p='work'",
       )
       .get() ?? { day_ms: 0, month_ms: 0 };
-    if (day_ms >= DAY_ONE + 40 * DAY && month_ms > DAY_TWO) break;
+    if (day_ms >= m.clock.ms && month_ms > DAY_TWO) return;
     assert((await m.hub.maintainMeasurements("work")).ok);
   }
-  expect(reportsLeft(f)).toBe(2);
+}
+
+async function reopened(f: Fixture, { hub, clock }: MeasuredHub) {
+  const { fence } = hub;
+  await hub.stop();
+  return helpersOf(
+    await open(f, { expectedFence: fence, now: () => clock.ms }),
+    clock,
+  );
+}
+
+/** The totals once all old evidence is gone, when the late reports arrive after
+ * so many portions, and how many of the older ones' reports were left then. */
+async function totalsAfter(
+  cases: readonly Case[],
+  portions: number,
+  late: readonly Late[],
+  { isStopped = false, days = 40 } = {},
+) {
+  using f = recoveryFixture();
+  const started = await startedHub(f);
+  await startCases(started, cases);
+  fill(f);
+  await untilTrimming(f, started, days);
+  expect(reportsLeft(f, cases)).toBeGreaterThanOrEqual(2 * cases.length);
   for (let portion = 0; portion < portions; portion++)
-    assert((await m.hub.maintainMeasurements("work")).ok);
-  const left = reportsLeft(f);
-  if (kill) {
-    const { fence } = m.hub;
-    await m.hub.stop();
-    const { clock } = m;
-    m = helpersOf(
-      await open(f, { expectedFence: fence, now: () => clock.ms }),
-      clock,
-    );
-  }
+    assert((await started.hub.maintainMeasurements("work")).ok);
+  const left = reportsLeft(f, cases);
+  const m = isStopped ? await reopened(f, started) : started;
   using _hub = m.hub;
-  const late = await m.report(work, {
-    completedAtMs,
-    runEvidence: runOf("late"),
-    ...rest,
-  });
-  assert(late.ok, "expected the late report");
+  for (const { work, report } of late)
+    assert((await m.report(work, report)).ok, "expected the late report");
   await m.settle();
-  expect(reportsLeft(f)).toBe(0);
+  expect(reportsLeft(f, cases)).toBe(0);
   return { left, totals: runTotals(f) };
 }
 
-const PORTIONS = [1, 2, 3];
+test("a run counts once whichever portion a late report of its days follows", async () => {
+  const late = [
+    { work: BETA, report: { completedAtMs: DAY_ONE + HOUR } },
+    {
+      work: BETA,
+      report: { ...PROPOSAL, completedAtMs: DAY_TWO + HOUR },
+    },
+  ];
+  const whole = await totalsAfter(CASES, 0, late);
+  // The first portion takes the older reports, and the second one the others.
+  for (const [portions, left] of [
+    [1, CASES.length],
+    [2, 0],
+  ] as const)
+    expect(await totalsAfter(CASES, portions, late)).toEqual({
+      ...whole,
+      left,
+    });
+});
 
-for (const [order, first, second] of ORDERS)
-  for (const [stated, older, newer] of STATED)
-    for (const [day, startMs] of Object.entries({ DAY_ONE, DAY_TWO }))
-      test(`${order}, ${stated}, count once whichever portion a late report of ${day} follows`, async () => {
-        const reports = {
-          older: { ...first, ...older },
-          newer: { ...second, ...newer },
-        };
-        const late = { work: BETA, completedAtMs: startMs + HOUR };
-        const whole = await totalsAfter(reports, 0, late);
-        const left: unknown[] = [];
-        for (const portions of PORTIONS) {
-          const found = await totalsAfter(reports, portions, late);
-          left.push(found.left);
-          expect(found.totals).toEqual(whole.totals);
-        }
-        // One report was gone and the other was not, in at least one of them.
-        expect(left).toContain(1);
-        expect(left).toContain(0);
-      });
-
-for (const [order, first, second] of ORDERS)
-  test(`${order} count once for a late report of their own repository, also after a kill`, async () => {
-    const reports = {
-      older: { ...first, ...FIGURES },
-      newer: { ...second, ...FIGURES },
-    };
-    const late = { work: GAMMA, completedAtMs: DAY_TWO + HOUR };
-    const whole = await totalsAfter(reports, 0, late);
-    const { left, totals } = await totalsAfter(reports, 1, late);
-    expect(left).toBe(1);
-    expect(totals).toEqual(whole.totals);
-    // No portion runs between the stop and the late report.
-    const killed = await totalsAfter(reports, 1, { ...late, kill: true });
-    expect(killed).toEqual({ left, totals });
-    // The evidence of the day is gone, so its total can only be taken back.
-    const gone = await totalsAfter(reports, 3, late);
-    expect(gone.left).toBe(0);
-    expect(gone.totals).not.toEqual(whole.totals);
+test("a run counts once for a late report of its own repository after a stop", async () => {
+  const late = [
+    {
+      work: GAMMA,
+      report: { completedAtMs: DAY_TWO + HOUR, ...took(9_000) },
+    },
+  ];
+  const whole = await totalsAfter(CASES, 0, late);
+  expect(await totalsAfter(CASES, 1, late, { isStopped: true })).toEqual({
+    ...whole,
+    left: CASES.length,
   });
-
-test("a trimmed proposal still says how long the run of its last report took", async () => {
-  const took = (durationMs: number) => ({
-    executionMeta: { ...FIGURES.executionMeta, durationMs },
-  });
-  const reports = {
-    // The only proposal speaks for the attempt, also under another run.
-    older: { ...PROPOSAL, ...took(5_000), runEvidence: runOf("first") },
-    newer: {},
-  };
-  const late = {
-    work: GAMMA,
-    completedAtMs: DAY_TWO + HOUR,
-    rest: took(9_000),
-  };
-  const whole = await totalsAfter(reports, 0, late);
-  const { left, totals } = await totalsAfter(reports, 1, late);
-  expect(left).toBe(1);
-  expect(totals).toEqual(whole.totals);
 });
 
 test("a report that contradicts the one left counts on its own", async () => {
-  const { left, totals } = await totalsAfter(
-    { older: FIGURES, newer: { ...PROPOSAL, ...FIGURES } },
-    1,
+  const both = caseOf("both", FIGURES, { ...PROPOSAL, ...FIGURES });
+  const { left, totals } = await totalsAfter([both], 1, [
     {
-      work: ALPHA,
-      completedAtMs: DAY_TWO + HOUR,
-      rest: { ...PROPOSAL, ...RUN, usage: usageOf(lineOf({ inputTokens: 7 })) },
+      work: both.work,
+      report: {
+        ...PROPOSAL,
+        ...RUN,
+        completedAtMs: DAY_TWO + HOUR,
+        usage: usageOf(lineOf({ inputTokens: 7 })),
+      },
     },
-  );
+  ]);
   expect(left).toBe(1);
   const tokens = totals.filter(
     ({ period, measure }) =>
@@ -245,4 +262,94 @@ test("a report that contradicts the one left counts on its own", async () => {
     count: 0,
     missing: 1,
   });
+});
+
+/** What the attempts of the first repository add to a measure of day two. */
+const onDayTwo = (f: Fixture, name: string) =>
+  runTotals(f)
+    .filter(
+      ({ period, binding, measure }) =>
+        period === `day ${DAY_TWO} run/1` &&
+        binding === '["repository"]' &&
+        measure === name,
+    )
+    .map(({ stats }) => JSON.parse(stats) as { count: number; total: number })
+    .filter(({ count }) => count > 0);
+
+test("of two trimmed statements of one report only the newer one counts", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const both = caseOf("both", FIGURES, { ...PROPOSAL, ...FIGURES });
+  await startCases(m, [both]);
+  fill(f, 2 * FILLER);
+  await untilTrimming(f, m);
+  assert((await m.hub.maintainMeasurements("work")).ok);
+  // The last report was trimmed. Now it states no figures, so those of the
+  // proposal count, and it is trimmed again before the proposal is.
+  await m.report(both.work, { completedAtMs: DAY_ONE + HOUR, ...RUN });
+  expect(reportsLeft(f, [both])).toBe(2);
+  assert((await m.hub.maintainMeasurements("work")).ok);
+  expect(reportsLeft(f, [both])).toBe(1);
+  await m.report(GAMMA, {
+    completedAtMs: DAY_TWO + HOUR,
+    usage: usageOf(lineOf()),
+  });
+  expect(onDayTwo(f, "input-tokens")).toMatchObject([{ count: 2, total: 200 }]);
+});
+
+test("of two proposals for other runs neither gives its time once one is trimmed", async () => {
+  const proposed = (name: string) => ({
+    ...PROPOSAL,
+    ...took(5_000),
+    runEvidence: runOf(name),
+  });
+  const cases = [
+    { ...caseOf("two", proposed("first"), proposed("second")), last: RUN },
+  ];
+  const report = { completedAtMs: DAY_TWO + HOUR, ...took(9_000) };
+  const late = [{ work: GAMMA, report }];
+  const whole = await totalsAfter(cases, 0, late);
+  expect(await totalsAfter(cases, 1, late)).toEqual({ ...whole, left: 2 });
+});
+
+test("a run counts once when the day of its first report is no longer kept", async () => {
+  const cases = [caseOf("both", FIGURES, { ...PROPOSAL, ...FIGURES })];
+  const report = { completedAtMs: DAY_TWO + HOUR, usage: usageOf(lineOf()) };
+  const late = [{ work: GAMMA, report }];
+  const days = 401;
+  const whole = await totalsAfter(cases, 0, late, { days });
+  expect(await totalsAfter(cases, 2, late, { days })).toEqual({
+    ...whole,
+    left: 1,
+  });
+});
+
+test("what a report counted for another one is known for as long as that one is", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  // The older report counts the figures of each, once as either kind.
+  const cases = [
+    caseOf("last", FIGURES, { ...PROPOSAL, ...FIGURES }),
+    caseOf("proposal", { ...PROPOSAL, ...FIGURES }, {}),
+  ];
+  await startCases(m, cases);
+  fill(f);
+  await untilTrimming(f, m);
+  assert((await m.hub.maintainMeasurements("work")).ok);
+  expect(reportsLeft(f, cases)).toBe(2);
+  // A run below this one keeps the newer reports, whose day outlives the other.
+  await m.report(GAMMA, {
+    completedAtMs: DAY_ONE + 390 * DAY,
+    runEvidence: runOf("below", { parentRunId: "run" }),
+  });
+  m.clock.ms = DAY_ONE + 401 * DAY;
+  await m.settle();
+  expect(reportsLeft(f, cases)).toBe(2);
+  const ofCases = () =>
+    runTotals(f).filter(({ binding }) => binding === '["repository"]');
+  const before = ofCases();
+  await m.report(BETA, { completedAtMs: DAY_TWO + HOUR });
+  expect(ofCases()).toEqual(before);
 });

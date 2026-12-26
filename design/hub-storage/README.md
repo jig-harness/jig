@@ -831,8 +831,9 @@ first therefore also leaves `countedFor` in its lineage: the revision of the
 report that stays, the parts it counted for it, and how long the run took if the
 one that stays asks a proposal for that. The other day can then be counted again
 without counting the run twice. A later revision says something new and counts
-on its own. Rows without `countedFor` say nothing about the other report, and an
-older release ignores it.
+on its own. Such a row stays for as long as the other report does, also when its
+own day has expired. Rows without `countedFor` say nothing about the other
+report, and an older release ignores it.
 
 Some evidence outlives the 28 days, because something still needs it:
 

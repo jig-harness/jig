@@ -154,8 +154,13 @@ function trimFacts(
   const stays = (fact: Evidence) => !going.has(factKey(fact));
   for (const fact of old) {
     const countedAtMs = countedAt(fact);
-    // A day whose total has expired has nothing left to count twice.
-    if (fact.kind !== "report" && countedAtMs >= dailyMs)
+    const counted = countedFor(tx, fact, stays);
+    // A day whose total has expired has nothing left to count twice, unless
+    // the report counted something for one that stays.
+    if (
+      fact.kind !== "report" &&
+      (countedAtMs >= dailyMs || counted.length > 0)
+    )
       remember(tx, {
         ...fact,
         kind: fact.kind,
@@ -163,7 +168,7 @@ function trimFacts(
         digest: contentDigest(fact),
         countedAtMs,
         disputed: isDisputed(fact),
-        lineage: lineageOf(fact, countedFor(tx, fact, stays)),
+        lineage: lineageOf(fact, counted),
       });
     removeFact(tx, fact);
   }
@@ -278,7 +283,8 @@ const batchOf = (table: string, where: SQL) =>
     SELECT rowid FROM ${sql.raw(table)} WHERE ${where} LIMIT ${BATCH})`;
 
 /** Remove the totals that have had their time: days after 400 days and months
- * after 24 months. What is left of trimmed evidence goes with its day. */
+ * after 24 months. What is left of trimmed evidence goes with its day, or once
+ * the reports of its attempt are gone. */
 export function expireTotals(tx: Queries, partition: string, nowMs: number) {
   const { dailyMs, monthlyMs } = horizons(nowMs);
   // A day stays until the total of its month holds it.
@@ -294,7 +300,9 @@ export function expireTotals(tx: Queries, partition: string, nowMs: number) {
     batchOf(
       "trimmed_evidence",
       sql`p=${partition} AND counted_ms<${days} AND NOT EXISTS (SELECT 1 FROM observation AS o
-        WHERE o.p=trimmed_evidence.p AND o.source=trimmed_evidence.source AND o.event_id=trimmed_evidence.event_id)`,
+        WHERE o.p=trimmed_evidence.p AND o.source=trimmed_evidence.source AND o.event_id IN (trimmed_evidence.event_id,
+          replace(trimmed_evidence.event_id,',"proposal"]',',"terminal"]'),
+          replace(trimmed_evidence.event_id,',"terminal"]',',"proposal"]')))`,
     ),
   );
 }
