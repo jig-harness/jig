@@ -102,7 +102,7 @@ interface PublicationStanding {
  * Missing or overtaken evidence leaves it blocked. Every earlier attempt is
  * closed here, so a reservation it never consumed can no longer act, and a host
  * that died early may never give it up. */
-function publicationStanding(
+export function publicationStanding(
   tx: Queries,
   workId: string,
   nowMs: number,

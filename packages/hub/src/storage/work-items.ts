@@ -135,8 +135,6 @@ export interface WorkItem extends PullState {
   readonly holdLabel?: string;
   /** True when the repository's `.config/jig.yaml` hold policy was observed invalid. */
   readonly holdPolicyInvalid?: true;
-  /** The newest pull request that an attempt opened, once it has ended: this
-   * item itself, or the one this issue led to. */
   readonly settled?: SettledPull;
   /** Only for a pull request that the Hub's own work opened. */
   readonly repair?: RoundView;
@@ -563,7 +561,10 @@ export function workItemOperations(
         managed,
         sharedOpenings,
         judgment,
-        newest?.grantedAtMs,
+        {
+          grantedAtMs: newest?.grantedAtMs,
+          remaining: ordered?.order.remaining,
+        },
         trackerKeysOf(item, repositoryIds),
       ),
       ...(repair ? { repair } : {}),
