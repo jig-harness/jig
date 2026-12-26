@@ -677,8 +677,10 @@ install it, do step 1 and then step 6, which needs none:
    ```
 
    The second `dd` writes nothing into the log. It makes the disk take the new
-   name, and reports an error. Don't use `sync` instead: on some systems, such
-   as Ubuntu 26.04, it reports none.
+   name, and reports an error. This was tried on ext4; other file systems may
+   not promise it. Don't use `sync` instead: on some systems, such as Ubuntu
+   26.04, `sync` with a file name reports no error, and `sync -f` can report an
+   old one from before the disk was repaired.
 
 4. Make every index again and check the result:
 
