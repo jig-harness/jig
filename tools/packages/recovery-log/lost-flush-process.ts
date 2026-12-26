@@ -134,7 +134,9 @@ function step() {
 const { nextStart, VIEWERS } = await import("./lost-flush-hub.ts");
 const hub = await nextStart(directory, copied === "copy");
 
-async function writeErrorAndNextStart() {
+/** With `lagging`, the Hub first runs without its copy, which then misses the
+ * changes of that run and is brought up to date by the next start. */
+async function writeErrorAndNextStart(lagging: boolean) {
   await hub.provision();
   {
     await using first = await hub.start();
@@ -149,6 +151,10 @@ async function writeErrorAndNextStart() {
       if (!pageOf(onDisk, number).equals(pageOf(inMemory, number)))
         lost.add(number);
     everLost = [...lost];
+  }
+  if (lagging) {
+    await using alone = await (await nextStart(directory, false)).start();
+    acknowledged[VIEWERS[0]] = await alone.grant(VIEWERS[0]);
   }
   cutting = true;
   {
@@ -179,9 +185,13 @@ async function report(reason: "reconcile" | "restore") {
   writeFileSync(at("outcome.json"), JSON.stringify(outcome));
 }
 
-if (command === "cuts") await writeErrorAndNextStart();
+if (command === "cuts" || command === "cuts-lagging")
+  await writeErrorAndNextStart(command === "cuts-lagging");
 else if (command === "start") await report("reconcile");
-else {
+else if (command === "remake-copy") {
+  hub.remakeCopy();
+  await report("reconcile");
+} else {
   await hub.rebuildLog();
   await report("restore");
 }

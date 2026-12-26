@@ -26,7 +26,8 @@ const onLinux = test.concurrent.skipIf(process.platform !== "linux");
 
 /** Which file's flush fails, and whether the log has a synchronous copy. */
 type Setup = readonly [copied: boolean, broken: "log" | "copy"];
-type Command = "cuts" | "start" | "rebuild-and-restore";
+type Cuts = "cuts" | "cuts-lagging";
+type Command = Cuts | "start" | "rebuild-and-restore" | "remake-copy";
 
 /** SQLite shares its state in a process, so every start has one of its own. */
 async function run<T>(
@@ -53,7 +54,7 @@ async function run<T>(
     child.exited,
   ]);
   expectSpawnExit({ exitCode, stdout, stderr }, 0, command);
-  const file = command === "cuts" ? "cuts.json" : "outcome.json";
+  const file = command.startsWith("cuts") ? "cuts.json" : "outcome.json";
   return JSON.parse(readFileSync(join(directory, file), "utf8"));
 }
 
@@ -87,10 +88,11 @@ async function forEachCut(
   setup: Setup,
   neverWrittenAgain: boolean,
   check: (cut: Cut, outcome: Outcome, directory: string) => unknown,
+  command: Cuts = "cuts",
 ) {
   const directory = mkdtempSync(join(tmpdir(), "jig-lost-flush-"));
   try {
-    const all = await run<Cut[]>("cuts", directory, setup);
+    const all = await run<Cut[]>(command, directory, setup);
     const cuts = all.filter(
       (cut) => cut.neverWrittenAgain === neverWrittenAgain,
     );
@@ -104,17 +106,21 @@ async function forEachCut(
   }
 }
 
-for (const [name, setup] of [
-  ["the log without a copy", [false, "log"]],
-  ["the log beside a synchronous copy", [true, "log"]],
-  ["the synchronous copy", [true, "copy"]],
+for (const [name, setup, command] of [
+  ["the log without a copy", [false, "log"], "cuts"],
+  ["the log beside a synchronous copy", [true, "log"], "cuts"],
+  ["the synchronous copy", [true, "copy"], "cuts"],
+  ["a copy that then lags behind", [true, "copy"], "cuts-lagging"],
 ] as const)
   onLinux(
     `a write error in ${name} and a power cut in the next start lose nothing`,
     async () => {
       const outcomes: (string | number)[] = [];
-      await forEachCut(setup, false, (cut, outcome) =>
-        outcomes.push(summary(outcome, cut)),
+      await forEachCut(
+        setup,
+        false,
+        (cut, outcome) => outcomes.push(summary(outcome, cut)),
+        command,
       );
       expect(outcomes).toEqual(outcomes.map(() => 0));
     },
@@ -160,6 +166,38 @@ onLinux(
       expect(statSync(log).ino).toBe(ino);
     });
     expect([...rebuilt].sort()).toEqual(["log-behind-copy", "log-invalid"]);
+  },
+  120_000,
+);
+
+onLinux(
+  "a copy that a power cut damaged refuses beside its whole log, and the step it names brings back every change",
+  async () => {
+    const setup = [true, "copy"] as const;
+    let damaged = 0;
+    await forEachCut(
+      setup,
+      true,
+      async (cut, outcome, directory) => {
+        if (!("refused" in outcome)) {
+          expect(summary(outcome, cut)).toBe(0);
+          return;
+        }
+        damaged += 1;
+        const copy = join(directory, "copy.sqlite");
+        expect(outcome.refused).toBe("log-invalid");
+        expect(outcome.message).toStartWith(`log-invalid: ${copy}: `);
+        expect(outcome.message).toContain("main.js provision");
+        expect(outcome.message).not.toContain("rebuild-log");
+        // The next cut needs the very file that is moved away.
+        linkSync(copy, join(directory, "kept"));
+        const after = await run<Outcome>("remake-copy", directory, setup);
+        expect(summary(after, cut)).toBe(0);
+        renameSync(join(directory, "kept"), copy);
+      },
+      "cuts-lagging",
+    );
+    expect(damaged).toBeGreaterThan(0);
   },
   120_000,
 );

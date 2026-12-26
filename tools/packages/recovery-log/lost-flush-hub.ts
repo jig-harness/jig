@@ -81,6 +81,13 @@ export async function nextStart(directory: string, copied: boolean) {
       const rebuilt = await rebuildSqliteRecoveryLog(logPath, copyPath, "hub");
       if (!rebuilt.ok) throw new FixtureRequestError(rebuilt.code);
     },
+    /** The steps that the refusal of a damaged copy names: move the copy away
+     * and make a new one, as `provision` does. */
+    remakeCopy() {
+      for (const suffix of ["", "-wal", "-shm", "-note"])
+        rmSync(copyPath + suffix, { force: true });
+      createSqliteRecoveryCopy(logPath, copyPath);
+    },
     async start(reason: "reconcile" | "restore" = "reconcile") {
       const started = await connectRecovery(
         { logPath, ...(copied ? { copyPath } : {}) },

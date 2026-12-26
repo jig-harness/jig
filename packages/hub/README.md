@@ -188,10 +188,14 @@ synchronous copy of the log. Every append, erasure and fence move is synced in
 the copy before the Hub acknowledges it, and a copy that cannot be written
 stops the Hub. A start refuses a log that is behind its copy, because the
 database and log may have been rolled back together. A copy that misses only
-the last entries is brought up to date by the start. The Hub warns with
-`hub.recovery-copy` when the copy and the log share a file system. The copy
-covers a lost first disk, and `rebuild-log` makes the log again from it under
-a new recovery epoch.
+the last entries is brought up to date by the start. A copy that is damaged
+beside a whole log refuses the start as `log-invalid`, and the line names the
+copy: stop the Hub, move the copy and its `-wal`, `-shm` and `-note` files away
+and run `provision`, which makes a new copy from the log. Do this only if
+neither the database nor the log was put back from a backup or a snapshot. The
+Hub warns with `hub.recovery-copy` when the copy and the log share a file
+system. The copy covers a lost first disk, and `rebuild-log` makes the log
+again from it under a new recovery epoch.
 
 Keep these rules, because no database server enforces them:
 
@@ -226,7 +230,7 @@ start.
 | `log-missing` | There is no log, or the database was used with another one. |
 | `log-leftovers` | A log that is gone left files at this path. If a kill or a power failure just ended the command that was making the log or its copy, and the file ending in `-note` is the only one there, move it away and run the command again. |
 | `log-exists` | Another `provision` was faster. |
-| `log-invalid` | The file is not a recovery log, or it is damaged. |
+| `log-invalid` | The file is not a recovery log, or it is damaged. The line says when only the synchronous copy is. |
 | `log-moved` | The log was made at another path. |
 | `log-replaced` | The file is not as the Hub left it. |
 | `log-older` | The log misses runs of this database. `restore` refuses it too. |

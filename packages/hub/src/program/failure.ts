@@ -1,5 +1,6 @@
 import type { Failure, HubStartupFailureCode } from "../server.ts";
 import type { LogFaultCode, RecoveryLogFault } from "../recovery-log/sqlite.ts";
+import { DamagedCopy } from "../recovery-log/sqlite-place.ts";
 import { ForeignInstance } from "../storage/connection.ts";
 
 export type Code =
@@ -65,6 +66,9 @@ const logHints: Readonly<Record<LogFaultCode, string>> = {
     "the recovery log or its synchronous copy cannot be read or written. Check the disk, the directory and their permissions, and run this again",
 };
 
+const damagedCopyHint =
+  "this synchronous copy of the recovery log is damaged, and the log itself is whole. Do the following only if neither the database nor the log was put back from a backup or a snapshot, because only the copy could show what they miss then. Stop the Hub, move this file and its -wal, -shm and -note files away and keep them, run: main.js provision <configuration>, which makes a new copy from the log, and start again";
+
 // Keep the original error for diagnosis. Only closed codes and the server's
 // fixed bind description may cross the command boundary.
 export class Refusal extends Error {
@@ -87,7 +91,9 @@ export class Refusal extends Error {
   }
   static log(fault: RecoveryLogFault, cause: unknown = fault) {
     const { code, path } = fault;
-    return new Refusal(code, cause, `${path}: ${logHints[code]}`);
+    const hint =
+      fault instanceof DamagedCopy ? damagedCopyHint : logHints[code];
+    return new Refusal(code, cause, `${path}: ${hint}`);
   }
   /** The Hub ends itself with this, so that its service manager starts it. */
   static pauseOver() {

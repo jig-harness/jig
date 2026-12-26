@@ -10,6 +10,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +19,7 @@ import { EMPTY_RECOVERY_CHECKPOINT } from "../../../packages/hub/src/recovery-lo
 import { reconcileCopyOnOpen } from "../../../packages/hub/src/recovery-log/sqlite-copy.ts";
 import { syncSqliteRecoveryCopy } from "../../../packages/hub/src/recovery-log/sqlite-file.ts";
 import {
+  DamagedCopy,
   noteChanged,
   noteChanging,
   sameFileSystem,
@@ -204,6 +206,78 @@ test.each([
     expect((await readHead(copy)).seq).toBe(1);
   },
 );
+
+/** Overwrite the page where a table begins, as a cut in the middle of a fold
+ * can, and note the file as the Hub's own. */
+function damage(file: string, table = "recovery_entry") {
+  const bytes = readFileSync(file);
+  using db = new Database(file, { readonly: true });
+  const page = Number(
+    db
+      .query("SELECT rootpage FROM sqlite_master WHERE name=?")
+      .values(table)[0]?.[0],
+  );
+  const { length } = bytes.fill(0xff, (page - 1) * 4096, page * 4096);
+  expect(length).toBeGreaterThanOrEqual(page * 4096);
+  writeFileSync(file, bytes);
+  noteChanged(file);
+}
+
+test.each([
+  ["the copy", ["copy"], "copy"],
+  ["the copy's first page", ["copy-head"], "copy"],
+  ["the log", ["log"], "log"],
+  ["both files", ["log", "copy"], "log"],
+] as const)(
+  "with damage in %s, the refusal names the copy only beside a whole log",
+  async (_, broken, named) => {
+    for (const opId of ["first", "second"]) {
+      using log = openSqliteRecoveryLog(path, { copyPath });
+      const next = entry(opId, await readHead(log));
+      expect(await log.append(next)).toMatchObject({ ok: true });
+    }
+    for (const file of broken)
+      if (file === "copy-head") {
+        writeFileSync(copyPath, "damaged".repeat(1000));
+        noteChanged(copyPath);
+      } else damage(file === "log" ? path : copyPath);
+    const files = [path, copyPath].flatMap((file) => [file, `${file}-wal`]);
+    const before = files.map((file) => readFileSync(file));
+    let refusal: unknown;
+    try {
+      openSqliteRecoveryLog(path, { copyPath })[Symbol.dispose]();
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toMatchObject({
+      code: "log-invalid",
+      path: named === "copy" ? copyPath : path,
+    });
+    expect(refusal instanceof DamagedCopy).toBe(named === "copy");
+    expect(files.map((file) => readFileSync(file))).toEqual(before);
+  },
+);
+
+test("a copy that was put back from an older one is refused as replaced, not as damaged", async () => {
+  const older = join(directory, "older.sqlite");
+  copyFileSync(copyPath, older);
+  {
+    using log = openSqliteRecoveryLog(path, { copyPath });
+    const next = entry("first", EMPTY_RECOVERY_CHECKPOINT);
+    expect(await log.append(next)).toMatchObject({ ok: true });
+  }
+  for (const suffix of ["-wal", "-shm"]) rmSync(copyPath + suffix);
+  copyFileSync(older, copyPath);
+  let refusal: unknown;
+  try {
+    openSqliteRecoveryLog(path, { copyPath })[Symbol.dispose]();
+  } catch (error) {
+    refusal = error;
+  }
+  expect(refusal).toMatchObject({ code: "log-replaced", path: copyPath });
+  expect(refusal).not.toBeInstanceOf(DamagedCopy);
+  expect(readFileSync(copyPath)).toEqual(readFileSync(older));
+});
 
 const readChanges = (db: Database) =>
   Number(db.query("SELECT changes FROM log_home").values()[0]?.[0]);

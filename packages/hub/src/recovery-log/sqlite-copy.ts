@@ -813,6 +813,7 @@ export function reconcileCopyOnOpen(
         return undefined;
       if (result instanceof RecoveryLogFault) throw result;
       rewriteWal(primaryPath); // The copy holds nothing the log could lose.
+      rewriteWal(copyPath); // The fold below relies on all of it.
       try {
         copyStateIntoTarget(primary, copy, result, primaryChanges);
         copy.run("COMMIT");

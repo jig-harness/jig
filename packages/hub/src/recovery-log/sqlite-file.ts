@@ -41,6 +41,7 @@ import {
   settleDraft,
 } from "./sqlite-draft.ts";
 import {
+  DamagedCopy,
   faultOf,
   identity,
   locate,
@@ -272,6 +273,37 @@ function closeAll(closes: readonly (() => void)[]) {
     }
 }
 
+/** Whether SQLite itself says that a file is damaged. A file that cannot be
+ * read just now throws. */
+function isDamaged(path: string): boolean {
+  try {
+    using db = new Database(path, { readonly: true });
+    db.run(LOCK_WAIT);
+    return db.query("PRAGMA integrity_check(1)").values()[0]?.[0] !== "ok";
+  } catch (error) {
+    if (faultOf(error, path).code === "log-invalid") return true;
+    throw error;
+  }
+}
+
+/** Why the copy of a log that opened was refused. An error of SQLite while the
+ * two are compared does not say which of them it met. */
+function faultBesideLog(
+  fault: RecoveryLogFault,
+  path: string,
+  copyPath: string,
+): RecoveryLogFault {
+  if (fault.code !== "log-invalid" && fault.code !== "log-replaced")
+    return fault;
+  try {
+    return isDamaged(copyPath) && !isDamaged(path)
+      ? new DamagedCopy(copyPath, fault)
+      : fault;
+  } catch {
+    return fault; // Without both answers the first refusal stands.
+  }
+}
+
 /** Open the log and its copy, or neither. SQLite folds a log whose connections
  * nobody closed when the process ends, without a note, and the next start would
  * refuse it. */
@@ -288,6 +320,7 @@ function connectBoth(given: string, copyGiven: string | undefined) {
     };
   };
   let at = given;
+  let besideLog = (fault: RecoveryLogFault) => fault;
   try {
     const path = locate(given);
     at = path;
@@ -297,6 +330,7 @@ function connectBoth(given: string, copyGiven: string | undefined) {
     const copyPath = locate(copyGiven);
     at = copyPath;
     if (copyPath === path) throw new RecoveryLogFault("log-replaced", copyPath);
+    besideLog = (fault) => faultBesideLog(fault, path, copyPath);
     const copy = open(copyPath);
     at = path;
     const { needsFold } = reconcileCopyOnOpen(log.db, copy.db, path, copyPath, {
@@ -306,7 +340,7 @@ function connectBoth(given: string, copyGiven: string | undefined) {
     return { log, copy, needsFold };
   } catch (error) {
     closeAll(closes);
-    throw faultOf(error, at);
+    throw besideLog(faultOf(error, at));
   }
 }
 

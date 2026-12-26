@@ -596,6 +596,33 @@ test("log-behind-copy refuses start and restore and guides recovery from the cop
   });
 }, 120_000);
 
+test("a damaged copy beside a whole log is made again by the steps that its refusal names", async () => {
+  await withProgram(async (program) => {
+    const { run, serve } = program;
+    const { log, in: at } = paths(program);
+    const copy = at("recovery-copy.sqlite");
+    const overrides = copyAt(log, copy);
+    run("provision", overrides);
+    const ready = async ({ feed }: { feed: string }) =>
+      expect(await readiness(feed)).toBe(200);
+    await serve(ready, { overrides });
+
+    writeFileSync(copy, "damaged ".repeat(2000));
+    noteChanged(copy);
+    for (const command of ["start", "provision", "restore"]) {
+      const refusal = run(command, overrides, "log-invalid");
+      expect(refusal).toContain(`log-invalid: ${copy}: `);
+      expect(refusal).toContain("main.js provision <configuration>");
+      expect(refusal).not.toContain("rebuild-log");
+    }
+
+    for (const suffix of ["", "-wal", "-shm", "-note"])
+      rmSync(copy + suffix, { force: true });
+    run("provision", overrides);
+    await serve(ready, { overrides });
+  });
+}, 90_000);
+
 test("a Hub whose recovery copy was replaced is no longer ready and logs why", async () => {
   await withProgram(async (program) => {
     const { run, serve } = program;
