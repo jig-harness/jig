@@ -20,7 +20,7 @@ function onlyLoopback(): boolean {
     const names = readFileSync("/proc/net/dev", "utf8")
       .split("\n")
       .flatMap((line) => /^\s*([^\s:]+):/.exec(line)?.[1] ?? []);
-    return names.every((name) => name === "lo");
+    return names.length > 0 && names.every((name) => name === "lo");
   } catch (error) {
     swallow(error, "no list of interfaces here, so none is taken for missing");
     return false;

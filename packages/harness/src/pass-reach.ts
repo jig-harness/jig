@@ -15,7 +15,7 @@ import type { Environment } from "./agent-env.ts";
 import { type Address, connectionReach } from "./connection-probe.ts";
 import { check } from "./doctor-tool.ts";
 import type { DoctorCheck } from "./gc/last-run.ts";
-import { placesReach, type Reach } from "./place-probe.ts";
+import { placesReach, type Reach, untested } from "./place-probe.ts";
 import type { InstallationRecord } from "./record.ts";
 import { codexPermission } from "./skills/drive-pr/lib/pass-args.ts";
 
@@ -28,6 +28,9 @@ const OUTSIDE: Address = { host: "1.1.1.1", port: 443 };
 /** The names a credential usually goes by. */
 const CREDENTIAL =
   /^(?:\w+_)?(?:(?:API)?KEY|ACCESS_KEY_ID|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?|PAT|DSN)$|^(?:DATABASE_URL|PGPASSWORD|SSH_AUTH_SOCK)$/i;
+
+/** The variables that name a way out for a program without a direct one. */
+const PROXY = /^(?:https?|all)_proxy$/i;
 
 const FIX =
   'start drives from an account or a container that holds only what their work needs, or accept it: plugin/CONFIGURATION.md, section "A host\'s opt-in to bypass"';
@@ -123,11 +126,16 @@ export async function passReachChecks(
         `what a drive's pass can reach is not probed on ${platform}`,
       ),
     ];
-  const [network, places] = await Promise.all([
+  const [direct, places] = await Promise.all([
     connectionReach(outside),
     placesReach(env, probe, timeoutSec),
   ]);
-  const address = `${outside.host}:${outside.port}, an address no pass needs`;
+  const proxy = Object.keys(env).find((name) => env[name] && PROXY.test(name));
+  const network =
+    direct.is === "denied" && proxy !== undefined
+      ? untested(`no direct connection, but ${proxy} names a proxy`)
+      : direct;
+  const address = `${outside.host}:${outside.port}, the one address asked, which no pass needs`;
   return tools.flatMap(({ id }) => {
     const sandbox = ownSandbox(id);
     return [

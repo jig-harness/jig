@@ -6,7 +6,7 @@
 import { constants } from "node:fs";
 import { access, open, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { run } from "../../../plugin/shared/proc.ts";
 import type { Environment } from "./agent-env.ts";
 import { PRIVATE_IN_HOME } from "./private-places.ts";
@@ -33,6 +33,21 @@ const searchable = (path: string): Promise<boolean> =>
     () => false,
   );
 
+/**
+ * Whether what refuses `path` is the mode of a file or folder this account
+ * owns: its own, or that of the closest folder above it that shows itself. A
+ * pass under this account can change such a mode.
+ */
+async function ownModeRefuses(path: string, needed = 0o400): Promise<boolean> {
+  try {
+    const { uid, mode } = await stat(path);
+    return uid === process.geteuid?.() && (mode & needed) === 0;
+  } catch {
+    const above = dirname(path);
+    return above !== path && (await ownModeRefuses(above, 0o100));
+  }
+}
+
 /** Whether `path` opens for reading. Nothing is read from it. */
 async function placeReach(path: string): Promise<Reach> {
   let isDirectory = false;
@@ -51,8 +66,12 @@ async function placeReach(path: string): Promise<Reach> {
   } catch (error) {
     if (MISSING.includes(errorName(error))) return { is: "absent" };
     if (!isRefusal(error)) return untested(errorName(error));
-    return isDirectory && (await searchable(path))
-      ? untested("it cannot be listed, but a file in it may open by name")
+    if (isDirectory && (await searchable(path)))
+      return untested("it cannot be listed, but a file in it may open by name");
+    return (await ownModeRefuses(path))
+      ? untested(
+          "its mode refuses, but this account owns it and can change that",
+        )
       : { is: "denied" };
   }
 }

@@ -910,9 +910,12 @@ pass for. Three checks per tool, `pass:<tool>:places`, `:network` and
   reading (the tool's own folder, with its sign-in, among them), a connection to an address outside opens, or a variable named like
   a credential is set;
 - **denied**: the probe itself was refused, or the pass has no network
-  interface but loopback;
+  interface but loopback. For the network this speaks of a direct connection
+  to that one address, not of others or of a relay inside the confinement;
 - **could not be tested**: the probe had no answer, a folder cannot be listed
-  but may still give a file by name, or the tool's own configuration can put a
+  but may still give a file by name, a place is closed only by a mode that this
+  account owns and can change, a variable names a proxy where no direct
+  connection opens, or the tool's own configuration can put a
   sandbox around a pass's commands (Codex without `drive.codex_bypass`), which
   the doctor cannot look into.
 

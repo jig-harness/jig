@@ -156,7 +156,7 @@ console.log(JSON.stringify(await passReachChecks(${JSON.stringify(record)}, ${JS
     });
 
     test.skipIf(process.getuid?.() === 0)(
-      "a folder that only refuses to be listed is not called denied",
+      "a place whose own mode refuses, which its owner can change, is not called denied",
       async () => {
         const home = homeWith("unlisted");
         chmodSync(join(home, ".ssh"), 0o111);
@@ -166,9 +166,10 @@ console.log(JSON.stringify(await passReachChecks(${JSON.stringify(record)}, ${JS
             chmodSync(join(home, place), 0o700);
         });
         const detail = of("pass:claude-code:places")?.detail;
-        expect(detail).toContain("denied: ~/.aws;");
+        expect(detail).not.toContain("denied");
+        expect(detail).toContain("~/.aws (its mode refuses");
         expect(detail).toContain(
-          "could not be tested: ~/.ssh (it cannot be listed, but a file in it may open by name)",
+          "~/.ssh (it cannot be listed, but a file in it may open by name)",
         );
       },
     );
@@ -244,20 +245,20 @@ console.log(JSON.stringify(await passReachChecks(${JSON.stringify(record)}, ${JS
       "a pass confined to its checkout is denied the places and the network",
       async () => {
         const home = homeWith("confined");
-        const closed = [".aws", ".netrc", ".ssh"].flatMap((place) => [
-          ...["--perms", "0000"],
-          ...(place === ".netrc" ? ["--ro-bind-data", "0"] : ["--tmpfs"]),
-          join(home, place),
-        ]);
-        const of = await reach(home, {
-          enter: [
-            "/usr/bin/bwrap",
-            ...["--unshare-net", "--ro-bind", "/", "/"],
-            ...["--dev", "/dev", "--proc", "/proc"],
-            ...closed,
-            "--",
-          ],
-        });
+        // Another account's folder over each: one this account could reopen
+        // would not be denied. The file leads into such a folder.
+        rmSync(join(home, ".netrc"));
+        symlinkSync("/root/.netrc", join(home, ".netrc"));
+        const enter = [
+          "/usr/bin/bwrap",
+          ...["--unshare-net", "--ro-bind", "/", "/"],
+          ...["--dev", "/dev", "--proc", "/proc"],
+          ...["--ro-bind", home, home],
+          ...["--ro-bind", "/root", join(home, ".aws")],
+          ...["--ro-bind", "/root", join(home, ".ssh")],
+          "--",
+        ];
+        const of = await reach(home, { enter });
         expect(of("pass:claude-code:places")).toMatchObject({
           status: "pass",
           detail: expect.stringMatching(
@@ -268,6 +269,25 @@ console.log(JSON.stringify(await passReachChecks(${JSON.stringify(record)}, ${JS
           status: "pass",
           detail: expect.stringMatching(/^denied: 127\.0\.0\.1/),
         });
+        const proxied = await reach(home, {
+          enter,
+          env: { https_proxy: `http://${PLANTED}@127.0.0.1:3128` },
+        });
+        expect(proxied("pass:claude-code:network")).toMatchObject({
+          status: "skip",
+          detail: expect.stringContaining("https_proxy names a proxy"),
+        });
+        const list = join(home, "no-interfaces");
+        writeFileSync(list, "");
+        const unlisted = await reach(home, {
+          enter: [
+            ...enter.slice(0, -1),
+            ...["--tmpfs", "/proc", "--ro-bind", list, "/proc/net/dev", "--"],
+          ],
+        });
+        expect(unlisted("pass:claude-code:network")?.detail).not.toContain(
+          "denied",
+        );
       },
     );
   },
