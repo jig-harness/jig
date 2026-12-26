@@ -20,6 +20,7 @@ import { trackerPartition } from "../../storage/records.ts";
 import {
   attemptDeclineOf,
   attemptText,
+  awaitedIssueText,
   awaitsApproval,
   controlText,
   followupWritesOf,
@@ -39,9 +40,11 @@ import {
   approvalFacts,
   blockersOf,
   type IssueSites,
+  isOpenPull,
   linkTo,
   mergeSentences,
   mergeTargetOf,
+  personSentences,
   readinessOf,
   sourceEnd,
 } from "./merge-facts.ts";
@@ -168,6 +171,7 @@ function reasonOf(
     ...(work.lastDecline ? [`Last offer declined (${work.lastDecline}).`] : []),
     ...sourceText(work, ended),
     ...settledText(work),
+    ...awaitedIssueText(work),
     ...restText(work),
     ...controlText(work, nowMs, hostVisible),
     ...askedRetry,
@@ -314,8 +318,17 @@ function rowReason(
   if (timedOut) {
     const unread = notReadText(work);
     const read = failed.length || unread.length ? failed : [unanswered];
+    // The Inbox tells by these whether the wait for the base is the only one,
+    // so they stand first and are left out only together.
+    const person =
+      decision.waitingFor === "base-red" && isOpenPull(work.item)
+        ? personSentences(work, nowMs)
+        : [];
+    const [wait, ...notes] = repair;
+    const lead = [wait, ...person].join(" ");
+    const rest = context.filter((sentence) => !person.includes(sentence));
     return fitted(
-      [...repair, ...read, ...context, lastSentence].filter(Boolean),
+      [lead, ...notes, ...read, ...rest, lastSentence].filter(Boolean),
       [...unread, ...place].join(" "),
     );
   }

@@ -553,6 +553,8 @@ export async function openLinearHub(
     decisions += 1;
   });
   const activity = () => requestsDone + decisions;
+  // Fake time must not run on while the Hub waits for its real disk.
+  const isBusy = () => inFlight > 0 || hub.hub.isWriting();
   const routedFetch = async (url: string, init: RequestInit) => {
     inFlight += 1;
     try {
@@ -607,7 +609,7 @@ export async function openLinearHub(
         performance.now() > deadline.untilMs
       )
         throw deadlinePassed(deadline.elapsed);
-      if (inFlight > 0 || activity() !== seen) {
+      if (isBusy() || activity() !== seen) {
         seen = activity();
         quietTicks = 0;
       } else {
@@ -726,7 +728,7 @@ export async function openLinearHub(
         work.steps += 1;
         await clock.advance(1_000);
         await Bun.sleep(0);
-        if (inFlight > 0 || activity() !== before) {
+        if (isBusy() || activity() !== before) {
           await waitForNetworkQuiet({ untilMs, elapsed: elapsed + 1_000 });
         }
       }

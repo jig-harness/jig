@@ -76,7 +76,7 @@ function countedCommits(
     );
     return Number(row?.fence) === fence && Number(row?.commits) === count;
   }
-  return {
+  const run = {
     unchanged: () => commits < 0 || (has(commits) && isCounted()),
     /** Refuse a new read session on another database than the last commit's. */
     requireLast(db: Queries) {
@@ -115,7 +115,14 @@ function countedCommits(
       }
       return commits;
     },
+    // The server flushes, and the session waits for its answer.
+    async commitServing(committed?: (commits: number) => void) {
+      const number = run.commit();
+      committed?.(number);
+      return number;
+    },
   };
+  return run;
 }
 
 /** Readers that hold one moment. One session stays open between them, because

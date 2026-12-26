@@ -155,7 +155,9 @@ export function enrollmentScratch({
   return {
     directory,
     clock,
-    elapsedMs: () => advancedMs,
+    /** Goes on with `clock`: a Hub trusts no wall time that stands still while
+     * more than a few seconds pass. */
+    elapsedMs: () => (realTime ? performance.now() : 0) + advancedMs,
     advance(ms: number) {
       nowMs += ms;
       if (ms > 0) advancedMs += ms;
@@ -251,6 +253,8 @@ export async function openHub(
     readonly withoutDeclines?: boolean;
     readonly status?: (handle: HubHandler) => HubHandler;
     readonly release?: (handle: HubHandler) => HubHandler;
+    /** Wraps each handler for hosts, to see what a host asks. */
+    readonly watched?: (kind: string, handle: HubHandler) => HubHandler;
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
     /** What the configuration says about connectors, and the Hub's readers. */
     readonly connectors?: Partial<
@@ -344,6 +348,18 @@ export async function openHub(
   function hostHandlers(handlers: Readonly<Record<string, HubHandler>> = {}) {
     const { "work.decline": _, ...earlierHost } = handlers;
     return options.withoutDeclines ? earlierHost : handlers;
+  }
+
+  function watchedHandlers(handlers: Readonly<Record<string, HubHandler>>) {
+    const { watched } = options;
+    return watched
+      ? Object.fromEntries(
+          Object.entries(handlers).map(([kind, handle]) => [
+            kind,
+            watched(kind, handle),
+          ]),
+        )
+      : handlers;
   }
 
   const authListener = (path?: string) => (path ? { path } : listener);
@@ -519,12 +535,12 @@ export async function openHub(
       auth: identity.auth,
       handlers: {
         ...identity.handlers,
-        host: {
+        host: watchedHandlers({
           ...hostHandlers(identity.handlers.host),
           ...hostOffers.handlers,
           ...connectors.handlers,
           ...hostOverrides(identity.handlers.host),
-        },
+        }),
         feed: { ...identity.handlers.feed, ...viewReads },
         auth: { ...identity.handlers.auth, ...viewReads },
       },
@@ -535,11 +551,10 @@ export async function openHub(
     });
     assert(started.ok, JSON.stringify(started));
     const notices = connectors.start();
-    const sysClock = createSystemClock();
     const pushClock = {
-      ...sysClock,
+      ...createSystemClock(),
       wallMs: scratch.clock.now,
-      monotonicMs: () => sysClock.monotonicMs() + scratch.elapsedMs(),
+      monotonicMs: scratch.elapsedMs,
     };
     pushDelivery = startOptionalPushDelivery({
       instanceId,

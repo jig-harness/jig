@@ -82,7 +82,7 @@ import {
   type SourceTarget,
 } from "../storage/index.ts";
 import { pullItem } from "../storage/source-facts.ts";
-import { byListedAuthor } from "./adoptions.ts";
+import { byListedAuthor, verifiedFollowupThreads } from "./adoptions.ts";
 import { firstReadsOf } from "./first-reads.ts";
 import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
@@ -425,6 +425,7 @@ function buildLinearSource(
   const issues = mapping && {
     ...mapping,
     startOf: createLinearStartCheck(source, linear.organizationId),
+    issueNumbered: reader.issueNumbered,
     ...(labelIssue ? { labelIssue } : {}),
   };
   return { reader, issues };
@@ -877,7 +878,12 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       github?.repositories,
       stopping.signal,
     ),
-    followupThreads: githubReader?.followupThreads,
+    followupThreads: verifiedFollowupThreads(
+      storage,
+      refresher,
+      GITHUB_FORGE,
+      githubReader?.followupThreads,
+    ),
     ...(github === undefined
       ? {}
       : {

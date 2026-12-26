@@ -367,3 +367,18 @@ export function withoutFencedExamples(body: string): string {
     .map((line) => scanLine(line, state))
     .join("\n");
 }
+
+/** The lines of a comment that stand in no fenced code block. */
+export function* unfencedLines(body: string) {
+  let fence: string | undefined;
+  for (const line of body.split("\n")) {
+    const boundary = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (boundary) {
+      if (!fence) fence = boundary;
+      else if (boundary.startsWith(fence) && line.trim() === boundary)
+        fence = undefined;
+      continue;
+    }
+    if (!fence) yield line;
+  }
+}

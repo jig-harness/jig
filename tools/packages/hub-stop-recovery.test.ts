@@ -5,6 +5,7 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
+import { standingWaitOf } from "../../packages/app/src/standing-wait-card.ts";
 import {
   ROUND_WAIT_EXPIRED,
   ROUND_WAITS,
@@ -18,6 +19,7 @@ import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.t
 import {
   LAPSE_GRACE_MS,
   LAPSED,
+  PUBLISHED,
 } from "../../packages/hub/src/storage/lapse.ts";
 import { hostPart2 } from "../../packages/protocol/src/contract/definitions/host-2.ts";
 import type { Scratch, TestHub } from "./hub-enrollment-fixture.ts";
@@ -359,8 +361,8 @@ async function recoveryOf(on: Line, ending: string, isLaunched: boolean) {
     expect(isTold(on, on.workId)).toBe(false);
     if (isLaunched) recordLaunch(on, lease, on.workflow);
     await end(on, lease, ending);
-    // Only an issue's agent can ask. Any other question is a failure.
-    const isRefused = ending === "asked" && on.workflow !== "pickup";
+    // The agent of a repair round cannot ask, so its question is a failure.
+    const isRefused = ending === "asked" && on.workflow === "ci.repair";
     expect(attemptOf(on, on.workId)).toMatchObject({
       number: lease.attempt,
       terminal: isRefused ? "failed" : ending,
@@ -448,6 +450,46 @@ test(
   SLOW,
 );
 
+test(
+  "an attempt whose pull request is open ends an hour after its lease, and nobody is told",
+  async () => {
+    await using on = await issueLine();
+    const lease = await on.next();
+    assert(lease);
+    recordLaunch(on, lease, on.workflow);
+    await report(on, lease, PROPOSED);
+    storeWork(on.hub, (db) =>
+      db.run(
+        `INSERT INTO effect VALUES ('work','opened',?,?,?,'forge.write',?,'digest',1,
+          'confirmed-applied',?,1)`,
+        [
+          on.workId,
+          lease.attempt,
+          "e".repeat(32),
+          JSON.stringify({ action: "pr-open", repo: REPO }),
+          JSON.stringify({ appliedProof: { forgeRecordId: "7" } }),
+        ],
+      ),
+    );
+    const leaseEndsAtMs = attemptOf(on, on.workId)?.leaseExpiresAtMs;
+    assert(leaseEndsAtMs !== undefined);
+    on.scratch.advance(leaseEndsAtMs + HOUR - 1 - on.scratch.clock.now());
+    expect(await on.hub.hub.lapseAttempts()).toMatchObject({ value: [] });
+    on.scratch.advance(1);
+    expect(await on.hub.hub.lapseAttempts()).toMatchObject({
+      value: [{ workId: on.workId }],
+    });
+    expect(attemptOf(on, on.workId)?.terminal).toBe(PUBLISHED);
+    expect(isTold(on, on.workId)).toBe(false);
+    expect(await on.next()).toBeUndefined();
+    // The README names it as an end of finished work, not as a stop.
+    expect(readme).toContain(
+      `\`completed\` and \`released:completed\` end finished work, and so does \`${PUBLISHED}\``,
+    );
+  },
+  SLOW,
+);
+
 type On = Awaited<ReturnType<typeof pullOnHub>>;
 const redHead = checked("FAILURE");
 const redBase = {
@@ -481,13 +523,24 @@ async function runRound(on: On, results: readonly object[]) {
 const WAITS: Readonly<
   Record<
     string,
-    { more: object; names: string; prepare?: (on: On) => Promise<void> }
+    {
+      more: object;
+      names: string;
+      /** The title of the card in the app. */
+      asks: string;
+      prepare?: (on: On) => Promise<void>;
+    }
   >
 > = {
-  "base-red": { more: { ...redHead, ...redBase }, names: "gates" },
+  "base-red": {
+    more: { ...redHead, ...redBase },
+    names: "gates",
+    asks: "Fix “gates” on main?",
+  },
   "unrelated-check": {
     more: redHead,
     names: "gates",
+    asks: "Run “gates” again for “Add a sample”?",
     prepare: (on) =>
       runRound(on, [
         { ...PROPOSED, unrelatedChecks: ["gates"] },
@@ -497,6 +550,7 @@ const WAITS: Readonly<
   "comparison-refused": {
     more: redHead,
     names: "head and base",
+    asks: "Check “Add a sample” on GitHub?",
     prepare: (on) =>
       runRound(on, [{ outcome: "failed", roundComparisonMoved: true }]),
   },
@@ -507,7 +561,7 @@ const decisionOf = (on: On) =>
 
 test.each(Object.entries(WAITS))(
   "a repair round that waits an hour for %s reaches a person once",
-  async (reason, { more, names, prepare }) => {
+  async (reason, { more, names, asks, prepare }) => {
     expect(Object.keys(ROUND_WAIT_EXPIRED)).toContain(reason);
     await using on = await pullOnHub();
     await prepare?.(on);
@@ -540,6 +594,13 @@ test.each(Object.entries(WAITS))(
         summary: expect.stringContaining(names),
       }),
     ]);
+    const [card] = cards;
+    assert(card);
+    // The card offers no further round, so its words name none.
+    expect(card.occurrenceId).toBe(card.inboxId);
+    const words = standingWaitOf(card);
+    expect(words?.title).toBe(asks);
+    expect(words?.why).toContain("nothing is wrong with the pull request");
     expect(decisionOf(on)).toMatchObject({
       kind: "person",
       reason: "wait-expired",

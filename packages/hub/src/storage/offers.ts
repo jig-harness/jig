@@ -2,6 +2,7 @@ import { reviewerHold } from "./reviewer-health.ts";
 // Scope: offers of ordinary work to one host: the decision that records one
 // with its place in the host's feed, and the read that serves those still open.
 import type { HostStage } from "./host-stages.ts";
+import { closedPullStep, type StartOfWork } from "./closed-pulls.ts";
 import { linkedPullOpen } from "./linked-pulls.ts";
 import { madeEffect } from "./publication.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
@@ -131,6 +132,9 @@ export interface OfferPosition extends Omit<CheckedHost, "nowMs"> {
   readonly questions?: {
     /** The hosts whose agents cannot answer their own questions. */
     readonly verifiedHosts: readonly string[];
+    /** Whose questions the host said that it carries. */
+    readonly pickup: boolean;
+    readonly followup: boolean;
   };
 }
 
@@ -666,6 +670,15 @@ export function offerOperations(
     offerObstacle: (work: Pick<OfferTerms, "workId" | "target" | "targets">) =>
       readQuery(() => obstacle(read, work, now())),
 
+    /** The next write that carries a closed pull request of this work over to
+     * the work partition, and the time to name with it. */
+    closedPullStep(workId: string, start: StartOfWork) {
+      return readQuery(() => {
+        const position = closedPullStep(read, workId, start);
+        return position && { position, atMs: now() };
+      });
+    },
+
     /** Record one offer and its place in the host's feed in one decision. */
     offerWork(terms: OfferTerms, signal?: AbortSignal) {
       const sources = offerSources(terms);
@@ -785,6 +798,17 @@ function* pendingInFeed(read: Queries, position: OfferPosition, nowMs: number) {
   }
 }
 
+/** An older host refuses a follow-up target with a field it does not know. */
+function withoutLabels(event: OfferedWork): OfferedWork {
+  if (event.target.targetKind !== "followup") return event;
+  const {
+    clearStateLabels: _cleanup,
+    pickupLabel: _unread,
+    ...target
+  } = event.target;
+  return { ...event, target };
+}
+
 function offerForHost(
   read: Queries,
   offer: FeedOffer,
@@ -797,21 +821,14 @@ function offerForHost(
   const event = decodeEvent(offer.delta, offer.stream_seq);
   // A newer dispatcher may resume this cursor with takeover support.
   if (!takesOver && "takenOver" in event.target) return "waits";
-  if (event.target.targetKind === "followup" && !readsPickupLabel) {
-    // An older host refuses a target with a field it does not know.
-    const {
-      clearStateLabels: _cleanup,
-      pickupLabel: _unread,
-      ...target
-    } = event.target;
-    return { ...event, target };
-  }
-  if (event.target.targetKind !== "pickup") return event;
+  const { targetKind } = event.target;
+  if (targetKind !== "pickup" && targetKind !== "followup") return event;
+  const known = readsPickupLabel ? event : withoutLabels(event);
   const { mayAsk, answers } = questionsForOffer(read, event.workId);
   // An older host cannot read the answers, and must not work without them.
-  if (!questions) return answers.length ? "waits" : event;
+  if (!questions?.[targetKind]) return answers.length ? "waits" : known;
   return {
-    ...event,
+    ...known,
     ...(mayAsk && verified ? { mayAsk: true as const } : {}),
     ...(answers.length ? { answers } : {}),
   };

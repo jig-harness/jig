@@ -1,8 +1,10 @@
 // Scope: what the Hub makes of one Jira issue, and how it writes the time that
 // a search for changes begins at.
 import { expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
+import { createHarness, TRACKER } from "../../core/__tests__/harness.ts";
 import { type JiraContext, jiraFacts } from "../jira-facts.ts";
-import { jiraSearchTime } from "../jira-reader.ts";
+import { createJiraReader, jiraSearchTime } from "../jira-reader.ts";
 
 const PROJECT = { projectId: "10001", key: "PROJ", repositoryId: "1001" };
 const CONTEXT: JiraContext = {
@@ -183,3 +185,74 @@ test("away from a clock change a search begins in the minute of its moment", () 
     "2026-07-01 06:00",
   );
 });
+
+const inProject = (id: string, key: string) => ({
+  id: "20042",
+  fields: { project: { id, key } },
+});
+const VISIBLE = { id: "10001", key: "PROJ" };
+for (const [what, issue, project, expected] of [
+  [
+    "names it and the project's key",
+    inProject("10001", "PROJ"),
+    undefined,
+    { teamKey: "PROJ", itemId: "20042" },
+  ],
+  [
+    "names the new key after a rename",
+    inProject("10001", "New"),
+    undefined,
+    { teamKey: "NEW", itemId: "20042" },
+  ],
+  [
+    "says there is none when the project is visible",
+    undefined,
+    VISIBLE,
+    { teamKey: "PROJ" },
+  ],
+  [
+    "says there is none when it moved to another project",
+    inProject("10002", "OTHER"),
+    VISIBLE,
+    { teamKey: "PROJ" },
+  ],
+  [
+    "says nothing when Jira hides the project too",
+    undefined,
+    undefined,
+    undefined,
+  ],
+  [
+    "says nothing when the answer names no project",
+    { id: "20042" },
+    VISIBLE,
+    undefined,
+  ],
+] as const)
+  test(`the number of an issue: Jira ${what}`, async () => {
+    const answers = new Map<string, object | undefined>([
+      ["/rest/api/3/issue/PROJ-42", issue],
+      ["/rest/api/3/project/10001", project],
+    ]);
+    const reader = createJiraReader({
+      ...CONTEXT,
+      key: TRACKER,
+      governed: createHarness(),
+      siteRead: () => () => undefined,
+      requestId: randomUUID,
+      scope: {
+        async check() {
+          return { kind: "served", authorityGeneration: 1 };
+        },
+      },
+      async transport({ path }) {
+        const data = answers.get(path);
+        return data
+          ? { kind: "success", value: { data } }
+          : { kind: "refused", code: "access-missing" };
+      },
+    });
+    const { signal } = new AbortController();
+    expect(await reader.issueNumbered("10001", 42, signal)).toEqual(expected);
+    expect(await reader.issueNumbered("10003", 42, signal)).toBeUndefined();
+  });

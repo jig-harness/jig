@@ -7,6 +7,7 @@ import {
   createAdoptions,
 } from "../../packages/hub/src/program/adoptions.ts";
 import type { IssueSource } from "../../packages/hub/src/program/issue-offers.ts";
+import { unchanged } from "../../packages/hub/src/storage/connection.ts";
 import { FOREIGN_REPO_ID, FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import { REPOSITORY } from "./hub-read-fixture.ts";
 
@@ -28,6 +29,12 @@ function fullStorage(due: (repositoryId: string) => readonly number[]) {
     observeRepairPlaces: async () => holders,
     pullsHoldingPlaces: () => holders,
     pullsToAdopt: (_forgeId: string, repositoryId: string) => due(repositoryId),
+    configureMergeAuthors: async () => unchanged,
+    mergeAuthors: () => ({}),
+    listedMergeNeedsRead: () => false,
+    mergedPullsToAdopt: () => [],
+    mergesAwaitingIssue: () => [],
+    adoptMergedPull: async () => unchanged,
   } satisfies AdoptionOptions["storage"];
 }
 

@@ -363,9 +363,9 @@ test("stop aborts an in-flight readAccountUse and releases its snapshot handle",
     const baseline = openFdsFor(fx.config.databasePath).length;
     await fx.reopen();
     const hub = fx.hub();
-    const pending = hub.readAccountUse(nowMs);
+    const refused = expect(hub.readAccountUse(nowMs)).rejects.toThrow();
     await hub.stop();
-    await expect(pending).rejects.toThrow();
+    await refused;
     const [busy] = fx.db
       .query("PRAGMA wal_checkpoint(TRUNCATE)")
       .values()[0] ?? [1];

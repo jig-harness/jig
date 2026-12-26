@@ -12,6 +12,7 @@ import {
   validatePrioritiesRecord,
 } from "../../../../plugin/shared/priorities/record.ts";
 import { parseLaneWeights } from "../../../../plugin/shared/priorities/weights.ts";
+import { carriedLabel } from "../../../../plugin/shared/pr-labels/projection.ts";
 import { load } from "../../../../plugin/shared/yaml.ts";
 import {
   DEFAULT_WEIGHTS,
@@ -315,7 +316,8 @@ const nearer = (a: Found | undefined, b: Found) =>
   a && a.depth <= b.depth ? a : b;
 
 /** Where the issue sits in an objective: the declared place of the nearest key
- * among itself and its parents, else of the first label that one of them has. */
+ * among itself and its parents, else of the first label that one of them has.
+ * Labels compare without case, keys exactly. */
 function placeIn(
   selectors: Selectors,
   repo: string,
@@ -333,7 +335,7 @@ function placeIn(
       at,
       depth: chain.findIndex((issue) =>
         entry.label
-          ? issue.labels.includes(entry.name)
+          ? carriedLabel(issue.labels, entry.name) !== undefined
           : issue.key === entry.name,
       ),
     }))

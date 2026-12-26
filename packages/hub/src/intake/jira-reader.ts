@@ -18,6 +18,7 @@ import type {
   LinearListedIssues,
   LinearReader,
 } from "./linear-reader.ts";
+import type { NumberedIssue } from "./linear-issue-number.ts";
 import type { LinearStart } from "./linear-pickup-label.ts";
 import {
   type GovernedSource,
@@ -32,7 +33,7 @@ import {
 } from "./read.ts";
 import { parseTarget, scopeNamespace } from "./targets.ts";
 import { type TrackerLaneOptions, trackerLanes } from "./tracker-lanes.ts";
-import { instantMs, type Json, stableId } from "./values.ts";
+import { instantMs, type Json, stableId, text } from "./values.ts";
 
 export interface JiraReaderOptions
   extends TrackerLaneOptions<RestPage>,
@@ -192,6 +193,10 @@ const issuePage = (issueId: string, fields: string): RestPage => ({
   path: `/rest/api/3/issue/${encodeURIComponent(issueId)}`,
   query: { fields },
 });
+const projectPage = ({ projectId }: JiraProject): RestPage => ({
+  operation: "JigJiraProject",
+  path: `/rest/api/3/project/${projectId}`,
+});
 
 /** Jira answers the same for an issue that is gone and one it hides. Only a
  * credential that still sees the project shows that this one is not there. */
@@ -201,10 +206,7 @@ async function missingIssue(
 ): Promise<ReadOutcome<TargetAnswer>> {
   if (failed.failure.code !== "access-missing" || !failed.failure.sent)
     return failed;
-  const answer = await pages.page({
-    operation: "JigJiraProject",
-    path: `/rest/api/3/project/${project.projectId}`,
-  });
+  const answer = await pages.page(projectPage(project));
   if (!answer.ok) return answer;
   return stableId(object(answer.value.data)?.id) === project.projectId
     ? ok({
@@ -230,6 +232,36 @@ async function readIssue(
   if (inProject !== project.projectId) return unread("not-visible");
   const facts = jiraFacts(issue, project, pages.startedAtMs, context);
   return facts ? ok(facts) : unread("invalid-reply");
+}
+
+/** Jira finds an issue by its key, also by one from before a rename or a move.
+ * Undefined when Jira gave no whole answer about the project. */
+async function numberedIssue(
+  { pages, project }: Session,
+  number: number,
+): Promise<NumberedIssue | undefined> {
+  const keyOf = (of: Json | undefined) => text(of?.key, 100)?.toUpperCase();
+  const found = await pages.page(
+    issuePage(`${project.key}-${number}`, "project"),
+  );
+  if (found.ok) {
+    const issue = object(found.value.data);
+    const inProject = projectOf(issue);
+    if (inProject === undefined) return undefined;
+    if (inProject === project.projectId) {
+      const teamKey = keyOf(object(object(issue?.fields)?.project));
+      const itemId = stableId(issue?.id);
+      return teamKey && itemId ? { teamKey, itemId } : undefined;
+    }
+  } else if (found.failure.code !== "access-missing" || !found.failure.sent)
+    return undefined;
+  // The project has no such issue, if the token still sees the project.
+  const answer = await pages.page(projectPage(project));
+  const seen = answer.ok ? object(answer.value.data) : undefined;
+  const teamKey = keyOf(seen);
+  return teamKey && stableId(seen?.id) === project.projectId
+    ? { teamKey }
+    : undefined;
 }
 
 export function createJiraReader(options: JiraReaderOptions): LinearReader {
@@ -343,6 +375,10 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
       return selection === undefined
         ? await listFrom(background)
         : await pollFrom(listFrom);
+    },
+    async issueNumbered(projectId, number, signal) {
+      const project = served(projectId);
+      return project && (await numberedIssue(open(project, signal), number));
     },
     async list(of, scope, cursor, signal) {
       const project = served(scopeNamespace(scope));

@@ -78,6 +78,9 @@ function start(hub: RecoveredHubStorage, store: PushStore, scratch: Scratch) {
     recoveryEpoch: hub.fence.recoveryEpoch,
     storage: hub,
     repositories: [WIDGETS],
+    // The wall clock moves with the test and the elapsed one with real time,
+    // so the sender may distrust the time and hold a notice. A held notice
+    // stays pending, which is what these tests read; none waits for a send.
     clock: { ...createSystemClock(), wallMs: scratch.clock.now },
     config: { vapid: makeVapid(scratch.directory), coalesceMs: 60_000 },
     store,

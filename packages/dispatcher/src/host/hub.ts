@@ -243,6 +243,19 @@ function checkedSample(
 /** When a hub that refused what an older one does not know is asked again. */
 const ASK_AGAIN_MS = 600_000;
 
+/** What a host may say in the feed that an older Hub refuses, the newest
+ * first: that it carries the questions of its follow-ups, that it reads the
+ * pickup label of a follow-up, that it carries the questions of its pickups,
+ * and that it carries on pull requests which were handed over. */
+const FEED_WORDS = [
+  "followupQuestions",
+  "followupPickupLabel",
+  "questions",
+  "takenOverPulls",
+] as const;
+type FeedWord = (typeof FEED_WORDS)[number];
+export type QuestionWord = Extract<FeedWord, "questions" | "followupQuestions">;
+
 export interface HostHubOptions {
   readonly connectivity?: (reachable: boolean) => void;
   /** Re-greet the Hub as this process's own incarnation after a restore moves
@@ -306,14 +319,8 @@ export function hostHub(
 
   let { incarnation } = opened;
   let publicationEvents = false;
-  /** What this host tells the Hub in the feed that an older one refuses, the
-   * newest first: that it reads the pickup label of a follow-up, that it
-   * carries its agents' questions, and that it carries on pull requests which
-   * were handed over. */
-  const says: ("followupPickupLabel" | "questions" | "takenOverPulls")[] = [
-    "followupPickupLabel",
-    "takenOverPulls",
-  ];
+  /** What this host tells the Hub in the feed. */
+  const says = new Set<FeedWord>(["followupPickupLabel", "takenOverPulls"]);
   /** What the Hub refused to hear. It is asked again once it was away, and now
    * and then, since it may have been replaced between two requests. */
   const unheard = new Set<string>();
@@ -406,10 +413,10 @@ export function hostHub(
       publicationEvents = true;
     },
 
-    /** The installed harness lets its agents ask, so the Hub is told that this
-     * host carries questions. It decides whether they may. */
-    enableQuestions() {
-      says.splice(says.indexOf("takenOverPulls"), 0, "questions");
+    /** The installed harness lets these agents ask, so the Hub is told that
+     * this host carries their questions. It decides whether they may. */
+    enableQuestions(word: QuestionWord) {
+      says.add(word);
     },
 
     /** Speak for the process that just became the host's one. */
@@ -425,7 +432,9 @@ export function hostHub(
       if (clock.now() >= asksAgainAtMs) unheard.clear();
       // Each refusal leaves out one more, until the Hub knows all that is left.
       for (;;) {
-        const told = says.filter((word) => !unheard.has(word));
+        const told = FEED_WORDS.filter(
+          (word) => says.has(word) && !unheard.has(word),
+        );
         try {
           const batch = await ask(
             "/v1/feed",

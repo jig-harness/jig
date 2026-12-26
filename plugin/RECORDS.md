@@ -287,7 +287,7 @@ published yet). Its installer, `jig install`, keeps these files below
 | `<digest>/manifest.json` | The **release manifest**: what one tested release consists of, signed by whoever released it |
 | `installation.json` | The **installation record**: which of the installed releases this machine runs, and with which programs |
 | `attempts/` | One record for each managed attempt under way, and in `attempts/ended/` what was ended after a harness was killed ([what they are for](https://github.com/jig-harness/jig/blob/main/packages/README.md#when-the-harness-is-killed)) |
-| `registries.json` | Written by the machine's operator, not the installer: the registries of hub-managed work kept where nothing else names them, or `{"registries":[]}`. A run of a skill on unmanaged work, and anything a skill's script publishes, is refused without it ([how it is used](https://github.com/jig-harness/jig/blob/main/packages/README.md#without-a-hub)) |
+| `registries.json` | Written by the machine's operator, not the installer: the registry of each owner whose repositories are worked on, and the owners that have none (`ownersWithoutRegistry`). A run of a skill on unmanaged work, and anything a skill's script publishes, is refused without it, and for an owner of whom it says nothing ([how it is used](https://github.com/jig-harness/jig/blob/main/packages/README.md#without-a-hub)) |
 
 The plugin's launcher (`runtime/standalone-harness.ts`) and the harness itself
 read the program, the manifest and the installation record before every start,

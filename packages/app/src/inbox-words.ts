@@ -3,8 +3,9 @@
 // shown as it came, so an older or newer Hub is still readable.
 import type { ViewerInboxItem } from "@jig/protocol/contract";
 import { words } from "./dom.ts";
-import { asksHub, issueOf } from "./hub-question.ts";
+import { asksHub, workOf } from "./hub-question.ts";
 import { isUnread, roundNext, roundsStopped } from "./round-card.ts";
+import { namedWork, standingWaitOf } from "./standing-wait-card.ts";
 
 /** Each kind of item, told apart by its category, its ID and its summary. */
 type Kind =
@@ -19,9 +20,11 @@ type Kind =
   | "merge-ready"
   | "refused"
   | "round"
+  | "base-red"
   | "followup"
   | "followup-manual"
   | "away"
+  | "away-write"
   | "exhausted";
 
 const reviewKind = (summary: string): Kind =>
@@ -31,11 +34,21 @@ const reviewKind = (summary: string): Kind =>
       ? "approval"
       : "merge-decision";
 
-const HANDED_OFF = ["refused", "round", "away", "followup-manual"] as const;
+const HANDED_OFF = [
+  "refused",
+  "round",
+  "base-red",
+  "away",
+  "followup-manual",
+] as const;
 
-const handedOffKind = (inboxId: string): Kind =>
-  HANDED_OFF.find((kind) => inboxId.startsWith(`${kind}:`)) ??
-  (inboxId.startsWith("followup") ? "followup" : "exhausted");
+function handedOffKind(inboxId: string, summary: string): Kind {
+  const kind = HANDED_OFF.find((prefix) => inboxId.startsWith(`${prefix}:`));
+  // A stop gives up an unpublished result, but settles no write.
+  if (kind === "away" && summary.startsWith("Machine away with a write "))
+    return "away-write";
+  return kind ?? (inboxId.startsWith("followup") ? "followup" : "exhausted");
+}
 
 export function kindOf({ category, inboxId, summary }: ViewerInboxItem): Kind {
   switch (category) {
@@ -53,7 +66,7 @@ export function kindOf({ category, inboxId, summary }: ViewerInboxItem): Kind {
     case "merge-ready":
       return "merge-ready";
     case "budget-exhausted":
-      return handedOffKind(inboxId);
+      return handedOffKind(inboxId, summary);
   }
 }
 
@@ -138,11 +151,24 @@ const texts: Readonly<
     label: "Repair handed off",
     ask: (name) => `Take over ${name}?`,
   },
+  // standing-wait-card.ts names the check and the branch where it can.
+  "base-red": {
+    label: "Check red on the base branch",
+    ask: (name) => `Fix the base branch of ${name}?`,
+    why: "A check fails on the base branch too, so Jig waits for it to pass there. As far as Jig knows, nothing is wrong with the pull request itself.",
+    next: "Get the check to pass on the base branch. There is nothing to press here.",
+  },
   away: {
     label: "Machine away",
     ask: (name) => `Wait for the machine that holds ${name}?`,
     why: "This machine finished work that it has not published, and its lease on the work ended over an hour ago. Only that machine holds the result, so Jig starts nothing in its place.",
     next: "Bring the machine back. If this item stays, the result can only be given up: open the work, choose Stop under More requests, and release the stop once Work shows that the attempt ended. Jig can then try again while attempts remain.",
+  },
+  "away-write": {
+    label: "Machine away",
+    ask: (name) => `Wait for the machine that worked on ${name}?`,
+    why: "Jig could not confirm whether a write of this machine succeeded, and its lease on the work ended over an hour ago. Until that write is settled, Jig starts nothing more for this work, and its pull request gets no repair.",
+    next: "Bring the machine back. If it never returns, ask whoever runs the hub to revoke the machine and then resolve the write with resolve-effect. Stop does not settle the write.",
   },
   "followup-manual": {
     label: "Follow-up handed off",
@@ -197,8 +223,7 @@ function parts(summary: string) {
     ) ?? /^(.+?)(?: outcome unknown for |: )(.+)$/s.exec(summary);
   if (!read) return undefined;
   const [, lead = "", name = ""] = read;
-  const named = /^(PR #\d+|\S+) · (.+)$/s.exec(name);
-  return { lead, ref: named?.[1] ?? name, title: named?.[2] };
+  return { lead, title: undefined, ...namedWork(name) };
 }
 
 /** Why the host refused to publish, where the item says so. */
@@ -213,6 +238,8 @@ export function titleOf(item: ViewerInboxItem): string {
   const kind = kindOf(item);
   if (kind === "question")
     return item.decision?.framing.call.question ?? item.summary;
+  const wait = standingWaitOf(item);
+  if (wait) return wait.title;
   const read = parts(item.summary);
   if (read && isUnread(item))
     return `Read ${read.title ? `“${read.title}”` : read.ref} again?`;
@@ -226,24 +253,31 @@ const LABEL_MAX = 60;
 export function labelOf(item: ViewerInboxItem): string {
   const kind = kindOf(item);
   if (kind === "round" && isUnread(item)) return "Not fully read from GitHub";
+  const label = standingWaitOf(item)?.label;
+  if (label) return label;
   if (kind !== "question") return texts[kind].label;
-  const label = words(item.decision?.framing.class ?? "Decision");
+  const named = words(item.decision?.framing.class ?? "Decision");
   // An agent may name the kind of its question as it likes.
-  return label.length > LABEL_MAX ? `${label.slice(0, LABEL_MAX)}…` : label;
+  return named.length > LABEL_MAX ? `${named.slice(0, LABEL_MAX)}…` : named;
 }
 
 /** What the item is called beside its label: its question's name, or the
  * number of its work. */
 export function refOf(item: ViewerInboxItem): string | undefined {
+  const wait = standingWaitOf(item);
+  if (wait) return wait.ref;
   if (item.category !== "needs-decision") return parts(item.summary)?.ref;
-  // The Hub names a question after its attempt; a person knows the issue.
+  // The Hub names a question after its attempt; a person knows the issue
+  // or the pull request.
   return item.decision && asksHub(item)
-    ? issueOf(item.decision)
+    ? workOf(item.decision)
     : item.decision?.key;
 }
 
 export function whyOf(item: ViewerInboxItem): string | undefined {
   const kind = kindOf(item);
+  const wait = standingWaitOf(item);
+  if (wait) return wait.why;
   if (kind === "round") return roundsStopped(item);
   return kind === "question"
     ? item.decision?.framing.call.why
@@ -254,6 +288,8 @@ export function whyOf(item: ViewerInboxItem): string | undefined {
 export function nextOf(item: ViewerInboxItem): string {
   const kind = kindOf(item);
   if (kind === "question") return "Open the source to settle this one.";
+  const next = standingWaitOf(item)?.next;
+  if (next) return next;
   if (kind === "round") return roundNext(item);
   // Only an issue's own result opens a pull request.
   return kind === "publication" && item.workId.startsWith("pull:")

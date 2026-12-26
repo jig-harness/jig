@@ -141,24 +141,35 @@ export function threadEvidence(connection: unknown): string {
 export const PULL_REPLAY_FIELDS =
   "number updatedAt state isDraft reviewDecision headRefOid headRefName baseRefOid baseRefName baseRef { target { oid } }";
 
+/** What the second request for the checks shows of the pull itself. */
+export const CHECK_REPLAY_FIELDS = [
+  "updatedAt",
+  "state",
+  "isDraft",
+  "headRefOid",
+  "baseRefName",
+] as const;
+
+const SAME_PULL_FIELDS = [
+  ...CHECK_REPLAY_FIELDS,
+  "reviewDecision",
+  "headRefName",
+] as const;
+
 /** Whether `now` still shows the pull that was read. The tip of the base
  * stands in for `baseRefOid` where the read asked for it. */
-export function isSamePull(now: Json, pull: Json): boolean {
+export function isSamePull(
+  now: Json,
+  pull: Json,
+  fields: readonly string[] = SAME_PULL_FIELDS,
+): boolean {
   const base =
     "baseRef" in pull && pull.state === "OPEN"
       ? targetOf(now.baseRef)?.oid
       : now.baseRefOid;
   return (
     base === pull.baseRefOid &&
-    [
-      "updatedAt",
-      "state",
-      "isDraft",
-      "reviewDecision",
-      "headRefOid",
-      "headRefName",
-      "baseRefName",
-    ].every((field) => now[field] === pull[field])
+    fields.every((field) => now[field] === pull[field])
   );
 }
 
@@ -186,6 +197,10 @@ export class PullRead<F extends PullPageFound> {
 
   constructor(managed: boolean) {
     this.#managed = managed;
+  }
+
+  get timeline(): readonly unknown[] {
+    return this.#timeline.nodes;
   }
 
   get first() {

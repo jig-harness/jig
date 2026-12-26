@@ -125,7 +125,9 @@ export async function openReads(
   const github = createGithubReader({
     ...source,
     forgeId,
-    repositories: [REPOSITORY],
+    repositories: [
+      { ...REPOSITORY, ...(takeOverAuthors ? { takeOverAuthors } : {}) },
+    ],
     onHubMark: async (mark) => void marks.push(mark),
     ...(options.storage
       ? {
@@ -143,21 +145,19 @@ export async function openReads(
         }
       : {}),
   });
-  const readers = [
-    github,
-    createLinearReader({
-      ...source,
-      organizationId: WORKSPACE,
-      ...(options.teamRepositories
-        ? { teamRepositories: options.teamRepositories }
-        : {}),
-      forge: {
-        forgeId,
-        webOrigin: "https://forge.example",
-        repositories: [REPOSITORY],
-      },
-    }),
-  ];
+  const linear = createLinearReader({
+    ...source,
+    organizationId: WORKSPACE,
+    ...(options.teamRepositories
+      ? { teamRepositories: options.teamRepositories }
+      : {}),
+    forge: {
+      forgeId,
+      webOrigin: "https://forge.example",
+      repositories: [REPOSITORY],
+    },
+  });
+  const readers = [github, linear];
   const storage: RefreshStorage & ScanStorage =
     options.storage ?? opened.storage;
   const nowMs = options.nowMs ?? (() => governed.clock.wallMs());
@@ -177,6 +177,7 @@ export async function openReads(
     defects,
     marks,
     github,
+    linear,
     refresher,
     scanner: createInventoryScanner({
       storage,

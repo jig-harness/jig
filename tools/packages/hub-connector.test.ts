@@ -122,9 +122,11 @@ describe("a report", () => {
     const admitted = report(connector, ["b"]);
     await writing.promise;
     // This one is authenticated after the write ahead of it, under the grant
-    // that still holds, and decides after the change.
+    // that still holds, and decides after the change. Its nonce is asked for
+    // before the change is, so it reads the grant first, however slow the disk.
+    using nonces = spyOn(hub.hub, "recordNonce");
     const overtaken = report(connector, ["c"]);
-    await Bun.sleep(100);
+    await until(() => nonces.mock.calls.length > 0);
     const narrowed = hub.admin.changeGrant({
       hostId: connector.hostId,
       scope: reportingScope([{ ...trackerBinding, scope: "another-team" }]),

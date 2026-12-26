@@ -6,6 +6,8 @@ import { sql } from "drizzle-orm/sql";
 import {
   FAILED_CHECK_NAMES,
   judgePull,
+  OPEN_FINDING_LENGTH,
+  OPEN_FINDING_NAMES,
   MERGE_REASONS,
   type MergeReason,
   type PullJudgment,
@@ -64,6 +66,7 @@ const ACTIVE: readonly MergeReason[] = [
   "conflict",
   "behind-base",
   "threads",
+  "findings",
   "changes-requested",
 ];
 const FOR_A_PERSON: readonly MergeReason[] = ["review", "approval", "hold"];
@@ -310,26 +313,39 @@ function recordedVerdict(
   };
 }
 
-/** The failed checks and unread facts a stored verdict names, where they are
- * of the expected form. An older verdict names neither. */
+/** Stored names, where all of them are of the expected form. */
+const namesOf = (value: unknown, most: number, longest: number) =>
+  Array.isArray(value) &&
+  value.length <= most &&
+  value.every(
+    (name) =>
+      typeof name === "string" && name.length > 0 && name.length <= longest,
+  )
+    ? [...new Set<string>(value)]
+    : [];
+
+/** The failed checks, open findings and unread facts a stored verdict names.
+ * An older verdict names none. */
 function blockerFacts({
   failedChecks,
+  openFindings,
   unread,
-}: PullJudgment): Pick<PullJudgment, "failedChecks" | "unread"> {
-  const names =
-    Array.isArray(failedChecks) &&
-    failedChecks.length <= FAILED_CHECK_NAMES &&
-    failedChecks.every(
-      (name) =>
-        typeof name === "string" && name.length > 0 && name.length <= 256,
-    )
-      ? [...new Set(failedChecks)]
-      : [];
+}: PullJudgment): Pick<
+  PullJudgment,
+  "failedChecks" | "openFindings" | "unread"
+> {
+  const names = namesOf(failedChecks, FAILED_CHECK_NAMES, 256);
+  const findings = namesOf(
+    openFindings,
+    OPEN_FINDING_NAMES,
+    OPEN_FINDING_LENGTH,
+  );
   const facts = Array.isArray(unread)
     ? UNREAD_FACTS.filter((fact) => unread.includes(fact))
     : [];
   return {
     ...(names.length ? { failedChecks: names } : {}),
+    ...(findings.length ? { openFindings: findings } : {}),
     ...(facts.length ? { unread: facts } : {}),
   };
 }

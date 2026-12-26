@@ -11,7 +11,12 @@ import type { Decline } from "./attempt-refusal.ts";
 import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
 import { pickupRefusalRelease } from "./finished.ts";
-import { type CancelReason, CLEANUP_MS, harnessTakes } from "./harness.ts";
+import {
+  type CancelReason,
+  CLEANUP_MS,
+  harnessTakes,
+  questionsTaken,
+} from "./harness.ts";
 import {
   hubUnreachable,
   isDisowned,
@@ -24,6 +29,7 @@ import { keepLease, pause, untilAnswered } from "./lease.ts";
 import { keepOwnerLeases } from "./owner-chores.ts";
 import { endLeftover } from "./process.ts";
 import type { ResumePublication } from "./publication.ts";
+import { inputSweep } from "./failures.ts";
 import { type MemoryReading, memoryRoom, readMemory } from "./memory.ts";
 import { reloadedRunners } from "./runner-reload.ts";
 import { openRunners } from "./runners.ts";
@@ -500,6 +506,7 @@ export async function runHost(
     else unreadOffers = true;
   }
 
+  const sweepInputs = inputSweep(ports);
   let nextRecovery = clock.now() + RECOVER_MS;
   let recovering: Promise<void> | undefined;
   /** Look for the end of every open effect now and then. The feed goes on
@@ -507,6 +514,7 @@ export async function runHost(
   function recoverNowAndThen() {
     if (recovering || clock.now() < nextRecovery) return;
     recovering = Promise.resolve()
+      .then(sweepInputs)
       .then(() => ports.ledger?.recover())
       .then(() => attempts.sweepCleanup())
       .then(() => undefined, fail)
@@ -518,17 +526,15 @@ export async function runHost(
 
   let nextProbe = 0;
   let probing: Promise<void> | undefined;
-  /** Carry questions once the installed harness says that its agents may ask.
-   * It is the same one for as long as this process runs. */
+  /** Carry questions once the installed harness says that its agents may ask:
+   * those of pickups, and then those of follow-ups, which an older one does
+   * not know. It is the same one for as long as this process runs. */
   function learnQuestions() {
     if (probing || clock.now() < nextProbe) return;
-    probing = harnessTakes(config.harness, "questions", ending)
-      .then((takes) => {
-        nextProbe =
-          takes === undefined
-            ? clock.now() + PROBE_MS
-            : Number.POSITIVE_INFINITY;
-        if (takes) hub.enableQuestions();
+    probing = questionsTaken(config.harness, ending)
+      .then(({ words, isKnown }) => {
+        nextProbe = isKnown ? Number.POSITIVE_INFINITY : clock.now() + PROBE_MS;
+        for (const word of words) hub.enableQuestions(word);
       }, fail)
       .finally(() => {
         probing = undefined;

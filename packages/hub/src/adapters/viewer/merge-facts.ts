@@ -52,6 +52,7 @@ const needsReview = ({ approval }: SourceItemView): boolean =>
 const BLOCKERS: Partial<Record<MergeReason, Blocker>> = {
   approval: "review-needed",
   review: "review-needed",
+  findings: "review-needed",
   "changes-requested": "review-needed",
   conflict: "conflict",
   "check-failed": "ci-failing",
@@ -125,6 +126,7 @@ const WAIT_WORDS: Record<MergeReason, string> = {
   checks: "checks to finish",
   "check-failed": "a failed check to be repaired",
   threads: "review threads to be resolved",
+  findings: "the reviewer’s severe findings to be answered",
   approval: "an approval at this commit",
   review: "the reviewer to review this commit",
   conflict: "a conflict to be resolved",
@@ -136,6 +138,22 @@ const WAIT_WORDS: Record<MergeReason, string> = {
   "jig-working": "Jig to finish its change",
 };
 
+const waitingFor = (reason: MergeReason) =>
+  `Waiting for ${WAIT_WORDS[reason]}.`;
+
+/** What a person has to do before the merge, whatever the checks say, or that
+ * the Hub lacks the facts to know. The Inbox tells by these sentences whether a
+ * pull request waits only for its base. */
+export const personSentences = (
+  work: WorkItem,
+  nowMs: number,
+): readonly string[] => {
+  const reasons = workReasons(work, nowMs) ?? ["evidence"];
+  return (["human-gate", "changes-requested", "evidence"] as const)
+    .filter((reason) => reasons.includes(reason))
+    .map(waitingFor);
+};
+
 export function mergeSentences(
   work: WorkItem,
   readiness: Readiness | undefined,
@@ -144,8 +162,7 @@ export function mergeSentences(
   if (!readiness) return [];
   const { item } = work;
   const reasons = workReasons(work, nowMs);
-  if (reasons?.length)
-    return reasons.map((reason) => `Waiting for ${WAIT_WORDS[reason]}.`);
+  if (reasons?.length) return reasons.map(waitingFor);
   if (reasons && readiness === "ready") return [];
   const threads = item.unresolvedThreadCount ?? 0;
   return [

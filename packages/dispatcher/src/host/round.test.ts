@@ -104,6 +104,70 @@ test("a path that no snapshot takes is told in the comment", async () => {
   expect(found?.comments?.[0]?.body).toBe(`[On the file ${path}]\none`);
 });
 
+const held = {
+  fingerprint: "aaaa000011112222",
+  path: "src/b.ts",
+  line: 4,
+  severity: "high",
+  comment: "The token\nis printed.",
+};
+const encoded = (value: unknown) =>
+  `<!-- ai-review-backlog: ${Buffer.from(JSON.stringify(value)).toString("base64")} -->`;
+
+test("a reviewer's summary is read whole, without what a reader does not see", async () => {
+  const body = [
+    "<!-- ai-code-review -->",
+    "```md\n<!-- ai-review-backlog: ??? -->\n```",
+    ...Array.from({ length: 300 }, (_, at) => `- note ${at} ${"x".repeat(40)}`),
+    "- `src/a.ts:12` — **high** — The lock is never released.",
+    `- one line ${"🔒".repeat(9_000)} its end`,
+    encoded([
+      held,
+      { ...held, fingerprint: "nit", severity: "low", comment: "A nit." },
+    ]),
+  ].join("\n");
+  const { pullRequest } = thread([]);
+  const asked = world({
+    threads: [
+      {
+        threadId: "comment-1",
+        threadRevision: 1_797_508_800_000,
+        resolved: false,
+      },
+    ],
+  });
+  const { threads } = await read(asked, [
+    { id: "comment-1", pullRequest, ...comment(body) },
+  ]);
+  const [summary] = threads ?? [];
+  expect(summary).not.toHaveProperty("path");
+  const parts = summary?.comments?.map((one) => one.body) ?? [];
+  expect(parts.length).toBeGreaterThan(1);
+  expect(Math.max(...parts.map((part) => part.length))).toBeLessThanOrEqual(
+    8_192,
+  );
+  expect(parts[0]).toStartWith("[The reviewer's summary, not a thread.");
+  expect(parts.join("\n")).toContain("note 150 ");
+  expect(parts.join("")).toContain("The lock is never released.");
+  expect(parts.at(-1)).toEndWith(" its end");
+  expect(parts.join("").match(/🔒/gu)).toHaveLength(9_000);
+  // What only the hidden record names, by its words. The nit stays out.
+  expect(parts[0]).toContain(
+    "- `src/b.ts:4` — **high** — The token is printed.",
+  );
+  expect(parts.join("")).not.toContain("A nit.");
+  expect(parts.join("\n")).not.toContain("<!--");
+  await expect(
+    read(asked, [
+      {
+        id: "comment-1",
+        pullRequest: { ...pullRequest, number: 8 },
+        ...comment(body),
+      },
+    ]),
+  ).rejects.toThrow("not on the pull request");
+});
+
 test("a thread of another pull request or repository starts no round", async () => {
   for (const pullRequest of [
     { number: 8, repository: { nameWithOwner: REPO } },

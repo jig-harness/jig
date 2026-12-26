@@ -314,6 +314,7 @@ const HUB_DISPATCH_REASONS: Readonly<Record<string, string>> = {
     "The issue changed, or an attempt started or ended, since this page showed it. Review it again.",
   "dependency-unavailable":
     "Jig cannot dispatch this issue right now: every machine is paused, busy or offline, or the source could not be read.",
+  "hub-busy": "Jig was busy and did not take this. Press again in a moment.",
   "not-found": "Jig could not find this issue.",
   "csrf-failed": "The browser session check failed. Reload and try again.",
 };

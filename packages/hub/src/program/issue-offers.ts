@@ -18,6 +18,7 @@ import {
   type SourceRefresher,
   type SourceScope,
 } from "../intake/index.ts";
+import type { NumberedIssue } from "../intake/linear-issue-number.ts";
 import type { LinearStart } from "../intake/linear-pickup-label.ts";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import {
@@ -85,6 +86,12 @@ export interface LinearIssueSource {
     issueId: string,
     signal: AbortSignal,
   ) => Promise<LinearStart | undefined>;
+  /** Which issue of the team has this number; undefined when unknown. */
+  readonly issueNumbered?: (
+    teamId: string,
+    number: number,
+    signal: AbortSignal,
+  ) => Promise<NumberedIssue | undefined>;
   readonly labelIssue?: (
     teamId: string,
     issueId: string,
@@ -120,7 +127,8 @@ export interface IssueSource {
     | "knownPriorities"
     | "holdLabels"
     | "holdLabelsObservedAtMs"
-  >;
+  > &
+    Partial<Pick<GithubReader, "mergedPulls">>;
   /** An open issue with this label is offered without a command. */
   readonly pickupLabel?: string | undefined;
   /** Mapped Linear teams that offer work into the configured repositories. */

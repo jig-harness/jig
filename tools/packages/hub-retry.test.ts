@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { strict as assert } from "node:assert";
 import { isWorkGrantedReply } from "../../packages/protocol/src/contract/entry.ts";
 import { canonicalDigest } from "../../packages/protocol/src/effect-journal.ts";
@@ -39,6 +39,7 @@ import {
   TARGET,
   WORK_ID,
 } from "./hub-offers-fixture.ts";
+import { askWhileCarryHangs } from "./hub-slow-carry.ts";
 import { REPO_ID } from "./hub-intake-fixture.ts";
 import { issueAnswer, list } from "./hub-read-fixture.ts";
 import {
@@ -54,6 +55,7 @@ import { postgresAddress } from "./recovery-log/postgres-fixture.ts";
 
 const postgres = test.skipIf(!postgresAddress);
 const label = "pickup";
+const PULL_TARGET = '["pull",7]';
 
 async function openAttempt(
   offers: Offers,
@@ -525,12 +527,13 @@ async function publish(offers: Offers, served: Served, uncertain: boolean) {
   expect(outcome).toMatchObject({ state: uncertain ? "uncertain" : "applied" });
 }
 
-async function observePull(
-  offers: Offers,
-  state: "open" | "closed" | "merged",
-) {
-  const { hub, scratch } = offers;
-  const partition = repoPartition(FORGE, String(REPO_ID));
+type PullState = "open" | "closed" | "merged";
+const PULLS = repoPartition(FORGE, String(REPO_ID));
+
+/** The Hub has read the pull request and shows it. The work partition is not
+ * told yet. */
+async function storePull({ hub, scratch }: Offers, state: PullState) {
+  const partition = PULLS;
   expect((await hub.hub.addPartition(partition)).ok).toBe(true);
   const now = scratch.clock.now();
   expect(
@@ -560,8 +563,13 @@ async function observePull(
       ],
     }),
   ).toMatchObject({ ok: true });
+}
+
+async function observePull(offers: Offers, state: PullState) {
+  const { hub, scratch } = offers;
+  await storePull(offers, state);
   expect(
-    await drainSourceInvalidations(hub.hub, partition, {
+    await drainSourceInvalidations(hub.hub, PULLS, {
       nowMs: scratch.clock.now,
     }),
   ).toMatchObject({ end: "drained" });
@@ -652,3 +660,134 @@ for (const state of [
     }
   });
 }
+
+/** An ended attempt whose pull request is open, and a person who may retry. */
+async function openPublished() {
+  const offers = await openOffers();
+  const first = await openAttempt(offers);
+  await publish(offers, first, false);
+  expect(await end(offers, first, "completed")).toMatchObject({ ok: true });
+  await observePull(offers, "open");
+  return { offers, headers: await browser(offers.hub) };
+}
+
+const remaining = ({ hub }: Offers) =>
+  hub.hub.workItem(WORK_ID, [String(REPO_ID)])?.order?.remaining;
+
+/** A webhook says the pull request changed; the Hub has not read it since. */
+const pullChanged = ({ hub, scratch }: Offers, name: string) =>
+  hub.hub.recordWebhookDelivery({
+    partition: PULLS,
+    target: PULL_TARGET,
+    authenticatedIdentity: name,
+    bodyDigest: `sha256:${"f".repeat(64)}`,
+    receivedAtMs: scratch.clock.now(),
+  });
+
+for (const carried of ["nothing", "half"] as const)
+  test(`two presses with ${carried} of a close carried over start one attempt`, async () => {
+    const { offers, headers } = await openPublished();
+    await using _ = offers;
+    const { hub, feed } = offers;
+    await storePull(offers, "closed");
+    if (carried === "half") {
+      const next = hub.hub.nextSourceInvalidation(PULLS);
+      assert(next);
+      expect(await hub.hub.applySourceInvalidation(next)).toMatchObject({
+        ok: true,
+      });
+    }
+    const presses = await Promise.all([
+      retry(offers, headers, "first"),
+      retry(offers, headers, "second"),
+    ]);
+    expect(presses.map(({ status }) => status).sort()).toEqual([200, 409]);
+    expect(remaining(offers)).toBe(1);
+    await offers.dispatch();
+    expect(
+      (await claimFromListener(offers, await feed.poll(null))).attempt,
+    ).toBe(2);
+    expect(remaining(offers)).toBe(0);
+  });
+
+test("a retry that is refused just before the Hub finishes carrying the close over is accepted", async () => {
+  const { offers, headers } = await openPublished();
+  await using _ = offers;
+  await storePull(offers, "closed");
+  const { hub } = offers.hub;
+  const decide = hub.decideViewerWork.bind(hub);
+  using decisions = spyOn(hub, "decideViewerWork");
+  decisions.mockImplementationOnce(async (...asked) => {
+    const refusal = await decide(...asked);
+    await drainSourceInvalidations(hub, PULLS, {
+      nowMs: offers.scratch.clock.now,
+    });
+    return refusal;
+  });
+  expect((await retry(offers, headers)).status).toBe(200);
+  expect(decisions).toHaveBeenCalledTimes(2);
+  expect(remaining(offers)).toBe(1);
+});
+
+for (const state of ["open", "merged", "changed since"] as const)
+  test(`a retry is refused as before while the newest news of its pull request is: ${state}`, async () => {
+    const { offers, headers } = await openPublished();
+    await using _ = offers;
+    if (state === "changed since") {
+      await storePull(offers, "closed");
+      expect(await pullChanged(offers, "after-close")).toMatchObject({
+        ok: true,
+      });
+    } else await storePull(offers, state);
+    expect(await retry(offers, headers)).toMatchObject({
+      status: 409,
+      payload: {
+        code: "budget-exhausted",
+        reason:
+          "A prior attempt's pull request is open, merged, or its state is unknown.",
+      },
+    });
+    expect(remaining(offers)).toBe(0);
+  });
+
+test("a dispatch after a retry carries the close over too", async () => {
+  const { offers, headers } = await openPublished();
+  await using _ = offers;
+  await observePull(offers, "closed");
+  expect((await retry(offers, headers)).status).toBe(200);
+  // It was opened again and closed once more before anyone dispatched.
+  await observePull(offers, "open");
+  await expect(offers.dispatch()).rejects.toMatchObject({
+    code: "already-published",
+  });
+  await storePull(offers, "closed");
+  expect(await offers.dispatch()).toMatchObject({ workId: WORK_ID });
+});
+
+test("a dispatch without a retry stays refused after the close", async () => {
+  const { offers } = await openPublished();
+  await using _ = offers;
+  await storePull(offers, "closed");
+  await expect(offers.dispatch()).rejects.toMatchObject({
+    code: "work-completed",
+  });
+});
+
+test("a wait for the close that takes too long asks the person to press again", async () => {
+  const { offers, headers } = await openPublished();
+  await using _ = offers;
+  await storePull(offers, "closed");
+  expect(
+    await askWhileCarryHangs(offers.hub.hub, () =>
+      retry(offers, headers, "early"),
+    ),
+  ).toMatchObject({
+    status: 503,
+    payload: {
+      code: "hub-busy",
+      reason: expect.stringContaining("try again in a moment"),
+    },
+  });
+  expect(remaining(offers)).toBe(0);
+  expect((await retry(offers, headers, "again")).status).toBe(200);
+});
