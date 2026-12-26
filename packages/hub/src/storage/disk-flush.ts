@@ -85,6 +85,15 @@ function openDirect(path: string): number | undefined {
   }
 }
 
+/** Fill these bytes from the file. A read can stop early, also before an error. */
+function readAll(file: number, bytes: Buffer, at: number, path: string) {
+  for (let done = 0; done < bytes.length; ) {
+    const read = readSync(file, bytes, done, bytes.length - done, at + done);
+    if (read === 0) throw new UnflushedCommit(path, "The file ended early");
+    done += read;
+  }
+}
+
 function writeAll(file: number, bytes: Buffer, at: number) {
   for (let done = 0; done < bytes.length; )
     done += writeSync(file, bytes, done, bytes.length - done, at + done);
@@ -109,19 +118,19 @@ export function rewriteFlushed(path: string) {
     const { size } = fstatSync(file);
     const bytes = pagesOf(rewriteBytes);
     const stored = pagesOf(rewriteBytes);
-    for (let at = 0; at < size; ) {
-      const read = readSync(file, bytes, 0, bytes.length, at);
-      if (read === 0) break;
-      if (direct === undefined) writeAll(file, bytes.subarray(0, read), at);
-      else {
-        const end = Math.ceil(read / DIRECT_BLOCK) * DIRECT_BLOCK;
-        const blocks = bytes.subarray(0, end).fill(0, read);
-        writeAll(direct, blocks, at);
-        const found = readSync(direct, stored, 0, end, at);
-        if (!blocks.equals(stored.subarray(0, found)))
-          throw new UnflushedCommit(path, "The disk holds other bytes");
+    for (let at = 0; at < size; at += rewriteBytes) {
+      const length = Math.min(rewriteBytes, size - at);
+      readAll(file, bytes.subarray(0, length), at, path);
+      if (direct === undefined) {
+        writeAll(file, bytes.subarray(0, length), at);
+        continue;
       }
-      at += read;
+      const end = Math.ceil(length / DIRECT_BLOCK) * DIRECT_BLOCK;
+      const blocks = bytes.subarray(0, end).fill(0, length);
+      writeAll(direct, blocks, at);
+      readAll(direct, stored.subarray(0, end), at, path);
+      if (!blocks.equals(stored.subarray(0, end)))
+        throw new UnflushedCommit(path, "The disk holds other bytes");
     }
     if (direct !== undefined) ftruncateSync(file, size);
     fsyncSync(file);
