@@ -31,7 +31,6 @@ import fileSchema from "./sqlite.sql" with { type: "text" };
 import {
   buildCopyFromSource,
   type CopySupport,
-  isWhole,
   reconcileCopyOnOpen,
   syncSqliteRecoveryCopyWith,
 } from "./sqlite-copy.ts";
@@ -56,6 +55,7 @@ import {
   syncDirectory,
   UnusableCopy,
 } from "./sqlite-place.ts";
+import { isWhole } from "./sqlite-whole.ts";
 
 const LOG_APPLICATION_ID = 0x4a4c4f47; // JLOG
 const LOG_FORMAT_VERSION = 1;

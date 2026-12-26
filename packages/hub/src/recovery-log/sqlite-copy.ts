@@ -5,9 +5,6 @@ import { basename, dirname, join } from "node:path";
 import anchorSchema from "./anchor.sql" with { type: "text" };
 import {
   addedPartitionKind,
-  type CoordinatorRow,
-  decodeFence,
-  decodeHead,
   failure,
   matchesFence,
   success,
@@ -22,7 +19,6 @@ import {
 } from "./port.ts";
 import { dropDraft, placeDraft, settleDraft } from "./sqlite-draft.ts";
 import { validCopySuffix } from "./sqlite-entries.ts";
-import { evidenceIsWhole } from "./sqlite-payloads.ts";
 import fileSchema from "./sqlite.sql" with { type: "text" };
 import {
   faultOf,
@@ -36,6 +32,12 @@ import {
   rewriteWal,
   syncDirectory,
 } from "./sqlite-place.ts";
+import {
+  type HeadTableRow,
+  isWhole,
+  readHeadsMap,
+  readSingleCoordinator,
+} from "./sqlite-whole.ts";
 
 export interface SqliteConnection {
   readonly db: Database;
@@ -53,13 +55,6 @@ export interface CopySupport {
 
 const entryPageSize = 256;
 const blobPageSize = 64;
-
-interface HeadTableRow {
-  readonly instance_id: string;
-  readonly p: string;
-  readonly seq: number | bigint;
-  readonly digest: string;
-}
 
 interface EntryTableRow {
   readonly instance_id: string;
@@ -108,44 +103,6 @@ interface AuthorityAdvanceRow {
   readonly authority_generation: number | bigint;
   readonly coordinator_fence_token: number | bigint;
   readonly recovery_epoch: number | bigint;
-}
-
-function readSingleCoordinator(
-  db: Database,
-  path: string,
-): { readonly row: CoordinatorRow; readonly fence: RecoveryFence } {
-  const rows = db
-    .query<CoordinatorRow, []>(
-      "SELECT instance_id,coordinator_fence_token,recovery_epoch FROM coordinator",
-    )
-    .all();
-  const [row] = rows;
-  if (rows.length !== 1 || !row)
-    throw new RecoveryLogFault("log-invalid", path);
-  const fence = decodeFence(row);
-  if (!fence) throw new RecoveryLogFault("log-invalid", path);
-  return { row, fence };
-}
-
-function readHeadsMap(
-  db: Database,
-  instanceId: string,
-): Map<string, RecoveryCheckpoint> | undefined {
-  const rows = db
-    .query<HeadTableRow, []>(
-      "SELECT instance_id,p,seq,digest FROM anchor_head ORDER BY p COLLATE BINARY",
-    )
-    .all();
-  const heads = new Map<string, RecoveryCheckpoint>();
-  for (const row of rows) {
-    if (row.instance_id !== instanceId) return undefined;
-    const head = decodeHead(row);
-    if (!head) return undefined;
-    if (head.seq === 0 && head.digest !== EMPTY_RECOVERY_CHECKPOINT.digest)
-      return undefined;
-    heads.set(row.p, head);
-  }
-  return heads;
 }
 
 function headFits(
@@ -776,21 +733,6 @@ function compareCopySnapshots(
   )
     return new RecoveryLogFault("log-invalid", primaryPath);
   return prefix.fence;
-}
-
-/** Whether nothing in a log or its copy is known to be damaged: SQLite's own
- * check, every entry with its payload up to the heads that the file names, and
- * all evidence. */
-export function isWhole(db: Database, path: string): boolean {
-  const [found] = db.query("PRAGMA integrity_check(1)").values();
-  if (found?.[0] !== "ok") return false;
-  const { fence } = readSingleCoordinator(db, path);
-  const heads = readHeadsMap(db, fence.instanceId);
-  return Boolean(
-    heads &&
-      validCopySuffix(db, fence, new Map(), heads) &&
-      evidenceIsWhole(db),
-  );
 }
 
 /** Compare WAL snapshots without holding write locks. When their counters
