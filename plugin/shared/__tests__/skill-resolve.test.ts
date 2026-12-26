@@ -81,6 +81,18 @@ describe("resolveSkill", () => {
     expect(resolveSkill("other:fmt", rec)).toBeNull();
   });
 
+  it("scans the cache of a plugins directory kept elsewhere", () => {
+    const file = skillAt(
+      ...["moved", "cache", "m", "apart", "1.0.0", "skills", "own"],
+    );
+    skillAt(
+      ...["claude", "plugins", "cache", "m", "apart", "1.0.0", "skills", "old"],
+    );
+    const moved = { ...search, pluginsDir: join(dir, "moved") };
+    expect(resolveSkill("apart:own", moved)).toBe(file);
+    expect(resolveSkill("apart:old", moved)).toBeNull();
+  });
+
   it("finds another plugin's skill in the plugin cache", () => {
     expect(resolveSkill("other:lint", search)).toBeNull();
     const file = skillAt(

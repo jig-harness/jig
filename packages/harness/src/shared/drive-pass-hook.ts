@@ -24,9 +24,15 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { VALUE_OPTIONS } from "../../../../plugin/shared/drive/overlay.ts";
 import { swallow } from "../../../../plugin/shared/errors.ts";
 import { isRecord } from "../../../../plugin/shared/guards.ts";
-import { failed, ok, type Outcome } from "../../../../plugin/shared/outcome.ts";
+import {
+  attempt,
+  failed,
+  ok,
+  type Outcome,
+} from "../../../../plugin/shared/outcome.ts";
 import { shellQuote } from "../../../../plugin/shared/cli.ts";
 import { loadedPluginRoot, PLUGIN_NAME, skillSearch } from "./skill-resolve.ts";
 
@@ -67,7 +73,10 @@ function read(file: string): Record<string, unknown> | null {
   }
 }
 
-/** The values option `name` has in `argv`, each with the index of its word. */
+/**
+ * The values option `name` has in `argv`, each with the index of its word. The
+ * word after another option that needs a value is that option's, whatever it says.
+ */
 function optionValues(argv: readonly string[], name: string) {
   const found: { at: number; value: string; joined: boolean }[] = [];
   for (let i = 1; i < argv.length && argv[i] !== "--"; i++) {
@@ -77,6 +86,7 @@ function optionValues(argv: readonly string[], name: string) {
       found.push({ at: ++i, value: next, joined: false });
     else if (word.startsWith(`${name}=`))
       found.push({ at: i, value: word.slice(name.length + 1), joined: true });
+    else if (VALUE_OPTIONS.has(word)) i++;
   }
   return found;
 }
@@ -197,7 +207,11 @@ function withPassHook(
   let value = JSON.stringify(merged);
   if (!inline) {
     const file = join(directory, "pass-settings.json");
-    writeFileSync(file, value, { mode: 0o600 });
+    const text = value;
+    const wrote = attempt("settings", `${file} cannot be written`, () =>
+      writeFileSync(file, text, { mode: 0o600 }),
+    );
+    if (!wrote.ok) return wrote;
     value = file;
   }
   const out = [...argv];

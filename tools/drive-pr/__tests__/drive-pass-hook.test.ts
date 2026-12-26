@@ -89,6 +89,13 @@ function host(pluginName = "plugin") {
 }
 type Host = ReturnType<typeof host>;
 
+/** A `PATH` with nothing on it: bun may stand beside the system's own tools. */
+function emptyPath(h: Host): string {
+  const dir = join(h.dir, "empty");
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
 const guardFile = (h: Host) => join(h.plugin, "hooks", "turn-budget-guard.ts");
 
 /** Start a pass as the driver does: what it was started with, or null, and what it said. */
@@ -152,7 +159,7 @@ describe.skipIf(
     [
       "no bun on PATH",
       (h) => {
-        h.env.PATH = "/usr/bin:/bin";
+        h.env.PATH = emptyPath(h);
       },
       "bun",
     ],
@@ -186,7 +193,8 @@ describe.skipIf(
 
   it("does not start the pass when the guard never answers", () => {
     const h = host();
-    writeFileSync(guardFile(h), "await Bun.sleep(600_000);\n");
+    // Short, so that a start that runs it in a child leaves nothing behind.
+    writeFileSync(guardFile(h), "await Bun.sleep(8_000);\n");
     const began = Bun.nanoseconds();
     const guarded = guardClaudePass([h.claude, "-p", "x"], {
       env: h.env,
@@ -213,7 +221,7 @@ describe.skipIf(
     expect(runHook(h, hook, "ls")).toBe(0);
     expect(runHook(h, hook, "git push origin main")).toBe(2);
 
-    const noBun = { ...h.env, PATH: "/usr/bin:/bin" };
+    const noBun = { ...h.env, PATH: emptyPath(h) };
     expect(runsCall(runHook(h, hook, "ls", noBun), hook)).toBe(false);
     rmSync(guardFile(h));
     expect(runsCall(runHook(h, hook, "ls"), hook)).toBe(false);
@@ -281,6 +289,31 @@ describe.skipIf(
       expect(pass.said).toContain("--settings");
     },
   );
+
+  it("reads no option out of another option's value", async () => {
+    const h = host();
+    const words = [
+      "--append-system-prompt",
+      "--settings={}",
+      "--add-dir",
+      `--plugin-dir=${h.dir}`,
+    ];
+    const pass = await startPass(h, words);
+    expect(pass.started?.slice(2, 6)).toEqual(words);
+    expect(passHook(settingsOf(pass.started)).onFailure).toBe("block");
+  });
+
+  it("refuses the pass when its settings cannot be written", () => {
+    const h = host();
+    writeFileSync(join(h.cwd, "own.json"), "{}");
+    const guarded = guardClaudePass(
+      [h.claude, "--settings", "own.json", "-p", "x"],
+      { env: h.env, cwd: h.cwd, directory: join(h.dir, "gone") },
+    );
+    expect(guarded.ok).toBe(false);
+    if (!guarded.ok)
+      expect(guarded.failure.reason).toContain("pass-settings.json");
+  });
 
   it("checks the copy the pass loads", async () => {
     const h = host();

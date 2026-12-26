@@ -211,6 +211,10 @@ const inside = (rel: string): boolean =>
   rel === "" ||
   (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 
+/** Claude Code's plugins directory: its install record and its cache. */
+const pluginsDir = (search: SkillSearch): string =>
+  search.pluginsDir ?? join(search.claudeDir, "plugins");
+
 /** One install of a plugin, as Claude Code records it. */
 interface Install {
   scope?: unknown;
@@ -245,12 +249,7 @@ function appliesHere(install: unknown, search: SkillSearch): boolean {
  * expected shape answers nothing.
  */
 function pluginInstalls(search: SkillSearch, plugin: string): Install[] | null {
-  const record = readJson(
-    join(
-      search.pluginsDir ?? join(search.claudeDir, "plugins"),
-      "installed_plugins.json",
-    ),
-  );
+  const record = readJson(join(pluginsDir(search), "installed_plugins.json"));
   if (record.status === "absent") return null;
   if (record.status === "invalid") return [];
   const plugins = record.value.plugins;
@@ -300,7 +299,7 @@ function pluginCacheSkill(
     }
     return null;
   }
-  const cache = join(search.claudeDir, "plugins", "cache");
+  const cache = join(pluginsDir(search), "cache");
   for (const marketplace of entries(cache))
     for (const version of entries(join(cache, marketplace, plugin))) {
       const found = skillFile(
