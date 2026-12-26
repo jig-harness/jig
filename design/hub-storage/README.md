@@ -825,6 +825,19 @@ whose claim was trimmed. Nothing counts twice, and nothing is stored as zero.
 Rows trimmed before the Hub kept lineage cannot be told apart, so upkeep
 withdraws the run and claim totals of their days once, months included.
 
+The two reports of one attempt can lie on two old days and go in different
+steps. Each part of a run is counted in only one of them. The report that goes
+first therefore also leaves `countedFor` in its lineage: the revision of the
+report that stays, the parts it counted for it, and how long the run took if the
+one that stays asks a proposal for that. The other day can then be counted again
+without counting the run twice. A later revision says something new and counts
+on its own. Such a row stays for as long as the other report does, also when its
+own day has expired. From then on it is kept for that report alone: its lineage
+is `expired`, with the run it named, and `countedFor`. No walk from run to run
+finds it, and a late report contradicts it only if it names the same run. Rows
+without `countedFor` say nothing about the other report, and an older release
+ignores it.
+
 Some evidence outlives the 28 days, because something still needs it:
 
 - the current report of an item, and the checks on the head of a pull for as

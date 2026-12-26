@@ -4,7 +4,7 @@
 // reads are compared with it or later facts rest on it.
 import { type SQL, sql } from "drizzle-orm/sql";
 import type { Queries } from "../connection.ts";
-
+import { canonicalJson, parseStoredJson } from "../records.ts";
 import {
   type BoundaryReader,
   boundaryKey,
@@ -19,11 +19,13 @@ import {
   countedOrder,
   countedSql,
   type Evidence,
+  fields,
   type MeasuredKind,
   newestSql,
   readEvidence,
 } from "./model.ts";
-import { lineageOf } from "./lineage.ts";
+import { expiredLineage, lineageOf } from "./lineage.ts";
+import { countedFor } from "./other-report.ts";
 import { horizons } from "./periods.ts";
 import { progressOf } from "./publish.ts";
 import { checkDigest, isDisputed } from "./samples.ts";
@@ -42,7 +44,8 @@ interface Remains {
   readonly digest: string;
   readonly countedAtMs: number;
   readonly disputed: boolean;
-  /** The run it was about and the run above it, as `lineageOf` writes them. */
+  /** The run it was about, the run above it and what it counted for the other
+   * report of its attempt, as `lineageOf` writes them. */
   readonly lineage: string;
 }
 
@@ -131,6 +134,9 @@ interface Cut {
   readonly dailyMs: number;
 }
 
+const factKey = ({ source, eventId, revision }: Evidence) =>
+  canonicalJson([source, eventId, revision]);
+
 function trimFacts(
   tx: Queries,
   { partition, beforeMs, dailyMs }: Cut,
@@ -145,10 +151,17 @@ function trimFacts(
     sql`o.p=${partition} AND o.source NOT IN ('tracker','forge','ci') AND ${countedSql}<${beforeMs}
       AND ${newestSql} AND NOT ${kept} ${countedOrder} LIMIT ${BATCH}`,
   );
+  const going = new Set(old.map(factKey));
+  const stays = (fact: Evidence) => !going.has(factKey(fact));
   for (const fact of old) {
     const countedAtMs = countedAt(fact);
-    // A day whose total has expired has nothing left to count twice.
-    if (fact.kind !== "report" && countedAtMs >= dailyMs)
+    const counted = countedFor(tx, fact, stays);
+    // A day whose total has expired has nothing left to count twice, unless
+    // the report counted something for one that stays.
+    if (
+      fact.kind !== "report" &&
+      (countedAtMs >= dailyMs || counted.length > 0)
+    )
       remember(tx, {
         ...fact,
         kind: fact.kind,
@@ -156,7 +169,10 @@ function trimFacts(
         digest: contentDigest(fact),
         countedAtMs,
         disputed: isDisputed(fact),
-        lineage: lineageOf(fact),
+        lineage:
+          countedAtMs >= dailyMs
+            ? lineageOf(fact, counted)
+            : expiredLineage(fact.runId, counted),
       });
     removeFact(tx, fact);
   }
@@ -283,11 +299,39 @@ export function expireTotals(tx: Queries, partition: string, nowMs: number) {
         OR (resolution='month' AND start_ms<${monthlyMs}))`,
     ),
   );
-  tx.run(
-    batchOf(
-      "trimmed_evidence",
-      sql`p=${partition} AND counted_ms<${days} AND NOT EXISTS (SELECT 1 FROM observation AS o
-        WHERE o.p=trimmed_evidence.p AND o.source=trimmed_evidence.source AND o.event_id=trimmed_evidence.event_id)`,
-    ),
+  expireRemains(tx, partition, days);
+}
+
+const storedAs = (event: SQL) => sql`EXISTS (SELECT 1 FROM observation AS o
+  WHERE o.p=t.p AND o.source=t.source AND o.event_id IN (${event}))`;
+const OWN = storedAs(sql`t.event_id`);
+/** For any event but a report this is the event itself. */
+const OTHER = storedAs(sql`replace(t.event_id,',"proposal"]',',"terminal"]'),
+  replace(t.event_id,',"terminal"]',',"proposal"]')`);
+
+/** End what is left of the evidence of expired days. While the other report of
+ * its attempt is stored, a report leaves what that one still asks for. */
+function expireRemains(tx: Queries, partition: string, beforeMs: number) {
+  const rows = tx.all<{
+    rowid: bigint;
+    lineage: string | null;
+    is_asked: bigint;
+  }>(
+    sql`SELECT rowid,lineage,CASE WHEN ${OTHER} THEN 1 ELSE 0 END AS is_asked FROM trimmed_evidence AS t
+      WHERE t.p=${partition} AND t.counted_ms<${beforeMs} AND NOT ${OWN}
+        AND (t.lineage IS NULL OR json_extract(t.lineage,'$.expired') IS NULL OR NOT ${OTHER}) LIMIT ${BATCH}`,
   );
+  const gone: number[] = [];
+  for (const { rowid, lineage, is_asked } of rows) {
+    const said = fields(lineage && parseStoredJson(lineage));
+    // Rows from before the Hub kept lineage have nothing to tell.
+    if (Number(is_asked) === 0 || !said || said.unknown === true)
+      gone.push(Number(rowid));
+    else
+      tx.run(sql`UPDATE trimmed_evidence SET lineage=${expiredLineage(said.run, said.countedFor)}
+        WHERE rowid=${rowid}`);
+  }
+  if (gone.length > 0)
+    tx.run(sql`DELETE FROM trimmed_evidence
+      WHERE rowid IN (SELECT value FROM json_each(${canonicalJson(gone)}))`);
 }
