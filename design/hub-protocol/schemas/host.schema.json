@@ -3688,6 +3688,10 @@
               },
               "minItems": 1,
               "maxItems": 8
+            },
+            "authorTrust": {
+              "type": "boolean",
+              "const": true
             }
           },
           "additionalProperties": false

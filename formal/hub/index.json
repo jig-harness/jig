@@ -2012,10 +2012,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "2a9673019de24944f14887cd54eff209ae1a4f919bcf64afbdb58126285e5acd",
+      "specSha256": "80d03b3769794ed54762649c1b51cc451919a2d5d39a25f83817ba265f3c6d12",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "The section now says how a change request with a text of its own is listed among the threads. The models read the answer as one value under its grant and its key, and have no threads."
+      "unchangedReason": "The section now says how a change request with a text of its own is listed among the threads, and that a host can ask for the level of trust of each comment author. The models read the answer as one value under its grant and its key, and have no threads; the level is data in that value and grants nothing."
     },
     {
       "id": "OP-HOST-09",
@@ -2654,11 +2654,11 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "bbecdd8b338f4fcfdbc8a3f4e53a940fc606d0b241fe809de9512c493579b791",
+      "specSha256": "7db5a28e40351d8b7460e40b4978d11a404c9c08a85367c6b7af6e1f18bf5940",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Local boundary, telemetry or removed route: no multi-step authority; the matrix requires subprocess and hostile-input tests, not a model.",
-      "unchangedReason": "The request and the reply can say that an agent may ask a person, on an issue or in a follow-up. This is a local read of the harness with no authority."
+      "unchangedReason": "The request and the reply can say that an agent may ask a person, on an issue or in a follow-up, and whether the harness takes a snapshot with levels of trust. This is a local read of the harness with no authority."
     },
     {
       "id": "OP-WORK-02",

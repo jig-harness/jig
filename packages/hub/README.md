@@ -1283,7 +1283,12 @@ exec /usr/bin/gh "$@"
 ```
 
 A wrapper with admission rules of its own is not checked by the host: keep it
-in step with `gh-calls.ts` by hand.
+in step with `gh-calls.ts` by hand, and update it together with the dispatcher.
+Two requests are easy to miss, because a release can change them without a new
+call: the text of the review-thread query, and the page size with which a
+follow-up reads an issue's comments (`issues/<n>/comments?per_page=50`). A
+wrapper that admits only the earlier form refuses repair rounds with review
+threads, or every follow-up of a GitHub issue.
 
 The dispatcher and everything it starts run in one systemd user unit:
 
@@ -2723,7 +2728,10 @@ Hub before its hosts: an older one gets the lease back without the time.
 
 Every comment and filed issue carries a hidden mark of its merge, so another
 attempt does not write it again. The marks need `publisher/mark-secret` in the
-dispatcher's directory. Keep that file when you move the host. The publication
+dispatcher's directory. Keep that file when you move the host. A filed issue
+counts only if the publisher's own account wrote it, so somebody who copies a
+mark into an issue changes nothing. If you give the publisher another account,
+issues that the earlier one filed no longer count. The publication
 record and terminal result show which writes landed and link to them. To undo
 a close, reopen the issue in its tracker. The Hub records the close against
 the merge and will leave the reopened issue open for that merge.

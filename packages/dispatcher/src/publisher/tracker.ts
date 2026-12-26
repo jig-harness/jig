@@ -2,6 +2,7 @@
 // follows, what carries a mark, a new comment or issue, and closing an issue.
 import { issueOfBranch } from "@jig/protocol/attempt-branch";
 import { githubApi, object } from "./forge.ts";
+import { issueAuthors } from "./issue-authors.ts";
 import { person, StateStays, Unanswered } from "./problem.ts";
 
 const PAGE = 100;
@@ -120,13 +121,23 @@ export function githubTracker(
 ) {
   const forge = githubApi(api, repo, token);
   const { ask, readable } = forge;
+  const ownIssues = issueAuthors(api, token);
 
-  /** The first entry that carries the mark, from a list that has several
-   * pages. `isOver` says that no later entry can. */
+  /** The first of these issues that this account wrote. */
+  async function firstOwn(shown: readonly Json[]): Promise<Json | undefined> {
+    const own = await ownIssues(shown.map(({ node_id: id }) => String(id)));
+    return shown.find(({ node_id: id }) => own.has(String(id)));
+  }
+
+  /** The first entry that carries the mark and that `pick` takes, from a list
+   * that has several pages. `isOver` says that no later entry can. */
   async function marked(
     path: string,
     mark: string,
     isOver: (entry: Json) => boolean = () => false,
+    pick: (carrying: readonly Json[]) => Promise<Json | undefined> = async ([
+      first,
+    ]) => first,
   ): Promise<ObservedWrite | undefined> {
     for (let page = 1; ; page += 1) {
       const shown = readable(
@@ -134,9 +145,11 @@ export function githubTracker(
       );
       if (!Array.isArray(shown)) throw new Unanswered("GitHub sent no list");
       const entries = shown.map(object);
-      const found = entries.find(
-        ({ body, pull_request: pull }) =>
-          !pull && typeof body === "string" && body.includes(mark),
+      const found = await pick(
+        entries.filter(
+          ({ body, pull_request: pull }) =>
+            !pull && typeof body === "string" && body.includes(mark),
+        ),
       );
       if (found) return observed(found);
       const last = entries.at(-1);
@@ -369,13 +382,14 @@ export function githubTracker(
         mark,
       ),
 
-    /** Issues are listed newest first, so none that is older than the merge is
-     * read. */
+    /** The issue with the mark that this account filed. Issues are listed newest
+     * first, so none that is older than the merge is read. */
     filed: (mark: string, sinceMs: number) =>
       marked(
         "/issues?state=all&sort=created&direction=desc",
         mark,
         ({ created_at: at }) => momentOf(at) < sinceMs,
+        firstOwn,
       ),
 
     comment: (number: string, body: string) =>
