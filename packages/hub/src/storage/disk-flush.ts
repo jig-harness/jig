@@ -64,7 +64,10 @@ export function walFlusher(databasePath: string) {
   };
 }
 
-const rewriteBytes = 1024 * 1024;
+/** Linux keeps a file in memory in pieces of up to 2 MB, ext4 of up to 8 MB, and
+ * a direct write drops each piece it touches whole. A smaller step would drop
+ * bytes that are on no disk before they were read. */
+const rewriteBytes = 8 * 1024 * 1024;
 
 /** What direct I/O reads and writes as one: every disk's sector fits in it. */
 const DIRECT_BLOCK = 4096;
@@ -109,7 +112,10 @@ function writeAll(file: number, bytes: Buffer, at: number) {
  * after a power cut. So this writes past the cache, which takes whole blocks,
  * and reads each from the disk again. The bytes stay the same, so a cut in
  * between leaves nothing worse than zeros behind the end, which end a log of
- * SQLite as the end of the file does. Nothing else may write meanwhile. */
+ * SQLite as the end of the file does. Nothing else may write meanwhile.
+ *
+ * SQLite may have read the log before, and folds what it found then. So bytes
+ * that the system dropped from memory meanwhile end this with an error. */
 export function rewriteFlushed(path: string) {
   const file = openSync(path, "r+");
   let direct: number | undefined;
@@ -118,9 +124,17 @@ export function rewriteFlushed(path: string) {
     const { size } = fstatSync(file);
     const bytes = pagesOf(rewriteBytes);
     const stored = pagesOf(rewriteBytes);
+    const known: ReturnType<typeof Bun.hash>[] = [];
+    const read = (at: number) => {
+      const piece = bytes.subarray(0, Math.min(rewriteBytes, size - at));
+      readAll(file, piece, at, path);
+      return Bun.hash(piece);
+    };
+    for (let at = 0; at < size; at += rewriteBytes) known.push(read(at));
     for (let at = 0; at < size; at += rewriteBytes) {
       const length = Math.min(rewriteBytes, size - at);
-      readAll(file, bytes.subarray(0, length), at, path);
+      if (read(at) !== known[at / rewriteBytes])
+        throw new UnflushedCommit(path, "Memory no longer holds its bytes");
       if (direct === undefined) {
         writeAll(file, bytes.subarray(0, length), at);
         continue;

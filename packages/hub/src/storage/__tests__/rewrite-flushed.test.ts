@@ -83,7 +83,7 @@ onLinux("a disk that keeps other bytes than it was given is refused", () =>
 );
 
 onLinux("a read that stops in the middle of a block loses nothing", () =>
-  onFile(1024 * 1024 + 20_000, (path, bytes) => {
+  onFile(8 * 1024 * 1024 + 20_000, (path, bytes) => {
     expect(rewriteOn("reads short", path)).toEqual({ direct: 2, refused: "" });
     expect(readFileSync(path).equals(bytes)).toBe(true);
   }),
@@ -97,4 +97,56 @@ onLinux("a file that cannot be read to its end is refused as it is", () =>
     });
     expect(readFileSync(path).equals(bytes)).toBe(true);
   }),
+);
+
+// Linux drops a whole piece of the file from memory when a direct write touches
+// it, and what no disk holds then reads as zeros.
+const dropping = `
+const fs = require("node:fs");
+const { readSync, writeSync, constants } = fs;
+const piece = Number(process.argv[3]);
+let gone = [0, 0];
+const isDirect = (file) => Number.parseInt(/flags:\\s*(\\d+)/.exec(fs.readFileSync("/proc/self/fdinfo/" + file, "utf8"))[1], 8) & constants.O_DIRECT;
+fs.writeSync = (file, bytes, from, length, at) => {
+  const written = writeSync(file, bytes, from, length, at);
+  if (isDirect(file)) gone = [at + written, Math.ceil((at + written) / piece) * piece];
+  return written;
+};
+fs.readSync = (file, bytes, from, length, at) => {
+  const read = readSync(file, bytes, from, length, at);
+  if (!isDirect(file) && at < gone[1] && at + read > gone[0])
+    bytes.fill(0, from + Math.max(gone[0] - at, 0), from + Math.min(gone[1] - at, read));
+  return read;
+};
+const { rewriteFlushed } = await import(process.argv[1]);
+let refused = "";
+try { rewriteFlushed(process.argv[2]); } catch (error) { refused = error.name; }
+console.log(refused);
+`;
+
+test.skipIf(!constants.O_DIRECT).each([
+  [8, ""],
+  [16, "UnflushedCommit"],
+])(
+  "a direct write that drops pieces of %d MB from memory loses nothing unseen",
+  (megabytes, refused) =>
+    onFile(18 * 1024 * 1024 + 4152, (path, bytes) => {
+      const module = join(import.meta.dir, "../disk-flush.ts");
+      const piece = String(megabytes * 1024 * 1024);
+      const { stdout, stderr } = Bun.spawnSync(
+        [
+          process.execPath,
+          "--no-env-file",
+          "-e",
+          dropping,
+          module,
+          path,
+          piece,
+        ],
+        { timeout: 20_000 },
+      );
+      expect(stderr.toString()).toBe("");
+      expect(stdout.toString().trim()).toBe(refused);
+      expect(readFileSync(path).equals(bytes)).toBe(true);
+    }),
 );
