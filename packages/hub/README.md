@@ -97,9 +97,11 @@ advances the stored one, and the recovery log keeps it. Startup requires an exis
 whose provisioning stopped before its instance row, is refused as unprovisioned;
 run `provision` again to finish it.
 
-`provision` makes a new database beside its path and puts it in place when it is
-whole. If a kill or a power failure ends it earlier, run it again. A file with
-`-draft-` in its name is then left over, and you can delete it. A Hub of an
+`provision` makes a new database, and the recovery log and copy that are
+configured as files, beside their paths, and puts each in place when it is
+whole. If a kill, a power failure or a full disk ends it earlier, make room and
+run it again. A kill or a power failure can leave a file
+with `-draft-` in its name, which you can delete after that. A Hub of an
 earlier release could leave a half-made database and a `-journal` file instead.
 `start` and `provision` then refuse with `unfinished-first-start`, name both
 files and say what to do. They say so only when nothing in the files shows that
@@ -174,6 +176,12 @@ recovery log holds each decision before the database does, so a
 It survives a crash, a power cut, and a damaged, lost or restored database. It
 does not survive its disk, which it usually shares with the database: losing
 that disk loses the Hub.
+
+After a write error of the disk, the Hub stops deciding. Check the disk, then
+start the Hub again. The system may have dropped what it could not write, and
+still show it to every program until the next power cut. So each start first
+writes the end of the log, and of its copy, to the disk again, and only then
+relies on it. A disk that fails again there refuses the start.
 
 With `recoveryCopyPath`, a second SQLite file on another disk keeps a
 synchronous copy of the log. Every append, erasure and fence move is synced in
