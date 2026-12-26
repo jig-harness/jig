@@ -499,7 +499,7 @@ test.each(["quota-wait", "server-fault", "invalid-reply"] as const)(
       (error: unknown) => error,
     );
     expect(refusal).toMatchObject({
-      failure: { code: "dependency-unavailable", retryMs: 90_000 },
+      failure: { code: "not-found", retryMs: 90_000 },
     });
     expect(String(refusal)).toContain(`the review threads: ${code}`);
   },

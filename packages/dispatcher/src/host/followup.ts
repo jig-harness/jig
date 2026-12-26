@@ -286,12 +286,16 @@ async function readMergeWithThreads(
     now,
   );
   const review = await world().catch((error: unknown) => {
-    // Older Hubs can still serve the tracker arm.
-    if (error instanceof HubRefusal && error.code === "not-found")
-      return undefined;
-    // The Hub could not read it either, and may say until when.
-    if (error instanceof HubRefusal && error.code === "dependency-unavailable")
+    if (!(error instanceof HubRefusal)) throw error;
+    const isMissing = error.code === "not-found";
+    // The Hub could not read it either, and says when to ask again.
+    if (
+      error.code === "dependency-unavailable" ||
+      (isMissing && error.retryMs !== undefined)
+    )
       throw new RequestLimited(error.message, error.retryMs);
+    // Older Hubs can still serve the tracker arm.
+    if (isMissing) return undefined;
     throw error;
   });
   if (

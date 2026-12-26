@@ -2012,10 +2012,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "75394039ef1bd654264397e47eb3d715b0c90b0415f442c30fa5a2ef289483c7",
+      "specSha256": "a8429d7b1954e0628c0251b87aae4851132607a933935fc1ff13e1d904e1c8b6",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "The section now says how a change request with a text of its own is listed among the threads, and that a host can ask for the level of trust of each comment author. The models read the answer as one value under its grant and its key, and have no threads; the level is data in that value and grants nothing. For a follow-up, a refusal now tells evidence that changed from evidence that could not be read. Neither gives an answer, and the models have no refusals of a read."
+      "unchangedReason": "The section now says how a change request with a text of its own is listed among the threads, and that a host can ask for the level of trust of each comment author. The models read the answer as one value under its grant and its key, and have no threads; the level is data in that value and grants nothing. For a follow-up, a refusal now tells evidence that changed from evidence that could not be read, with a code of its own for the review threads. None gives an answer, and the models have no refusals of a read."
     },
     {
       "id": "OP-HOST-09",

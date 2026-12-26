@@ -259,7 +259,7 @@ available for a result without a preview.
 - **Allowed effects:** Feeds local worker snapshot file; facts gating a write are still rechecked at the source before `OP-EFF-02`
 - **Transport / Route & Proof:** `POST /v1/read` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`world.snapshot`)
 - **Limits, Timeouts & Retries:** Response max 1 MiB; p95 target 500 ms; 2s deadline; max 30 read-throughs/minute per host; safe idempotent retry
-- **Unread evidence:** For a follow-up, `stale-revision` says that the merge or its issue changed or is held. `dependency-unavailable` says that the Hub could not read them, or the review threads, now. Its reason names the cause, and `retryMs` says when to ask again where that is known
+- **Unread evidence:** For a follow-up, `stale-revision` says that the merge or its issue changed or is held. `dependency-unavailable` says that the Hub could not read them now, and `not-found` with `retryMs` that it could not read the review threads. The reason names the cause, and `retryMs` says when to ask again. A host that knows only `not-found` goes on without the threads
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `grant-stale`, `not-found`, `unknown-target`, `stale-recovery-epoch`, `incarnation-fenced`, `rate-limited`, `stale-revision`, `dependency-unavailable`, `recovery-paused`, `hub-busy`, `internal-defect`
 
 **Levels of trust.** A host adds `authorTrust: true` to its request to get
