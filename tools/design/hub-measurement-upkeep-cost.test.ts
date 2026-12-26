@@ -6,6 +6,10 @@ import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { approvalReceiptUpkeep } from "../../packages/hub/src/storage/approval-receipt.ts";
 import type { Queries } from "../../packages/hub/src/storage/connection.ts";
 import { cycleUpkeep } from "../../packages/hub/src/storage/measurement/cycle-upkeep.ts";
+import {
+  dayInPages,
+  reopenDay,
+} from "../../packages/hub/src/storage/measurement/day-pages.ts";
 import { measurementOperations } from "../../packages/hub/src/storage/measurement/index.ts";
 import { trimEvidence } from "../../packages/hub/src/storage/measurement/retention.ts";
 import { ALPHA, DAY, DAY_ONE, HOUR } from "./hub-measurement-fixture.ts";
@@ -256,4 +260,41 @@ test("old checks go from the oldest on, without a look at the newer ones", () =>
   expect(checks.map(({ detail }) => detail)).toContain(
     "SEARCH o USING INDEX observation_counted (p=? AND <expr><?)",
   );
+});
+
+test("a page of checks takes few statements, and a day counted again as few pages", () => {
+  using fixture = recoveryFixture();
+  const { partition } = ALPHA.pull;
+  const db = drizzle(fixture.db);
+  const insert = fixture.db.query(`INSERT INTO observation
+    (p,source,event_id,revision,binding,observed_ms,coverage,details)
+    VALUES (?,'ci',?,1,'["commit","c"]',?,'complete','{"observation":{"status":"passed"},"version":1}')`);
+  fixture.db.transaction(() => {
+    for (let check = 0; check < 2_100; check++)
+      insert.run(partition, `trusted:check-${check}`, DAY_ONE + check);
+  })();
+  let statements = 0;
+  const counted: Queries = {
+    all<T>(query: SQL) {
+      statements++;
+      return db.all<T>(query);
+    },
+    run: db.run.bind(db),
+  };
+  /** The statements of each page until the day has its totals. */
+  const finish = () => {
+    const pages: number[] = [];
+    for (let isDone = false; !isDone; ) {
+      statements = 0;
+      isDone = dayInPages(counted, partition, DAY_ONE) !== undefined;
+      pages.push(statements);
+    }
+    return pages;
+  };
+  const first = finish();
+  expect(first).toHaveLength(11);
+  expect(Math.max(...first)).toBeLessThan(20);
+  reopenDay(counted, partition, DAY_ONE, true);
+  // A page kept on its own would need another one to see that it has ended.
+  expect(finish()).toHaveLength(11);
 });

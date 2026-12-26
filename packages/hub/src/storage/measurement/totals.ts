@@ -10,7 +10,7 @@ import {
   union,
 } from "./boundary.ts";
 import { readCharges } from "./charge-row.ts";
-import { isPurged, purgeOf } from "./erased.ts";
+import { purgeReader } from "./erased.ts";
 import {
   countedAt,
   countedSql,
@@ -179,33 +179,36 @@ const ended = (total: Total, purgedMs: number): Total => ({
   withdrawnAtMs: purgedMs,
 });
 
-function fromEvidence(
+/** What a fact adds to the day that starts then. The purges are read once for
+ * all the facts that one decision asks for. */
+function evidenceTotals(
   tx: Queries,
-  boundaries: BoundaryReader,
-  row: Evidence,
-  startMs: number,
   openings: Openings,
-): Total[] {
-  const { kind } = row;
-  if (kind === "report") return [];
-  const rowOwn = boundaries.of(row);
-  return samplesOf(tx, row, openings).flatMap((sample) => {
-    const own = sample.extraBoundary
-      ? union([rowOwn, sample.extraBoundary])
-      : rowOwn;
-    const purge = purgeOf(tx, own, startMs);
-    const total = placed(kind, boundaryKey(own), sample);
-    if (purge !== undefined) return [ended(total, purge)];
-    if (!sample.countedIn) return [total];
-    // It adds nothing here. The two together still withhold the total of one
-    // from a reader who may not see the other.
-    const both = union([own, boundaries.of(sample.countedIn)]);
-    const boundary = boundaryKey(both);
-    if (boundary === total.boundary) return [];
-    // Nobody may see work of unknown repositories, so its total is a gap.
-    const stats = both.length > 0 ? EMPTY : ofValue(null);
-    return [{ ...total, boundary, stats }];
-  });
+  boundaries = boundaryReader(tx),
+) {
+  const purgeAt = purgeReader(tx);
+  return (row: Evidence, startMs: number): Total[] => {
+    const { kind } = row;
+    if (kind === "report") return [];
+    const rowOwn = boundaries.of(row);
+    return samplesOf(tx, row, openings).flatMap((sample) => {
+      const own = sample.extraBoundary
+        ? union([rowOwn, sample.extraBoundary])
+        : rowOwn;
+      const purge = purgeAt(own, startMs);
+      const total = placed(kind, boundaryKey(own), sample);
+      if (purge !== undefined) return [ended(total, purge)];
+      if (!sample.countedIn) return [total];
+      // It adds nothing here. The two together still withhold the total of one
+      // from a reader who may not see the other.
+      const both = union([own, boundaries.of(sample.countedIn)]);
+      const boundary = boundaryKey(both);
+      if (boundary === total.boundary) return [];
+      // Nobody may see work of unknown repositories, so its total is a gap.
+      const stats = both.length > 0 ? EMPTY : ofValue(null);
+      return [{ ...total, boundary, stats }];
+    });
+  };
 }
 
 function fromCharges(
@@ -215,12 +218,13 @@ function fromCharges(
   startMs: number,
 ): Total[] {
   const at = sql.raw(kind === "charge" ? "occurred_ms" : "merge_ms");
+  const purgeAt = purgeReader(tx);
   return readCharges(tx, within(at, startMs, startMs + DAY_MS)).flatMap(
     (charge) => {
       const boundary = boundaries.ofWork(charge);
-      const purge = purgeOf(tx, boundary, startMs);
+      const purge = purgeAt(boundary, startMs);
       // A purged charge is gone from the day of its merge as well.
-      if (!purge && isPurged(tx, boundary, charge.occurredAtMs)) return [];
+      if (!purge && purgeAt(boundary, charge.occurredAtMs)) return [];
       const total = placed(
         kind,
         boundaryKey(boundary),
@@ -246,7 +250,7 @@ export function factTotals(
   keys: readonly FactKey[],
   openings: Openings,
 ): Map<string, Total> {
-  const boundaries = boundaryReader(tx);
+  const totalsOf = evidenceTotals(tx, openings);
   const named = keys.map(({ source, eventId, revision }) => [
     source,
     eventId,
@@ -259,9 +263,7 @@ export function factTotals(
       ON o.p=${partition} AND o.source=json_extract(k.value,'$[0]')
       AND o.event_id=json_extract(k.value,'$[1]') AND o.revision=json_extract(k.value,'$[2]')`,
   });
-  return sumTotals(
-    rows.flatMap((row) => fromEvidence(tx, boundaries, row, startMs, openings)),
-  );
+  return sumTotals(rows.flatMap((row) => totalsOf(row, startMs)));
 }
 
 /** What the confirmed charges add to the totals of a day. */
@@ -286,14 +288,14 @@ export function dayTotals(
   kinds?: ReadonlySet<MeasuredKind>,
 ): Map<string, Total> {
   const boundaries = boundaryReader(tx);
-  const openings = openingsOf(tx);
+  const totalsOf = evidenceTotals(tx, openingsOf(tx), boundaries);
   return sumTotals([
     ...evidenceOf(
       tx,
       partition,
       { where: within(countedSql, startMs, startMs + DAY_MS) },
       kinds,
-    ).flatMap((row) => fromEvidence(tx, boundaries, row, startMs, openings)),
+    ).flatMap((row) => totalsOf(row, startMs)),
     ...chargeTotals(tx, partition, startMs, boundaries),
   ]);
 }
@@ -328,10 +330,8 @@ export function movedTotals(
     partition,
     sql`resolution='day' AND start_ms=${startMs}`,
   ).filter(({ kind }) => kinds.has(kind));
-  const boundaries = boundaryReader(tx);
-  const openings = openingsOf(tx);
-  const of = (row: Evidence | undefined) =>
-    row ? fromEvidence(tx, boundaries, row, startMs, openings) : [];
+  const totalsOf = evidenceTotals(tx, openingsOf(tx));
+  const of = (row: Evidence | undefined) => (row ? totalsOf(row, startMs) : []);
   const parts = [
     ...held,
     ...moves.flatMap(({ adds }) => of(adds)),
@@ -357,12 +357,8 @@ export function mergeTotals(
   openings = openingsOf(tx),
   merges: readonly Evidence[] = mergesOf(tx, partition, startMs),
 ): Map<string, Total> {
-  const boundaries = boundaryReader(tx);
-  return sumTotals(
-    merges.flatMap((row) =>
-      fromEvidence(tx, boundaries, row, startMs, openings),
-    ),
-  );
+  const totalsOf = evidenceTotals(tx, openings);
+  return sumTotals(merges.flatMap((row) => totalsOf(row, startMs)));
 }
 
 /** The cycle time of each merge in a period, not added up. Each has the boundary
@@ -374,11 +370,9 @@ export function mergeCycles(
   endMs: number,
   openings: Openings,
 ): Total[] {
-  const boundaries = boundaryReader(tx);
+  const totalsOf = evidenceTotals(tx, openings);
   return mergesOf(tx, partition, startMs, endMs)
-    .flatMap((row) =>
-      fromEvidence(tx, boundaries, row, dayOf(countedAt(row)), openings),
-    )
+    .flatMap((row) => totalsOf(row, dayOf(countedAt(row))))
     .filter(({ measure }) => measure === "cycle-time-ms");
 }
 
