@@ -113,6 +113,10 @@ export const workerPart2 = {
               line: Type.Optional(
                 Type.Ref("common.schema.json#/$defs/nullableLineNumber"),
               ),
+              rawPath: Type.Optional(
+                Type.String({ minLength: 1, maxLength: 1024 }),
+              ),
+              isSummary: Type.Optional(Type.Literal(true)),
               resolved: Type.Boolean(),
               comments: Type.Optional(
                 Type.Array(
@@ -148,6 +152,21 @@ export const workerPart2 = {
             owedArms: Type.Array(
               Type.Ref("common.schema.json#/$defs/subjectId"),
               { minItems: 1, maxItems: 16 },
+            ),
+            alreadyFiled: Type.Optional(
+              Type.Array(
+                Type.Object(
+                  {
+                    issueNumber: Type.Integer({
+                      minimum: 1,
+                      maximum: 99999999,
+                    }),
+                    title: Type.String({ maxLength: 256 }),
+                  },
+                  { additionalProperties: false },
+                ),
+                { minItems: 1, maxItems: 100 },
+              ),
             ),
           },
           { additionalProperties: false },

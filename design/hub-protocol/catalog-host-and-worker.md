@@ -260,6 +260,13 @@ available for a result without a preview.
 - **Limits, Timeouts & Retries:** Response max 1 MiB; p95 target 500 ms; 2s deadline; max 30 read-throughs/minute per host; safe idempotent retry
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `grant-stale`, `not-found`, `unknown-target`, `stale-recovery-epoch`, `incarnation-fenced`, `rate-limited`, `recovery-paused`, `hub-busy`, `internal-defect`
 
+**Levels of trust.** A host adds `authorTrust: true` to its request to get
+`authorTrust` and `clipped` with each comment of a merge's review threads
+([`OP-WORK-01`](#op-work-01--harnesshandshake-v-1) says what they mean). The Hub
+sends them to no other host, because an older one refuses the reply. An older
+Hub refuses the field with `invalid-request`, and the host asks again without
+it.
+
 **Complete review inventory.** Request `include: ["review"]` without a
 continuation to start at zero. A `threads` projection alone cannot establish
 that no summary findings exist. After checking current grants, the Hub
@@ -622,6 +629,31 @@ harness lets an agent ask a person. A harness that does answers with
 release refuses the request with `invalid-request`. The dispatcher then says
 nothing of questions in `OP-HOST-01`. `followupQuestions: true` asks the same
 of the agent of a follow-up, in a request of its own.
+
+`authorTrust: true` asks in the same way whether the harness takes a snapshot
+with the fields that say who speaks. In such a snapshot each comment has
+`authorTrust`, which is what its source vouches for about the author:
+
+| Level | Meaning |
+|-------|---------|
+| `writer` | The author can write to the repository. |
+| `app` | The author is an installed app. |
+| `outside` | The author is neither. |
+| `unknown` | The source did not say, or could not be read. It is never read as trusted. |
+
+A comment without `authorTrust` reads as `unknown`. The level informs triage and
+grants nothing: a comment is untrusted data at every level. GitHub says of a
+review's author whether they can push, so review comments have an exact level.
+Of an issue comment it gives only the author association, which proves no
+write access except the owner's, so other people there are `unknown`. So are
+the authors of Linear comments.
+
+What Jig itself says has fields of its own, and is never in a comment's body or
+under an author's name: `isSummary` marks a thread that is a reviewer's summary,
+`rawPath` holds the path of a thread that does not have the form of `path`,
+`clipped` marks a comment whose end was cut off, and `followup.alreadyFiled`
+lists what an earlier follow-up of the merge filed. A harness of an older
+release gets the snapshot without these fields.
 
 ### `OP-WORK-02` — `pickup.execute` (`v: 1`)
 

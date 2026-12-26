@@ -34,6 +34,13 @@ const keysOf = (one: object, other: object): string[] => [
   ...new Set([...Object.keys(one), ...Object.keys(other)]),
 ];
 
+/** A snapshot without its levels of trust. They grant nothing, so no work is
+ * built on one, and a source may fail to tell one that it told before. */
+const withoutTrust = (snapshot: Snapshot): Snapshot =>
+  JSON.parse(JSON.stringify(snapshot), (key, value: unknown) =>
+    key === "authorTrust" ? undefined : value,
+  );
+
 /** The facts that differ, such as `threads` or `tracker.state`. */
 function changedFacts(before: Snapshot, after: Snapshot): string[] {
   const was: Readonly<Record<string, unknown>> = { ...before };
@@ -64,7 +71,7 @@ function beyond(
 /**
  * Whether comments were only added since `before` was taken. Trackers list them
  * in either order. An added one that is older than the snapshot is an edited
- * comment, or the dispatcher's word that this merge has a follow-up already.
+ * comment.
  * Every original comment must still be visible: a truncated snapshot cannot
  * establish that a missing comment was unchanged.
  */
@@ -106,13 +113,14 @@ function keepsHolds(
   return isSame(was, is);
 }
 
-/** The facts whose change ends work on `order`, by field name; none when the work still stands on `after`. */
+/** The facts whose change ends work on `order`, by field name; none when the work still stands on `refreshed`. */
 export function staleFacts(
   order: Order,
-  before: Snapshot,
-  after: Snapshot,
+  taken: Snapshot,
+  refreshed: Snapshot,
   commonDir: string,
 ): string[] {
+  const [before, after] = [withoutTrust(taken), withoutTrust(refreshed)];
   const changed = changedFacts(before, after);
   if (after.evidenceRevision < before.evidenceRevision)
     changed.push("evidenceRevision");

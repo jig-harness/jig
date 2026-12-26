@@ -3,6 +3,7 @@
 // its own gh. A worker sees them only in the attempt's snapshot, as data that
 // other people wrote.
 import type { WorldReadReply } from "@jig/protocol/contract";
+import { githubAuthorTrust } from "@jig/protocol/author-trust";
 import {
   DEFAULT_HOLD_LABELS,
   matchedHoldLabel,
@@ -13,7 +14,7 @@ import { dropped } from "../../../../plugin/shared/dropped.ts";
 import { ghCall, type GhCallName, type GhCallValues } from "../gh-calls.ts";
 import type { HostConfig } from "./config.ts";
 import { hubUnreachable } from "./hub.ts";
-import { clip, CUT, IssueIneligible } from "./issue.ts";
+import { clip, IssueIneligible, snapshotComment } from "./issue.ts";
 import { pause } from "./lease.ts";
 import { ProgramFailed, runGh, ToolFailed } from "./process.ts";
 import { logExcerpt, type JobLog } from "./round-log.ts";
@@ -47,6 +48,7 @@ export function roundOf({ actionKind, target }: Offer) {
 }
 
 const BODY_LIMIT = 8_192;
+const RAW_PATH_LIMIT = 1_024;
 /** The log of a whole job, and the texts of every thread of a round. */
 const MAX_BYTES = 64 << 20;
 const MAX_COMMENTS = 50;
@@ -67,27 +69,26 @@ function sampleJobs(jobs: readonly Json[]): readonly Json[] {
   ).filter((job) => job !== undefined);
 }
 
-function comment({ author, body, createdAt }: Json): Comment {
-  const written = typeof body === "string" ? body.trim() : "";
-  return {
-    author: clip(String(object(author).login ?? "ghost"), 128) || "ghost",
-    body: clip(written, BODY_LIMIT, CUT) || "(no text)",
-    createdAtMs: Temporal.Instant.from(String(createdAt)).epochMilliseconds,
-  };
+function comment(node: Json): Comment[] {
+  const { author, body, createdAt } = node;
+  return snapshotComment(
+    String(object(author).login ?? "") || "ghost",
+    typeof body === "string" ? body : "",
+    Temporal.Instant.from(String(createdAt)).epochMilliseconds,
+    githubAuthorTrust(node),
+  );
 }
 
-const SUMMARY_NOTE =
-  "[The reviewer's summary, not a thread. Answer the blocker and high findings in it that no review thread carries.]";
-
 /** The severe findings that the reviewer recorded in a comment that no reader of
- * the page sees. The Hub counts them, so the worker needs their words. */
+ * the page sees, each as the record has it. The Hub counts them, so the worker
+ * needs their words. */
 function recordedFindings(body: string): readonly string[] {
   try {
     return decodeUnfencedBacklog(body)
       .filter(({ severity }) => /^(?:blocker|high)$/i.test(severity))
       .map(
         ({ path, line, severity, comment: said }) =>
-          `- \`${path}${line === null ? "" : `:${line}`}\` — **${severity}** — ${said.replace(/\s+/g, " ")}`,
+          `${JSON.stringify({ path, line, severity, comment: said })}\n`,
       );
   } catch (error) {
     dropped(error, "the text a reader sees is still the round's evidence");
@@ -124,19 +125,16 @@ function withoutComments(text: string): string {
   return [first, ...seen].join("");
 }
 
-/** A summary whole, in as many comments as it needs. The reviewer's hidden
- * comments stay out, except the severe findings they record. */
+/** A summary whole, in as many comments as it needs, and nothing but its
+ * author's words. The hidden comments stay out, except the severe findings they
+ * record, which come first. */
 function summaryParts(node: Json): Comment[] {
   const written = typeof node.body === "string" ? node.body : "";
-  const recorded = recordedFindings(written);
   const text = [
-    SUMMARY_NOTE,
-    ...(recorded.length
-      ? [`The severe findings in its record:\n${recorded.join("\n")}`]
-      : []),
+    ...recordedFindings(written),
     withoutComments(written).trim(),
-  ].join("\n\n");
-  return pieces(text).map((body) => comment({ ...node, body }));
+  ].join("");
+  return pieces(text).flatMap((body) => comment({ ...node, body }));
 }
 
 function pullLabelNames(raw: unknown): readonly string[] {
@@ -196,7 +194,7 @@ function threadOf(
   const kept = comments
     ? list(object(comments).nodes)
         .slice(0, threadRevision)
-        .map(comment)
+        .flatMap(comment)
         .slice(-MAX_COMMENTS)
     : summaryParts(node);
   const isPath = typeof path === "string" && PATH.test(path);
@@ -204,15 +202,13 @@ function threadOf(
     threadId,
     threadRevision,
     ...(isPath ? { path } : {}),
+    ...(typeof path === "string" && path && !isPath
+      ? { rawPath: clip(path, RAW_PATH_LIMIT) }
+      : {}),
+    ...(comments ? {} : { isSummary: true as const }),
     ...(typeof line === "number" ? { line } : {}),
     resolved: false,
-    comments:
-      typeof path === "string" && !isPath
-        ? kept.map((one) => ({
-            ...one,
-            body: clip(`[On the file ${path}]\n${one.body}`, BODY_LIMIT, CUT),
-          }))
-        : kept,
+    comments: kept,
   };
 }
 

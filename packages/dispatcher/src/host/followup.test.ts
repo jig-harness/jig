@@ -4,6 +4,8 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { marksOf } from "../publisher/marks.ts";
+import { publisherDirectory } from "../publisher/publications.ts";
 import { type FollowupTarget, readMerge } from "./followup.ts";
 import { IssueIneligible } from "./issue.ts";
 
@@ -26,12 +28,16 @@ async function read(
     readonly requests?: string[];
     /** A pull request taken over without an issue: it is its own issue. */
     readonly asOwnIssue?: boolean;
+    /** Each comment's own fields, beside the sample's. */
+    readonly written?: readonly object[];
+    readonly issues?: readonly object[];
   } = {},
 ) {
   const comments = Array.from({ length: count }, (_, at) => ({
     user: { login: "somebody" },
     body: `Comment ${at + 1}`,
     created_at: AT,
+    ...options.written?.[at],
   }));
   const answers: Record<string, unknown> = {
     "pulls/41": {
@@ -59,6 +65,10 @@ async function read(
       (page - 1) * 49,
       page * 49,
     );
+  if (options.issues)
+    answers[
+      `issues?state=all&sort=created&direction=desc&per_page=100&since=${mergedAt}`
+    ] = options.issues;
   if (options.asOwnIssue)
     answers["issues/41"] = {
       ...(answers["issues/12"] as object),
@@ -114,6 +124,43 @@ test("the snapshot of a long issue holds its latest comments", async () => {
   expect(said).toHaveLength(49);
   expect(said?.[0]).toBe("Comment 52");
   expect(said?.at(-1)).toBe("Comment 100");
+});
+
+test("a tracker comment says no more of its author than GitHub vouches for", async () => {
+  const person = { user: { login: "somebody", type: "User" } };
+  const { tracker } = await read(5, AT, {
+    written: [
+      { ...person, author_association: "OWNER" },
+      { user: { login: "app[bot]", type: "Bot" }, author_association: "NONE" },
+      { ...person, author_association: "MEMBER" },
+      person,
+      { user: null, author_association: "OWNER" },
+    ],
+  });
+  expect(tracker?.comments?.map(({ authorTrust }) => authorTrust)).toEqual([
+    "writer",
+    "app",
+    "unknown",
+    "unknown",
+    "unknown",
+  ]);
+});
+
+test("what an earlier follow-up filed is Jig's own word, and no comment", async () => {
+  const { key } = marksOf(publisherDirectory(scratch), REPO, 41, MERGE);
+  const { tracker, followup } = await read(1, AT, {
+    issues: [
+      { number: 77, title: "Left over", body: `Text\n${key}` },
+      { number: 78, title: "Unrelated", body: "Text" },
+    ],
+  });
+  expect(followup?.alreadyFiled).toEqual([
+    { issueNumber: 77, title: "Left over" },
+  ]);
+  expect(tracker?.comments).toMatchObject([
+    { author: "somebody", body: "Comment 1" },
+  ]);
+  expect((await read(1)).followup).not.toHaveProperty("alreadyFiled");
 });
 
 test("an answer without the time of the merge is a failure of the read", async () => {
