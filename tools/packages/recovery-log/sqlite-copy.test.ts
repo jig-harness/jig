@@ -3,6 +3,7 @@ import { expect, test, beforeEach, afterEach, spyOn } from "bun:test";
 import {
   copyFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -18,6 +19,7 @@ import { reconcileCopyOnOpen } from "../../../packages/hub/src/recovery-log/sqli
 import { syncSqliteRecoveryCopy } from "../../../packages/hub/src/recovery-log/sqlite-file.ts";
 import {
   noteChanged,
+  noteChanging,
   sameFileSystem,
   stamp,
 } from "../../../packages/hub/src/recovery-log/sqlite-place.ts";
@@ -661,3 +663,36 @@ test("open does not mistake an in-flight mirrored write for a stale copy", async
   );
   expect(faults).toEqual([]);
 });
+
+test.each([
+  ["a new log", 0],
+  ["a copy of a used log", 1],
+])(
+  "%s stays usable when the draft name that a kill left is deleted later",
+  async (_, entries) => {
+    const append = async (file: string, count: number) => {
+      using log = openSqliteRecoveryLog(file);
+      for (let i = 0; i < count; i += 1) {
+        const next = entry(crypto.randomUUID(), await readHead(log));
+        expect(await log.append(next)).toMatchObject({ ok: true });
+      }
+    };
+    await append(path, entries);
+    const made = join(directory, "made.sqlite");
+    if (entries === 0) createSqliteRecoveryLog(made, "hub", ["work"]);
+    else createSqliteRecoveryCopy(path, made);
+    // A kill right after the file got its name: it still has the draft's too.
+    const draft = `${made}-draft-${crypto.randomUUID()}`;
+    linkSync(made, draft);
+    rmSync(`${made}-note`);
+    if (entries > 0) noteChanging(made, entries);
+    const other = `${made}-draft-other`;
+    copyFileSync(path, other);
+    await append(made, 1);
+    rmSync(draft, { force: true });
+    await append(made, 1);
+    using log = openSqliteRecoveryLog(made);
+    expect((await readHead(log)).seq).toBe(entries + 2);
+    expect(existsSync(other)).toBe(true);
+  },
+);

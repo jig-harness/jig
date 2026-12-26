@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   truncateSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -114,10 +115,12 @@ test("a log or copy that held a change is refused when it is cut short, and stay
     };
     run("provision", overrides);
     await serve(() => Promise.resolve(), { overrides });
+    // Opening a file without its write-ahead log makes an empty one.
     const stored = () =>
       Object.fromEntries(
         readdirSync(cwd)
           .filter((name) => /^recovery-.*(?<!-shm)$/.test(name))
+          .filter((name) => statSync(at(name)).size > 0)
           .sort()
           .map((name) => [name, Bun.hash(readFileSync(at(name))).toString()]),
       );
@@ -130,8 +133,7 @@ test("a log or copy that held a change is refused when it is cut short, and stay
       for (const action of ["provision", "start"])
         run(action, overrides, "log-");
       run("rebuild-log", overrides, "log-exists");
-      // A program that reads a copy without its write-ahead log makes an empty one.
-      expect(stored()).toMatchObject(before);
+      expect(stored()).toEqual(before);
     }
   });
 }, 60_000);

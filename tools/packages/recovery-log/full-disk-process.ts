@@ -1,5 +1,5 @@
-// Makes a recovery log or its copy on a disk that is full from one write or
-// flush on, at each of them in turn, and then once more with room. It runs with
+// Makes a recovery log or its copy on a disk that is full from one write,
+// flush or name on, at each of them in turn, and then once more with room. It runs with
 // `full-disk.c` loaded and prints what the second run could not repair.
 import { dlopen } from "bun:ffi";
 import { mkdirSync, readdirSync, rmSync } from "node:fs";

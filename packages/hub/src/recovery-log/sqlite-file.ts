@@ -34,7 +34,12 @@ import {
   reconcileCopyOnOpen,
   syncSqliteRecoveryCopyWith,
 } from "./sqlite-copy.ts";
-import { dropDraft, placeDraft, settleDraft } from "./sqlite-draft.ts";
+import {
+  dropDraft,
+  dropDraftName,
+  placeDraft,
+  settleDraft,
+} from "./sqlite-draft.ts";
 import {
   faultOf,
   identity,
@@ -181,6 +186,7 @@ function verifyHome(db: Database, path: string) {
   if (!existsSync(noteFile(path)) && countChanges(db) === 0) noteChanged(path);
   if (home.file !== identity(path) || !matchesNote(path, settledChanges))
     throw new RecoveryLogFault("log-replaced", path);
+  if (dropDraftName(path)) noteChanged(path);
 }
 
 /** Make a private copy of a log readable at its own path, whichever log it is

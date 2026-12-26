@@ -1,6 +1,6 @@
 // Loaded before the C library into a process whose disk is to be full. It
-// refuses one write or flush, or that one and all later ones, of the files
-// whose path begins with a prefix. Reads and removals go on, as on such a disk.
+// refuses one write, flush, link or rename, or that one and all later ones, of
+// the files whose path begins with a prefix. Reads and removals go on, as on such a disk.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
@@ -32,14 +32,8 @@ __attribute__((constructor)) static void from_environment(void) {
   if (path && from) fill_disk(path, atoi(from), 1);
 }
 
-static int is_full(int file) {
-  if (!prefix[0]) return 0;
-  char link[64], path[4096];
-  snprintf(link, sizeof link, "/proc/self/fd/%d", file);
-  ssize_t length = readlink(link, path, sizeof path - 1);
-  if (length < 0) return 0;
-  path[length] = 0;
-  if (strncmp(path, prefix, strlen(prefix))) return 0;
+static int refuses(const char *path) {
+  if (!prefix[0] || strncmp(path, prefix, strlen(prefix))) return 0;
   int call = __atomic_add_fetch(&seen, 1, __ATOMIC_SEQ_CST);
   if (!refused_from || call < refused_from) return 0;
   if (call > refused_from && !stays_full) return 0;
@@ -47,19 +41,33 @@ static int is_full(int file) {
   return 1;
 }
 
-#define REPLACE(type, name, given, passed)                                     \
+static int is_full(int file) {
+  if (!prefix[0]) return 0;
+  char link[64], path[4096];
+  snprintf(link, sizeof link, "/proc/self/fd/%d", file);
+  ssize_t length = readlink(link, path, sizeof path - 1);
+  if (length < 0) return 0;
+  path[length] = 0;
+  return refuses(path);
+}
+
+#define REPLACE(type, name, full, given, passed)                                     \
   type name given {                                                            \
     static type(*real) given;                                                  \
     if (!real) real = dlsym(RTLD_NEXT, #name);                                 \
-    return is_full(file) ? -1 : real passed;                                   \
+    return full ? -1 : real passed;                                        \
   }
 
-REPLACE(ssize_t, write, (int file, const void *from, size_t size),
+REPLACE(ssize_t, write, is_full(file), (int file, const void *from, size_t size),
         (file, from, size))
-REPLACE(ssize_t, writev, (int file, const struct iovec *from, int count),
+REPLACE(ssize_t, writev, is_full(file), (int file, const struct iovec *from, int count),
         (file, from, count))
-REPLACE(ssize_t, pwrite64,
+REPLACE(ssize_t, pwrite64, is_full(file),
         (int file, const void *from, size_t size, off64_t at),
         (file, from, size, at))
-REPLACE(int, fsync, (int file), (file))
-REPLACE(int, fdatasync, (int file), (file))
+REPLACE(int, fsync, is_full(file), (int file), (file))
+REPLACE(int, fdatasync, is_full(file), (int file), (file))
+// A name can need a new block of its directory.
+REPLACE(int, link, refuses(to), (const char *from, const char *to), (from, to))
+REPLACE(int, rename, refuses(to), (const char *from, const char *to),
+        (from, to))
