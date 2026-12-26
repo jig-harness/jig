@@ -1,4 +1,5 @@
 // The write-ahead log of the database, before a program folds it.
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import {
   chmodSync,
@@ -8,11 +9,13 @@ import {
   statSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { writeBackup } from "../backup.ts";
 import { connect, settleLog } from "../connection.ts";
 import { databaseOf } from "../database.ts";
+import { provision } from "../program.ts";
 import { openSqliteStore } from "../recover.ts";
+import { HUB_SCHEMA_VERSION } from "../version.ts";
 
 const configOf = (databasePath: string) => ({
   databasePath,
@@ -88,4 +91,40 @@ test(
     expect(readFileSync(databasePath).equals(main)).toBe(true);
     store.close();
   }),
+);
+
+/** Make the log's last commit one of an earlier schema. */
+function leaveEarlierSchema({ databasePath }: ReturnType<typeof configOf>) {
+  using keeper = new Database(databasePath, { readonly: true });
+  using look = keeper.prepare("SELECT 1 FROM sqlite_schema");
+  look.get();
+  using db = new Database(databasePath, { readwrite: true });
+  db.run(`PRAGMA user_version=${HUB_SCHEMA_VERSION - 1}`);
+}
+
+// Root reads every directory.
+test.skipIf(process.getuid?.() === 0).each(["a start", "an upgrade"])(
+  "a log that cannot be made durable is not folded by %s, also when nobody else has the database open",
+  (what) =>
+    onDatabase((config) => {
+      const { databasePath } = config;
+      serveUntilCommit(config).close();
+      if (what === "an upgrade") leaveEarlierSchema(config);
+      // A closed connection stays until its statements are collected.
+      Bun.gc(true);
+      const main = readFileSync(databasePath);
+      const log = readFileSync(`${databasePath}-wal`);
+      const folder = dirname(databasePath);
+      // SQLite works here, but nobody can flush the name of the log.
+      chmodSync(folder, 0o300);
+      try {
+        expect(() =>
+          what === "an upgrade" ? provision(config) : connect(config),
+        ).toThrow("The disk did not take");
+      } finally {
+        chmodSync(folder, 0o700);
+      }
+      expect(readFileSync(databasePath).equals(main)).toBe(true);
+      expect(readFileSync(`${databasePath}-wal`).equals(log)).toBe(true);
+    })(),
 );
