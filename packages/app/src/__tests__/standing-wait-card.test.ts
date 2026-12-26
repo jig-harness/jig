@@ -68,8 +68,8 @@ test.each([
     wait: "refused comparison",
     item: refused,
     said: [
-      "PR #7 / Commit or base moved",
-      "Commit or base moved on “Export report”",
+      "PR #7 / Comparison refused",
+      "Comparison refused on “Export report”: a machine reported a move",
       "nothing is wrong with the pull request itself",
       "when the pull request gets a new commit or its base branch moves",
     ],
@@ -161,6 +161,7 @@ test.each([
   {
     name: "unrelated check",
     item: unrelated,
+    label: "Check outside the change",
     title: "“ci: lint” failed outside the change on “Export report”",
   },
   {
@@ -169,16 +170,18 @@ test.each([
       "round:u",
       "The failed check is outside the pull request's change and did not run again in time — needs a person: PR #7 · Export report",
     ),
+    label: "Check outside the change",
     title: "A check failed outside the change on “Export report”",
   },
   {
     name: "refused comparison",
     item: refused,
-    title: "Commit or base moved on “Export report”",
+    label: "Comparison refused",
+    title: "Comparison refused on “Export report”: a machine reported a move",
   },
 ])(
   "standing-wait round card ($name) uses a plain statement title in every state",
-  async ({ item, title }) => {
+  async ({ name, item, label, title }) => {
     const oneMore = `one-more-round:${pull.workId}:${"a".repeat(40)}:2`;
     for (const [capabilities, shown] of [
       [OPERATE, { ...item, occurrenceId: oneMore }],
@@ -186,17 +189,27 @@ test.each([
       [["work.read"], { ...item, occurrenceId: oneMore }],
     ] as const) {
       const { view } = await inbox(capabilities, shown, row);
+      const rowText = view.root.querySelector(".inbox-row")?.textContent ?? "";
+      const eyebrow = view.detail.querySelector(".eyebrow")?.textContent ?? "";
       const heading = view.detail.querySelector("h2")?.textContent ?? "";
       const rowTitle =
         view.root.querySelector(".inbox-row .record-title")?.textContent ?? "";
       const guidance =
         view.detail.querySelector(".inbox-guidance")?.textContent ?? "";
+      expect(labelOf(shown)).toBe(label);
+      expect(rowText).toContain(`PR #7 · ${label}`);
+      expect(eyebrow).toBe(`PR #7 / ${label}`);
       expect(rowTitle).toBe(title);
       expect(heading).toBe(title);
       expect(heading).not.toContain("?");
       expect(guidance).not.toContain("One more round");
       expect(guidance).not.toContain("Stop here");
       expect(view.detail.textContent).not.toMatch(/take over/i);
+      if (name === "refused comparison") {
+        expect(rowText).not.toMatch(/commit or base moved/i);
+        expect(eyebrow).not.toMatch(/commit or base moved/i);
+        expect(heading).not.toMatch(/commit or base moved/i);
+      }
       view.dispose();
     }
   },

@@ -116,16 +116,32 @@ test.each([
     };
     // The whole text, so that no claim in other words can join it.
     const why = `Jig could not read enough of this pull request from GitHub ${when}, so it cannot tell whether a repair is needed until it reads the pull request again.`;
+    expect(titleOf(unread)).toBe("Jig could not read “Export report” in full");
+    expect(labelOf(unread)).toBe("Not fully read from GitHub");
     expect(whyOf(unread)).toBe(why);
     const { view } = await inbox(OPERATE, unread, {
       ...row,
       reason:
         "Jig did not get enough evidence in time, so a person takes over.",
     });
+    const rowText = view.root.querySelector(".inbox-row")?.textContent ?? "";
     const text = view.detail.textContent ?? "";
+    expect(
+      view.root.querySelector(".inbox-row .record-title")?.textContent,
+    ).toBe("Jig could not read “Export report” in full");
+    expect(rowText).toContain("PR #7 · Not fully read from GitHub");
+    expect(rowText).not.toMatch(/repairs stopped|repair handed off/i);
+    expect(view.detail.querySelector("h2")?.textContent).toBe(
+      "Jig could not read “Export report” in full",
+    );
+    expect(view.detail.querySelector(".eyebrow")?.textContent).toBe(
+      "PR #7 / Not fully read from GitHub",
+    );
     expect(text).toContain(why);
     expect(text).toContain("The last round said: outside-scope");
-    expect(text).not.toMatch(/rounds stopped|repair failed|for that reason/i);
+    expect(text).not.toMatch(
+      /rounds stopped|repairs stopped|repair handed off|repair failed|for that reason/i,
+    );
     view.dispose();
   },
 );
@@ -470,3 +486,144 @@ test("no text of the app asks to take over a pull request", () => {
     }
   }
 });
+
+test.each([
+  {
+    name: "no-progress",
+    summary: "Two repair rounds made no progress: PR #7 · Export report",
+    title: "Repairs stopped on “Export report”",
+    label: "Repair handed off",
+  },
+  {
+    name: "round-limit",
+    summary: "Repair limit reached — needs a person: PR #7 · Export report",
+    title: "Repairs stopped on “Export report”",
+    label: "Repair handed off",
+  },
+  {
+    name: "refused-at-source",
+    summary:
+      "Machines find it held or closed, Jig does not — needs a person: PR #7 · Export report",
+    title: "Repairs stopped on “Export report”",
+    label: "Repair handed off",
+  },
+  {
+    name: "wait-expired: checks",
+    summary:
+      "The checks did not finish in time — needs a person: PR #7 · Export report",
+    title: "Repairs stopped on “Export report”",
+    label: "Repair handed off",
+  },
+  {
+    name: "wait-expired: reviewer",
+    summary:
+      "The reviewer did not report in time — needs a person: PR #7 · Export report",
+    title: "Repairs stopped on “Export report”",
+    label: "Repair handed off",
+  },
+  {
+    name: "wait-expired: evidence with time",
+    summary:
+      "Jig could not read enough of it from GitHub since 2026-12-24T19:20:00Z — needs a person: PR #7 · Export report",
+    title: "Jig could not read “Export report” in full",
+    label: "Not fully read from GitHub",
+  },
+  {
+    name: "wait-expired: evidence without time",
+    summary:
+      "Jig did not get enough evidence in time — needs a person: PR #7 · Export report",
+    title: "Jig could not read “Export report” in full",
+    label: "Not fully read from GitHub",
+  },
+  {
+    name: "wait-expired: evidence without time or title",
+    summary: "Jig did not get enough evidence in time — needs a person: PR #7",
+    title: "Jig could not read PR #7 in full",
+    label: "Not fully read from GitHub",
+  },
+  {
+    name: "wait-expired: evidence without time or colon",
+    summary: "Jig did not get enough evidence in time — needs a person",
+    title: "Jig did not get enough evidence in time — needs a person",
+    label: "Not fully read from GitHub",
+  },
+  {
+    name: "wait-expired: unrelated-check (single check)",
+    summary:
+      "The failed check is outside the pull request's change and did not run again in time (“ci: lint”) — needs a person: PR #7 · Export report",
+    title: "“ci: lint” failed outside the change on “Export report”",
+    label: "Check outside the change",
+  },
+  {
+    name: "wait-expired: unrelated-check (multiple checks)",
+    summary:
+      "The failed check is outside the pull request's change and did not run again in time (“ci: lint”, “docs”) — needs a person: PR #7 · Export report",
+    title: "“ci: lint”, “docs” failed outside the change on “Export report”",
+    label: "Check outside the change",
+  },
+  {
+    name: "wait-expired: unrelated-check (no check names)",
+    summary:
+      "The failed check is outside the pull request's change and did not run again in time — needs a person: PR #7 · Export report",
+    title: "A check failed outside the change on “Export report”",
+    label: "Check outside the change",
+  },
+  {
+    name: "wait-expired: comparison-refused",
+    summary:
+      "A machine refused this head and base as moved, and neither changed in time — needs a person: PR #7 · Export report",
+    title: "Comparison refused on “Export report”: a machine reported a move",
+    label: "Comparison refused",
+  },
+  {
+    name: "wait-expired: comparison-refused without title",
+    summary:
+      "A machine refused this head and base as moved, and neither changed in time — needs a person: PR #7",
+    title: "Comparison refused on PR #7: a machine reported a move",
+    label: "Comparison refused",
+  },
+  {
+    name: "unknown future Hub round summary",
+    summary: "Something newer: PR #7 · Export report",
+    title: "Repairs stopped on “Export report”",
+    label: "Repair handed off",
+  },
+])(
+  "Hub round summary ($name) renders the expected list and card title and label",
+  async ({ summary, title, label }) => {
+    const item: ViewerInboxItem = { ...stopped, summary };
+    expect(titleOf(item)).toBe(title);
+    expect(labelOf(item)).toBe(label);
+    const { view } = await inbox(OPERATE, item, row);
+    try {
+      expect(
+        view.root.querySelector(".inbox-row .record-title")?.textContent,
+      ).toBe(title);
+      expect(view.root.querySelector(".inbox-row")?.textContent).toContain(
+        label,
+      );
+      expect(view.detail.querySelector("h2")?.textContent).toBe(title);
+      expect(view.detail.querySelector(".eyebrow")?.textContent).toContain(
+        label,
+      );
+    } finally {
+      view.dispose();
+    }
+  },
+);
+
+test.each([
+  "Jig did not get enough evidence in time — needs a person: #7 · Export report",
+  "Jig could not read enough of it from GitHub since 2026-12-24T19:20:00Z — needs a person: #7 · Export report",
+])(
+  "a non-round item with an evidence summary is not treated as an unread round: %s",
+  (summary) => {
+    const other: ViewerInboxItem = {
+      ...stopped,
+      inboxId: "exhausted:issue:github.com:1:7:1",
+      summary,
+    };
+    expect(titleOf(other)).toBe("Try “Export report” again?");
+    expect(labelOf(other)).toBe("Attempts spent");
+  },
+);

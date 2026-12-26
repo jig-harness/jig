@@ -550,7 +550,7 @@ const WAITS: Readonly<
   "comparison-refused": {
     more: redHead,
     names: "head and base",
-    asks: "Commit or base moved on “Add a sample”",
+    asks: "Comparison refused on “Add a sample”: a machine reported a move",
     prepare: (on) =>
       runRound(on, [{ outcome: "failed", roundComparisonMoved: true }]),
   },

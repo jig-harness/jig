@@ -83,9 +83,9 @@ const REFUSED = "A machine refused this head and base as moved";
 function refusedComparison(item: ViewerInboxItem): WaitWords {
   const { ref, name } = workIn(item);
   return {
-    label: "Commit or base moved",
+    label: "Comparison refused",
     ref,
-    title: `Commit or base moved on ${name}`,
+    title: `Comparison refused on ${name}: a machine reported a move`,
     why: `A machine found that this commit or its base had moved and started no repair, and Jig has seen neither change since. ${blameless("pull request itself")} ${ENDS} when the pull request gets a new commit or its base branch moves.`,
     next: nextOf(
       item,

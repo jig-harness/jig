@@ -12,6 +12,8 @@ export const oneMoreRoundOf = ({
 /** Why the rounds stopped, by how the item's summary begins. A read that lacks
  * evidence can follow a limit, and the summary does not say so: those words
  * claim nothing about earlier repairs. */
+const UNREAD_IN_TIME = "Jig did not get enough evidence in time";
+
 const STOPPED: readonly (readonly [string, string])[] = [
   [
     "Two repair rounds made no progress",
@@ -34,7 +36,7 @@ const STOPPED: readonly (readonly [string, string])[] = [
     "The repair rounds stopped because the reviewer of this commit did not report in time.",
   ],
   [
-    "Jig did not get enough evidence in time",
+    UNREAD_IN_TIME,
     "Jig could not read enough of this pull request from GitHub in time, so it cannot tell whether a repair is needed until it reads the pull request again.",
   ],
 ];
@@ -48,8 +50,9 @@ const unreadSince = ({ summary }: ViewerInboxItem): string | undefined => {
   return day && `${day} ${minute} UTC`;
 };
 
+/** Whether Jig could not read enough of this pull request, with or without a time. */
 export const isUnread = (item: ViewerInboxItem): boolean =>
-  unreadSince(item) !== undefined;
+  unreadSince(item) !== undefined || item.summary.startsWith(UNREAD_IN_TIME);
 
 export function roundsStopped(item: ViewerInboxItem): string {
   const since = unreadSince(item);

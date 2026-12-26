@@ -241,7 +241,7 @@ export function titleOf(item: ViewerInboxItem): string {
   const wait = standingWaitOf(item);
   if (wait) return wait.title;
   const read = parts(item.summary);
-  if (read && isUnread(item))
+  if (kind === "round" && read && isUnread(item))
     return `Jig could not read ${read.title ? `“${read.title}”` : read.ref} in full`;
   return read
     ? texts[kind].ask(read.title ? `“${read.title}”` : read.ref, read.lead)
