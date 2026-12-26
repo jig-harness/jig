@@ -157,6 +157,7 @@ async function shakeHands(
     ...(first.value.payload.followupQuestions
       ? { followupQuestions: true }
       : {}),
+    ...(first.value.payload.authorTrust ? { authorTrust: true } : {}),
     ...(takesTestPostgres ? { testPostgres: true } : {}),
   });
   if (!body.ok) return body;

@@ -325,6 +325,9 @@ restores, and meets each refusal that an operator can cause.
 `hub-pause-program.test.ts` fails one write of a decision under the installed
 Hub, as a full disk does, and follows it to the start that settles it. Its cases
 on PostgreSQL need `JIG_HUB_POSTGRES_TEST_URL`.
+`hub-start-wait.test.ts` starts the installed Hub while its PostgreSQL server is
+away or a cut-off session holds the lock on the decisions, also beside a second
+Hub. It needs the same variable.
 
 ## Installed Hub walkthrough on PostgreSQL
 

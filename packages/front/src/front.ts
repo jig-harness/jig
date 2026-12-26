@@ -1,6 +1,7 @@
 // Scope: the trusted front for one person's private network. Tailscale names
 // the person, this program proves itself to the Hub, and the browser can do
 // neither for itself. Only what is listed here passes in either direction.
+import { WRITE_TEXT_HEADER } from "@jig/protocol/write-check";
 import {
   FOLLOWUP_WRITES_HEADER,
   PAUSED_LANE_HEADER,
@@ -114,6 +115,7 @@ const PASSED = [
   "x-jig-review-open-comments",
   "x-jig-partial-machine-metrics",
   "x-jig-work-run-facts",
+  WRITE_TEXT_HEADER,
 ];
 const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];
 /** Read for the front's own answer and never passed on. */

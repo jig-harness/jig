@@ -99,6 +99,14 @@ const IN_DEV = [
   "stdout",
 ];
 const GATEWAY_MS = 5_000;
+/**
+ * An address that is neither a forge's nor a model's. RFC 6761 (6.4) reserves
+ * `.invalid`, so no host ever has the name. Looking up a reserved name could
+ * still send a question to a resolver; a label above the 63 octets that
+ * RFC 1035 (2.3.4) allows fits in no question, so nothing leaves the machine
+ * even when the way out admits every address.
+ */
+export const UNRELATED = `${"neither-a-forge-nor-a-model".repeat(3)}.invalid:443`;
 
 interface Mounted {
   readonly at: string;
@@ -238,7 +246,7 @@ function processProblem({ namespaces }: Expected): string | undefined {
     : "a program could gain privileges";
 }
 
-/** Only the loopback interface is there, and the one way out refuses every forge. */
+/** Only the loopback interface is there, and the one way out refuses every forge and an address that is none. */
 async function networkProblem({
   forges,
 }: Expected): Promise<string | undefined> {
@@ -252,7 +260,10 @@ async function networkProblem({
     if (status !== "403")
       return `the way out does not refuse the forge at ${forge}`;
   }
-  return undefined;
+  // A way out that refused the forges alone would still lead anywhere else.
+  return (await askGateway(GATEWAY, UNRELATED, GATEWAY_MS)) === "403"
+    ? undefined
+    : `the way out does not refuse an address that is no forge (${UNRELATED})`;
 }
 
 const environmentProblem = ({

@@ -16,7 +16,7 @@ import {
   SETTLEMENT_FAMILY,
   settlementIn,
 } from "./pull-settlement.ts";
-import { hasRetrySlot } from "./retry-slot.ts";
+import { hasRetrySlot, restIsWanted } from "./retry-slot.ts";
 import { latestEvent } from "./source-events.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { standingUntil } from "./standing-merge.ts";
@@ -32,6 +32,9 @@ export interface SettledPull {
   readonly earlier?: true;
   /** A person granted another attempt that nobody has claimed. */
   readonly granted?: true;
+  /** A person wants the rest of the issue, and the attempt that a host gave back
+   * unused can start it. */
+  readonly restWanted?: true;
   /** When a follow-up that waits for a request limit goes on. */
   readonly followupUntilMs?: number;
   /** Machines keep finding the issue held or closed, and the Hub does not. */
@@ -80,6 +83,18 @@ function countingEnd(
     : newest;
 }
 
+/** Whether another attempt is there after the newest one, and whether a person
+ * granted it or only said that they want the rest. */
+function availableAttempt(
+  db: Queries,
+  workId: string,
+  followup: SettledPull["followup"],
+): Pick<SettledPull, "granted" | "restWanted"> {
+  if (hasRetrySlot(db, workId)) return { granted: true };
+  const isOver = followup === "done" || followup === "person";
+  return isOver && restIsWanted(db, workId) ? { restWanted: true } : {};
+}
+
 function settledPull(
   db: Queries,
   ref: SourceItemRef,
@@ -108,9 +123,9 @@ function settledPull(
     prNumber: Number(pullId.split(":").at(-1)),
     settlement,
     ...(earlier ? { earlier } : {}),
-    ...(grantedAtMs !== undefined && hasRetrySlot(db, workIdOf(ref) ?? "")
-      ? { granted: true as const }
-      : {}),
+    ...(grantedAtMs === undefined
+      ? {}
+      : availableAttempt(db, workIdOf(ref) ?? "", followup?.kind)),
     ...(followup ? { followup: followup.kind } : {}),
     ...(followup?.kind === "waiting"
       ? { followupUntilMs: followup.untilMs }

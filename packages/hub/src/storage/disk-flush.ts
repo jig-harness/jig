@@ -3,8 +3,11 @@ import {
   closeSync,
   constants,
   fsync as fsyncFile,
+  fsyncSync,
   openSync,
+  readSync,
   realpathSync,
+  writeSync,
 } from "node:fs";
 import { open } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -57,6 +60,30 @@ export function walFlusher(databasePath: string) {
       file = undefined;
     },
   };
+}
+
+const rewriteBytes = 1024 * 1024;
+
+/** Make everything that a file reads as now durable. After a flush that failed,
+ * Linux still answers reads with what was written and never writes it again, so
+ * whoever goes on after it builds on bytes that a power cut takes away. Written
+ * once more, they reach the disk with this flush. The bytes stay the same, so a
+ * cut in between leaves nothing worse. Nothing else may write meanwhile. */
+export function rewriteFlushed(path: string) {
+  const file = openSync(path, "r+");
+  try {
+    const bytes = Buffer.allocUnsafe(rewriteBytes);
+    for (let at = 0; ; ) {
+      const read = readSync(file, bytes, 0, bytes.length, at);
+      if (read === 0) break;
+      for (let done = 0; done < read; )
+        done += writeSync(file, bytes, done, read - done, at + done);
+      at += read;
+    }
+    fsyncSync(file);
+  } finally {
+    closeSync(file);
+  }
 }
 
 /** Overwrite the start of a file and wait until that is on the disk. */

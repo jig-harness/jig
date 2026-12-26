@@ -74,6 +74,7 @@ export function makeLoopHarness(
       join(config.state, `${config.instance}.slots`),
       join(config.state, `${config.instance}.slot.json`),
     ),
+    ownIssues: async () => new Set(),
     finish: async () => undefined,
     takeOver: async () => undefined,
     hub: {

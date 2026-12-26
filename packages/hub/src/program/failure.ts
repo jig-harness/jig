@@ -38,7 +38,7 @@ const registryHint =
   "the binding of a configured source could not be read from its registry, so nothing was restored and the Hub stays closed. The lines above name each source. Make its registry reachable, replace the token in registryTokenFile, or take the source out of the configuration. That token only has to read: a restore needs no registry-write credential. Then run again: main.js restore <configuration>";
 
 const newHub =
-  'Without a synchronous copy, no command repairs or replaces it: set up a new Hub, as the README\'s section "After the recovery log is lost" says';
+  'Only a synchronous copy, which recoveryCopyPath names, can make the log again: with one, follow the README\'s section "After the recovery log is lost", which uses main.js rebuild-log <configuration>. Without one, no command repairs or replaces the log: set up a new Hub, as the same section says';
 
 /** What happened to a recovery log in a file, and what to do next. */
 const logHints: Readonly<Record<LogFaultCode, string>> = {

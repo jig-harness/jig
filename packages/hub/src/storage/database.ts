@@ -42,6 +42,11 @@ export interface HubDatabase {
   lastFence(): Promise<number>;
   /** Whether the last run of the log wrote this very database. */
   isLastRuns(recorded: RecordedRun | undefined): Promise<boolean>;
+  /** The session of a server that holds the lock on the decisions, or `known`
+   * while that session is there. A file has none. */
+  decider(known?: string): Promise<string | undefined>;
+  /** Refuse while a transaction of another session decides. */
+  requireUndecided(): Promise<void>;
   /** Read at one moment. */
   read<Result>(read: (db: Queries) => Result): Promise<Result>;
   /** Write a whole database's rows in one transaction, all or nothing. */
@@ -70,6 +75,8 @@ const sqliteDatabase = (config: ListenerStorageConfig): HubDatabase => {
       inspectDatabase(databasePath, openWaitMs).progress.fence,
     isLastRuns: async (recorded) =>
       sameDatabase(databasePath, recorded, openWaitMs),
+    decider: async () => undefined,
+    requireUndecided: async () => undefined,
     read: async (read) => readStored(config, read),
     fill(write) {
       const { sqlite } = connect(config);

@@ -4,6 +4,7 @@
 // replies to its review, or for the follow-up of a merge what it writes to the
 // tracker. The agent has none of this: not the token, not the repository copy
 // and no say in where the work goes.
+import { sentTextIn } from "./sent-text.ts";
 import type {
   WorkPublicationApprovedEvent,
   WorkResultRequest,
@@ -938,6 +939,8 @@ export function createPublisher(options: PublisherOptions) {
         now(),
       );
     },
+
+    sentText: sentTextIn(publications, instanceId, allowed),
 
     /** What the destination shows of an effect the ledger handed over before
      * this program last ended. Nothing, when it proves nothing. */

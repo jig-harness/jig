@@ -50,6 +50,7 @@ const BESIDE = new Map<string, string>([
   // The registry gives this one to the feed listener alone.
   ["auth POST /feed/inbox", "inbox.post"],
   ["host POST /v1/rollout/switch", "rollout.switch"],
+  ["host POST /v1/effect/sent-text", "effect.sent-text"],
   ...Object.entries({
     "/feed/health/deliveries": "health.deliveries",
     "/feed/health/stall": "health.stall",

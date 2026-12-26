@@ -27,6 +27,7 @@ const QUARANTINE_OPERATIONS = new Set([
   "effect.status",
   "effect.abandon",
   "effect.reconcile",
+  "effect.sent-text",
   "effect.escalate",
   "tracker.observed",
   "forge.observed",

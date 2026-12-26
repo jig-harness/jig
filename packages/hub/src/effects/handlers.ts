@@ -13,6 +13,7 @@ import {
   isEffectStatusRequest,
 } from "@jig/protocol/contract";
 import { effectDigest } from "@jig/protocol/effect-journal";
+import { isSentTextRequest } from "@jig/protocol/sent-text";
 import { readPublicKey } from "@jig/protocol/host-proof";
 import type { IdentityContext } from "../identity/context.ts";
 import { reply } from "../identity/joins.ts";
@@ -37,6 +38,7 @@ type Operation =
   | "effect.status"
   | "effect.reconcile"
   | "effect.abandon"
+  | "effect.sent-text"
   | "effect.escalate";
 
 /** The refusals that answer whether the effect may happen. */
@@ -394,6 +396,28 @@ export function effectHandlers(
       return reply(context, message, "effect.abandoned", {
         reservationId,
         abandonedAtMs: now(),
+      });
+    },
+
+    async "effect.sent-text"(request) {
+      const { message } = request;
+      if (!isSentTextRequest(message))
+        throw new RequestRefusal("invalid-request");
+      const { host } = caller(request);
+      const { reservationId, invocationId, sent } = message.payload;
+      const { workId, attempt } = owned(host.hostId, reservationId);
+      const result = await hub.recordSentText({
+        ...host,
+        reservationId,
+        invocationId,
+        workId,
+        attempt,
+        sent,
+      });
+      if (!result.ok) throw requestRefusal(result.code);
+      return reply(context, message, "effect.sent-text", {
+        reservationId,
+        recordedAtMs: now(),
       });
     },
 

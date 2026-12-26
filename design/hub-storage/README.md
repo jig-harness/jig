@@ -825,6 +825,19 @@ whose claim was trimmed. Nothing counts twice, and nothing is stored as zero.
 Rows trimmed before the Hub kept lineage cannot be told apart, so upkeep
 withdraws the run and claim totals of their days once, months included.
 
+The two reports of one attempt can lie on two old days and go in different
+steps. Each part of a run is counted in only one of them. The report that goes
+first therefore also leaves `countedFor` in its lineage: the revision of the
+report that stays, the parts it counted for it, and how long the run took if the
+one that stays asks a proposal for that. The other day can then be counted again
+without counting the run twice. A later revision says something new and counts
+on its own. Such a row stays for as long as the other report does, also when its
+own day has expired. From then on it is kept for that report alone: its lineage
+is `expired`, with the run it named, and `countedFor`. No walk from run to run
+finds it, and a late report contradicts it only if it names the same run. Rows
+without `countedFor` say nothing about the other report, and an older release
+ignores it.
+
 Some evidence outlives the 28 days, because something still needs it:
 
 - the current report of an item, and the checks on the head of a pull for as
@@ -955,7 +968,13 @@ enforces its rules then, so the
 - Only provisioning creates a log. A start without one is refused. So is
   provisioning beside the files that a lost log left.
 - Provisioning makes the database and the log each as a draft, and links it into
-  place when it is whole. A new database keeps a write-ahead log from then on, so
+  place when it is whole. So is the synchronous copy made, and a log that is
+  rebuilt from it. SQLite moves the write-ahead log into the main file when a
+  draft closes and does not report a full disk there, so that is done, and
+  checked, before the link. The note of a draft that already holds changes gets
+  its name before the draft does, because without it the file is refused. The
+  first open of a log that a kill left with the draft's name too takes that name
+  away. A new database keeps a write-ahead log from then on, so
   neither making it nor its first start leaves a rollback journal. Provisioning
   that finishes an empty file, or a schema without its instance row, works in
   place and can leave one. No command
@@ -970,6 +989,11 @@ enforces its rules then, so the
   A kill or a power cut during the change therefore does not look like a copy.
   The note then holds how many changes the file had counted before, so an older
   copy is still refused.
+  A change that was cut off keeps this note until a later one has ended: what
+  it wrote may be on no disk yet, and a power cut would take the file back.
+- Opening the log and its copy opens both or neither. A connection that stays
+  open after a failure would let SQLite fold the log when the process ends,
+  without a note, and the next start would refuse it.
 - A stop only records the end of the run. The first write of the next run moves
   the write-ahead log into the main file, so short runs don't add up. So does a
   serving Hub, once that log passes 4 MiB.

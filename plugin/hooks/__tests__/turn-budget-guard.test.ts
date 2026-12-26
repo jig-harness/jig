@@ -897,13 +897,12 @@ test("hooks.json registers the guard before every tool call through the plugin r
   const entry = group.hooks[0] as Entry;
   expect(entry.type).toBe("command");
   expect(entry.timeout).toBeLessThanOrEqual(15);
-  const match = /^bun "\$\{CLAUDE_PLUGIN_ROOT\}\/(hooks\/[^"]+)"$/.exec(
-    entry.command,
+  const scripts = ["runtime/drive-pass-start.ts", "hooks/turn-budget-guard.ts"];
+  expect(entry.command).toBe(
+    `bun ${scripts.map((file) => `"\${CLAUDE_PLUGIN_ROOT}/${file}"`).join(" ")}`,
   );
-  if (match === null) throw new Error(`unexpected command: ${entry.command}`);
-  const relative = String(match[1]);
-  expect(relative).toBe("hooks/turn-budget-guard.ts");
-  expect(existsSync(join(import.meta.dir, "..", "..", relative))).toBe(true);
+  for (const file of scripts)
+    expect(existsSync(join(import.meta.dir, "..", "..", file))).toBe(true);
 });
 
 test("normal tool calls do not load config-layers, js-yaml, or drive-pass-guard", () => {

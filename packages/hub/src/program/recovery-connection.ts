@@ -18,6 +18,10 @@ import { checked, Refusal } from "./failure.ts";
 
 export type Logger = Pick<BoundedLogger, "log">;
 
+/** Told of each problem that a command met, as the server or its driver names
+ * it. It decides nothing. */
+export type Meet = (problem: unknown) => void;
+
 /** The open recovery log of one command, whichever adapter keeps it. */
 export interface RecoveryConnection extends AsyncDisposable {
   readonly log: HostedRecoveryLog;
@@ -88,10 +92,19 @@ function connectPostgres(
   url: string,
   readOperatorUrl: () => string,
   logger: Logger,
+  meet: Meet | undefined,
 ): RecoveryConnection {
   const options = {
-    onDiagnostic: ({ kind }: { kind: "deadline" | "database-error" }) =>
-      logger.log({ level: "error", event: "hub.recovery", fields: { kind } }),
+    onDiagnostic({
+      kind,
+      code,
+    }: {
+      kind: "deadline" | "database-error";
+      code?: string;
+    }) {
+      logger.log({ level: "error", event: "hub.recovery", fields: { kind } });
+      meet?.({ code: code ?? kind });
+    },
   };
   const log = checked("recovery-unavailable", () =>
     openPostgresRecoveryLog(url, options),
@@ -112,7 +125,7 @@ function connectPostgres(
   };
 }
 
-export const connect = (source: RecoverySource, logger: Logger) =>
+export const connect = (source: RecoverySource, logger: Logger, meet?: Meet) =>
   "logPath" in source
     ? connectFile(source.logPath, source.copyPath, logger)
-    : connectPostgres(source.url, source.readOperatorUrl, logger);
+    : connectPostgres(source.url, source.readOperatorUrl, logger, meet);

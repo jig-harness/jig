@@ -435,7 +435,7 @@ async function threadReading(
   };
 }
 
-/** What was sent, in words. The Hub keeps only a digest of any text. */
+/** What was sent, in words. A text that its host handed over is not in them. */
 export function sentLines(target: EffectTarget): readonly string[] {
   if ("expectedNewHeadSha" in target)
     return [

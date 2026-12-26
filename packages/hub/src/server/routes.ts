@@ -15,6 +15,11 @@ import {
   isSwitchRequest,
   SWITCH_PATH,
 } from "@jig/protocol/rolling-upgrade-host";
+import {
+  isSentTextReply,
+  isSentTextRequest,
+  SENT_TEXT_PATH,
+} from "@jig/protocol/sent-text";
 import { HEALTH_DELIVERIES_ROUTE } from "@jig/protocol/delivered-usage";
 import {
   HEALTH_STALL_PATH,
@@ -100,9 +105,9 @@ function mountBinding(
   }
 }
 
-/** What a host says in a rolling upgrade. The frozen contract does not have
- * these messages, so an installation that never uses them is not concerned. */
-const ROLLOUT_ROUTES = [
+/** What a host says beside the frozen contract: in a rolling upgrade, and of
+ * the text of a write. An installation that never uses them is not concerned. */
+const HOST_ROUTES = [
   {
     name: "host.hello.v2",
     path: HELLO_V2_PATH,
@@ -119,10 +124,18 @@ const ROLLOUT_ROUTES = [
     isRequest: isSwitchRequest,
     isReply: isSwitchReply,
   },
+  {
+    name: "effect.sent-text",
+    path: SENT_TEXT_PATH,
+    kind: "effect.sent-text",
+    version: 1,
+    isRequest: isSentTextRequest,
+    isReply: isSentTextReply,
+  },
 ] as const;
 
-function mountRollout(table: ListenerRoutes): void {
-  for (const { name, path, kind, version, ...route } of ROLLOUT_ROUTES)
+function mountHostRoutes(table: ListenerRoutes): void {
+  for (const { name, path, kind, version, ...route } of HOST_ROUTES)
     addRoute(table, path, "POST", {
       audience: "host",
       name,
@@ -172,7 +185,7 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
   for (const [audience, binding] of Object.entries(bindings)) {
     mountBinding(tables, audience as Audience, binding);
   }
-  mountRollout(tables.host);
+  mountHostRoutes(tables.host);
   mountBinding(tables, "browser", {
     name: "rollout",
     routes: { [ROLLOUT_STATUS_ROUTE.name]: ROLLOUT_STATUS_ROUTE },
@@ -296,9 +309,18 @@ const WRITE_PATHS: ReadonlySet<string> = new Set(
   ),
 );
 
+/** What a host says in a few fields. */
+const SHORT_HOST_PATHS: ReadonlySet<string> = new Set([
+  SENT_TEXT_PATH,
+  "/v1/ack",
+  "/v1/work/decline",
+  "/v1/join-redeem",
+]);
+
 export function bodyLimit(listener: HubListener, path: string): number {
   if (listener === "webhooks") return 25 * 1024 * 1024;
   if (WRITE_PATHS.has(path)) return 8 * 1024;
+  if (SHORT_HOST_PATHS.has(path)) return 16 * 1024;
   switch (path) {
     case INBOX_POST_PATH:
       return MAX_INBOX_POST_BYTES;
@@ -315,10 +337,6 @@ export function bodyLimit(listener: HubListener, path: string): number {
     case "/v1/epoch":
     case "/v1/join-status":
       return 4 * 1024;
-    case "/v1/ack":
-    case "/v1/work/decline":
-    case "/v1/join-redeem":
-      return 16 * 1024;
     case "/v1/join":
       return 32 * 1024;
     case "/v1/intake/ci":

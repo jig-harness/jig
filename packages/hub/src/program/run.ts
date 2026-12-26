@@ -12,11 +12,12 @@ import { LOG_FAULT_CODES } from "../recovery-log/sqlite.ts";
 import { startHub } from "../server.ts";
 import { openAdministration } from "./administration-channel.ts";
 import {
-  holdStart,
+  fenceChecks,
   proveStart,
   requirePackage,
   requireProvisioned,
   requireRelay,
+  serveOnceAnswered,
 } from "./installed.ts";
 import { readConfig, type Config } from "./config.ts";
 import { connectConnectors } from "./connectors.ts";
@@ -68,6 +69,7 @@ import {
   stopStep,
 } from "./shutdown.ts";
 import { connectPriorities } from "./priorities-command.ts";
+import type { ServerWait } from "./server-wait.ts";
 import { createTakeOver } from "./take-over.ts";
 import { explainingCutOff } from "./unfinished-start.ts";
 import { connectSources } from "./sources.ts";
@@ -152,6 +154,8 @@ function createShutdownDeadline(
         }
       });
     },
+    /** Whether somebody asked the Hub to stop. */
+    isArmed: () => handle !== undefined,
     step(name: string) {
       step = name;
     },
@@ -216,6 +220,7 @@ async function serve(
   shutdown: Pick<ReturnType<typeof createShutdownDeadline>, "arm" | "step">,
   loopStalls: ReturnType<typeof enableLoopStalls>,
   startup: StartupLog,
+  wait: ServerWait,
 ) {
   const track = (step: string) => shutdown.step(step);
   const { server, expectedManifestDigest, expectedPackageDigest } = config;
@@ -271,7 +276,8 @@ async function serve(
         clock,
         logger,
         "reconcile",
-        checks,
+        { ...checks, ...fenceChecks(storage, wait) },
+        wait.meet,
       ),
     ),
   );
@@ -958,13 +964,15 @@ export async function run(command: "start" | "provision", args: string[]) {
       throw loaded.error;
     }
     const { config } = loaded;
-    using shutdownDeadline = createShutdownDeadline(config.shutdownMs, clock);
+    using deadline = createShutdownDeadline(config.shutdownMs, clock);
     await using _flush = stopStep(
-      (step) => shutdownDeadline.step(step),
+      (step) => deadline.step(step),
       "shutdown.flush-logger",
       { [Symbol.asyncDispose]: () => logger.idle() },
     );
-    try {
+    const isOver = () => startup.isComplete() || deadline.isArmed();
+    const wait = { config, clock, startedAtMs, logger, isOver };
+    await serveOnceAnswered(wait, async (wait) => {
       // Flush the last storage timings before reporting a clean stop.
       using loopStalls = enableLoopStalls({
         emit: (fields) =>
@@ -980,13 +988,8 @@ export async function run(command: "start" | "provision", args: string[]) {
             fields: { ...fields },
           }),
       });
-      await serve(config, clock, logger, shutdownDeadline, loopStalls, startup);
-    } catch (error) {
-      // Everything is closed again, and a stop ends the wait at once.
-      if (!startup.isComplete())
-        await holdStart(error, config, clock, startedAtMs, logger);
-      throw error;
-    }
+      await serve(config, clock, logger, deadline, loopStalls, startup, wait);
+    });
     logger.log({ level: "info", event: "hub.stopped" });
   } catch (error) {
     console.error(diagnostic(error));

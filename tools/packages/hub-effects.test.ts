@@ -283,6 +283,7 @@ test("a killed dispatcher's launch is seen ended on the machine alone, and the H
         status: away,
         abandon: away,
         reconcile: away,
+        sentText: away,
         escalate: away,
       }),
     });
