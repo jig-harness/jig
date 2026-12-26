@@ -10,7 +10,6 @@ import { join } from "node:path";
 import type { Fetch } from "../../packages/hub/src/adapters/sources/http.ts";
 import { createScriptedClock } from "../../packages/hub/src/core/__tests__/scripted-clock.ts";
 import { issueTarget } from "../../packages/hub/src/intake/index.ts";
-import { KEYS } from "../../packages/hub/src/program/source-breakers.ts";
 import { connectSources } from "../../packages/hub/src/program/sources.ts";
 import {
   jiraInstanceId,
@@ -19,7 +18,11 @@ import {
   type SourcesConfig,
 } from "../../packages/hub/src/program/sources-config.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
-import { jiraConfig, PROJECT_ID } from "../packages/hub-jira-fixture.ts";
+import {
+  CLOUD_ID,
+  jiraConfig,
+  PROJECT_ID,
+} from "../packages/hub-jira-fixture.ts";
 import {
   LINEAR_PARTITION,
   REPO,
@@ -500,7 +503,7 @@ async function runMatrixRow(
     if (expectsBreaker) {
       expect(health.hubCircuitBreakers.holds).toHaveLength(1);
       expect(health.hubCircuitBreakers.holds[0]).toMatchObject({
-        scopeId: KEYS.jira,
+        scopeId: `jira-reads.${CLOUD_ID}`,
         cause: expectedBreakerCause,
         recovery: { state: "open" },
       });

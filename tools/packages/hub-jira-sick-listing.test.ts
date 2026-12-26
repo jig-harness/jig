@@ -5,6 +5,7 @@ import { expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { startPickups } from "../../packages/hub/src/program/pickups.ts";
 import {
   blockedBy,
+  CLOUD_ID,
   type JiraRequest,
   openJiraHub,
   OTHER_PROJECT_ID,
@@ -386,10 +387,13 @@ test("a whole-site outage on the last reconciliation read opens the breaker and 
   await world.pass(() => outageAt !== null, 6 * MINUTE);
   await together(world, 5_000);
   const hold = health().hubCircuitBreakers.holds.find(
-    ({ scopeId }) => scopeId === "jira-reads",
+    ({ scopeId }) => scopeId === `jira-reads.${CLOUD_ID}`,
   );
   expect(hold).toEqual(
-    expect.objectContaining({ scopeId: "jira-reads", cause: "server-fault" }),
+    expect.objectContaining({
+      scopeId: `jira-reads.${CLOUD_ID}`,
+      cause: "server-fault",
+    }),
   );
   expect(
     (hold?.heldSinceAtMs ?? Infinity) - wallBase - (outageAt ?? 0),
