@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { type ConfiguredSource, configuredSource } from "../../intake/index.ts";
 import { createCredentialRefusals } from "../credential-refusals.ts";
 import type { DeliveryTimes } from "../delivery-times.ts";
+import { canonicalJson, trackerPartition } from "../../storage/records.ts";
 import { createSourceReads } from "../source-reads.ts";
 
 const MINUTE = 60_000;
@@ -34,6 +35,7 @@ function open(sources: readonly ConfiguredSource[] = [WIDGETS, TEAM]) {
     scanned: undefined as number | undefined,
     asked: 0,
     took: undefined as DeliveryTimes | undefined,
+    unread: new Map<string, number>(),
   };
   const refusals = createCredentialRefusals({ nowMs: () => hub.now });
   const reads = createSourceReads({
@@ -53,6 +55,7 @@ function open(sources: readonly ConfiguredSource[] = [WIDGETS, TEAM]) {
         hub.asked += 1;
         return hub.scanned;
       },
+      unreadIssues: () => hub.unread,
     },
     refusals,
     short: () => hub.short,
@@ -170,4 +173,41 @@ test("deliveries are counted only for a viewer who sees every repository they go
   ]);
   // A team that goes to no repository is not named to anybody.
   expect(JSON.stringify(of("101", "102"))).not.toContain("private-team");
+});
+
+test("names how many issues could not be read while the listing works, and hides cross-repo counts", () => {
+  const JIRA = tracker("jira.site-1", "10001", "101");
+  const SHARED = tracker("workspace-1", "team-1", "101", "102");
+  const { hub, of } = open([JIRA, SHARED]);
+  hub.read.set(JIRA, NOW).set(SHARED, NOW);
+  const jiraKey = canonicalJson([trackerPartition("jira.site-1"), "10001"]);
+  const sharedKey = canonicalJson([trackerPartition("workspace-1"), "team-1"]);
+
+  hub.unread.set(jiraKey, 1).set(sharedKey, 3);
+  const [jiraOne, sharedHidden] = of("101");
+  expect(jiraOne).toMatchObject({
+    source: "jira",
+    state: "ok",
+    reason: "1 issue could not be read. The Hub tries again by itself.",
+  });
+  // A viewer who does not see every repository of a shared team does not see its count.
+  expect(sharedHidden).toMatchObject({
+    source: "linear",
+    state: "ok",
+    reason: null,
+  });
+  expect(
+    of("101", "102").find(({ source }) => source === "linear"),
+  ).toMatchObject({
+    state: "ok",
+    reason: "3 issues could not be read. The Hub tries again by itself.",
+  });
+
+  // Changing the count updates immediately without waiting for the next minute.
+  hub.unread.set(jiraKey, 10);
+  expect(of("101")[0]?.reason).toBe(
+    "10 issues could not be read. The Hub tries again by itself.",
+  );
+  hub.unread.delete(jiraKey);
+  expect(of("101")[0]?.reason).toBeNull();
 });

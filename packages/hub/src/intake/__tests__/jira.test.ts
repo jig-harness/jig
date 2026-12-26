@@ -256,3 +256,64 @@ for (const [what, issue, project, expected] of [
     expect(await reader.issueNumbered("10001", 42, signal)).toEqual(expected);
     expect(await reader.issueNumbered("10003", 42, signal)).toBeUndefined();
   });
+
+test("single issue reads are isolated, and five faults in a row check the site", async () => {
+  const seen: { path: string; isolated: boolean | undefined }[] = [];
+  let profileFails = false;
+  const harness = createHarness();
+  const reader = createJiraReader({
+    ...CONTEXT,
+    key: TRACKER,
+    governed: harness,
+    siteRead: () => () => undefined,
+    requestId: randomUUID,
+    scope: {
+      async check() {
+        return { kind: "served", authorityGeneration: 1 };
+      },
+    },
+    async transport({ path, isolated }) {
+      seen.push({ path, isolated });
+      if (path === "/rest/api/3/myself")
+        return profileFails
+          ? { kind: "remote-failure", cause: "server-fault", exhausted: true }
+          : {
+              kind: "success",
+              value: { data: { timeZone: "UTC" } },
+            };
+      return {
+        kind: "remote-failure",
+        cause: "server-fault",
+        exhausted: !isolated,
+      };
+    },
+  });
+  const target = {
+    partition: "tracker:jira.example-cloud",
+    target: JSON.stringify(["10001", "20001"]),
+  };
+  const { signal } = new AbortController();
+  // Five single-issue faults trigger one non-isolated site check; a healthy site stays closed.
+  for (let i = 0; i < 5; i += 1) {
+    const out = await reader.read(target, signal, "poll");
+    expect(out.ok).toBe(false);
+    if (!out.ok) expect(out.failure.code).toBe("server-fault");
+  }
+  expect(seen.filter(({ path }) => path === "/rest/api/3/myself")).toEqual([
+    { path: "/rest/api/3/myself", isolated: undefined },
+  ]);
+  expect(
+    seen
+      .filter(({ path }) => path.includes("/issue/"))
+      .every(({ isolated }) => isolated === true),
+  ).toBe(true);
+
+  // When the site check also fails, it opens the breaker and returns breaker-open.
+  profileFails = true;
+  let lastCode = "";
+  for (let i = 0; i < 5; i += 1) {
+    const out = await reader.read(target, signal, "poll");
+    if (!out.ok) lastCode = out.failure.code;
+  }
+  expect(lastCode).toBe("breaker-open");
+});

@@ -13,16 +13,20 @@ interface Period {
   readonly token: string | undefined;
   /** The site reads without a usable answer in this period. */
   readonly owed: Set<string>;
+  /** When the site became readable in this period, if it has. */
+  readableAtMs: number | undefined;
 }
 
 const startPeriod = (token: string | undefined): Period => ({
   token,
   owed: new Set(JIRA_SITE_READS),
+  readableAtMs: undefined,
 });
 
 export function followJiraAccess(
   base: string,
   currentToken: () => string | undefined,
+  nowMs: () => number = () => Temporal.Now.instant().epochMilliseconds,
 ) {
   const siteAddresses = new Set(
     [...JIRA_SITE_READS].map((path) => `${base}${path}`),
@@ -47,6 +51,11 @@ export function followJiraAccess(
 
   return {
     isReadable: () => current().owed.size === 0,
+    /** When the current token first proved readable, or undefined while not. */
+    readableSinceMs: () => {
+      const active = current();
+      return active.owed.size === 0 ? active.readableAtMs : undefined;
+    },
     /** The token to send. */
     token: () => current().token,
     /** Hears each status as it arrives, so a refusal counts also when the rest
@@ -63,7 +72,10 @@ export function followJiraAccess(
     siteRead(path: string) {
       const begunIn = current();
       return () => {
-        if (current() === begunIn) begunIn.owed.delete(path);
+        if (current() !== begunIn) return;
+        begunIn.owed.delete(path);
+        if (begunIn.owed.size === 0 && begunIn.readableAtMs === undefined)
+          begunIn.readableAtMs = nowMs();
       };
     },
   };

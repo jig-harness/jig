@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import {
   type HubStorage,
+  inventoryTarget,
   openHubStorage,
 } from "../../packages/hub/src/storage/index.ts";
+import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
 import {
   accepted,
   branch,
@@ -710,4 +712,87 @@ test("an answer older than the newest confirmation of an item is refused", () =>
     sourceUpdatedAtMs: 1_100,
   });
   expect(store.sourceItem(pull.partition, pull.target)?.state).toBe("open");
+});
+
+test("unreadIssues counts only open issue gaps per partition and namespace, and accessRestoredAtMs clears older access holds", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const second = { ...issue, target: canonicalJson(["team", "item-2"]) };
+  const inv = {
+    partition: issue.partition,
+    target: inventoryTarget({ kind: "issues", namespace: "team" }),
+  };
+  expect(
+    store.recordCoverageGap({
+      ...issue,
+      reason: "server-fault",
+      holdUntilAtMs: 301_000,
+      observedAtMs: 1_000,
+      sent: true,
+    }),
+  ).toEqual(accepted);
+  expect(
+    store.recordCoverageGap({
+      ...second,
+      reason: "access-missing",
+      holdUntilAtMs: 3_601_000,
+      observedAtMs: 1_500,
+      sent: true,
+    }),
+  ).toEqual(accepted);
+  // Inventory gaps and pull gaps do not count as unread issues.
+  expect(
+    store.recordCoverageGap({
+      ...inv,
+      reason: "server-fault",
+      holdUntilAtMs: 301_000,
+      observedAtMs: 1_000,
+      sent: true,
+    }),
+  ).toEqual(accepted);
+  expect(
+    store.recordCoverageGap({
+      ...pull,
+      reason: "server-fault",
+      holdUntilAtMs: 301_000,
+      observedAtMs: 1_000,
+      sent: true,
+    }),
+  ).toEqual(accepted);
+  const key = canonicalJson([issue.partition, "team"]);
+  expect(store.unreadIssues().get(key)).toBe(2);
+
+  // Without accessRestoredAtMs both gaps are held; with accessRestoredAtMs after
+  // observedAtMs only the access-missing gap is due again.
+  const listed = [
+    { itemId: "item", updatedAtMs: 1_000, labels: null },
+    { itemId: "item-2", updatedAtMs: 1_000, labels: null },
+  ];
+  expect(
+    store.issuesToRead({
+      partition: issue.partition,
+      namespace: "team",
+      issues: listed,
+      complete: false,
+      since: 0,
+      nowMs: 2_000,
+    }),
+  ).toEqual([]);
+  expect(
+    store
+      .issuesToRead({
+        partition: issue.partition,
+        namespace: "team",
+        issues: listed,
+        complete: false,
+        since: 0,
+        nowMs: 2_000,
+        accessRestoredAtMs: 1_800,
+      })
+      .map(({ target }) => target),
+  ).toEqual([second.target]);
+
+  // Closing one issue gap drops the count to 1.
+  readNow(store, issue, [issueRead({ title: "Healed" })]);
+  expect(store.unreadIssues().get(key)).toBe(1);
 });

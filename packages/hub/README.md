@@ -3603,7 +3603,11 @@ reads Jira: it writes no label, comment or status there.
   goes through the open issues and those changed in the last day as well, which
   finds a change that Jira's search showed late. It writes the time on the clock of the token's own Jira profile,
   as Jira reads it. A search only names issues: each changed one is then read
-  directly.
+  directly. A single issue that Jira cannot read does not open the site's
+  circuit breaker or stop the listing: the other issues go on, Health stays
+  `ok` and names how many issues could not be read, and after five direct issue
+  failures in a row the Hub checks the site itself so a real outage still opens
+  the breaker.
 - **States and priorities.** The status categories To Do, In Progress and Done
   count as queued, in progress and done; a resolution such as "Won't Do" or
   "Duplicate" as cancelled. Jira's priorities Highest, High, Medium, Low and
@@ -4182,7 +4186,7 @@ repository (`sourceReads`, requested with `X-Jig-Source-Reads: 1`):
 
 | State | Meaning |
 | --- | --- |
-| `ok` | The last check and listings came through. Just after a restart it rests on the last whole scan until the first listing ends. |
+| `ok` | The last check and listings came through. Just after a restart it rests on the last whole scan until the first listing ends. When single issues could not be read, `reason` names how many (for a viewer who sees every repository the source feeds). |
 | `waiting` | The source was never read whole. |
 | `failing` | The last check or listing did not come through, or the last scan of a source that nothing lists. The Hub tries again by itself. |
 | `refused` | The source refuses the Hub's token or key. The reason says what to replace. |

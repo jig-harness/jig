@@ -5,7 +5,12 @@
 import type { ViewerHealthSummary } from "@jig/protocol/contract";
 import { type SourceKind, sourceKindOf } from "@jig/protocol/source-kind";
 import { type ConfiguredSource, scopeNamespace } from "../intake/index.ts";
-import type { RecoveredHubStorage } from "../storage/index.ts";
+import {
+  HubStorageError,
+  type RecoveredHubStorage,
+  trackerPartition,
+} from "../storage/index.ts";
+import { canonicalJson } from "../storage/records.ts";
 import type { SourceRefusals } from "./credential-refusals.ts";
 import { type DeliveryTimes, itemsKey } from "./delivery-times.ts";
 import type { SourcesConfig } from "./sources-config.ts";
@@ -23,11 +28,15 @@ const STATES: readonly State[] = ["refused", "failing", "waiting", "ok"];
 const UNMAPPED = "no-repository";
 const FAILING =
   "The last check or listing of this source did not come through. The Hub tries again by itself.";
+const unreadableReason = (count: number) =>
+  `${count} ${count === 1 ? "issue" : "issues"} could not be read. The Hub tries again by itself.`;
 
 export interface SourceReadsOptions {
   readonly config: Pick<SourcesConfig, "github">;
   readonly sources: readonly ConfiguredSource[];
-  readonly storage: Pick<RecoveredHubStorage, "lastScannedAtMs">;
+  readonly storage: Pick<RecoveredHubStorage, "lastScannedAtMs"> & {
+    readonly unreadIssues?: RecoveredHubStorage["unreadIssues"];
+  };
   readonly refusals: SourceRefusals;
   /** The sources that are not read now. */
   readonly short: () => readonly ConfiguredSource[];
@@ -67,6 +76,14 @@ const repositoriesOf = ({
  * or to none, and its count would tell of work the viewer may not see. */
 const seesAll = ({ sources }: Group, seen: ReadonlySet<string>) =>
   sources.flatMap(repositoriesOf).every((id) => id !== null && seen.has(id));
+
+const issueScopeKey = ({ subject }: ConfiguredSource) =>
+  subject.kind === "repository"
+    ? canonicalJson([trackerPartition(subject.forgeId), subject.repoId])
+    : canonicalJson([
+        trackerPartition(subject.trackerInstanceId),
+        subject.trackerNamespace,
+      ]);
 
 function groupsOf(
   config: SourceReadsOptions["config"],
@@ -145,15 +162,36 @@ export function createSourceReads({
     return readAtMs(source) === null ? "waiting" : "ok";
   }
 
-  function reasonOf(state: State, kind: SourceKind): string | null {
+  function reasonOf(
+    state: State,
+    kind: SourceKind,
+    unreadable: number,
+  ): string | null {
     if (state === "refused")
       return kind === "github" ? REFUSED_TOKEN_REASON : refusedKeyReason(kind);
-    return state === "failing" ? FAILING : null;
+    if (state === "failing") return FAILING;
+    return unreadable > 0 ? unreadableReason(unreadable) : null;
+  }
+
+  function unreadByGroup(): readonly number[] {
+    let counts: ReadonlyMap<string, number> = new Map();
+    try {
+      counts = storage.unreadIssues?.() ?? counts;
+    } catch (error) {
+      if (!(error instanceof HubStorageError)) throw error;
+    }
+    return groups.map(({ sources: read }) => {
+      let total = 0;
+      for (const key of new Set(read.map(issueScopeKey)))
+        total += counts.get(key) ?? 0;
+      return total;
+    });
   }
 
   function entryOf(
     { kind, name, sources: read }: Group,
     state: State,
+    unreadable: number,
   ): SourceRead {
     const times = read.map(readAtMs);
     const known = times.filter((time) => time !== null);
@@ -169,7 +207,7 @@ export function createSourceReads({
       name,
       state,
       readAtMs: known.length === times.length ? Math.min(...known) : null,
-      reason: reasonOf(state, kind),
+      reason: reasonOf(state, kind, unreadable),
       ...(took ? { deliveries: took } : {}),
     };
   }
@@ -187,12 +225,17 @@ export function createSourceReads({
       const found = new Set(read.map((source) => stateOf(source, unread)));
       return STATES.find((state) => found.has(state)) ?? "waiting";
     });
-    const key = JSON.stringify([Math.floor(nowMs() / MINUTE_MS), states]);
+    const unreadable = unreadByGroup();
+    const key = JSON.stringify([
+      Math.floor(nowMs() / MINUTE_MS),
+      states,
+      unreadable,
+    ]);
     if (kept?.key !== key)
       kept = {
         key,
         entries: groups.map((group, index) =>
-          entryOf(group, states[index] ?? "waiting"),
+          entryOf(group, states[index] ?? "waiting", unreadable[index] ?? 0),
         ),
       };
     return kept.entries;
@@ -211,7 +254,11 @@ export function createSourceReads({
           return [];
         if (seesAll(group, seen)) return [entry];
         const { deliveries: _hidden, ...rest } = entry;
-        return [rest];
+        return [
+          entry.state === "ok" || entry.state === "waiting"
+            ? { ...rest, reason: null }
+            : rest,
+        ];
       })
       .sort(
         (a, b) =>

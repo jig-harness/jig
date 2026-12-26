@@ -45,6 +45,11 @@ interface LinearListingOptions extends WorkNotice {
   readonly pickupLabel?: string | undefined;
   /** Whether the team's issues go to a repository, so that they are offered. */
   readonly isMapped: (teamId: string) => boolean;
+  /** When the source credential last proved readable, for clearing old access holds. */
+  readonly accessRestoredAtMs?: () => number | undefined;
+  /** Stop the pass on an issue-level `access-missing` (for trackers where a single
+   * missing issue reports `absent` or `not-visible` instead). */
+  readonly stopOnAccessMissing?: boolean;
 }
 
 interface PollPass {
@@ -77,7 +82,12 @@ export function createLinearIssueLister(
       report(result.code);
       return true;
     }
-    return result?.kind === "unread" && ENDS_PASS.includes(result.reason);
+    return (
+      result?.kind === "unread" &&
+      (ENDS_PASS.includes(result.reason) ||
+        (options.stopOnAccessMissing === true &&
+          result.reason === "access-missing"))
+    );
   }
 
   async function settleIssue(
@@ -160,6 +170,7 @@ export function createLinearIssueLister(
       issues: page.issues,
       complete: false,
       ignoreBudgetHold: foreground,
+      accessRestoredAtMs: options.accessRestoredAtMs?.(),
       nowMs: nowMs(),
     });
     const settled = await settlePage(pass, page, due, watermarks, foreground);
@@ -233,6 +244,7 @@ export function createLinearIssueLister(
       presentIds: progress.presentIds,
       since: progress.since,
       complete: true,
+      accessRestoredAtMs: options.accessRestoredAtMs?.(),
       nowMs: nowMs(),
     });
     for (const target of missing.slice(0, DIRECT_READS)) {

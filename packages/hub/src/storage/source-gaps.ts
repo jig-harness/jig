@@ -85,5 +85,26 @@ export function sourceGapOperations(db: Queries) {
         }
         return [...found.values()];
       }),
+
+    /** Open coverage gaps on issues, counted by partition and namespace. */
+    unreadIssues: (): ReadonlyMap<string, number> =>
+      readQuery(() => {
+        const rows = db.all<{ p: string; item: string }>(
+          sql`SELECT e.p,e.entity AS item FROM partition_head AS h
+            CROSS JOIN event_record AS e ON e.p=h.p
+            WHERE h.kind='tracker' AND ${openGap("e")}`,
+        );
+        const counts = new Map<string, number>();
+        for (const { p, item } of rows) {
+          const parts = names(item);
+          if (parts.length !== 2) continue;
+          const [namespace, itemId] = parts;
+          if (typeof namespace !== "string" || typeof itemId !== "string")
+            continue;
+          const key = canonicalJson([p, namespace]);
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+        }
+        return counts;
+      }),
   };
 }

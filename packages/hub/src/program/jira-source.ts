@@ -58,7 +58,11 @@ export function buildJiraSource({
   const { limit, background, delivery, polling } = trackerShares(jira);
   const base = jiraBase(jira);
   const sourceInstanceId = jiraInstanceId(jira);
-  const access = followJiraAccess(base, token(jira.tokenFile));
+  const access = followJiraAccess(
+    base,
+    token(jira.tokenFile),
+    http.clock.wallMs,
+  );
   const transport = createRestTransport({
     ...http,
     fetch: access.watch(http.fetch),
@@ -115,6 +119,8 @@ export function buildJiraSource({
       reader,
       pickupLabel: jira.pickupLabel,
       isMapped: () => true,
+      accessRestoredAtMs: access.readableSinceMs,
+      stopOnAccessMissing: true,
     });
   return {
     readers: [reader],

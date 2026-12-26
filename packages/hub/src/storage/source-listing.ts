@@ -54,6 +54,9 @@ export interface IssueListing {
   /** The IDs of a complete listing whose pages were processed separately. */
   readonly presentIds?: readonly string[];
   readonly ignoreBudgetHold?: boolean;
+  /** When the source credential last proved readable. Earlier `access-missing`
+   * holds are ignored so issues blocked by an old refused token recover at once. */
+  readonly accessRestoredAtMs?: number | undefined;
   readonly nowMs: number;
   /** The partition's position before the source was asked. What the Hub wrote
    * later is as new as the listing, so only a later update time counts. */
@@ -259,7 +262,12 @@ export function sourceListingOperations(db: Queries) {
         return (
           !!gap?.open &&
           (gap.holdUntilAtMs ?? 0) > now &&
-          !(listing.ignoreBudgetHold && gap.reason === "budget-exhausted")
+          !(listing.ignoreBudgetHold && gap.reason === "budget-exhausted") &&
+          !(
+            listing.accessRestoredAtMs !== undefined &&
+            gap.reason === "access-missing" &&
+            gap.observedAtMs < listing.accessRestoredAtMs
+          )
         );
       };
       return readQuery(() => {
