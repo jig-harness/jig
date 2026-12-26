@@ -31,6 +31,8 @@
 // marker changes the document; then about two more per such marker, and never
 // more than a fixed number, the places a marker matters most to tried first.
 
+import { keepOutline, markAlphabet, markerCodec } from "./markdown-marks.ts";
+
 /** One destination and the 1-based line it starts on. */
 export interface MarkdownLink {
   target: string;
@@ -235,7 +237,11 @@ function readMarked(
   const read = new Map<string, Read[]>();
   const ends = markableEnds(content, starts);
   if (ends.length === 0) return read;
-  const markers = markerSet(unmarked.digits, ends.length);
+  const markers = markerCodec(
+    unmarked.digits,
+    ends.length,
+    "markdown-links: the file holds every Private Use Area character, so no link in it can be marked",
+  );
   const addresses = enclosedAddresses(content, starts);
   const kept = keepOutline(byPriority(content, ends, addresses), (ids) => {
     const file = markFile(content, ends, ids, addresses, markers.write);
@@ -246,7 +252,7 @@ function readMarked(
   });
   return kept === undefined
     ? read
-    : readLinks(content, ends, addresses, kept, markers.read);
+    : readLinks(content, ends, addresses, kept, markers.readEnd);
 }
 
 /** What each link of a marked render was read as, by `key`, in render order. */
@@ -291,41 +297,6 @@ function byPriority(
     .map((end, id) => ({ id, rank: rank(end) }))
     .sort((a, b) => a.rank - b.rank || a.id - b.id)
     .map(({ id }) => id);
-}
-
-/** The most marked renders one file gets, whatever its markers change. */
-const MARKED_RENDERS = 64;
-
-/**
- * The result of `attempt` for the most places it accepts: all of `ids` when
- * it accepts them, else the places found by halving, each half tried beside
- * every place already kept, earlier ids first. Every place kept was tried in
- * one attempt with all the others, so the result is that attempt's. After
- * `MARKED_RENDERS` attempts the places not yet tried are left out, so a file
- * whose markers keep changing it costs a bounded number of renders. Undefined
- * when no attempt is accepted.
- */
-function keepOutline<T>(
-  ids: number[],
-  attempt: (ids: number[]) => T | undefined,
-): T | undefined {
-  let last: T | undefined;
-  let left = MARKED_RENDERS;
-  const grow = (kept: number[], trying: number[]): number[] => {
-    if (trying.length === 0 || left === 0) return kept;
-    left--;
-    const all = [...kept, ...trying];
-    const result = attempt(all);
-    if (result !== undefined) {
-      last = result;
-      return all;
-    }
-    if (trying.length === 1) return kept;
-    const half = Math.ceil(trying.length / 2);
-    return grow(grow(kept, trying.slice(0, half)), trying.slice(half));
-  };
-  grow([], ids);
-  return last;
 }
 
 /**
@@ -423,75 +394,6 @@ const SCHEME = "jig-mark:";
 
 const EMAIL =
   /^[\w.!#$%&'*+/=?^`{|}~-]+@[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?(?:\.[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?)*$/i;
-
-/** A file whose links cannot be marked, because it holds every marker character. */
-class UnmarkableMarkdownError extends Error {}
-
-/** Enough Private Use Area characters to write a marker in. */
-const ALPHABET_SIZE = 256;
-
-/**
- * Markers for `count` places: fixed-width numbers written in `digits`, Private
- * Use Area characters the file does not hold, and the id of the marker a
- * destination ends with, if it ends with one.
- */
-function markerSet(
-  digits: string[],
-  count: number,
-): {
-  write: (id: number) => string;
-  read: (href: string) => number | undefined;
-} {
-  if (digits.length === 0 || (digits.length === 1 && count > 1))
-    throw new UnmarkableMarkdownError(
-      "markdown-links: the file holds every Private Use Area character, so no link in it can be marked",
-    );
-  let width = 1;
-  while (digits.length ** width < count) width++;
-  const values = new Map(digits.map((digit, value) => [digit, value]));
-  const write = (id: number): string => {
-    let text = "";
-    for (let left = id, place = 0; place < width; place++) {
-      text = (digits[left % digits.length] ?? "") + text;
-      left = Math.floor(left / digits.length);
-    }
-    return text;
-  };
-  const read = (href: string): number | undefined => {
-    let id = 0;
-    const tail = [...href.slice(-2 * width)].slice(-width);
-    if (tail.length !== width) return undefined;
-    for (const digit of tail) {
-      const value = values.get(digit);
-      if (value === undefined) return undefined;
-      id = id * digits.length + value;
-    }
-    return id;
-  };
-  return { write, read };
-}
-
-/**
- * Up to `ALPHABET_SIZE` Private Use Area characters `content` does not hold,
- * from the Basic Multilingual Plane's area and then planes 15 and 16.
- */
-function markAlphabet(content: string): string[] {
-  const held = new Set(
-    content.match(/[\uE000-\uF8FF\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFFD}]/gu),
-  );
-  const marks: string[] = [];
-  for (const [first, last] of [
-    [0xe000, 0xf8ff],
-    [0xf0000, 0xffffd],
-    [0x100000, 0x10fffd],
-  ] as const)
-    for (let code = first; code <= last; code++) {
-      const mark = String.fromCodePoint(code);
-      if (!held.has(mark)) marks.push(mark);
-      if (marks.length === ALPHABET_SIZE) return marks;
-    }
-  return marks;
-}
 
 /** Text with every marker digit and `SCHEME` removed. */
 function stripper(digits: string[]): (text: string) => string {

@@ -96,6 +96,36 @@ async function card(
   };
 }
 
+test("the card shows the text that was sent as the characters it is", async () => {
+  const { view, ready, text } = await card({
+    text: {
+      title: "Fix <b>it</b>",
+      text: "One\n**two** \u202e now",
+      cut: true,
+    },
+  });
+  await ready();
+  const quote = view.detail.querySelector("blockquote");
+  expect(quote?.textContent).toBe("One\n**two** ‹U+202E› now");
+  expect(quote?.children).toHaveLength(0);
+  expect(text()).toContain("Fix <b>it</b>");
+  expect(text()).toContain("only the beginning");
+  expect(text()).not.toContain("does not know the text");
+  view.dispose();
+});
+
+test("the card says that a text is not known, and only of a write that has one", async () => {
+  for (const [more, unknown] of [
+    [{ text: null }, true],
+    [{}, false],
+  ] as const) {
+    const { view, ready, text } = await card(more);
+    await ready();
+    expect(text().includes("Jig does not know the text")).toBe(unknown);
+    view.dispose();
+  }
+});
+
 test("the card shows what was sent and what GitHub shows, and records that it arrived", async () => {
   const { view, ready, text, button, settled, leave } = await card();
   await ready();

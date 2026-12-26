@@ -1692,10 +1692,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "bca34c061e0a2ad21b3141b857d46119ee9f65298673c2c279e0fb651bc58859",
+      "specSha256": "ce05dace0051c7851a0a1245d491c356452087e6c96a676d69c56d9e6397947e",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "The existing escalation is unchanged. The section only stops naming the server command as the one way to an operator decision, and the model has no escalated state."
+      "unchangedReason": "The new message carries only a text for a person. It changes no state, owner or lock of an effect, and an escalation goes on without it."
     },
     {
       "id": "OP-EFF-10",

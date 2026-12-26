@@ -4,7 +4,7 @@
 // holds for a fact whose evidence has been trimmed since.
 import { sql } from "drizzle-orm/sql";
 import { HubStorageError, type Queries, storedInteger } from "../connection.ts";
-import { canonicalJson } from "../records.ts";
+import { canonicalJson, parseStoredJson } from "../records.ts";
 import {
   type BoundaryReader,
   boundaryKey,
@@ -16,9 +16,12 @@ import {
   contentDigest,
   countedAt,
   type Evidence,
+  type Fields,
+  fields,
   kindOf,
   readEvidence,
 } from "./model.ts";
+import { oldWorkAdded } from "./old-work.ts";
 import { type Change, changeOf, evidenceChanged } from "./publish.ts";
 
 export type Fact = Omit<
@@ -64,6 +67,7 @@ export function insertFact(tx: Queries, fact: Fact) {
       ${fact.observedAtMs},${fact.coverage},${fact.workId ?? null},${fact.attempt ?? null},${fact.generation ?? null},
       ${fact.hostId ?? null},${fact.runId ?? null},${fact.parentRunId ?? null},${fact.externalActorId ?? null},NULL,
       ${boundary},${canonicalJson(fact.details)})`);
+  if (fact.partition === "work") oldWorkAdded(tx, countedAt(fact));
 }
 
 type Named = Pick<Fact, "partition" | "source" | "eventId">;
@@ -73,6 +77,8 @@ interface Trimmed {
   readonly digest: string;
   readonly boundary: string;
   readonly countedAtMs: number;
+  /** Only for a report whose own day has expired: the run it named. */
+  readonly expired: Fields | undefined;
 }
 
 /** What is left of a fact after its evidence was trimmed, newest first. */
@@ -86,8 +92,9 @@ export function trimmedFacts(
       digest: string;
       boundary: string;
       counted_ms: bigint;
+      lineage: string | null;
     }>(
-      sql`SELECT revision,digest,boundary,counted_ms FROM trimmed_evidence
+      sql`SELECT revision,digest,boundary,counted_ms,lineage FROM trimmed_evidence
         WHERE p=${partition} AND source=${source} AND event_id=${eventId} ORDER BY revision DESC`,
     )
     .map((row) => ({
@@ -95,6 +102,9 @@ export function trimmedFacts(
       digest: row.digest,
       boundary: row.boundary,
       countedAtMs: storedInteger(row.counted_ms, "trimmed_evidence.counted_ms"),
+      expired: fields(
+        fields(row.lineage && parseStoredJson(row.lineage))?.expired,
+      ),
     }));
 }
 

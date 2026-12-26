@@ -1,3 +1,4 @@
+import { WRITE_TEXT_HEADER } from "@jig/protocol/write-check";
 import {
   countLoopRead,
   measureLoopWork,
@@ -546,6 +547,7 @@ async function authenticateRequest(
     ),
     mergeFindings: headers.get("x-jig-merge-blockers") === "2",
     shownOccurrence: headers.get("x-jig-shown-occurrence") === "1",
+    writeText: headers.get(WRITE_TEXT_HEADER) === "1",
     ...deliveryHint(listener, headers, target.path),
     ...(isSignInRoute(listener, target.path)
       ? { cookies: signInCookies(headers) }
