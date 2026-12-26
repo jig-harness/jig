@@ -295,7 +295,12 @@ for (const { log, anchored } of logs) {
         );
         // The disk of the log and its copy is not mounted: that comes first.
         damage();
-        for (const name of logs) renameSync(at(name), at(`kept-${name}`));
+        const note = "recovery-copy.sqlite-note";
+        for (const name of logs)
+          if (name !== note) renameSync(at(name), at(`kept-${name}`));
+        // What a lost copy left behind is a sign of use too.
+        refusedAsUsed();
+        renameSync(at(note), at(`kept-${note}`));
         const output = hub.refused("start", "unfinished-first-start");
         for (const name of ["recovery-log.sqlite", "recovery-copy.sqlite"])
           expect(output).toContain(at(name));

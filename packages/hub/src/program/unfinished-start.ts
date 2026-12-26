@@ -15,6 +15,10 @@ type Store = Pick<
 const isAbsent = (path: string) =>
   statSync(path, { throwIfNoEntry: false }) === undefined;
 
+/** Whether a log or its copy is gone, and nothing beside it says it was there. */
+const neverWas = (path: string) =>
+  ["", "-wal", "-note"].every((suffix) => isAbsent(path + suffix));
+
 /** Whether a log in a file, if there is one, says that no Hub ever served. A
  * run enters the log, and its synchronous copy, before it decides anything. */
 async function isUnusedLog({
@@ -25,19 +29,13 @@ async function isUnusedLog({
   // A log on a server outlives these files. Should it hold a run, the next
   // start after the step asks for a restore, which repeats every decision.
   if (recoveryLogPath === undefined) return true;
-  const copyPath =
-    recoveryCopyPath === undefined || isAbsent(recoveryCopyPath)
-      ? undefined
-      : recoveryCopyPath;
-  if (isAbsent(recoveryLogPath))
-    return (
-      copyPath === undefined &&
-      ["-wal", "-note"].every((name) => isAbsent(recoveryLogPath + name))
-    );
-  // Opened together, a log that is behind its copy or not its own is refused.
+  const noCopy = recoveryCopyPath === undefined || neverWas(recoveryCopyPath);
+  if (isAbsent(recoveryLogPath)) return noCopy && neverWas(recoveryLogPath);
+  // Opened together, a log that is behind its copy is refused, and so is a copy
+  // that is another log's or has lost its main file.
   using coordinator = openSqliteRecoveryCoordinator(
     recoveryLogPath,
-    copyPath === undefined ? {} : { copyPath },
+    noCopy ? {} : { copyPath: recoveryCopyPath },
   );
   const run = await coordinator.readRun(storage.instance.instanceId);
   return run.ok && run.value === undefined;
