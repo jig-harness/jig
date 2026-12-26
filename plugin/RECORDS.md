@@ -116,6 +116,20 @@ person, so it can be `null` and `gaps` never explains that: the round's
 comments were not all read, or the mark was already unknown and the round read
 no comment.
 
+An entry may also carry optional `grounds`, the reading for every severe
+finding (`high` or `blocker`) the round enumerated: beside its `severity`,
+`status` is `present`, `absent` or `unreadable`, and the four `grounds`
+(`where`, `what`, `when`, `soWhat`) each read the same. A text that cannot be
+read is `unreadable`, never `absent` or `present`. It is a recorded
+observation only: no outcome, ladder verdict, brake, park or exit code reads
+it, and an old record without the field still loads. The drive's keyed
+`ladderVerdicts` can carry `severity`, an automatic field reading in
+`grounds`, or the pass's aggregate judgment in `passGrounds`. For an
+absent reading with a measured ladder round, `loweredStance` records the
+counterfactual with the same policy and inputs. An entry with `observed: true`
+holds the pass's judgment of a finding the ladder did not judge; its stance is
+always `declined`, so it admits no hold.
+
 No gate, brake or re-arm reads these records, and they cost nothing else its
 place. A ledger too large for its comment first keeps the newest three entries
 and then none, before any other field is cut. `cut` names either, unless the

@@ -87,7 +87,7 @@ import {
   type UnstampedSkipPolicyProof,
 } from "./reviewed-sha.ts";
 import { readHeldEvidence, isFindingHoldCurrent } from "./held-evidence.ts";
-import { roundEvidence } from "./round-evidence.ts";
+import { applyRoundEvidence, roundEvidence } from "./round-evidence.ts";
 import { standingParkGate } from "./standing-park.ts";
 import { budgetParkReason } from "../state/budget-decision.ts";
 import {
@@ -1016,8 +1016,7 @@ async function evaluateFresh(
       (f) => !isFindingHoldCurrent(heldEvidence, f.fingerprint),
     ),
   );
-  report.openThreadPaths = evidence.paths;
-  report.roundSevere = evidence.severe;
+  applyRoundEvidence(report, evidence);
 
   const liveThreads =
     report.threadsOpen - report.threadsParked - provisionalKeys.size;

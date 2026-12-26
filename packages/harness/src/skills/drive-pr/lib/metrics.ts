@@ -64,7 +64,20 @@
 import { isCodeScanningLogin } from "../../../shared/review-threads/code-scanning.ts";
 import type { Outcome } from "../../../shared/drive/outcome.ts";
 import { OUTCOMES } from "../../../shared/drive/outcome.ts";
-import type { CommitSample, PrSample, ReviewSample } from "./sample.ts";
+import type { CommitSample, PrSample } from "./sample.ts";
+import { initiatingBotReviews } from "./sample.ts";
+
+// Re-exported for `fractal.ts` and `fractal-metrics.ts`, which index a
+// thread's round against this population. The definition lives in
+// `sample.ts` so the loop-economy grounds report reads it without importing
+// this module, which imports that report back.
+export { initiatingBotReviews };
+import {
+  computeGroundsMetrics,
+  type GroundsMetrics,
+  type GroundsReplayInput,
+  renderGroundsMetrics,
+} from "./grounds-metrics.ts";
 import {
   type AutonomyMetrics,
   autonomyMetrics,
@@ -272,6 +285,8 @@ export interface LoopMetrics {
    * Churn over churn, so the ratio is coherent; `null` when nothing was added.
    */
   postReviewShare: number | null;
+  /** Grounds share per reviewer and the simulated ladder replay (`grounds-metrics.ts`). */
+  grounds: GroundsMetrics;
   /** What the drive decided and recovered from without a person (`metrics-autonomy.ts`). */
   autonomy: AutonomyMetrics;
 }
@@ -392,23 +407,6 @@ export function classifySiblingCommits(
 }
 
 /**
- * The reviews that mark a ROUND: initiating bot reviews with a readable head
- * and timestamp, oldest first. Exported so `fractal.ts` indexes a thread's
- * round against the identical population `rounds.reviewedHeads` counts — two
- * private copies of this filter would let "round 4" and "4 reviewed heads"
- * drift apart.
- */
-export function initiatingBotReviews(
-  reviews: ReadonlyArray<ReviewSample>,
-): ReviewSample[] {
-  return reviews
-    .filter(
-      (r) => r.isBot && r.initiating && r.oid !== "" && r.submittedAt !== "",
-    )
-    .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt));
-}
-
-/**
  * First-review time of each bot-reviewed head, in round order. Beside
  * `initiatingBotReviews` so the two never drift on what a round is.
  */
@@ -442,6 +440,8 @@ export function computeLoopMetrics(
   siblingCommitOids: ReadonlySet<string>,
   /** The drive state this clone holds for the pull request, `null` for none. */
   durable: DurableAutonomy | null = null,
+  /** The recorded verdicts and summary-only findings the grounds report reads, best-effort. */
+  groundsInput: GroundsReplayInput = {},
 ): LoopMetrics {
   // Only INITIATING bot reviews mark a round. A thread reply is recorded as a
   // review, for bots exactly as for humans — the driver's own outcome replies
@@ -610,6 +610,7 @@ export function computeLoopMetrics(
       changedFiles: sample.changedFiles,
     },
     postReviewShare: authored === 0 ? null : inducedSize.additions / authored,
+    grounds: computeGroundsMetrics(sample, groundsInput),
     autonomy: autonomyMetrics(
       sample.threads.map((t) => ({
         autonomy: t.autonomy ?? {
@@ -864,6 +865,7 @@ export function renderLoopMetrics(m: LoopMetrics): string {
   lines.push(
     `  merged     net diff ${m.merged.additions}+/${m.merged.deletions}- across ${plural(m.merged.changedFiles, "file")} (net, not churn — not comparable to the churn figures above)`,
   );
+  lines.push(...renderGroundsMetrics(m.grounds));
   lines.push(...renderAutonomyMetrics(m.autonomy));
   return `${lines.join("\n")}\n`;
 }
