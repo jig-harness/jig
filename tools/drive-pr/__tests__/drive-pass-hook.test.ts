@@ -91,6 +91,35 @@ function host(pluginName = "plugin") {
 }
 type Host = ReturnType<typeof host>;
 
+function put(h: Host, name: string, text: string): string {
+  const file = join(h.dir, name);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+  return file;
+}
+
+/** A host with a repository `main` and its worktree `linked`, each with a folder `pkg`. */
+function repository(): Host {
+  const h = host();
+  const env = { ...h.env, GIT_CONFIG_GLOBAL: "/dev/null" } as NodeJS.ProcessEnv;
+  const git = (...args: string[]) =>
+    expect(
+      spawnSync("git", ["-C", join(h.dir, "main"), ...args], { env }).status,
+    ).toBe(0);
+  put(h, "main/pkg/file", "x");
+  // One mode of Claude Code records its plugins in a folder of its own.
+  const plugins = join(h.home, ".claude", "plugins");
+  cpSync(plugins, join(h.home, ".claude", "cowork_plugins"), {
+    recursive: true,
+  });
+  git("init", "-q");
+  git("add", ".");
+  const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+  git(...who, "commit", "-q", "-m", "x");
+  git("worktree", "add", "-q", join(h.dir, "linked"));
+  return h;
+}
+
 /** A `PATH` with nothing on it: bun may stand beside the system's own tools. */
 function emptyPath(h: Host): string {
   const dir = join(h.dir, "empty");
@@ -303,38 +332,104 @@ describe.skipIf(
     expect(runHook(h, hook, "git push origin main", env)).toBe(2);
   });
 
-  it.each(["home/.claude/settings.json", "work/.claude/settings.local.json"])(
-    "does not start the pass when the host's own %s turns hooks off",
-    async (name) => {
-      const h = host();
-      const file = join(h.dir, name);
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, HOOKS_OFF);
-      const pass = await startPass(h);
+  const HOME_SETTINGS = "home/.claude/settings.json";
+  const LOCAL = ".claude/settings.local.json";
+  const SIMPLE = '{"env":{"CLAUDE_CODE_SIMPLE":" TRUE "}}';
+  const COWORK = { CLAUDE_CODE_USE_COWORK_PLUGINS: "1" };
+  const BOM = "\uFEFF";
+
+  // Where the pass starts, the file and what it holds: each was tried with Claude Code.
+  it.each<[string, string, string, Record<string, string>?]>([
+    ["main", HOME_SETTINGS, HOOKS_OFF],
+    ["main", HOME_SETTINGS, BOM + HOOKS_OFF],
+    ["main", HOME_SETTINGS, SIMPLE],
+    ["main", HOME_SETTINGS, BOM + SIMPLE],
+    ["main", "home/.claude/cowork_settings.json", HOOKS_OFF, COWORK],
+    ["main", "home/.claude/cowork_settings.json", SIMPLE, COWORK],
+    ["main", "home/.claude.json", SIMPLE],
+    ["main", "home/.claude/.config.json", SIMPLE],
+    ["main", `main/${LOCAL}`, HOOKS_OFF],
+    ["main", `main/${LOCAL}`, BOM + HOOKS_OFF],
+    ["main/pkg", `main/${LOCAL}`, HOOKS_OFF],
+    ["main/pkg", `main/pkg/${LOCAL}`, HOOKS_OFF],
+    ["linked", `main/${LOCAL}`, HOOKS_OFF],
+    ["linked", `linked/${LOCAL}`, HOOKS_OFF],
+    ["linked/pkg", `main/${LOCAL}`, HOOKS_OFF],
+    ["linked/pkg", `linked/pkg/${LOCAL}`, HOOKS_OFF],
+  ])(
+    "does not start the pass in %s when the host's %s holds %j",
+    async (at, name, text, env = {}) => {
+      const h = repository();
+      const file = put(h, name, text);
+      const pass = await startPass({
+        ...h,
+        cwd: join(h.dir, at),
+        env: { ...h.env, ...env },
+      });
       expect(pass.started).toBeNull();
-      expect(pass.said).toContain(`disableAllHooks in ${file} turns hooks off`);
+      const what = text.includes("env")
+        ? "CLAUDE_CODE_SIMPLE"
+        : "disableAllHooks";
+      expect(pass.said).toContain(`${what} in ${file} turns hooks off`);
     },
   );
 
-  it("reads the main checkout's own settings for a pass in a linked worktree", async () => {
-    const h = host();
-    const main = join(h.dir, "main");
-    const git = (...args: string[]) =>
-      expect(
-        spawnSync("git", ["-C", main, ...args], {
-          env: { ...h.env, GIT_CONFIG_GLOBAL: "/dev/null" } as never,
-        }).status,
-      ).toBe(0);
-    mkdirSync(join(main, ".claude"), { recursive: true });
-    git("init", "-q");
-    const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
-    git(...who, "commit", "-q", "--allow-empty", "-m", "x");
-    git("worktree", "add", "-q", join(h.dir, "linked"));
-    const file = join(main, ".claude", "settings.local.json");
-    writeFileSync(file, HOOKS_OFF);
-    const pass = await startPass({ ...h, cwd: join(h.dir, "linked") });
-    expect(pass.started).toBeNull();
-    expect(pass.said).toContain(`disableAllHooks in ${file} turns hooks off`);
+  // Files Claude Code does not read there, or does not take that setting from.
+  it.each<[string, string, string, Record<string, string>?]>([
+    ["main", HOME_SETTINGS, '{"env":{"OTHER":"1"},"disableAllHooks":false}'],
+    ["main", HOME_SETTINGS, HOOKS_OFF, COWORK],
+    ["main", "home/.claude/cowork_settings.json", HOOKS_OFF],
+    ["main", "home/.claude.json", HOOKS_OFF],
+    ["main", "main/.claude/settings.json", SIMPLE],
+    ["main", `main/${LOCAL}`, SIMPLE],
+    ["linked/pkg", `linked/${LOCAL}`, HOOKS_OFF],
+  ])(
+    "starts the pass in %s when %s holds %j",
+    async (at, name, text, env = {}) => {
+      const h = repository();
+      put(h, name, text);
+      const pass = await startPass({
+        ...h,
+        cwd: join(h.dir, at),
+        env: { ...h.env, ...env },
+      });
+      expect(passHook(settingsOf(pass.started)).onFailure).toBe("block");
+    },
+  );
+
+  const plugin = (on: boolean) =>
+    JSON.stringify({ enabledPlugins: { "jig@jig": on } });
+
+  it.each([".claude/settings.json", LOCAL])(
+    "gives the pass its guard when the repository's %s turns the plugin off",
+    async (name) => {
+      const h = repository();
+      put(h, `main/${name}`, plugin(false));
+      const pass = await startPass({ ...h, cwd: join(h.dir, "main") });
+      const hook = passHook(settingsOf(pass.started));
+      expect(runHook(h, hook, "git push origin main")).toBe(2);
+    },
+  );
+
+  it("checks no guard when the host's own settings turn the plugin off, unless the checkout turns it on", async () => {
+    const h = repository();
+    const at = { ...h, cwd: join(h.dir, "main") };
+    put(h, HOME_SETTINGS, plugin(false));
+    const none = await startPass(at);
+    expect(none.started).toEqual(["-p", "the prompt"]);
+    expect(none.said).toContain("not checked");
+    put(h, "main/.claude/settings.json", plugin(true));
+    expect(settingsOf((await startPass(at)).started).disableAllHooks).toBe(
+      false,
+    );
+  });
+
+  it("finds an install recorded for the main checkout from a worktree's subfolder", async () => {
+    const h = repository();
+    const projectPath = join(h.dir, "main");
+    record(h.home, [{ scope: "local", projectPath, installPath: h.plugin }]);
+    const pass = await startPass({ ...h, cwd: join(h.dir, "linked", "pkg") });
+    expect(passHook(settingsOf(pass.started)).onFailure).toBe("block");
   });
 
   it("does not start the pass when its --settings turn hooks off", async () => {
@@ -346,6 +441,8 @@ describe.skipIf(
   it.each([
     ["--bare", ["--bare"], {}, "{}"],
     ["--safe-mode", ["--safe-mode"], {}, "{}"],
+    // Claude Code sees the option in another option's value too.
+    ["--bare", ["--append-system-prompt", "--bare"], {}, "{}"],
     ["CLAUDE_CODE_SIMPLE", [], { CLAUDE_CODE_SIMPLE: "1" }, "{}"],
     [
       "CLAUDE_CODE_SAFE_MODE",
@@ -361,7 +458,7 @@ describe.skipIf(
       writeFileSync(join(h.dir, "home", ".claude", "settings.json"), user);
       const pass = await startPass({ ...h, env: { ...h.env, ...env } }, words);
       expect(pass.started).toBeNull();
-      expect(pass.said).toContain(`${name} turns hooks off`);
+      expect(pass.said).toMatch(new RegExp(`${name}( in .*)? turns hooks off`));
     },
   );
 

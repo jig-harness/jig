@@ -11,7 +11,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
 
 /** This plugin's name, the prefix its skills are invoked by. */
@@ -22,12 +22,16 @@ const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /** Where skills are looked for. */
 export interface SkillSearch {
-  /** The repository root, whose `.claude/skills` and `.agents/skills` hold its project skills. */
+  /** The folder a session starts in, mostly the repository root, whose `.claude/skills` and `.agents/skills` hold its project skills. */
   root: string;
   /** Claude Code's configuration directory (`CLAUDE_CONFIG_DIR`, else `~/.claude`). */
   claudeDir: string;
   /** Where Claude Code records its plugins, when not in `claudeDir`. */
   pluginsDir?: string;
+  /** Claude Code's user settings file, when not `settings.json` in `claudeDir`. */
+  userSettings?: string;
+  /** Claude Code's own configuration file, whose `env` block it applies too. */
+  globalConfig?: string;
   /** Codex's home (`CODEX_HOME`, else `~/.codex`). */
   codexDir: string;
   /** The user's home, whose `.agents/skills` holds skills either tool reads. */
@@ -40,6 +44,10 @@ export interface SkillSearch {
   platform?: NodeJS.Platform;
 }
 
+/** Whether Claude Code reads this value of an environment variable as on. */
+export const envOn = (value: unknown): boolean =>
+  /^\s*(1|true|yes|on)\s*$/i.test(String(value));
+
 /** The search for `root`, from the environment and this plugin's own place, unless a program outside the plugin says where that is. */
 export function skillSearch(
   root: string,
@@ -50,12 +58,20 @@ export function skillSearch(
   ),
 ): SkillSearch {
   const home = env.HOME ?? homedir();
+  const claudeDir = env.CLAUDE_CONFIG_DIR || join(home, ".claude");
+  // In this mode Claude Code has a settings file and a plugins folder of their own.
+  const cowork = envOn(env.CLAUDE_CODE_USE_COWORK_PLUGINS);
+  const pluginsDir =
+    env.CLAUDE_CODE_PLUGIN_CACHE_DIR ||
+    (cowork ? join(claudeDir, "cowork_plugins") : undefined);
   return {
     root,
-    claudeDir: env.CLAUDE_CONFIG_DIR || join(home, ".claude"),
-    ...(env.CLAUDE_CODE_PLUGIN_CACHE_DIR
-      ? { pluginsDir: env.CLAUDE_CODE_PLUGIN_CACHE_DIR }
+    claudeDir,
+    ...(cowork
+      ? { userSettings: join(claudeDir, "cowork_settings.json") }
       : {}),
+    globalConfig: join(env.CLAUDE_CONFIG_DIR || home, ".claude.json"),
+    ...(pluginsDir ? { pluginsDir } : {}),
     codexDir: env.CODEX_HOME || join(home, ".codex"),
     home,
     pluginSkills,
@@ -106,7 +122,8 @@ function readJson(path: string): JsonRead {
     return { status: existsSync(path) ? "invalid" : "absent" };
   }
   try {
-    const v: unknown = JSON.parse(text);
+    // Claude Code reads a file that begins with a byte order mark.
+    const v: unknown = JSON.parse(text.replace(/^\uFEFF/, ""));
     return typeof v === "object" && v !== null && !Array.isArray(v)
       ? { status: "ok", value: v as Record<string, unknown> }
       : { status: "invalid" };
@@ -116,12 +133,29 @@ function readJson(path: string): JsonRead {
   }
 }
 
+/** The object the JSON file at `path` holds, or `null` when it holds none. */
+export function readRecord(path: string): Record<string, unknown> | null {
+  const read = readJson(path);
+  return read.status === "ok" ? read.value : null;
+}
+
 /**
- * The main checkout of the repository holding `root`: Claude Code keeps
- * `settings.local.json` there, not in a linked worktree. `root` itself when it
- * is no linked worktree or the link cannot be read.
+ * The main checkout of the repository `start` is in: Claude Code keeps
+ * `settings.local.json` there, not in a linked worktree or a subfolder. `start`
+ * itself outside a repository, and in one whose root is the user's `home`.
  */
-function mainCheckout(root: string): string {
+function mainCheckout(start: string, home: string): string {
+  let at = resolve(start);
+  while (!existsSync(join(at, ".git"))) {
+    if (dirname(at) === at) return start;
+    at = dirname(at);
+  }
+  const main = linkedFrom(at);
+  return main === resolve(home) ? start : main;
+}
+
+/** The main checkout of the linked worktree `root`, or `root` itself when it is none or the link cannot be read. */
+function linkedFrom(root: string): string {
   const dotGit = join(root, ".git");
   let text: string;
   try {
@@ -158,49 +192,91 @@ function managedEnablement(
   id: string,
 ): boolean | undefined {
   const dir = managedSettingsDir(search);
+  const on = (file: string) => enablement(readRecord(file), id);
   const dropIns = entries(join(dir, "managed-settings.d"))
     .filter((f) => !f.startsWith(".") && f.endsWith(".json"))
     .sort((a, b) => a.localeCompare(b))
     .map((f) => join(dir, "managed-settings.d", f));
   let result: boolean | undefined;
   for (const file of [join(dir, "managed-settings.json"), ...dropIns])
-    result = enablement(file, id) ?? result;
+    result = on(file) ?? result;
   return result;
 }
 
-/** `enabledPlugins[id]` in the settings file at `file`, or `undefined` when it says nothing. */
-function enablement(file: string, id: string): boolean | undefined {
-  const read = readJson(file);
-  if (read.status !== "ok") return undefined;
-  const enabled = read.value.enabledPlugins;
+/** `enabledPlugins[id]` in `settings`, or `undefined` when they say nothing. */
+function enablement(
+  settings: Record<string, unknown> | null,
+  id: string,
+): boolean | undefined {
+  const enabled = settings?.enabledPlugins;
   if (typeof enabled !== "object" || enabled === null) return undefined;
   const setting = (enabled as Record<string, unknown>)[id];
   return typeof setting === "boolean" ? setting : undefined;
 }
 
 /** Where `settings.local.json` lives: the main checkout, except on Windows, which keeps it in the worktree. */
-export const localSettingsRoot = (search: SkillSearch): string =>
+const localSettingsRoot = (search: SkillSearch): string =>
   (search.platform ?? process.platform) === "win32"
     ? search.root
-    : mainCheckout(search.root);
+    : mainCheckout(search.root, search.home);
+
+/** One file Claude Code reads settings from, and what it holds. */
+export interface SettingsLayer {
+  file: string;
+  /** Whose it is: the host's, the repository's shared file, or one person's file inside the repository. */
+  from: "host" | "checkout" | "local";
+  settings: Record<string, unknown> | null;
+}
+
+/**
+ * Every file below the managed settings and `--settings` that a Claude Code
+ * session started in `search.root` reads settings from, a later one winning.
+ * This is the one list of them. Two rules are not visible in it: the shared
+ * file is that of the start folder alone, and of its own configuration file
+ * Claude Code takes only the `env` block.
+ */
+export function settingsLayers(search: SkillSearch): SettingsLayer[] {
+  const inside = (root: string, name: string) => join(root, ".claude", name);
+  const layer = (from: SettingsLayer["from"], file: string): SettingsLayer => ({
+    file,
+    from,
+    settings: readRecord(file),
+  });
+  // Claude Code prefers the older name of its configuration file where it exists.
+  const own = [
+    ...(search.globalConfig === undefined ? [] : [search.globalConfig]),
+    join(search.claudeDir, ".config.json"),
+  ].map((file) => ({
+    ...layer("host", file),
+    settings: { env: readRecord(file)?.env },
+  }));
+  return [
+    ...own,
+    layer(
+      "host",
+      search.userSettings ?? join(search.claudeDir, "settings.json"),
+    ),
+    layer("checkout", inside(search.root, "settings.json")),
+    layer("local", inside(search.root, "settings.local.json")),
+    layer("local", inside(localSettingsRoot(search), "settings.local.json")),
+  ];
+}
 
 /**
  * Whether plugin `id` is turned off for `search.root`. Managed settings
- * decide first; otherwise the last of the user's `settings.json`, the
- * repository's `.claude/settings.json` and the `.claude/settings.local.json`
- * of its main checkout that names it. An unreadable layer counts as turning
- * nothing off.
+ * decide first; otherwise the last of `layers` that names it. An unreadable
+ * layer counts as turning nothing off.
  */
-function disabled(search: SkillSearch, id: string): boolean {
+function disabled(
+  search: SkillSearch,
+  id: string,
+  layers: readonly SettingsLayer[],
+): boolean {
   const managed = managedEnablement(search, id);
   if (managed !== undefined) return !managed;
   let off = false;
-  for (const file of [
-    join(search.claudeDir, "settings.json"),
-    join(search.root, ".claude", "settings.json"),
-    join(localSettingsRoot(search), ".claude", "settings.local.json"),
-  ]) {
-    const setting = enablement(file, id);
+  for (const { settings } of layers) {
+    const setting = enablement(settings, id);
     if (setting !== undefined) off = !setting;
   }
   return off;
@@ -236,7 +312,7 @@ function appliesHere(install: unknown, search: SkillSearch): boolean {
   if (typeof i.projectPath !== "string" || i.projectPath === "") return false;
   const project = resolve(i.projectPath);
   // A project install is shared with every worktree of its repository.
-  return [search.root, mainCheckout(search.root)].some((r) =>
+  return [search.root, mainCheckout(search.root, search.home)].some((r) =>
     inside(relative(project, resolve(r))),
   );
 }
@@ -248,14 +324,20 @@ function appliesHere(install: unknown, search: SkillSearch): boolean {
  * only then is the cache scanned. A record that cannot be read or is not the
  * expected shape answers nothing.
  */
-function pluginInstalls(search: SkillSearch, plugin: string): Install[] | null {
+function pluginInstalls(
+  search: SkillSearch,
+  plugin: string,
+  layers = settingsLayers(search),
+): Install[] | null {
   const record = readJson(join(pluginsDir(search), "installed_plugins.json"));
   if (record.status === "absent") return null;
   if (record.status === "invalid") return [];
   const plugins = record.value.plugins;
   if (typeof plugins !== "object" || plugins === null) return [];
   return Object.entries(plugins)
-    .filter(([id]) => id.split("@")[0] === plugin && !disabled(search, id))
+    .filter(
+      ([id]) => id.split("@")[0] === plugin && !disabled(search, id, layers),
+    )
     .flatMap(([, installs]) =>
       (Array.isArray(installs) ? installs : []).filter(
         (i): i is Install =>
@@ -267,13 +349,19 @@ function pluginInstalls(search: SkillSearch, plugin: string): Install[] | null {
 /**
  * The folder of the copy of `plugin` a Claude Code session in `search.root`
  * loads, or `null` when its record names none: the user's own install, where
- * one directory has another beside it.
+ * one directory has another beside it. A copy that only a file inside the
+ * repository turns off is named too, because the repository's content does
+ * not decide which guard its own drive runs under.
  */
 export function loadedPluginRoot(
   search: SkillSearch,
   plugin: string,
 ): string | null {
-  const installs = pluginInstalls(search, plugin) ?? [];
+  const layers = settingsLayers(search);
+  const installs =
+    [layers, layers.filter(({ from }) => from === "host")]
+      .map((from) => pluginInstalls(search, plugin, from) ?? [])
+      .find((found) => found.length > 0) ?? [];
   const own = installs.find(
     ({ scope }) => scope !== "project" && scope !== "local",
   );

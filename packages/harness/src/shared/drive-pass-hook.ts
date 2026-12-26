@@ -22,7 +22,7 @@
  * Native Windows is left as it was: which shell runs a hook differs there.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { VALUE_OPTIONS } from "../../../../plugin/shared/drive/overlay.ts";
 import { PASS_GUARD_ENV } from "../../../../plugin/shared/drive-pass-guard.ts";
@@ -36,9 +36,11 @@ import {
 } from "../../../../plugin/shared/outcome.ts";
 import { shellQuote } from "../../../../plugin/shared/cli.ts";
 import {
+  envOn,
   loadedPluginRoot,
-  localSettingsRoot,
   PLUGIN_NAME,
+  readRecord,
+  settingsLayers,
   skillSearch,
 } from "./skill-resolve.ts";
 
@@ -70,15 +72,6 @@ function parsed(text: string): Record<string, unknown> | null {
   }
 }
 
-function read(file: string): Record<string, unknown> | null {
-  try {
-    return parsed(readFileSync(file, "utf8"));
-  } catch (error) {
-    swallow(error, "not readable; the caller says what that means");
-    return null;
-  }
-}
-
 /**
  * The values option `name` has in `argv`, each with the index of its word. The
  * word after another option that needs a value is that option's, whatever it says.
@@ -106,7 +99,8 @@ function pluginRoot(
     .map(({ value }) => resolve(cwd, value))
     .find(
       (dir) =>
-        read(join(dir, ".claude-plugin", "plugin.json"))?.name === PLUGIN_NAME,
+        readRecord(join(dir, ".claude-plugin", "plugin.json"))?.name ===
+        PLUGIN_NAME,
     );
   return own ?? loadedPluginRoot(skillSearch(cwd, env), PLUGIN_NAME);
 }
@@ -118,7 +112,7 @@ function pluginRoot(
  */
 function guardCommand(root: string): Outcome<string, "guard"> {
   const file = join(root, "hooks", "hooks.json");
-  const hooks = read(file)?.hooks;
+  const hooks = readRecord(file)?.hooks;
   const groups = isRecord(hooks) ? hooks.PreToolUse : undefined;
   const command = (Array.isArray(groups) ? groups : [])
     .flatMap((group): unknown[] =>
@@ -209,43 +203,46 @@ function withHook(
   };
 }
 
-/** The modes of Claude Code that run no hooks, by option and by environment variable. */
+/**
+ * The modes of Claude Code that run no hooks, by option and by environment
+ * variable. It looks for these options among all words of its command line,
+ * another option's value included.
+ */
 const HOOKLESS_OPTIONS = ["--bare", "--safe-mode"];
 const HOOKLESS_ENV = ["CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"];
 
 /** The variable in `env` that starts Claude Code in a mode without hooks. */
 const hooklessEnv = (env: unknown): string | undefined =>
-  isRecord(env)
-    ? HOOKLESS_ENV.find((name) =>
-        /^\s*(1|true|yes|on)\s*$/i.test(String(env[name])),
-      )
-    : undefined;
+  isRecord(env) ? HOOKLESS_ENV.find((name) => envOn(env[name])) : undefined;
 
 /**
  * What of the host's own turns hooks off, the guard with them. The pass does
- * not turn them on again: that would run the checkout's hooks too.
+ * not turn them on again: that would run the checkout's hooks too. Claude Code
+ * takes the variables of a mode from no file inside the repository.
  */
 function hooksOff(
   argv: readonly string[],
   settings: Record<string, unknown> | null,
   { cwd, env }: PassPlace,
 ): string | undefined {
-  const search = skillSearch(cwd, env);
-  const user = read(join(search.claudeDir, "settings.json"));
-  const mode =
-    HOOKLESS_OPTIONS.find((option) => argv.includes(option)) ??
-    [env, settings?.env, user?.env].map(hooklessEnv).find(Boolean);
-  if (mode !== undefined) return mode;
-  if (settings?.disableAllHooks === true)
-    return "disableAllHooks in the pass's --settings";
-  // A linked worktree has the main checkout's local settings beside its own.
-  const local = [cwd, localSettingsRoot(search)].map((root) =>
-    join(root, ".claude", "settings.local.json"),
+  const option = HOOKLESS_OPTIONS.find((word) => argv.includes(word));
+  if (option !== undefined) return option;
+  const layers = [
+    { file: "the pass's --settings", from: "host", settings },
+    ...settingsLayers(skillSearch(cwd, env)),
+  ];
+  for (const { file, from, settings: held } of [
+    { file: "the pass's environment", from: "host", settings: { env } },
+    ...layers,
+  ]) {
+    const mode = from === "host" ? hooklessEnv(held?.env) : undefined;
+    if (mode !== undefined) return `${mode} in ${file}`;
+  }
+  const off = layers.find(
+    ({ from, settings: held }) =>
+      from !== "checkout" && held?.disableAllHooks === true,
   );
-  const file = [join(search.claudeDir, "settings.json"), ...local].find(
-    (path) => read(path)?.disableAllHooks === true,
-  );
-  return file && `disableAllHooks in ${file}`;
+  return off && `disableAllHooks in ${off.file}`;
 }
 
 const isInline = (value: string): boolean => value.trimStart().startsWith("{");
@@ -257,7 +254,7 @@ function settingsOf(
 ): Record<string, unknown> | null {
   if (isInline(value)) return parsed(value);
   const file = resolve(cwd, value);
-  const settings = read(file);
+  const settings = readRecord(file);
   return settings === null ? null : rulesFrom(settings, file);
 }
 
@@ -318,7 +315,7 @@ export function guardClaudePass(
   const root = pluginRoot(argv, place);
   if (root === null) {
     console.error(
-      "drive pass guard: Claude Code records no jig plugin for this pass, so its turn-budget guard is not checked",
+      "drive pass guard: Claude Code records no jig plugin for this pass, or the host's settings turn it off, so its turn-budget guard is not checked",
     );
     return ok([...argv]);
   }
