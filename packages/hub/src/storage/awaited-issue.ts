@@ -10,7 +10,8 @@ import { takeoverOf } from "./pull-takeover.ts";
 import type { SourceItemView } from "./source-model.ts";
 import { workIdOf } from "./work-id.ts";
 
-const KEYS = /(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]*-\d+(?![A-Za-z0-9])/g;
+/** As Linear or Jira shows it. A Jira project key may hold an underscore. */
+const KEYS = /(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9_]*-\d+(?![A-Za-z0-9])/g;
 /** A longer number, such as a date with a time, counts no issues. */
 const MAX_DIGITS = 9;
 

@@ -117,7 +117,9 @@ const numberedLinear = (key = "ENG", ...ids: readonly string[]) =>
     team: { id: TEAM, key, issues: { nodes: ids.map((id) => ({ id })) } },
   });
 
-async function openJiraAdoption(options: { withLinear?: boolean } = {}) {
+async function openJiraAdoption(
+  options: { withLinear?: boolean; projectKey?: string } = {},
+) {
   const cwd = mkdtempSync(join(tmpdir(), "jig-jira-awaited-"));
   directories.push(cwd);
   const teamRepositories = options.withLinear
@@ -133,7 +135,7 @@ async function openJiraAdoption(options: { withLinear?: boolean } = {}) {
 
   const jiraRequests: string[] = [];
   const jiraState = {
-    projectKey: "PROJ",
+    projectKey: options.projectKey ?? "PROJ",
     issues: new Map<string, MockJiraIssue>(),
     /** Aliases such as an old project key before rename: `"PROJ-42" -> issue`. */
     aliases: new Map<string, MockJiraIssue>(),
@@ -142,7 +144,15 @@ async function openJiraAdoption(options: { withLinear?: boolean } = {}) {
 
   const config = readSources({
     ...sourcesConfig(cwd),
-    jira: jiraConfig(join(cwd, "jira-token")),
+    jira: {
+      ...jiraConfig(join(cwd, "jira-token")),
+      projects: {
+        [PROJECT_ID]: {
+          key: options.projectKey ?? "PROJ",
+          repositoryId: String(REPO_ID),
+        },
+      },
+    },
   });
   const harness = createHarness({ capacity: 500 });
   const clock = {
@@ -456,4 +466,27 @@ test("failed Jira answers are asked again after 10 minutes, then ever more rarel
   expect(on.askedJira("/issue/PROJ-42")).toBe(5);
   expect(on.isTaken()).toBe(false);
   expect(on.told).toEqual([`${PULL_WORK} issue-unread`]);
+});
+
+test("a Jira project key with an underscore is parsed whole and awaited", async () => {
+  await using on = await openJiraAdoption({ projectKey: "PROJ_ONE" });
+  await on.look();
+  on.putJira(
+    makeJiraIssue({
+      key: "PROJ_ONE-42",
+      projectKey: "PROJ_ONE",
+      labels: ["jig:hold"],
+    }),
+  );
+  await on.sees({
+    more: { ...botMerge(on.at(1)), title: "Do it (PROJ_ONE-42)" },
+  });
+  expect(on.issueOf()).toBe(JIRA_ISSUE);
+  expect(on.followups()).toEqual([]);
+  expect(on.askedJira("/issue/PROJ_ONE-42")).toBe(1);
+
+  // Near-miss: a suffix fragment after an underscore is not the project key.
+  const nearMiss = PULL_WORK.replace(/\d+$/, "8");
+  await on.seesPull(8, { ...botMerge(on.at(2)), title: "Do it (ONE-42)" });
+  expect(on.issueOf(nearMiss)).toBe(nearMiss.replace("pull:", "issue:"));
 });
