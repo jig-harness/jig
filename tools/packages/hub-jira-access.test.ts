@@ -8,9 +8,11 @@ import { join } from "node:path";
 import {
   GOOD,
   ISSUE,
+  ISSUE_KEY,
   openJiraReader,
   pathOf,
   PROFILE,
+  PROJECT,
   SEARCH,
 } from "./hub-jira-access-fixture.ts";
 
@@ -39,6 +41,7 @@ function openSite() {
   );
   return {
     ...site,
+    asked,
     state,
     answers,
     /** The read of one issue, which Jira answers, and what may follow it. */
@@ -202,3 +205,28 @@ test("the list of every issue pays the search only when each issue has an ID", a
   expect(await site.inventory()).toBe(true);
   expect(site.isReadable()).toBe(true);
 });
+
+test("a 401 for one issue is never read as absent even when the project read works", async () => {
+  const site = openSite();
+  site.answers.set(ISSUE, refuse(401));
+  site.answers.set(ISSUE_KEY, refuse(401));
+  const read = await site.readIssue();
+  expect(read.ok).toBe(false);
+  if (!read.ok) expect(read.failure.code).toBe("access-missing");
+  expect(await site.issueNumbered(42)).toBeUndefined();
+  expect(site.asked.filter((path) => path === PROJECT)).toEqual([]);
+});
+
+test.each([403, 404])(
+  "a %i for one issue with a good project read still means no such issue",
+  async (statusCode) => {
+    const site = openSite();
+    site.answers.set(ISSUE, refuse(statusCode));
+    site.answers.set(ISSUE_KEY, refuse(statusCode));
+    expect(await site.readIssue()).toEqual({
+      ok: true,
+      value: { kind: "absent", authorityGeneration: 1 },
+    });
+    expect(await site.issueNumbered(42)).toEqual({ teamKey: "PROJ" });
+  },
+);

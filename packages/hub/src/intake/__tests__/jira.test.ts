@@ -256,3 +256,40 @@ for (const [what, issue, project, expected] of [
     expect(await reader.issueNumbered("10001", 42, signal)).toEqual(expected);
     expect(await reader.issueNumbered("10003", 42, signal)).toBeUndefined();
   });
+
+test("a credential refusal on an issue read never queries the project or reports absent", async () => {
+  const asked: string[] = [];
+  const reader = createJiraReader({
+    ...CONTEXT,
+    key: TRACKER,
+    governed: createHarness(),
+    siteRead: () => () => undefined,
+    requestId: randomUUID,
+    scope: {
+      async check() {
+        return { kind: "served", authorityGeneration: 1 };
+      },
+    },
+    async transport({ path }) {
+      asked.push(path);
+      return path === "/rest/api/3/project/10001"
+        ? { kind: "success", value: { data: { id: "10001", key: "PROJ" } } }
+        : { kind: "refused", code: "access-missing", credentialRefused: true };
+    },
+  });
+  const { signal } = new AbortController();
+  const read = await reader.read(
+    {
+      partition: "tracker:jira.example-cloud",
+      target: JSON.stringify(["10001", "20042"]),
+    },
+    signal,
+  );
+  expect(read.ok).toBe(false);
+  if (!read.ok) expect(read.failure.code).toBe("access-missing");
+  expect(await reader.issueNumbered("10001", 42, signal)).toBeUndefined();
+  expect(asked).toEqual([
+    "/rest/api/3/issue/20042",
+    "/rest/api/3/issue/PROJ-42",
+  ]);
+});
