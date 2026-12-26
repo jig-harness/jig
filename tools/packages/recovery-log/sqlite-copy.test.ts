@@ -145,6 +145,20 @@ test("a start refuses a log that is behind its copy", async () => {
   );
 });
 
+test("a new copy beside a Hub that serves does not stop its next write", async () => {
+  using log = openSqliteRecoveryLog(path);
+  const append = async (opId: string) =>
+    expect(await log.append(entry(opId, await readHead(log)))).toMatchObject({
+      ok: true,
+    });
+  await append("first");
+  const second = join(directory, "second.sqlite");
+  createSqliteRecoveryCopy(path, second);
+  await append("second");
+  using copy = openSqliteRecoveryLog(second);
+  expect((await readHead(copy)).seq).toBe(1);
+});
+
 test("a copy that misses the last entry is brought up to date", async () => {
   {
     using log = openSqliteRecoveryLog(path, { copyPath });

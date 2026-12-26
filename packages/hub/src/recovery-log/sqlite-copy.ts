@@ -32,6 +32,7 @@ import {
   noteFile,
   RecoveryLogFault,
   rewriteWal,
+  settleWal,
   syncDirectory,
 } from "./sqlite-place.ts";
 
@@ -938,6 +939,7 @@ export function buildCopyFromSource(
     faultPath = sourcePath;
     source = support.connect(sourcePath);
     source.db.run("BEGIN IMMEDIATE");
+    settleWal(sourcePath); // The target must hold nothing the source could lose.
     const { fence } = readSingleCoordinator(source.db, sourcePath);
     let targetFence = fence;
     let targetChanges = support.countChanges(source.db);
