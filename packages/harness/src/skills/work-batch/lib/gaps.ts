@@ -15,7 +15,7 @@
 
 import { withScreenCoverage } from "../../../shared/facet-screens.ts";
 import { JIRA_TIMEOUT_MS } from "../../../shared/tracker/jira/transport.ts";
-import { swallow } from "../../../../../../plugin/shared/errors.ts";
+import { Defect, swallow } from "../../../../../../plugin/shared/errors.ts";
 import { carriedLabel } from "../../../../../../plugin/shared/pr-labels/projection.ts";
 import { currentMs } from "../../../../../../plugin/shared/time.ts";
 import type {
@@ -182,6 +182,7 @@ export async function readPool(
       ),
     };
   } catch (err) {
+    if (err instanceof Defect) throw err;
     warnings.push(
       `the labelling-gap read failed (${err instanceof Error ? err.message : String(err)}); gaps are not reported, so an area that looks drained may still hold issues with no ${policy.facets ? "priority or no " : ""}size`,
     );
@@ -293,6 +294,7 @@ export async function batchScreens(
       try {
         out.push(await withScreenCoverage(tracker, issue, signal, ["size"]));
       } catch (err) {
+        if (err instanceof Defect) throw err;
         swallow(err, `work-batch screen check failed for ${issue.identifier}`);
         failed.push({
           identifier: issue.identifier,

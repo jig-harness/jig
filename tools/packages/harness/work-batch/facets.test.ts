@@ -8,6 +8,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Defect } from "../../../../plugin/shared/errors.ts";
 import { run } from "../../../../packages/harness/src/skills/work-batch/candidates.ts";
 import {
   batchScreenAllowance,
@@ -226,6 +227,35 @@ describe("the pool, by the size facet", () => {
     expect(warnings).toEqual([
       "screen check failed for ENG-1, ENG-2, ENG-3, ENG-4, ENG-5 and 1 more (500 Internal Server Error; 502Bad[31m Gateway); whether their edit screens offer size is unknown",
     ]);
+  });
+
+  it("rethrows Defect from screen lookups on both epic and area proposals instead of turning a bug into a warning", async () => {
+    const epic = faceted("ENG-9", { labels: [...base, "epic"], isEpic: true });
+    const epicTracker = fakeTracker([epic], {
+      children: {
+        "ENG-9": [
+          faceted("ENG-10"),
+          faceted("ENG-11", { size: null, nativeType: "Bug" }),
+        ],
+      },
+    });
+    epicTracker.unavailableFacets = async () => {
+      throw new Defect("broken screen reader invariant");
+    };
+    await expect(
+      run(epicTracker, catalog(), F, "ENG-9", opts(), root()),
+    ).rejects.toThrow(Defect);
+
+    const areaTracker = fakeTracker([
+      faceted("ENG-1"),
+      faceted("ENG-2", { size: null, nativeType: "Bug" }),
+    ]);
+    areaTracker.unavailableFacets = async () => {
+      throw new Defect("broken screen reader invariant");
+    };
+    await expect(
+      run(areaTracker, catalog(), F, "billing", opts(), root()),
+    ).rejects.toThrow(Defect);
   });
 });
 
