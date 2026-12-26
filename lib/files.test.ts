@@ -668,3 +668,83 @@ test("blankCode scales near-linearly with many code-bearing definitions and inli
   const large = medianMs(() => blankCode(defDoc(4000)));
   expect(large / Math.max(small, 0.1)).toBeLessThan(7);
 });
+
+test("blankCode handles zero-padded ordered list interruptions and indented code resembling containers", () => {
+  expectBlanked([
+    [
+      "para\n01) [`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "para\n01) [                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "para\n01. [`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "para\n01. [                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "para\n01) [`7 guides total`]: /u\n",
+      "para\n01) [                ]: /u\n",
+    ],
+    [
+      "    > quote\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "           \n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "    - item\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "          \n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "\t> quote\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "        \n[                ]: /u\n\n[                ]\n",
+    ],
+  ]);
+});
+
+test("blankCode applies CommonMark tab stops, container bounds, and quote-depth blanking", () => {
+  expectBlanked([
+    // Blockquote optional space + tab advances only 2 columns (col 2 -> 4), not 4.
+    ["> \t```\n> \tx\n> \t```\n", ">     \n>   \n>     \n"],
+    [
+      "   > \t[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "   > \t[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "+ \t[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "+ \t[                ]: /u\n\n[                ]\n",
+    ],
+    // Relative indentation inside nested lists and indented definitions after a definition.
+    [
+      "* -\t[`a`]: /u1\n    [`7 guides total`]: /u2\n\n[`7 guides total`]\n",
+      "* -\t[   ]: /u1\n    [                ]: /u2\n\n[                ]\n",
+    ],
+    [
+      "[`a`]: /u1\n    [`7 guides total`]: /u2\n\n[`7 guides total`]\n",
+      "[   ]: /u1\n    [                ]: /u2\n\n[                ]\n",
+    ],
+    [
+      "[`a`]: /u1\n    * `b` [click][`7 guides total`]\n[`7 guides total`]: /u2\n\n[`a`]\n",
+      "[   ]: /u1\n    *     [click][                ]\n[                ]: /u2\n\n[   ]\n",
+    ],
+    // Literal `>` inside fenced and indented code blocks is blanked; enclosing `>` stays.
+    ["```\n> inside fence\n```\n", "   \n              \n   \n"],
+    ["> ```\n> > inside\n> ```\n", ">    \n>         \n>    \n"],
+    [">     > inside\n", ">             \n"],
+    // Blockquote exit into ordered list, new list before quote, Setext `-`, and lazy list fence.
+    [
+      "> para\n2) [`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "> para\n2) [                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "> ~~~\n> \n* >\t[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      ">    \n> \n* >\t[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "para\n-\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "para\n-\n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "2) 2) 1. a\n        - b\nc\n       > q\n    ````js\n    \n    `````\n",
+      "2) 2) 1. a\n        - b\nc\n       > q\n          \n    \n         \n",
+    ],
+    // Fence-shaped prose line above an indented code block stays intact.
+    ["[`a`]: /u\n  \t```\n-\t    code\n", "[   ]: /u\n  \t```\n          \n"],
+  ]);
+});

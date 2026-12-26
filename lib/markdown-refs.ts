@@ -12,24 +12,22 @@ import {
   MAX_LABEL_LEN,
   mergeRanges,
   parseContainerPrefix,
-  parseFenceLine,
   QUOTE_MARKERS,
+  reqToStacks,
   type SourceLine,
   utf8Bytes,
 } from "./markdown-marks.ts";
-const ATX_OR_RULE =
-  /^[ \t]*(?:#{1,6}(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
-const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
-const INDENTED_CODE = /^(?: {4}|\t)/;
+const ATX_OR_RULE = /^(?:#{1,6}(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
+const SETEXT_UNDERLINE = /^(?:=+|-+)[ \t]*$/;
 const HTML_BLOCKS: readonly [RegExp, readonly string[]][] = [
   [
-    /^ {0,3}<(?:pre|script|style|textarea)(?:[\s>]|$)/i,
+    /^<(?:pre|script|style|textarea)(?:[\s>]|$)/i,
     ["</pre>", "</script>", "</style>", "</textarea>"],
   ],
-  [/^ {0,3}<!--/, ["-->"]],
-  [/^ {0,3}<\?/, ["?>"]],
-  [/^ {0,3}<![A-Za-z]/, [">"]],
-  [/^ {0,3}<!\[CDATA\[/, ["]]>"]],
+  [/^<!--/, ["-->"]],
+  [/^<\?/, ["?>"]],
+  [/^<![A-Za-z]/, [">"]],
+  [/^<!\[CDATA\[/, ["]]>"]],
 ];
 const LABEL_LINE_BREAK = /\r?\n|\r/g;
 const PROBE_HREF_PREFIX = "#jig-ref-";
@@ -62,6 +60,7 @@ export interface LinkRefs {
   labels: RefLabel[];
   fullRefLabels: RefLabel[];
   openFenceReqs: Map<number, number[]>;
+  indentedCodeReqs: Map<number, number[]>;
 }
 
 interface ParsedLinkDef {
@@ -100,6 +99,7 @@ interface DefScan {
   fencedRanges: [number, number][];
   defRanges: [number, number][];
   openFenceReqs: Map<number, number[]>;
+  indentedCodeReqs: Map<number, number[]>;
 }
 
 interface RefCandidate {
@@ -114,6 +114,7 @@ interface DefScanState {
   htmlEnd: readonly string[] | undefined;
   htmlReq: number[];
   canStartDef: boolean;
+  afterDef: boolean;
   quoteDepth: number;
   listStacks: number[][];
   inList: boolean;
@@ -345,10 +346,10 @@ function linkDefBrackets(
   content: string,
   lines: SourceLine[],
   line: SourceLine,
+  contentOffset: number,
 ): LinkDefBrackets | undefined {
-  const prefix = parseContainerPrefix(line.text);
-  if (line.text[prefix.end] !== "[") return undefined;
-  const openBracket = line.start + prefix.end;
+  if (line.text[contentOffset] !== "[") return undefined;
+  const openBracket = line.start + contentOffset;
   const closeBracket = scanLinkLabel(content, lines, openBracket);
   if (closeBracket === undefined || content[closeBracket + 1] !== ":")
     return undefined;
@@ -405,9 +406,10 @@ function parseLinkDefAt(
   content: string,
   lines: SourceLine[],
   startLine: number,
+  contentOffset: number,
 ): ParsedLinkDef | undefined {
   const line = lines[startLine] as SourceLine;
-  const brackets = linkDefBrackets(content, lines, line);
+  const brackets = linkDefBrackets(content, lines, line, contentOffset);
   if (brackets === undefined) return undefined;
   const start = destinationStart(lines, brackets.closeBracket);
   if (start === undefined) return undefined;
@@ -465,34 +467,18 @@ function syncListStacks(
   return stacks.map((s) => s.at(-1) ?? 0);
 }
 
-function fenceOpener(line: SourceLine, req: number[]): FenceOpen | undefined {
-  const fence = parseFenceLine(line.text);
-  if (fence === undefined) return undefined;
-  if (fence.mark[0] === "`" && fence.info.includes("`")) return undefined;
-  if (fence.prefix.endCol - (req[fence.prefix.quoteDepth] ?? 0) >= 4)
-    return undefined;
-  return { mark: fence.mark, start: line.start, req };
+function fenceMarkOf(rest: string): string | undefined {
+  const ch = rest[0];
+  if (ch !== "`" && ch !== "~") return undefined;
+  let end = 1;
+  while (rest[end] === ch) end += 1;
+  if (end < 3) return undefined;
+  if (ch === "`" && rest.slice(end).includes("`")) return undefined;
+  return rest.slice(0, end);
 }
 
-function lineStructure(text: string): {
-  prefix: ContainerPrefix;
-  after: string;
-  quoteDepth: number;
-  hasList: boolean;
-  interruptsWithList: boolean;
-} {
-  const prefix = parseContainerPrefix(text);
-  return {
-    prefix,
-    after: text.slice(prefix.markerEnd),
-    quoteDepth: prefix.quoteDepth,
-    hasList: prefix.hasList,
-    interruptsWithList: prefix.interruptsWithList,
-  };
-}
-
-function htmlBlockEnd(after: string): readonly string[] | undefined {
-  for (const [start, end] of HTML_BLOCKS) if (start.test(after)) return end;
+function htmlBlockEnd(rest: string): readonly string[] | undefined {
+  for (const [start, end] of HTML_BLOCKS) if (start.test(rest)) return end;
   return undefined;
 }
 
@@ -501,9 +487,56 @@ function matchesHtmlClose(text: string, closers: readonly string[]): boolean {
   return closers.some((tag) => folded.includes(tag));
 }
 
-function isDefBoundary(text: string, p: ContainerPrefix): boolean {
-  const rest = text.slice(p.end);
+function isDefBoundary(rest: string): boolean {
   return rest.trim() === "" || ATX_OR_RULE.test(rest);
+}
+
+function startsNewQuote(prefix: ContainerPrefix, state: DefScanState): boolean {
+  if (prefix.quoteDepth > state.quoteDepth) return true;
+  for (let d = 0; d < prefix.quoteDepth; d++) {
+    if ((prefix.listStacks[d]?.length ?? 0) > 0) return true;
+    const req = state.listStacks[d]?.at(-1) ?? 0;
+    if (req > 0 && (prefix.indentCols[d] ?? 0) < req) return true;
+  }
+  return false;
+}
+
+function isSetextLine(text: string, prefix: ContainerPrefix): boolean {
+  if (prefix.indentedCode) return false;
+  const raw =
+    prefix.quoteDepth === 0
+      ? text.trimStart()
+      : text.slice(text.lastIndexOf(">", prefix.end) + 1).trimStart();
+  return SETEXT_UNDERLINE.test(raw);
+}
+
+function interruptsParagraph(
+  text: string,
+  prefix: ContainerPrefix,
+  rest: string,
+  state: DefScanState,
+): boolean {
+  if (startsNewQuote(prefix, state)) return true;
+  if (
+    !state.canStartDef &&
+    prefix.quoteDepth === state.quoteDepth &&
+    isSetextLine(text, prefix)
+  )
+    return true;
+  if (prefix.hasList) {
+    return (
+      state.inList ||
+      prefix.interruptsWithList ||
+      prefix.quoteDepth < state.quoteDepth
+    );
+  }
+  if (rest.trim() === "") return true;
+  if (prefix.indentedCode) return false;
+  return (
+    htmlBlockEnd(rest) !== undefined ||
+    ATX_OR_RULE.test(rest) ||
+    fenceMarkOf(rest) !== undefined
+  );
 }
 
 function registerDef(
@@ -523,85 +556,122 @@ function registerDef(
   scan.defLabels.push([parsed.def.labelStart, parsed.def.labelEnd]);
 }
 
-function stepOpenHtml(
-  line: SourceLine,
-  info: ReturnType<typeof lineStructure>,
-  state: DefScanState,
-): boolean {
+function stepOpenHtml(line: SourceLine, state: DefScanState): boolean {
   if (state.htmlEnd === undefined) return false;
-  if (exitsContainer(line.text, info.prefix, state.htmlReq)) {
+  const prefix = parseContainerPrefix(line.text, reqToStacks(state.htmlReq));
+  if (exitsContainer(line.text, prefix, state.htmlReq)) {
     state.htmlEnd = undefined;
+    state.afterDef = false;
     state.canStartDef = true;
     return false;
   }
   if (matchesHtmlClose(line.text, state.htmlEnd)) {
     state.htmlEnd = undefined;
+    state.afterDef = false;
     state.canStartDef = true;
   }
-  state.quoteDepth = info.quoteDepth;
+  state.quoteDepth = prefix.quoteDepth;
   return true;
 }
 
 function stepStartHtml(
-  info: ReturnType<typeof lineStructure>,
+  rest: string,
+  prefix: ContainerPrefix,
   req: number[],
   state: DefScanState,
 ): boolean {
-  const closers = htmlBlockEnd(info.after);
+  const closers = htmlBlockEnd(rest);
   if (closers === undefined) return false;
-  if (matchesHtmlClose(info.after, closers)) state.canStartDef = true;
+  if (matchesHtmlClose(rest, closers)) state.canStartDef = true;
   else {
     state.htmlEnd = closers;
     state.htmlReq = req;
     state.canStartDef = false;
   }
-  state.quoteDepth = info.quoteDepth;
+  state.quoteDepth = prefix.quoteDepth;
   return true;
 }
 
 function stepBoundaryLine(
   line: SourceLine,
   lineIndex: number,
-  info: ReturnType<typeof lineStructure>,
+  rest: string,
+  prefix: ContainerPrefix,
   req: number[],
   state: DefScanState,
   scan: DefScan,
 ): boolean {
-  const opener = fenceOpener(line, req);
-  if (opener !== undefined) {
-    scan.openFenceReqs.set(lineIndex, opener.req);
-    state.openFence = opener;
-    state.quoteDepth = info.quoteDepth;
-    return true;
-  }
-  if (isDefBoundary(line.text, info.prefix)) {
-    state.canStartDef = true;
-    state.quoteDepth = info.quoteDepth;
+  const mark = fenceMarkOf(rest);
+  if (mark !== undefined) {
+    scan.openFenceReqs.set(lineIndex, req);
+    state.openFence = { mark, start: line.start, req };
+    state.quoteDepth = prefix.quoteDepth;
     return true;
   }
   if (
     !state.canStartDef &&
-    info.quoteDepth === state.quoteDepth &&
-    SETEXT_UNDERLINE.test(info.after)
+    prefix.quoteDepth === state.quoteDepth &&
+    isSetextLine(line.text, prefix)
   ) {
     state.canStartDef = true;
+    return true;
+  }
+  if (isDefBoundary(rest)) {
+    state.canStartDef = true;
+    state.quoteDepth = prefix.quoteDepth;
     return true;
   }
   return false;
 }
 
 function updateContainerState(
-  info: ReturnType<typeof lineStructure>,
+  prefix: ContainerPrefix,
   req: number[],
   state: DefScanState,
+  newQuote: boolean,
 ): void {
-  const startsQuote = info.quoteDepth > state.quoteDepth;
   const startsList =
-    info.hasList &&
-    (state.canStartDef || state.inList || info.interruptsWithList);
-  if (startsQuote || startsList) state.canStartDef = true;
-  state.quoteDepth = info.quoteDepth;
+    prefix.hasList &&
+    ((state.canStartDef && !state.afterDef) ||
+      state.inList ||
+      prefix.interruptsWithList ||
+      prefix.quoteDepth < state.quoteDepth);
+  if (newQuote || startsList) state.canStartDef = true;
+  state.quoteDepth = prefix.quoteDepth;
   state.inList = req.some((r) => r > 0);
+}
+
+interface DefStep {
+  line: SourceLine;
+  i: number;
+  rest: string;
+  prefix: ContainerPrefix;
+  req: number[];
+  newQuote: boolean;
+  lazyAfterDef: boolean;
+}
+
+function stepSpecialBlock(
+  step: DefStep,
+  state: DefScanState,
+  scan: DefScan,
+): boolean {
+  const { line, i, rest, prefix, req, newQuote, lazyAfterDef } = step;
+  if (prefix.indentedCode) {
+    if (lazyAfterDef) return false;
+    scan.indentedCodeReqs.set(i, req);
+    state.afterDef = false;
+    updateContainerState(prefix, req, state, newQuote);
+    return true;
+  }
+  if (
+    !stepStartHtml(rest, prefix, req, state) &&
+    !stepBoundaryLine(line, i, rest, prefix, req, state, scan)
+  )
+    return false;
+  state.afterDef = false;
+  state.inList = req.some((r) => r > 0);
+  return true;
 }
 
 function stepDefLine(
@@ -612,26 +682,40 @@ function stepDefLine(
   scan: DefScan,
 ): number {
   const line = lines[i] as SourceLine;
-  const info = lineStructure(line.text);
-  if (stepOpenHtml(line, info, state)) return i;
-  const req = syncListStacks(line.text, info.prefix, state.listStacks);
-  if (
-    stepStartHtml(info, req, state) ||
-    stepBoundaryLine(line, i, info, req, state, scan)
-  )
+  if (stepOpenHtml(line, state)) return i;
+  const prefix = parseContainerPrefix(line.text, state.listStacks);
+  const rest = line.text.slice(prefix.end);
+  const newQuote = startsNewQuote(prefix, state);
+  const interrupts = interruptsParagraph(line.text, prefix, rest, state);
+  if (!state.canStartDef && !interrupts) return i;
+  const lazyAfterDef = state.afterDef && !interrupts;
+  if (lazyAfterDef && prefix.hasList) {
+    state.afterDef = false;
+    state.canStartDef = false;
     return i;
-  updateContainerState(info, req, state);
-  if (!state.canStartDef || INDENTED_CODE.test(info.after)) return i;
-  const parsed = parseLinkDefAt(content, lines, i);
+  }
+  const req = lazyAfterDef
+    ? state.listStacks.map((stack) => stack.at(-1) ?? 0)
+    : syncListStacks(line.text, prefix, state.listStacks);
+  const step = { line, i, rest, prefix, req, newQuote, lazyAfterDef };
+  if (stepSpecialBlock(step, state, scan)) return i;
+  if (!lazyAfterDef) updateContainerState(prefix, req, state, newQuote);
+  if (!state.canStartDef) return i;
+  const parsed = parseLinkDefAt(content, lines, i, prefix.end);
   if (parsed === undefined) {
+    state.afterDef = false;
     state.canStartDef = false;
     return i;
   }
   registerDef(content, parsed, scan, lines);
+  state.afterDef = true;
   state.canStartDef = true;
-  state.quoteDepth = lineStructure(
-    (lines[parsed.endLine] as SourceLine).text,
-  ).quoteDepth;
+  if (!lazyAfterDef) {
+    state.quoteDepth = parseContainerPrefix(
+      (lines[parsed.endLine] as SourceLine).text,
+      state.listStacks,
+    ).quoteDepth;
+  }
   return parsed.endLine;
 }
 
@@ -645,19 +729,21 @@ function stepOpenFence(
   const fence = state.openFence;
   if (fence === undefined) return false;
   const line = lines[i] as SourceLine;
-  const info = lineStructure(line.text);
-  if (exitsContainer(line.text, info.prefix, fence.req)) {
+  const prefix = parseContainerPrefix(line.text, reqToStacks(fence.req));
+  if (exitsContainer(line.text, prefix, fence.req)) {
     const prevEnd = i > 0 ? (lines[i - 1] as SourceLine).end : fence.start;
     scan.fencedRanges.push([fence.start, prevEnd]);
     state.openFence = undefined;
+    state.afterDef = false;
     state.canStartDef = true;
     return false;
   }
   if (isClosingFenceLine(line.text, fence.mark, fence.req)) {
     scan.fencedRanges.push([fence.start, line.end]);
     state.openFence = undefined;
+    state.afterDef = false;
     state.canStartDef = true;
-    state.quoteDepth = info.quoteDepth;
+    state.quoteDepth = prefix.quoteDepth;
   }
   return true;
 }
@@ -670,12 +756,14 @@ function scanDefBlocks(content: string, lines: SourceLine[]): DefScan {
     fencedRanges: [],
     defRanges: [],
     openFenceReqs: new Map(),
+    indentedCodeReqs: new Map(),
   };
   const state: DefScanState = {
     openFence: undefined,
     htmlEnd: undefined,
     htmlReq: [0],
     canStartDef: true,
+    afterDef: false,
     quoteDepth: 0,
     listStacks: [[]],
     inList: false,
@@ -884,6 +972,7 @@ export function collectLinkRefs(
       labels: [],
       fullRefLabels: [],
       openFenceReqs: scan.openFenceReqs,
+      indentedCodeReqs: scan.indentedCodeReqs,
     };
   const skip = mergeRanges([...scan.fencedRanges, ...scan.defRanges]);
   const candidates = scanRefCandidates(content, lines, skip);
@@ -899,5 +988,6 @@ export function collectLinkRefs(
     labels,
     fullRefLabels,
     openFenceReqs: scan.openFenceReqs,
+    indentedCodeReqs: scan.indentedCodeReqs,
   };
 }

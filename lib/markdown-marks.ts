@@ -42,13 +42,13 @@ export function leadingBackslashes(content: string, index: number): number {
 
 export interface ContainerPrefix {
   end: number;
-  markerEnd: number;
   endCol: number;
   quoteDepth: number;
   indentCols: number[];
   listStacks: number[][];
   hasList: boolean;
   interruptsWithList: boolean;
+  indentedCode: boolean;
 }
 
 export interface ParsedFence {
@@ -59,6 +59,8 @@ export interface ParsedFence {
 }
 
 const LIST_MARKER_Y = /[-+*]|\d{1,9}[.)]/y;
+const THEMATIC_BREAK_Y = /([-*_])(?:[ \t]*\1){2,}[ \t]*$/y;
+const INTERRUPT_ORDERED = /^0*1[.)]$/;
 
 function advanceHoriz(text: string, i: number, col: number): [number, number] {
   for (; i < text.length; i++) {
@@ -70,74 +72,215 @@ function advanceHoriz(text: string, i: number, col: number): [number, number] {
   return [i, col];
 }
 
+/**
+ * Step past `>` at visual column `col`, returning `[nextIndex, nextCol, baseCol]`.
+ * Visual `col` never resets so later tabs align to CommonMark 4-column stops.
+ */
 function stepQuoteMarker(
   text: string,
   i: number,
   col: number,
-): [number, number] {
+): [number, number, number] {
+  const afterGt = col + 1;
   const next = text[i + 1];
-  if (next === " ") return [i + 2, 0];
-  if (next === "\t") return [i + 2, 3 - ((col + 1) % 4)];
-  return [i + 1, 0];
+  if (next === " ") return [i + 2, afterGt + 1, afterGt + 1];
+  if (next === "\t") {
+    const tabEnd = afterGt + (4 - (afterGt % 4));
+    return [i + 2, tabEnd, afterGt + 1];
+  }
+  return [i + 1, afterGt, afterGt];
 }
 
 function matchListMarker(text: string, i: number): string | undefined {
+  THEMATIC_BREAK_Y.lastIndex = i;
+  if (THEMATIC_BREAK_Y.test(text)) return undefined;
   LIST_MARKER_Y.lastIndex = i;
   const hit = LIST_MARKER_Y.exec(text)?.[0];
   if (hit === undefined) return undefined;
   const next = text[i + hit.length];
-  return next === " " || next === "\t" ? hit : undefined;
+  return next === undefined || next === " " || next === "\t" ? hit : undefined;
 }
 
-export function parseContainerPrefix(text: string): ContainerPrefix {
+function enclosingIndent(
+  active: readonly number[] | undefined,
+  relCol: number,
+): { indent: number; matchedAll: boolean } {
+  if (active === undefined || active.length === 0)
+    return { indent: 0, matchedAll: true };
+  let indent = 0;
+  for (const r of active) {
+    if (r <= relCol) indent = r;
+    else return { indent, matchedAll: false };
+  }
+  return { indent, matchedAll: true };
+}
+
+export function reqToStacks(req: readonly number[]): number[][] {
+  return req.map((r) => (r > 0 ? [r] : []));
+}
+
+/**
+ * Parse CommonMark container markers (`>` and list markers) at the start of
+ * `text` using 4-column tab stops. When `activeStacks` is supplied, enforces
+ * the CommonMark 0..3 relative-indentation bound: 4+ columns past the active
+ * container stop marker parsing and set `indentedCode: true`.
+ */
+function levelEnclosingIndent(
+  activeStacks: readonly (readonly number[])[] | undefined,
+  depth: number,
+  relCol: number,
+  matching: boolean,
+): { indent: number; matching: boolean } {
+  if (!matching || activeStacks === undefined)
+    return { indent: 0, matching: false };
+  const res = enclosingIndent(activeStacks[depth], relCol);
+  return { indent: res.indent, matching: res.matchedAll };
+}
+
+function stepListMarker(
+  text: string,
+  i: number,
+  col: number,
+  baseCol: number,
+  hit: string,
+): { nextI: number; nextCol: number; itemIndent: number; interrupts: boolean } {
+  const afterCol = col + hit.length;
+  const [nextI, nextCol] = advanceHoriz(text, i + hit.length, afterCol);
+  const emptyItem = nextI === text.length;
+  const itemIndent =
+    emptyItem || nextCol - afterCol >= 5
+      ? afterCol - baseCol + 1
+      : nextCol - baseCol;
+  const interrupts =
+    !emptyItem && (hit.length === 1 || INTERRUPT_ORDERED.test(hit));
+  return { nextI, nextCol, itemIndent, interrupts };
+}
+
+export function parseContainerPrefix(
+  text: string,
+  activeStacks?: readonly (readonly number[])[],
+): ContainerPrefix {
   let i = 0;
   let col = 0;
-  let markerEnd = 0;
+  let baseCol = 0;
   let hasList = false;
   let interruptsWithList = false;
   let seenAtLevel = false;
+  let matching = activeStacks !== undefined;
+  let currIndent = 0;
+  let indentedCode = false;
   const indentCols = [0];
   const listStacks: number[][] = [[]];
   while (i < text.length) {
     [i, col] = advanceHoriz(text, i, col);
     const depth = indentCols.length - 1;
-    if (!seenAtLevel) indentCols[depth] = col;
+    const relCol = col - baseCol;
+    if (!seenAtLevel) {
+      indentCols[depth] = relCol;
+      const level = levelEnclosingIndent(activeStacks, depth, relCol, matching);
+      currIndent = level.indent;
+      matching = level.matching;
+    }
+    if (i >= text.length) break;
+    if (activeStacks !== undefined && relCol - currIndent >= 4) {
+      indentedCode = true;
+      break;
+    }
     if (text[i] === ">") {
-      [i, col] = stepQuoteMarker(text, i, col);
-      markerEnd = i;
+      [i, col, baseCol] = stepQuoteMarker(text, i, col);
       hasList = false;
       interruptsWithList = false;
       seenAtLevel = false;
-      indentCols.push(col);
+      currIndent = 0;
+      indentCols.push(col - baseCol);
       listStacks.push([]);
       continue;
     }
     const hit = matchListMarker(text, i);
     if (hit === undefined) break;
-    const afterCol = col + hit.length;
-    markerEnd = i + hit.length + 1;
-    [i, col] = advanceHoriz(text, i + hit.length, afterCol);
-    (listStacks[depth] as number[]).push(
-      i === text.length || col - afterCol >= 5 ? afterCol + 1 : col,
-    );
+    const step = stepListMarker(text, i, col, baseCol, hit);
+    (listStacks[depth] as number[]).push(step.itemIndent);
+    i = step.nextI;
+    col = step.nextCol;
+    currIndent = step.itemIndent;
+    if (!hasList) interruptsWithList = step.interrupts;
     hasList = true;
-    interruptsWithList = hit.length === 1 || hit === "1." || hit === "1)";
     seenAtLevel = true;
+    matching = false;
   }
   return {
     end: i,
-    markerEnd,
-    endCol: col,
+    endCol: col - baseCol,
     quoteDepth: indentCols.length - 1,
     indentCols,
     listStacks,
     hasList,
     interruptsWithList,
+    indentedCode,
   };
 }
 
-export function parseFenceLine(text: string): ParsedFence | undefined {
-  const prefix = parseContainerPrefix(text);
+/**
+ * End offset of up to `req.length - 1` leading enclosing blockquote markers at
+ * the start of `text`, respecting each level's list indent in `req`. Any `>`
+ * beyond the enclosing quote depth or indented by 4+ columns is literal code.
+ */
+function leadingQuotePrefixEnd(text: string, req: readonly number[]): number {
+  const maxQuotes = req.length - 1;
+  if (maxQuotes <= 0) return 0;
+  let i = 0;
+  let col = 0;
+  let baseCol = 0;
+  let end = 0;
+  for (let q = 0; q < maxQuotes && i < text.length; q++) {
+    [i, col] = advanceHoriz(text, i, col);
+    if (col - baseCol - (req[q] ?? 0) >= 4 || text[i] !== ">") break;
+    end = i + 1;
+    [i, col, baseCol] = stepQuoteMarker(text, i, col);
+  }
+  return end;
+}
+
+export function lineBlankRange(
+  lines: SourceLine[],
+  lineIndex: number,
+  req: readonly number[],
+): [number, number] | undefined {
+  const line = lines[lineIndex];
+  if (line === undefined) return undefined;
+  const start = line.start + leadingQuotePrefixEnd(line.text, req);
+  return line.end > start ? [start, line.end] : undefined;
+}
+
+/** Fallback container requirement for an indented code line not recorded in the scan. */
+export function bodyLinesOf(text: string): string[] {
+  if (text.endsWith("\n")) return text.slice(0, -1).split("\n");
+  return text ? text.split("\n") : [];
+}
+
+/**
+ * Whether `text` can be the opening fence of a block in `language`: a fence's
+ * language is its info string's first word, so a fence-shaped line whose first
+ * word differs (prose above an indented block) opens none.
+ */
+export function opensFence(text: string, language: string): boolean {
+  const fence = parseFenceLine(text);
+  return (
+    fence !== undefined && fence.info.trim().split(/[ \t]/)[0] === language
+  );
+}
+
+export function fallbackIndentedReq(text: string): number[] {
+  const prefix = parseContainerPrefix(text, [[]]);
+  return prefix.listStacks.map((stack) => stack.at(-1) ?? 0);
+}
+
+export function parseFenceLine(
+  text: string,
+  activeStacks?: readonly (readonly number[])[],
+): ParsedFence | undefined {
+  const prefix = parseContainerPrefix(text, activeStacks);
+  if (prefix.indentedCode) return undefined;
   const start = prefix.end;
   const ch = text[start];
   if (ch !== "`" && ch !== "~") return undefined;
@@ -160,28 +303,17 @@ export function exitsContainer(
   if (p.quoteDepth < req.length - 1) return true;
   const blank = text.slice(p.end).trim() === "";
   for (let d = 0; d < req.length; d++) {
+    if (d < req.length - 1 && (p.listStacks[d]?.length ?? 0) > 0) return true;
     if ((req[d] ?? 0) === 0 || (blank && d === p.quoteDepth)) continue;
     if ((p.indentCols[d] ?? 0) < (req[d] ?? 0)) return true;
   }
   return false;
 }
 
-export function isClosingFenceLine(
-  text: string,
-  openMark: string,
-  openReq?: readonly number[],
+function matchesClosingReq(
+  prefix: ContainerPrefix,
+  openReq: readonly number[],
 ): boolean {
-  const fence = parseFenceLine(text);
-  if (
-    fence === undefined ||
-    fence.mark[0] !== openMark[0] ||
-    fence.mark.length < openMark.length
-  )
-    return false;
-  for (let i = 0; i < fence.info.length; i++)
-    if (fence.info[i] !== " " && fence.info[i] !== "\t") return false;
-  if (openReq === undefined) return true;
-  const { prefix } = fence;
   if (
     prefix.quoteDepth !== openReq.length - 1 ||
     prefix.listStacks.some((s) => s.length > 0)
@@ -190,6 +322,25 @@ export function isClosingFenceLine(
   for (let d = 0; d < openReq.length; d++)
     if ((prefix.indentCols[d] ?? 0) < (openReq[d] ?? 0)) return false;
   return prefix.endCol - (openReq[prefix.quoteDepth] ?? 0) <= 3;
+}
+
+export function isClosingFenceLine(
+  text: string,
+  openMark: string,
+  openReq?: readonly number[],
+): boolean {
+  const fence = parseFenceLine(
+    text,
+    openReq === undefined ? undefined : reqToStacks(openReq),
+  );
+  if (
+    fence === undefined ||
+    fence.mark[0] !== openMark[0] ||
+    fence.mark.length < openMark.length ||
+    !/^[ \t]*$/.test(fence.info)
+  )
+    return false;
+  return openReq === undefined || matchesClosingReq(fence.prefix, openReq);
 }
 
 export function closingFenceLineOf(
