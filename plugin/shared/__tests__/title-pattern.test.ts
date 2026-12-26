@@ -185,12 +185,43 @@ describe("titlePatternShare", () => {
       "chore(release): 1.2.2-rc.1",
       "chore(release): 1.2.3 (#42)",
       "chore(release): 1.2.4 [skip ci]",
+      "chore(release): v1.2.3-rc.1+build.2 [skip ci] (#42)",
       "docs(changelog): write 3 change note(s) under Unreleased",
       "docs(changelog): write 1 change note(s) under Unreleased (#43)",
     ];
     expect(titlePatternShare(pattern, subjects, "prefixed")).toEqual({
       matching: 5,
       total: 5,
+    });
+  });
+
+  it("keeps subjects that match the pattern even when they resemble a release subject", () => {
+    const subjects = Array.from(
+      { length: 5 },
+      (_, i) => `chore(release): 1.2.3-ENG-${i + 1} (#${i + 1})`,
+    );
+    expect(
+      titlePatternShare(
+        "chore(release): {summary}-{key}",
+        subjects,
+        "prefixed",
+      ),
+    ).toEqual({ matching: 5, total: 5 });
+  });
+
+  it("still counts malformed semver release-like subjects against the share", () => {
+    const subjects = [
+      "ENG-1: a",
+      "ENG-2: b",
+      "ENG-3: c",
+      "ENG-4: d",
+      "chore(release): 01.2.3-..+.",
+      "chore(release): 01.2.3",
+      "chore(release): 1.2.3-01",
+    ];
+    expect(titlePatternShare(pattern, subjects, "prefixed")).toEqual({
+      matching: 4,
+      total: 7,
     });
   });
 

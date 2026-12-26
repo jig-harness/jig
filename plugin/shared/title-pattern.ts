@@ -139,12 +139,15 @@ export function matchesTitlePattern(
   return new RegExp(`^${source}${SQUASH_SUFFIX}$`).test(subject);
 }
 
+/** Semantic Versioning 2.0.0 expression (matches changelog/lint-structure.ts). */
+const SEMVER_SOURCE = String.raw`(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?`;
+
 /**
  * Subjects written by automated release and changelog workflows, which carry
  * no tracker key and follow their own template rather than pull-request titles.
  */
 const RELEASE_SUBJECT = new RegExp(
-  String.raw`^(?:chore\(release\): v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?(?:\s+\[skip ci\])?|docs\(changelog\): write \d+ change note\(s\) under Unreleased)${SQUASH_SUFFIX}$`,
+  String.raw`^(?:chore\(release\): v?${SEMVER_SOURCE}(?:\s+\[skip ci\])?|docs\(changelog\): write \d+ change note\(s\) under Unreleased)${SQUASH_SUFFIX}$`,
 );
 
 /** Whether `subject` is an automated release or changelog commit. */
@@ -154,17 +157,22 @@ export function isReleaseCommitSubject(subject: string): boolean {
 
 /**
  * How many of `subjects` follow `pattern`; callers pass non-merge commits
- * only, and automated release commits are skipped. `null` when fewer than
- * `TITLE_MIN_SUBJECTS` remain: too little history to judge from.
+ * only, and automated release commits that do not themselves match `pattern`
+ * are skipped. When `limit` is given, at most that many eligible subjects are
+ * judged. `null` when fewer than `TITLE_MIN_SUBJECTS` remain.
  */
 export function titlePatternShare(
   pattern: string,
   subjects: readonly string[],
   form: KeyForm,
+  limit?: number,
 ): { matching: number; total: number } | null {
-  const own = subjects.filter(
-    (s) => s.trim() !== "" && !isReleaseCommitSubject(s),
+  const eligible = subjects.filter(
+    (s) =>
+      s.trim() !== "" &&
+      (matchesTitlePattern(pattern, s, form) || !isReleaseCommitSubject(s)),
   );
+  const own = limit === undefined ? eligible : eligible.slice(0, limit);
   if (own.length < TITLE_MIN_SUBJECTS) return null;
   return {
     matching: own.filter((s) => matchesTitlePattern(pattern, s, form)).length,

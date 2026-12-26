@@ -157,3 +157,16 @@ test("too few non-release subjects is reported as unchecked", () => {
   expect(found.map((f) => f.id)).toContain("unchecked:title-pattern");
   expect(found.map((f) => f.id)).not.toContain(CONTRADICTION);
 });
+
+test("26 release commits ahead of 5 pattern-following commits still judge the pattern", () => {
+  const subjects = [
+    ...Array.from(
+      { length: 5 },
+      (_, i) => `ENG-${i + 1}: change ${i + 1} (#${i + 1})`,
+    ),
+    ...Array.from({ length: 26 }, (_, i) => `chore(release): 1.0.${i + 1}`),
+  ];
+  const found = findings(CONFIG, subjects);
+  expect(found.map((f) => f.id)).not.toContain("unchecked:title-pattern");
+  expect(found.map((f) => f.id)).not.toContain(CONTRADICTION);
+});

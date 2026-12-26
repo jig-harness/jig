@@ -199,13 +199,15 @@ const CONVENTIONAL_SHARE = 0.8;
  */
 export function inferTitleFormat(
   subjects: string[],
+  limit?: number,
 ): Exclude<TitleFormat, "pattern"> {
-  const own = subjects.filter(
+  const eligible = subjects.filter(
     (s) =>
       s.trim() !== "" &&
       !/^Merge (pull request|branch|remote-tracking)/.test(s) &&
       !isReleaseCommitSubject(s),
   );
+  const own = limit === undefined ? eligible : eligible.slice(0, limit);
   if (own.length < 5) return "free";
   const conventional = own.filter((s) => CONVENTIONAL_SUBJECT.test(s)).length;
   return conventional / own.length >= CONVENTIONAL_SHARE
@@ -226,11 +228,11 @@ export async function detectTitleFormat(
     return { value: "conventional", source: `derived: ${commitlint}` };
   if (trunkRef === null) return { value: "free", source: "default" };
   const log = await git(
-    ["-C", root, "log", "--no-merges", "--format=%s", "-n", "30", trunkRef],
+    ["-C", root, "log", "--no-merges", "--format=%s", "-n", "120", trunkRef],
     { stderr: "ignore" },
   );
   if (log.code !== 0) return { value: "free", source: "default" };
-  const value = inferTitleFormat(log.stdout.split("\n"));
+  const value = inferTitleFormat(log.stdout.split("\n"), 30);
   return {
     value,
     source: `derived: recent subjects on ${trunkRef}`,

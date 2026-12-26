@@ -15,8 +15,11 @@ import {
 } from "../../../../../../plugin/shared/title-pattern.ts";
 import { at, type Finding } from "./schema.ts";
 
-/** How many recent subjects the title pattern is judged from. */
+/** How many recent eligible subjects the title pattern is judged from. */
 const TITLE_HISTORY = 30;
+
+/** Bounded raw non-merge commits scanned to collect up to TITLE_HISTORY eligible subjects. */
+const TITLE_SCAN_LIMIT = 120;
 
 /**
  * How many commits of the integration branch HEAD lacks, from the clone's
@@ -124,7 +127,7 @@ export function titlePatternFindings(
       "--no-merges",
       "--format=%s",
       "-n",
-      String(TITLE_HISTORY),
+      String(TITLE_SCAN_LIMIT),
       ref,
       "--",
     ],
@@ -132,7 +135,7 @@ export function titlePatternFindings(
   );
   const share =
     log.code === 0
-      ? titlePatternShare(pattern, log.stdout.split("\n"), form)
+      ? titlePatternShare(pattern, log.stdout.split("\n"), form, TITLE_HISTORY)
       : null;
   if (share === null)
     return [

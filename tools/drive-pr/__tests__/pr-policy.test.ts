@@ -347,8 +347,16 @@ describe("inferTitleFormat", () => {
         "feat: a",
         "fix: b",
         "docs: c",
-        ...releases.slice(0, 5),
+        "chore: d",
         "docs(changelog): write 2 change note(s) under Unreleased",
+      ]),
+    ).toBe("free");
+    expect(
+      inferTitleFormat([
+        "feat: a",
+        "fix: b",
+        "docs: c",
+        ...releases.slice(0, 5),
       ]),
     ).toBe("free");
     expect(inferTitleFormat([...conv, ...releases.slice(0, 10)])).toBe(
