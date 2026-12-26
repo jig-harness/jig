@@ -1,0 +1,93 @@
+// Scope: what the report of a Linear test that stands still says.
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { HubRequest } from "../../packages/hub/src/server/types.ts";
+import { openTrace } from "./hub-linear-e2e-trace.ts";
+import { approveWaitingLine } from "./hub-linear-e2e-world.ts";
+
+const REQUEST = {} as HubRequest;
+let stateDir = "";
+let trace: ReturnType<typeof openTrace>;
+
+beforeEach(() => {
+  stateDir = mkdtempSync(join(tmpdir(), "jig-linear-trace-"));
+  trace = openTrace(stateDir);
+});
+afterEach(() => rmSync(stateDir, { recursive: true, force: true }));
+
+/** A publication whose record cannot be read. */
+function damagePublication() {
+  const folder = join(stateDir, "publisher", "publications", "one");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "approval.json"), "{}");
+}
+
+test("a request is open until the Hub answers it or fails", async () => {
+  const answer = Promise.withResolvers<{ status: number; message: unknown }>();
+  const asked = trace.watched("work.claim", () => answer.promise)(REQUEST);
+  expect(trace.report()).toMatch(/still open:\n {2}work\.claim since/);
+
+  answer.resolve({
+    status: 409,
+    message: { payload: { code: "hub-busy", reason: "its content" } },
+  });
+  await asked;
+  const fails = trace.watched("host.feed", () => {
+    throw new Error("its content");
+  });
+  await expect(fails(REQUEST)).rejects.toThrow("its content");
+
+  const report = trace.report();
+  expect(report).toContain("still open:\nHub, last answers:");
+  expect(report).toMatch(/work\.claim: 409 hub-busy, \d+ ms/);
+  expect(report).toMatch(/host\.feed: failed, \d+ ms/);
+  expect(report).not.toContain("its content");
+});
+
+test("of a host's line only its known fields are told, cut short", () => {
+  trace.host(
+    JSON.stringify({
+      event: "waiting",
+      for: "forge",
+      reason: "r".repeat(500),
+      other: "its content",
+    }),
+  );
+  trace.host("its content");
+  const report = trace.report();
+  expect(report).toContain(
+    `event=waiting for=forge reason=${"r".repeat(200)}\n`,
+  );
+  expect(report).toContain("a line that is no event");
+  expect(report).not.toContain("its content");
+});
+
+test("a publication that can't be read is named, and the rest is told", () => {
+  damagePublication();
+  trace.enter("a step");
+  const report = trace.report();
+  expect(report).toMatch(
+    /publisher, unfinished:\n {2}unreadable: .*missing at/,
+  );
+  expect(report).toMatch(/step since .* s: a step/);
+});
+
+test("an approval that fails in the test is told", () => {
+  damagePublication();
+  const line = { event: "waiting", for: "approval", reason: "approve abc" };
+  approveWaitingLine(JSON.stringify(line), stateDir, trace);
+  expect(trace.report()).toContain("the test could not approve it");
+});
+
+test("a report comes at its time, and none once disposed", async () => {
+  const told = Promise.withResolvers<string>();
+  using errors = spyOn(console, "error").mockImplementation((text: string) =>
+    told.resolve(text),
+  );
+  trace.tellAt(0)[Symbol.dispose]();
+  using _ = trace.tellAt(1);
+  expect(await told.promise).toContain("the test world opens");
+  expect(errors).toHaveBeenCalledTimes(1);
+});
