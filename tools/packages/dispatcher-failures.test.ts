@@ -585,6 +585,10 @@ describe("the cleaner", () => {
     ["pieces put together", piecesOf(secret, '" + "')],
     ["pieces with invisible signs between", piecesOf(secret, "\u200b")],
     ["a dash between each sign", [...secret].join("-")],
+    [
+      "a line that begins with its digits",
+      "opaque+value\n| /of-\n34 | -signs-in\n| -a-row_",
+    ],
     ["the end of a private key", "MIIabc\n-----END PRIVATE KEY-----"],
     ["its quoted start", "| -----BEGIN PRIVATE KEY-----\n| MIIabc"],
     ["binary data", "a\0b"],
@@ -627,6 +631,11 @@ describe("a short value", () => {
   ])("refuses %s", (_what, text) => {
     const kept = clean(`before\n${text}\nafter`);
     expect(kept ?? "").not.toContain(short.slice(6));
+  });
+
+  test("refuses its URL form with small escapes", () => {
+    const signed = cleanerFor(["k7Qm+2Xw/9Lp4z"]);
+    expect(signed("got k7Qm%2b2Xw%2f9Lp4z back")).toBeUndefined();
   });
 });
 
@@ -703,6 +712,30 @@ describe("what counts as a credential", () => {
     });
     expect(cleanerFor(given ?? [])(keyed) ?? "").not.toContain(key);
   });
+
+  test.each([
+    [
+      "a run of small letters",
+      "/qzkmtrwlxpvbncyhjdgf/v1",
+      "qzkmtrwlxpvbncyhjdgf",
+    ],
+    ["a part before `..`", "/k7Qm2Xw9Lp4z/../v1", "k7Qm2Xw9Lp4z"],
+    ["an encoded part", "/k7Qm%2BXw9Lp4z", "k7Qm+Xw9Lp4z"],
+    ["a fragment", "/v1#k7Qm2Xw9Lp4z", "k7Qm2Xw9Lp4z"],
+  ])(
+    "a proxy's key as %s is masked, and the words beside it kept",
+    (_what, path, key) => {
+      using host = scratchHost();
+      const clean = signedIn(
+        host.directory,
+        `CLAUDE_CODE_OAUTH_TOKEN=${token}`,
+        `ANTHROPIC_BASE_URL=https://proxy.example.com/anthropic-proxy${path}`,
+      );
+      expect(clean(`anthropic-proxy refused ${key}`)).toBe(
+        "anthropic-proxy refused ***",
+      );
+    },
+  );
 
   test.each([
     ["with its padding", "ABCDEFGH12345678=="],

@@ -32,8 +32,11 @@ const VARIABLE = /^([A-Z][A-Z0-9_]*)=(.*)$/;
 /** A value that is empty or begins with `=`: the line may be a key that ends
  * in its padding, as the harness reads a key file. */
 const PADDING = /^(?:=|$)/;
-/** A part of an address made of words alone, such as `anthropic-proxy`. */
-const WORDS = /^[a-z]+(?:[-_.][a-z]+)*$/;
+/** A part of an address made of words alone, such as `anthropic-proxy`. A
+ * longer run of letters may be a key. */
+const WORDS = /^[a-z]{1,15}(?:[-_.][a-z]{1,15})*$/;
+/** What of an address as written stands before its path. */
+const ORIGIN = /^[^/]*\/\/[^/?#]*/;
 
 /** A part of an address as written, and decoded. */
 function decodedOf(part: string): string[] {
@@ -60,7 +63,9 @@ function addressParts(value: string): string[] {
       const parts = [given, given.replaceAll("+", " ")].flatMap(decodedOf);
       return WORDS.test(name) ? parts : [...parts, ...decodedOf(name)];
     });
-  const path = url.pathname.split("/").flatMap(decodedOf);
+  // As written too: reading an address drops the part before a `..`.
+  const written = value.replace(ORIGIN, "").replace(/[?#].*$/, "");
+  const path = `${url.pathname}/${written}`.split("/").flatMap(decodedOf);
   return [
     ...[username, password, search.slice(1), hash.slice(1)].flatMap(decodedOf),
     ...query,
