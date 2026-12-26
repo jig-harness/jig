@@ -17,8 +17,12 @@ const NOTHING =
 const NO_NAMED_FINDINGS =
   /^no (?:(critical|high)(?:-severity)? (?:findings?|issues?)|(blockers?))(?: (?:found|reported))?[*_]*[ \t]*/iu;
 const SEPARATOR = /^(?:[,;·|/—–]|[-.](?=[ \t]|$))[ \t]*/u;
-const OTHER_COUNT =
-  /^(?:medium|low|info(?:rmational)?|p[2-4]):[ \t]*\d+[ \t]*/iu;
+/** `Medium: `, `**Low** - `: the label of a severity that holds no merge. */
+const OTHER =
+  /^(?:medium|low|info(?:rmational)?|nit(?:pick)?s?|p[2-4])(?:[ -](?:severity|priority|findings?|issues?))*[*_\]]*[ \t]*(?::|[—–-](?=\s))[*_ \t]*/iu;
+const COUNT = /^\d+(?: (?:findings?|issues?))?[*_]*[ \t]*/iu;
+/** What may end a line of counts, such as the last bar of a table row. */
+const END = /^[.,;|]?$/u;
 const PASSED = /^[—–-][ \t]+all checks passed\.?$/iu;
 
 const withoutLead = (line: string) => line.trim().replace(LEAD, "");
@@ -32,6 +36,15 @@ function denial(said: string, severity: string): string | undefined {
   return level === severity ? named[0] : undefined;
 }
 
+/** A count of a lower severity, or a denial of it. */
+function lowerCount(said: string): string | undefined {
+  const label = OTHER.exec(said)?.[0];
+  if (label === undefined) return undefined;
+  const rest = said.slice(label.length);
+  const count = COUNT.exec(rest) ?? NOTHING.exec(rest);
+  return count ? label + count[0] : undefined;
+}
+
 /** A line is clean only when its severe labels all say none. After a denial,
  * read every following clause, including a count of a lower severity. */
 function isSevere(line: string, next = ""): boolean {
@@ -40,12 +53,10 @@ function isSevere(line: string, next = ""): boolean {
   let severity = heading[1]?.toLowerCase();
   let said = line.slice(heading[0].length) || next;
   for (;;) {
-    const count = severity
-      ? denial(said, severity)
-      : OTHER_COUNT.exec(said)?.[0];
+    const count = severity ? denial(said, severity) : lowerCount(said);
     if (count === undefined) return true;
     const rest = said.slice(count.length);
-    if (rest === "" || rest === "." || PASSED.test(rest)) return false;
+    if (END.test(rest) || PASSED.test(rest)) return false;
     const separator = SEPARATOR.exec(rest);
     if (!separator) return true;
     const clause = withoutLead(rest.slice(separator[0].length));
