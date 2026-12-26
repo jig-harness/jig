@@ -14,7 +14,7 @@ import { dropped } from "../../../../plugin/shared/dropped.ts";
 import { ghCall, type GhCallName, type GhCallValues } from "../gh-calls.ts";
 import type { HostConfig } from "./config.ts";
 import { hubUnreachable } from "./hub.ts";
-import { clip, IssueIneligible, snapshotComment } from "./issue.ts";
+import { IssueIneligible, snapshotComment } from "./issue.ts";
 import { pause } from "./lease.ts";
 import { ProgramFailed, runGh, ToolFailed } from "./process.ts";
 import { logExcerpt, type JobLog } from "./round-log.ts";
@@ -48,7 +48,8 @@ export function roundOf({ actionKind, target }: Offer) {
 }
 
 const BODY_LIMIT = 8_192;
-const RAW_PATH_LIMIT = 1_024;
+/** The longest path that a checkout can hold. */
+const RAW_PATH_LIMIT = 4_096;
 /** The log of a whole job, and the texts of every thread of a round. */
 const MAX_BYTES = 64 << 20;
 const MAX_COMMENTS = 50;
@@ -96,14 +97,17 @@ function recordedFindings(body: string): readonly string[] {
   }
 }
 
-/** A text in pieces that each fit one comment of the snapshot. GitHub's limit
+/** A text in pieces that each fit one comment of the snapshot, with every line
+ * that fits one whole. GitHub's limit
  * on a comment keeps them well below the most comments a thread may have. */
 function pieces(text: string): readonly string[] {
   const parts: string[] = [];
   let part = "";
   const chunks = text
     .split(/(?<=\n)/)
-    .flatMap((line) => line.match(/[\s\S]{1,4000}/gu) ?? []);
+    .flatMap((line) =>
+      line.length <= BODY_LIMIT ? line : (line.match(/[\s\S]{1,4000}/gu) ?? []),
+    );
   for (const chunk of chunks) {
     if (part && part.length + chunk.length > BODY_LIMIT) {
       parts.push(part);
@@ -173,6 +177,13 @@ function checkGraphqlPull(pull: Json, holdLabels: readonly string[]) {
     throw new ToolFailed("The pull request has too many labels to check holds");
 }
 
+/** A path in another form than a snapshot's `path`, whole or not at all: a part
+ * of one would name another file. */
+const rawPathOf = (path: unknown): Pick<Thread, "rawPath"> =>
+  typeof path === "string" && path && path.length <= RAW_PATH_LIMIT
+    ? { rawPath: path.toWellFormed() }
+    : {};
+
 /** A thread as the hub counted it: a comment that came later is for the next
  * round. */
 function threadOf(
@@ -202,9 +213,7 @@ function threadOf(
     threadId,
     threadRevision,
     ...(isPath ? { path } : {}),
-    ...(typeof path === "string" && path && !isPath
-      ? { rawPath: clip(path, RAW_PATH_LIMIT) }
-      : {}),
+    ...(isPath ? {} : rawPathOf(path)),
     ...(comments ? {} : { isSummary: true as const }),
     ...(typeof line === "number" ? { line } : {}),
     resolved: false,

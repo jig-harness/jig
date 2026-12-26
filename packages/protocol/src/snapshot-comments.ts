@@ -5,4 +5,4 @@ export const MAX_SNAPSHOT_COMMENTS = 50;
 
 /** The latest ones that a follow-up's snapshot holds of a GitHub issue, and the
  * size of the pages it reads them in. */
-export const FOLLOWUP_COMMENTS = MAX_SNAPSHOT_COMMENTS - 1;
+export const FOLLOWUP_COMMENTS = MAX_SNAPSHOT_COMMENTS;

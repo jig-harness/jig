@@ -790,7 +790,7 @@ export function hostAttempts(
         isRunning || offer.target.targetKind === "pickup"
           ? await evidence(signal)
           : await readFromHub(claimed, evidence, signal);
-      const told = await fitted(said);
+      const told = await fitted(said, signal);
       description ??= said.tracker?.body;
       return workspace.freeze(name, offer, grant, told, clock.now());
     };

@@ -114,7 +114,7 @@ export const workerPart2 = {
                 Type.Ref("common.schema.json#/$defs/nullableLineNumber"),
               ),
               rawPath: Type.Optional(
-                Type.String({ minLength: 1, maxLength: 1024 }),
+                Type.String({ minLength: 1, maxLength: 4096 }),
               ),
               isSummary: Type.Optional(Type.Literal(true)),
               resolved: Type.Boolean(),

@@ -48,6 +48,7 @@ test("each comment says what GitHub vouches for about its author", () => {
 
 test("a comment holds its author's words alone", () => {
   const long = written(USER, true, "x".repeat(3_000));
+  expect(threadsOf(written(USER, false, " \n"))?.[0]?.comments).toEqual([]);
   expect(threadsOf(written(USER, false, ""), long)?.[0]?.comments).toEqual([
     {
       author: "someone",

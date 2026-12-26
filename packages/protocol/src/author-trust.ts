@@ -31,6 +31,14 @@ function canPush(node: Json): boolean | undefined {
     : undefined;
 }
 
+/** Whether the author owns the repository, where no review says more. */
+const owns = (node: Json): true | undefined =>
+  !("authorCanPushToRepository" in node) &&
+  !("pullRequestReview" in node) &&
+  node.authorAssociation === "OWNER"
+    ? true
+    : undefined;
+
 /** What GitHub vouches for about the author of `node`, read with the fields
  * above. The association alone settles only the owner: a member or collaborator
  * may only read, and a private member who can write shows as a contributor. */
@@ -40,8 +48,8 @@ export function githubAuthorTrust(value: unknown): AuthorTrust {
   if (typeof login !== "string" || !login) return "unknown";
   if (type === "Bot") return "app";
   if (type !== "User") return "unknown";
-  const pushes = canPush(node) ?? (node.authorAssociation === "OWNER" || null);
-  if (pushes === null) return "unknown";
+  const pushes = canPush(node) ?? owns(node);
+  if (pushes === undefined) return "unknown";
   return pushes ? "writer" : "outside";
 }
 

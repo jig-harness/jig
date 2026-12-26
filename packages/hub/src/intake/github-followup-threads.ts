@@ -45,7 +45,7 @@ function commentOf(value: unknown) {
   const login = object(comment?.author)?.login;
   return {
     revision,
-    comments: body
+    comments: body.trim()
       ? [
           {
             author:

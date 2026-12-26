@@ -152,6 +152,10 @@ test("an author whose rights cannot be read is not known, and never trusted", as
     by(USER, "true"),
     { ...by(USER), author: null, authorAssociation: "OWNER" },
     { ...by(USER), author: { login: "someone" }, authorAssociation: "OWNER" },
+    // The review says more than the association, so nothing stands in for it.
+    { ...by(USER, null), authorAssociation: "OWNER" },
+    { ...by(USER, true), author: other, authorAssociation: "OWNER" },
+    { ...by(USER), pullRequestReview: null, authorAssociation: "OWNER" },
     // Members and collaborators may be allowed to read alone.
     { ...by(USER), authorAssociation: "MEMBER" },
     { ...by(USER), authorAssociation: "COLLABORATOR" },
@@ -182,6 +186,11 @@ test("a path that no snapshot takes has a field of its own", async () => {
     (await read(asks(1), [thread(["one"], { path })])).threads ?? [];
   expect(found).not.toHaveProperty("path");
   expect(found?.rawPath).toBe(path);
+  // Part of a path would name another file.
+  const long = { path: `[${"x".repeat(4_096)}` };
+  const [unnamed] =
+    (await read(asks(1), [thread(["one"], long)])).threads ?? [];
+  expect(unnamed).not.toHaveProperty("rawPath");
   expect(found?.comments?.[0]?.body).toBe("one");
 });
 
@@ -247,6 +256,26 @@ test("a reviewer's summary is read whole, without what a reader does not see", a
       },
     ]),
   ).rejects.toThrow("not on the pull request");
+});
+
+test("a severe finding of the record stays whole in one comment", async () => {
+  const said = [3_000, 7_500, 300].map((length) => "x".repeat(length));
+  const body = encoded(
+    said.map((comment, at) => ({ ...held, fingerprint: `f${at}`, comment })),
+  );
+  const { pullRequest } = thread([]);
+  const [summary] =
+    (
+      await read(asks(1), [
+        { id: "thread-1", pullRequest, ...comment(`Seen.\n${body}`) },
+      ])
+    ).threads ?? [];
+  const lines = summary?.comments?.flatMap((one) => one.body.split("\n")) ?? [];
+  expect(
+    lines
+      .filter((line) => line.startsWith("{"))
+      .map((line) => JSON.parse(line).comment),
+  ).toEqual(said);
 });
 
 test("a commenter who writes Jig's note for a summary only writes a comment", async () => {

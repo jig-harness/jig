@@ -37,10 +37,10 @@ export function evidenceFor(
   takes: typeof harnessTakes = harnessTakes,
 ) {
   let known: boolean | undefined;
-  return async (evidence: Evidence): Promise<Evidence> => {
+  return async (evidence: Evidence, ending: AbortSignal): Promise<Evidence> => {
     const plain = plainEvidence(evidence);
     if (JSON.stringify(plain) === JSON.stringify(evidence)) return evidence;
-    known ??= await takes(release, "authorTrust");
+    known ??= await takes(release, "authorTrust", ending);
     return known ? evidence : plain;
   };
 }

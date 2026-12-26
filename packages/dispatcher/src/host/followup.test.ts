@@ -61,9 +61,9 @@ async function read(
     },
   };
   for (let page = 1; page <= 4; page += 1)
-    answers[`issues/12/comments?per_page=49&page=${page}`] = comments.slice(
-      (page - 1) * 49,
-      page * 49,
+    answers[`issues/12/comments?per_page=50&page=${page}`] = comments.slice(
+      (page - 1) * 50,
+      page * 50,
     );
   if (options.issues)
     answers[
@@ -121,8 +121,8 @@ console.log(JSON.stringify(answers[path] ?? []));
 test("the snapshot of a long issue holds its latest comments", async () => {
   const { tracker } = await read(100);
   const said = tracker?.comments?.map(({ body }) => body);
-  expect(said).toHaveLength(49);
-  expect(said?.[0]).toBe("Comment 52");
+  expect(said).toHaveLength(50);
+  expect(said?.[0]).toBe("Comment 51");
   expect(said?.at(-1)).toBe("Comment 100");
 });
 

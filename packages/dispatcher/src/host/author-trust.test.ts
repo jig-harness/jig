@@ -30,6 +30,7 @@ const older: Evidence = {
   threads: [{ ...thread, comments: [comment] }],
   followup,
 };
+const never = new AbortController().signal;
 const release = {
   program: "/harness",
   manifestDigest: "sha256:1",
@@ -38,7 +39,7 @@ const release = {
 
 test("a harness of an older release gets the evidence without the new fields", async () => {
   const fitted = evidenceFor(release, async () => false);
-  expect(await fitted(evidence)).toEqual(older);
+  expect(await fitted(evidence, never)).toEqual(older);
 });
 
 test("a harness that takes the levels is asked once", async () => {
@@ -47,16 +48,27 @@ test("a harness that takes the levels is asked once", async () => {
     asked.push(feature);
     return true;
   });
-  expect(await fitted(evidence)).toEqual(evidence);
-  expect(await fitted(evidence)).toEqual(evidence);
+  expect(await fitted(evidence, never)).toEqual(evidence);
+  expect(await fitted(evidence, never)).toEqual(evidence);
   expect(asked).toEqual(["authorTrust"]);
+});
+
+test("an attempt that ends stops the question to the harness", async () => {
+  const { signal } = new AbortController();
+  const endings: (AbortSignal | undefined)[] = [];
+  const fitted = evidenceFor(release, async (_, __, ending) => {
+    endings.push(ending);
+    return undefined;
+  });
+  await fitted(evidence, signal);
+  expect(endings).toEqual([signal]);
 });
 
 test("a harness that could not say is asked again, and evidence without the fields asks nothing", async () => {
   const answers = [undefined, true];
   const fitted = evidenceFor(release, async () => answers.shift());
-  expect(await fitted(older)).toEqual(older);
+  expect(await fitted(older, never)).toEqual(older);
   expect(answers).toHaveLength(2);
-  expect(await fitted(evidence)).toEqual(older);
-  expect(await fitted(evidence)).toEqual(evidence);
+  expect(await fitted(evidence, never)).toEqual(older);
+  expect(await fitted(evidence, never)).toEqual(evidence);
 });
