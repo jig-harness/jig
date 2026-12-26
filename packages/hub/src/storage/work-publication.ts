@@ -3,6 +3,8 @@ import type { PullJudgment } from "../core/pull-readiness.ts";
 import type { Queries } from "./connection.ts";
 import { type AwaitedIssue, followupAwaits } from "./awaited-issue.ts";
 import { type FollowupState, followupState } from "./followup.ts";
+import { linkedPullOpen } from "./linked-pulls.ts";
+import { adoptedRestMayStart } from "./merged-rest.ts";
 import { wasDoneOutside } from "./outside-work.ts";
 import type { PublicationLinks } from "./publication-links.ts";
 import {
@@ -16,6 +18,7 @@ import {
   SETTLEMENT_FAMILY,
   settlementIn,
 } from "./pull-settlement.ts";
+import { publicationStanding } from "./retry.ts";
 import { hasRetrySlot, restIsWanted } from "./retry-slot.ts";
 import { latestEvent } from "./source-events.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
@@ -35,6 +38,8 @@ export interface SettledPull {
   /** A person wants the rest of the issue, and the attempt that a host gave back
    * unused can start it. */
   readonly restWanted?: true;
+  /** The Hub would take a person's request to resume the rest of the issue. */
+  readonly restOpen?: true;
   /** When a follow-up that waits for a request limit goes on. */
   readonly followupUntilMs?: number;
   /** Machines keep finding the issue held or closed, and the Hub does not. */
@@ -57,42 +62,99 @@ export interface PullState {
   };
 }
 
-/** The pull request whose end counts for this item. The ones that were handed
- * over come last whenever they ended, so one that an attempt opened counts
- * instead when it was merged after the last of those had ended. */
+const isFollowupOver = (followup: FollowupState | undefined): boolean =>
+  followup?.kind === "done" || followup?.kind === "person";
+
+interface EndedPull {
+  readonly pullId: string;
+  readonly pull: SourceItemRef;
+  readonly prNumber: number;
+  readonly event: NonNullable<ReturnType<typeof latestEvent>>;
+  readonly settlement: Settlement;
+  readonly followup?: FollowupState;
+}
+
+const newerEnd = (a: EndedPull, b: EndedPull): EndedPull =>
+  b.event.occurredAtMs > a.event.occurredAtMs ||
+  (b.event.occurredAtMs === a.event.occurredAtMs && b.prNumber > a.prNumber)
+    ? b
+    : a;
+
+/** The pull request whose end counts for this item. Any managed pull request
+ * that is still open hides earlier ends; among settled ones, an unfinished
+ * follow-up comes before a finished one, and otherwise the newest end wins. */
 function countingEnd(
   db: Queries,
   pulls: readonly { readonly pullId: string; readonly hostId?: string }[],
-) {
-  const end = (pullId: string | undefined) => {
-    const pull = pullId === undefined ? undefined : sourceItemOf(pullId);
+  nowMs: number,
+  sharedOpenings?: SharedPullOpenings,
+): { readonly counted: EndedPull; readonly latestAtMs: number } | undefined {
+  const pullIds = [...new Set(pulls.map(({ pullId }) => pullId))];
+  if (pullIds.length === 0) return undefined;
+  const ended: EndedPull[] = [];
+  for (const pullId of pullIds) {
+    const pull = sourceItemOf(pullId);
     const event =
       pull && latestEvent(db, pull.partition, SETTLEMENT_FAMILY, pull.item);
     const settlement = settlementIn(event?.body);
-    return pullId && pull && event && settlement
-      ? { pullId, pull, event, settlement }
-      : undefined;
-  };
-  const last = pulls.at(-1);
-  const newest = end(last?.pullId);
-  if (!newest || last?.hostId !== undefined) return newest;
-  const own = end(pulls.findLast(({ hostId }) => hostId !== undefined)?.pullId);
-  return own?.settlement.outcome === "merged" &&
-    own.event.occurredAtMs > newest.event.occurredAtMs
-    ? own
-    : newest;
+    if (!pull || !event || !settlement || settlement.outcome === "reopened")
+      return undefined;
+    const followup =
+      settlement.outcome === "merged"
+        ? followupState(
+            db,
+            pullId,
+            nowMs,
+            sharedOpenings
+              ? { openings: () => sharedOpenings.pulls }
+              : undefined,
+          )
+        : undefined;
+    ended.push({
+      pullId,
+      pull,
+      prNumber: Number(pullId.split(":").at(-1)),
+      event,
+      settlement,
+      ...(followup ? { followup } : {}),
+    });
+  }
+  const unfinished = ended.filter(
+    (entry) =>
+      entry.settlement.outcome === "merged" && !isFollowupOver(entry.followup),
+  );
+  const counted = (unfinished.length > 0 ? unfinished : ended).reduce(newerEnd);
+  const latestAtMs = ended.reduce(
+    (max, entry) => Math.max(max, entry.event.occurredAtMs),
+    0,
+  );
+  return { counted, latestAtMs };
 }
 
-/** Whether another attempt is there after the newest one, and whether a person
- * granted it or only said that they want the rest. */
-function availableAttempt(
+/** Whether the Hub has an attempt ready or would take a person's request for
+ * the rest of this issue, following the same publication and adoption rules as
+ * retry and offer admission. */
+function restState(
   db: Queries,
   workId: string,
-  followup: SettledPull["followup"],
-): Pick<SettledPull, "granted" | "restWanted"> {
-  if (hasRetrySlot(db, workId)) return { granted: true };
-  const isOver = followup === "done" || followup === "person";
-  return isOver && restIsWanted(db, workId) ? { restWanted: true } : {};
+  nowMs: number,
+  hasAttempt: boolean,
+  counted: EndedPull,
+): Pick<SettledPull, "granted" | "restWanted" | "restOpen"> {
+  if (!workId.startsWith("issue:")) return {};
+  const standing = publicationStanding(db, workId, nowMs);
+  if (standing.obstacle || linkedPullOpen(db, workId)) return {};
+  if (hasAttempt && hasRetrySlot(db, workId)) return { granted: true };
+  if (hasAttempt && !standing.published) {
+    if (!adoptedRestMayStart(db, workId, nowMs)) return {};
+    return restIsWanted(db, workId) ? { restWanted: true } : { restOpen: true };
+  }
+  if (standing.mergedPart) return { restOpen: true };
+  return counted.settlement.outcome === "merged" &&
+    !standing.published &&
+    adoptedRestMayStart(db, workId, nowMs)
+    ? { restOpen: true }
+    : {};
 }
 
 function settledPull(
@@ -103,29 +165,25 @@ function settledPull(
   sharedOpenings?: SharedPullOpenings,
   grantedAtMs?: number,
 ): SettledPull | undefined {
-  const counted = countingEnd(
+  const found = countingEnd(
     db,
     managed ?? managedPulls(db, ref, sharedOpenings?.pulls),
+    nowMs,
+    sharedOpenings,
   );
-  if (!counted || counted.settlement.outcome === "reopened") return undefined;
-  const { pullId, pull, event, settlement } = counted;
+  if (!found) return undefined;
+  const { counted, latestAtMs } = found;
+  const { pull, prNumber, settlement, followup } = counted;
   const earlier =
     ref.item !== pull.item &&
     grantedAtMs !== undefined &&
-    event.occurredAtMs <= grantedAtMs;
-  const followup = followupState(
-    db,
-    pullId,
-    nowMs,
-    sharedOpenings ? { openings: () => sharedOpenings.pulls } : undefined,
-  );
+    latestAtMs <= grantedAtMs;
+  const workId = workIdOf(ref) ?? "";
   return {
-    prNumber: Number(pullId.split(":").at(-1)),
+    prNumber,
     settlement,
     ...(earlier ? { earlier } : {}),
-    ...(grantedAtMs === undefined
-      ? {}
-      : availableAttempt(db, workIdOf(ref) ?? "", followup?.kind)),
+    ...restState(db, workId, nowMs, grantedAtMs !== undefined, counted),
     ...(followup ? { followup: followup.kind } : {}),
     ...(followup?.kind === "waiting"
       ? { followupUntilMs: followup.untilMs }

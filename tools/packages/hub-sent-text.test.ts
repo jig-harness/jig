@@ -146,8 +146,16 @@ async function lostPull({
     text: async () =>
       ((await look()).payload as unknown as { text?: SentText | null }).text,
     /** Send a text again, as the host of the write. */
-    tell: (again: SentText) =>
-      ledger.hub.sentText({ reservationId, invocationId, sent: again }),
+    tell: (
+      again: SentText,
+      more?: { reservationId?: string; invocationId?: string },
+    ) =>
+      ledger.hub.sentText({
+        reservationId,
+        invocationId,
+        ...more,
+        sent: again,
+      }),
     async settle() {
       scratch.advance(ARRIVES_WITHIN_MS);
       const { evidence } = (await look()).payload as unknown as {
@@ -345,4 +353,41 @@ test("the answer with a text is one that the page takes, and an odd one is not",
   expect(check(reply({ text: { title: TITLE } }))).toBe(false);
   expect(isSentTextReply({ kind: "effect.sent-text" })).toBe(false);
   expect(SENT_TEXT_PATH).toStartWith("/v1/effect/");
+});
+
+test("the protocol catalog names the codes effect.sent-text answers, not lease-lost", async () => {
+  const catalog = readFileSync(
+    join(
+      import.meta.dir,
+      "../../design/hub-protocol/catalog-effects-and-extensions.md",
+    ),
+    "utf8",
+  );
+  const start = catalog.indexOf(
+    "**Beside the frozen contract — `effect.sent-text`",
+  );
+  assert(start >= 0);
+  const end = catalog.indexOf("\n### ", start);
+  const section = catalog.slice(start, end >= 0 ? end : undefined);
+  const codesLine = section
+    .split("\n")
+    .find((line) => line.includes("**Coded failure modes:**"));
+  assert(codesLine);
+  expect(codesLine).toContain("`reconciliation-proof-invalid`");
+  expect(codesLine).toContain("`not-found`");
+  expect(codesLine).toContain("`grant-stale`");
+  expect(codesLine).not.toContain("`lease-lost`");
+
+  // Live Hub proof: wrong invocationId, settled effect, and unknown reservation.
+  await using on = await lostPull();
+  await expect(
+    on.tell(excerptOf(TITLE, BODY), { invocationId: "f".repeat(32) }),
+  ).rejects.toMatchObject({ code: "reconciliation-proof-invalid" });
+  await expect(
+    on.tell(excerptOf(TITLE, BODY), { reservationId: "f".repeat(32) }),
+  ).rejects.toMatchObject({ code: "not-found" });
+  await on.settle();
+  await expect(on.tell(excerptOf(TITLE, BODY))).rejects.toMatchObject({
+    code: "reconciliation-proof-invalid",
+  });
 });

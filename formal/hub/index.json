@@ -1692,10 +1692,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "ce05dace0051c7851a0a1245d491c356452087e6c96a676d69c56d9e6397947e",
+      "specSha256": "39e634dd19edf579370d9c94556b7154d81417f253e37715df2566437feb9966",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "The new message carries only a text for a person. It changes no state, owner or lock of an effect, and an escalation goes on without it."
+      "unchangedReason": "Corrects the catalog failure-code note for effect.sent-text from lease-lost to reconciliation-proof-invalid and notes not-found for unknown or unowned reservations; no Hub transition, state, owner or lock changes."
     },
     {
       "id": "OP-EFF-10",
