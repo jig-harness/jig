@@ -45,6 +45,7 @@ import {
   noteChanging,
   noteFile,
   RecoveryLogFault,
+  rewriteWal,
   stamp,
   syncDirectory,
 } from "./sqlite-place.ts";
@@ -544,7 +545,17 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     requireInPlace();
   }
 
-  /** Commit what `run` accepts. A refusal rolls back. */
+  function requireDurable() {
+    observeLoopPass("storage.recovery-flush", () => rewriteWal(path));
+    if (copyPath !== undefined)
+      observeLoopPass("storage.recovery-copy-flush", () =>
+        rewriteWal(copyPath),
+      );
+  }
+
+  /** Commit the move of the fence, if `run` accepts it. A refusal rolls back.
+   * Every start does this before it relies on the log, and no Hub that still
+   * serves has a use for the write-ahead log as it left it from here on. */
   function commit<T>(
     expected: RecoveryFence,
     run: () => RecoveryResult<T>,
@@ -554,7 +565,9 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     try {
       const result = inTransaction("BEGIN IMMEDIATE", () => {
         files = mainFiles();
-        return decide(expected, run);
+        const result = decide(expected, run);
+        if (result.ok) requireDurable();
+        return result;
       });
       if (result.ok) requireSameFiles(files);
       return result;
