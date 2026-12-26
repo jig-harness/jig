@@ -189,7 +189,9 @@ Write the report to `.context/scratch/accept-epic-report.md`:
 
 Closing the epic asks a person to file or decline each proposed bug and
 follow-up by its title, so write every one as a numbered item opening with its
-own bold title, as above; the script refuses an accepting report that does not.
+own bold title, as above. When an `ACCEPT-WITH-FOLLOWUPS` proposes neither, say
+so under a `### Nothing proposed` heading in their place. The script refuses an
+accepting report that does neither.
 Leave out the sections that do not apply, but never "Unmet or unproven" when
 a criterion or the main promise is. Gap sub-issues belong to `REJECT` and
 hold only what the main promise needs; the other gaps stay proposed bugs and
@@ -210,8 +212,8 @@ children and the status-page entries still match the reviewed snapshot and
 the verdict agrees with the facts. It reads the comment back as the newest
 valid verdict and prints its link. On exit `1`:
 
-- **proposes work** (without a title, with a repeated one, or beside an
-  `ACCEPT`): fix the report's proposal sections or the verdict, and post again.
+- **does not account for what is left**, or **proposes work** beside an
+  `ACCEPT`: fix the report's proposal sections or the verdict, and post again.
 - **changed since the reviewed snapshot**: take a fresh snapshot and review
   again from Step 1.
 - **contradicts the deterministic facts**: reconsider the verdict; never

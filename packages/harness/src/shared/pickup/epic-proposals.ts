@@ -1,8 +1,10 @@
 /**
  * The issues an accepting verdict's report proposes: the numbered, bold
- * titles under its "Proposed bugs" and "Proposed follow-ups" headings. The
- * poster refuses a proposal it cannot name, and the settlement refuses to
- * close an epic over one that is neither filed nor declined.
+ * titles under its "Proposed bugs" and "Proposed follow-ups" headings, or a
+ * "Nothing proposed" heading in their place, so a gap named anywhere else
+ * never passes for an empty list. The poster refuses a proposal it cannot
+ * name, and the settlement refuses to close an epic over one that is neither
+ * filed nor declined.
  */
 import {
   HEADING,
@@ -13,12 +15,15 @@ import {
 import type { ScopeAssessment } from "./epic-sweep-plan.ts";
 
 const SECTION = /^proposed (?:bugs|follow-ups)(?:\s|$)/;
+const NOTHING = "nothing proposed";
 const TITLE = /^ {0,3}\d+[.)] +\*\*([^*]+)\*\*/;
 
 export interface ReportProposals {
   titles: string[];
   /** What the report proposes without a title the closure can check. */
   unnamed: string[];
+  /** Whether the report says outright that it proposes nothing. */
+  nothing: boolean;
 }
 
 const isHeading = (line: MarkdownLine) =>
@@ -28,7 +33,7 @@ const isHeading = (line: MarkdownLine) =>
 function sectionTitles(
   heading: string,
   lines: readonly MarkdownLine[],
-): ReportProposals {
+): Pick<ReportProposals, "titles" | "unnamed"> {
   const titles: string[] = [];
   const unnamed: string[] = [];
   for (const { line, depth, quoted } of lines) {
@@ -46,9 +51,11 @@ export function reportProposals(report: string): ReportProposals {
   const lines = [...markdownLines(report)];
   const titles: string[] = [];
   const unnamed: string[] = [];
+  let nothing = false;
   for (const [index, line] of lines.entries()) {
     if (!isHeading(line)) continue;
     const heading = HEADING.exec(line.line)?.[2] ?? "";
+    if (headingKey(heading) === NOTHING) nothing = true;
     if (!SECTION.test(headingKey(heading))) continue;
     const rest = lines.slice(index + 1);
     const end = rest.findIndex(isHeading);
@@ -59,7 +66,27 @@ export function reportProposals(report: string): ReportProposals {
     titles.push(...section.titles);
     unnamed.push(...section.unnamed);
   }
-  return { titles, unnamed };
+  return { titles, unnamed, nothing };
+}
+
+/**
+ * Why the proposals of an `ACCEPT-WITH-FOLLOWUPS` report cannot be answered
+ * one by one, or `null` when each has its own title or none is proposed.
+ */
+export function proposalsDefect({
+  titles,
+  unnamed,
+  nothing,
+}: ReportProposals): string | null {
+  if (unnamed.length > 0)
+    return `it proposes work without a title (${quoted(unnamed)})`;
+  if (new Set(titles).size !== titles.length)
+    return "its proposals need distinct titles";
+  if (nothing && titles.length > 0)
+    return 'it proposes work under a "Nothing proposed" heading too';
+  if (!nothing && titles.length === 0)
+    return 'it neither lists proposals nor says "Nothing proposed" under its own heading';
+  return null;
 }
 
 const quoted = (titles: readonly string[]) =>
@@ -70,7 +97,9 @@ export function unsettledProposals(
   report: string,
   scope: Pick<ScopeAssessment, "remainder" | "declined">,
 ): string[] {
-  const { titles, unnamed } = reportProposals(report);
+  const proposals = reportProposals(report);
+  const { titles } = proposals;
+  const defect = proposalsDefect(proposals);
   const declined = scope.declined ?? [];
   const answered = new Set([
     ...scope.remainder.map(({ title }) => title),
@@ -79,10 +108,10 @@ export function unsettledProposals(
   const open = titles.filter((title) => !answered.has(title));
   const unknown = declined.filter((title) => !titles.includes(title));
   return [
-    ...(unnamed.length === 0
+    ...(defect === null
       ? []
       : [
-          `the verdict's report proposes work without a title (${quoted(unnamed)}): run /jig:accept-epic again`,
+          `the verdict's report does not account for what is left: ${defect}. Run /jig:accept-epic again`,
         ]),
     ...(open.length === 0
       ? []

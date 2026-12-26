@@ -29,7 +29,9 @@ async function recordVerdict(
   w: World,
   verdict: EpicVerdict,
   fields: Parameters<World["addComment"]>[2] = {},
-  report = "## Report\n\nMet.",
+  report = verdict === "ACCEPT"
+    ? "## Report\n\nMet."
+    : "## Report\n\nMet.\n\n### Nothing proposed",
 ): Promise<string> {
   const { snapshot } = await readAcceptance(w.tracker, "#1", {
     ...w.options,
@@ -339,6 +341,9 @@ describe("--settle-followups", () => {
       "state #1 done",
     ]);
     expect(w.epic.state.type).toBe("completed");
+    expect(w.comments.get("#1")?.at(-1)?.body).toContain(
+      "Moved to the standing person-checks list #9: #5.\n\nMoved out of the epic: #6.",
+    );
     expect(w.issues.get("#6")?.parent).toBeNull();
     expect(w.relations.get("#6")).toEqual([{ type: "related", issue: "#1" }]);
     expect(await settleFollowups(context(w), "#1", undefined)).toMatchObject({
@@ -630,7 +635,40 @@ describe("what may change before the epic closes", () => {
   }
 });
 
+describe("an epic changed between the confirmation and the run", () => {
+  for (const [verdict, run] of [
+    ["ACCEPT", closeAccepted],
+    ["ACCEPT-WITH-FOLLOWUPS", settleFollowups],
+  ] as const)
+    test(`${verdict}: a new title or label needs a new confirmation`, async () => {
+      for (const change of [
+        { title: "Item 61: Deliver something else" },
+        { labels: ["epic", "security"] },
+      ]) {
+        const w = finished();
+        await recordVerdict(w, verdict);
+        const reply = await confirm(w, run);
+        Object.assign(w.epic, change);
+        await expect(run(context(w), "#1", reply)).rejects.toThrow("last line");
+        expect(w.actions).toEqual([]);
+      }
+    });
+});
+
 describe("the follow-ups the verdict proposes", () => {
+  test("must be accounted for in the report itself", async () => {
+    const w = finished();
+    await recordVerdict(
+      w,
+      "ACCEPT-WITH-FOLLOWUPS",
+      {},
+      "## Gaps\n\n- Criterion 2 is unmet: no tests",
+    );
+    await expect(settleFollowups(context(w), "#1", undefined)).rejects.toThrow(
+      "does not account for what is left",
+    );
+  });
+
   const TITLE = "Export drops the last row";
   const REPORT = `## Report\n\nMet.\n\n## Proposed follow-ups\n\n1. **${TITLE}**: small gap.`;
 

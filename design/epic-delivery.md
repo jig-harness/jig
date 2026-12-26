@@ -381,7 +381,7 @@ each re-checked from fresh reads:
    --input "<scope.json>" --reply "<comment-url>"` requires the newest verdict
    to be a valid `ACCEPT-WITH-FOLLOWUPS` matching the current `epicDescHash`
    and `childWatermark`, and `<comment-url>` to be an operator confirmation
-   bound to the scope-input digest, epic, verdict comment URL, the lists of
+   bound to the scope-input digest, epic, its title and labels, verdict comment URL, the lists of
    tails and open children to move, operator-step list and the standing list
    that receives them. It then moves
    those children (person checks to the standing

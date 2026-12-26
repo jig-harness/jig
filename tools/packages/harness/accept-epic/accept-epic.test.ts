@@ -20,6 +20,8 @@ import {
 const WRITER = { host: "sha256:0123456789abcdef" };
 const AT = "2026-12-14T00:00:00.000Z";
 
+const NOTHING = "## Acceptance\n\nWorks.\n\n### Nothing proposed";
+
 /** A finished epic: two completed children and one canceled. */
 function finished(options: Parameters<typeof world>[0] = {}) {
   const w = world(options);
@@ -211,7 +213,7 @@ describe("posting a verdict", () => {
     const w = finished();
     w.addChild("#5", "in_progress", ["hitl"]);
     w.present.add("design/plan.md");
-    await post(w, "ACCEPT-WITH-FOLLOWUPS");
+    await post(w, "ACCEPT-WITH-FOLLOWUPS", NOTHING);
     expect(w.actions).toEqual(["comment #1"]);
     expect(w.issues.get("#5")?.parent?.identifier).toBe("#1");
     const reading = newestEpicAcceptance(w.comments.get("#1") ?? [], "#1");
@@ -246,7 +248,11 @@ describe("posting a verdict", () => {
       const w = finished();
       w.addChild("#5", "in_progress");
       await expect(post(w, "ACCEPT")).rejects.toThrow("ordinary children");
-      await post(w, verdict, "## Gaps\n\n- Criterion 2 is unmet: no tests.");
+      await post(
+        w,
+        verdict,
+        "## Proposed follow-ups\n\n1. **Test criterion 2**: it is unmet.",
+      );
       const reading = newestEpicAcceptance(w.comments.get("#1") ?? [], "#1");
       expect(reading.status === "valid" && reading.meta).toMatchObject({
         verdict,
@@ -260,7 +266,7 @@ describe("posting a verdict", () => {
     const w = world();
     await expect(post(w, "ACCEPT")).rejects.toThrow("no children to accept");
     expect(w.actions).toEqual([]);
-    expect(await post(w, "ACCEPT-WITH-FOLLOWUPS")).toMatchObject({
+    expect(await post(w, "ACCEPT-WITH-FOLLOWUPS", NOTHING)).toMatchObject({
       verdict: "ACCEPT-WITH-FOLLOWUPS",
     });
   });
@@ -276,6 +282,16 @@ describe("posting a verdict", () => {
         "ACCEPT-WITH-FOLLOWUPS",
         section("1. **Same**: one.\n2. **Same**: two."),
         "distinct titles",
+      ],
+      [
+        "ACCEPT-WITH-FOLLOWUPS",
+        "## Gaps\n\n- Criterion 2 is unmet: no tests",
+        "neither lists proposals",
+      ],
+      [
+        "ACCEPT-WITH-FOLLOWUPS",
+        `${named}\n\n### Nothing proposed`,
+        'under a "Nothing proposed" heading too',
       ],
       ["ACCEPT", named, "record ACCEPT-WITH-FOLLOWUPS"],
     ] as const;
@@ -315,6 +331,7 @@ describe("posting a verdict", () => {
     ).toEqual({
       titles: ["Import loses a file", "Trailing colon", "Second"],
       unnamed: [],
+      nothing: false,
     });
   });
 

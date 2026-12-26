@@ -48,6 +48,7 @@ import {
 } from "./epic-sweep-tracker.ts";
 import {
   type CommentFact,
+  type Issue,
   type Tracker,
   TrackerRequestError,
 } from "../../../../../../plugin/shared/tracker/port.ts";
@@ -187,7 +188,7 @@ function remainderOf(scope: ScopeAssessment) {
 
 function binding(
   mode: ClosureMode,
-  key: string,
+  { identifier, title, labels }: AcceptanceRead["epic"],
   verdict: VerifiedVerdict,
   scope: ScopeAssessment,
   moves: Pick<
@@ -201,8 +202,10 @@ function binding(
 ): ClosureBinding {
   return {
     mode,
-    epic: key,
+    epic: identifier,
     verdictUrl: verdict.url,
+    epicTitle: title,
+    epicLabels: [...labels].sort((a, b) => a.localeCompare(b)),
     scopeDigest: scopeDigest(scope),
     personTails: [...moves.personTails].sort((a, b) => a.localeCompare(b)),
     ordinaryTails: [...moves.ordinaryTails].sort((a, b) => a.localeCompare(b)),
@@ -298,7 +301,7 @@ export async function closeAccepted(
   const verdict = requireVerdict(read, "ACCEPT");
   refuseWith(epic, "close", closeProblems(read, verdict));
   await validateSweepRemainder(tracker, read.epic, remainderOf(scope));
-  const bound = binding(mode, epic, verdict, scope, {
+  const bound = binding(mode, read.epic, verdict, scope, {
     personTails: [],
     ordinaryTails: [],
     openChildren: [],
@@ -345,6 +348,22 @@ export async function closeAccepted(
 /** The status-page entries still present, as a reader finds them. */
 const leftoverNames = (snapshot: AcceptanceSnapshot) =>
   presentEntries(snapshot).map(({ path, heading }) => `${path} "${heading}"`);
+
+/** The children that left the epic, for its closing comment. */
+function movedNotes(
+  moves: Pick<ClosureBinding, "personTails" | "ordinaryTails" | "openChildren">,
+  destination: Issue | null,
+): string[] {
+  const out = [...moves.ordinaryTails, ...moves.openChildren];
+  return [
+    ...(moves.personTails.length === 0 || destination === null
+      ? []
+      : [
+          `Moved to the standing person-checks list ${destination.identifier}: ${moves.personTails.join(", ")}.`,
+        ]),
+    ...(out.length === 0 ? [] : [`Moved out of the epic: ${out.join(", ")}.`]),
+  ];
+}
 
 /** What the closing comment says about the status pages, which never block. */
 function statusNotes(snapshot: AcceptanceSnapshot): string[] {
@@ -496,7 +515,7 @@ export async function settleFollowups(
     personChecks,
     ...moves,
   });
-  const bound = binding(mode, epic, verdict, scope, {
+  const bound = binding(mode, read.epic, verdict, scope, {
     ...moves,
     personChecks: destination?.identifier ?? null,
   });
@@ -564,7 +583,7 @@ export async function settleFollowups(
     key: epic,
     verdictUrl: verdict.url,
     replyUrl,
-    notes: statusNotes(again.snapshot),
+    notes: [...movedNotes(moves, destination), ...statusNotes(again.snapshot)],
     authorize,
   });
   return {

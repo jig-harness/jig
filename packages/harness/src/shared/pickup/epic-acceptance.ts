@@ -530,6 +530,9 @@ export interface ClosureBinding {
   mode: ClosureMode;
   epic: string;
   verdictUrl: string;
+  /** What the verdict's own metadata does not carry, as the person saw it. */
+  epicTitle: string;
+  epicLabels: string[];
   scopeDigest: string;
   personTails: string[];
   ordinaryTails: string[];
@@ -559,17 +562,9 @@ export function scopeDigest(scope: ScopeAssessment): string {
 /** The digest of everything a confirmation authorizes. */
 function bindingDigest(binding: ClosureBinding): string {
   return sha256(
-    JSON.stringify({
-      mode: binding.mode,
-      epic: binding.epic,
-      verdictUrl: binding.verdictUrl,
-      scopeDigest: binding.scopeDigest,
-      personTails: binding.personTails,
-      ordinaryTails: binding.ordinaryTails,
-      openChildren: binding.openChildren,
-      operatorSteps: binding.operatorSteps,
-      personChecks: binding.personChecks,
-    }),
+    JSON.stringify(
+      Object.entries(binding).sort(([a], [b]) => a.localeCompare(b)),
+    ),
   );
 }
 

@@ -37,7 +37,7 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
 
 Without `--reply`, each prints what it would do and the confirmation line a
 person posts on the epic: `Confirm <mode> <KEY> sha256:<digest>`, where the
-digest binds the mode, the epic, the verdict comment's link, the scope
+digest binds the mode, the epic with its title and labels, the verdict comment's link, the scope
 input, the children and operator steps the mode moves, and the standing list
 that receives person checks and operator steps. A person with
 tracker write authority posts a reply on the epic whose last line is that
@@ -90,7 +90,8 @@ or one naming another digest is refused.
   3. reads the epic again and closes it when the verdict, the confirmation
      and the filed follow-ups still stand, the epic's title, description,
      labels and state are the confirmed ones, and no child was added,
-     reopened or finished meanwhile. Otherwise the epic stays open and the
+     reopened or finished meanwhile. The closing comment names each child
+     that moved out. Otherwise the epic stays open and the
      message says what changed.
 
   When a run is interrupted, repeat it with the same `--reply`: it recognizes
