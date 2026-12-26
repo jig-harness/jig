@@ -7,18 +7,16 @@
 import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
+import { runDriveState } from "../../../packages/harness/src/skills/drive-pr/lib/state/client.ts";
 import {
   gitCleanEnv,
   HEAD,
-  hold,
   PREV,
   probeIn,
-  SCRIPTS,
   useDrivePrSuite,
   writeFixture,
 } from "./drive-pr-harness.ts";
-import { fixtureStateTree } from "./scoped-state-dir.ts";
+import { seedAcceptedLadder } from "./ladder-verdict-fixture.ts";
 import { writeState } from "./state-rows.ts";
 
 useDrivePrSuite();
@@ -28,63 +26,101 @@ const exitOf = (r: Awaited<ReturnType<typeof probeIn>>) => ({
   stdout: JSON.stringify(r.json),
 });
 
-async function unconfirmedThreadHold(
+/** Run `drive-state` in-process against `stateDir` for state setup, keeping
+ * every `staleHolds` verdict on the real `drive-status.ts` CLI boundary. */
+async function driveStateIn(
+  stateDir: string,
+  args: string[],
+  stdin?: string,
+): Promise<void> {
+  const priorStateDir = process.env.DRIVE_PR_STATE_DIR;
+  const priorHandoffDir = process.env.DRIVE_PR_HANDOFF_DIR;
+  const handoffDir = join(stateDir, "handoff");
+  process.env.DRIVE_PR_STATE_DIR = stateDir;
+  process.env.DRIVE_PR_HANDOFF_DIR = handoffDir;
+  try {
+    const result = await runDriveState(args, {
+      env: {
+        ...gitCleanEnv(),
+        DRIVE_PR_STATE_DIR: stateDir,
+        DRIVE_PR_HANDOFF_DIR: handoffDir,
+      },
+      ...(stdin === undefined ? {} : { stdin }),
+    });
+    expectSpawnExit(
+      { exitCode: result.code, stdout: result.stdout, stderr: result.stderr },
+      0,
+      args[0],
+    );
+  } finally {
+    if (priorStateDir === undefined) delete process.env.DRIVE_PR_STATE_DIR;
+    else process.env.DRIVE_PR_STATE_DIR = priorStateDir;
+    if (priorHandoffDir === undefined) delete process.env.DRIVE_PR_HANDOFF_DIR;
+    else process.env.DRIVE_PR_HANDOFF_DIR = priorHandoffDir;
+  }
+}
+
+async function bumpRoundIn(stateDir: string, head: string): Promise<void> {
+  await driveStateIn(stateDir, ["bump-round", "999", "--head", head]);
+}
+
+async function holdIn(
   stateDir: string,
   key: string,
-  commentUrl: string,
+  kind: "thread" | "finding",
+  commentUrl = "https://github.com/o/r/pull/999#discussion_r1",
 ): Promise<void> {
-  const proc = Bun.spawn(
-    scriptArgv(
-      join(SCRIPTS, "drive-state.ts"),
+  seedAcceptedLadder(stateDir, key);
+  await driveStateIn(
+    stateDir,
+    [
       "hold",
       "999",
       "--key",
       key,
       "--kind",
-      "thread",
+      kind,
       "--outcome",
       "accepted",
-      "--unconfirmed",
-      "--comment-url",
-      commentUrl,
-    ),
-    {
-      cwd: fixtureStateTree(stateDir),
-      env: {
-        ...gitCleanEnv(),
-        DRIVE_PR_STATE_DIR: stateDir,
-        DRIVE_PR_HANDOFF_DIR: join(stateDir, "handoff"),
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-    },
+      ...(kind === "thread" ? ["--comment-url", commentUrl] : []),
+    ],
+    kind === "finding" ? "fixed already; posting once pushed." : undefined,
   );
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
+}
+
+async function unconfirmedThreadHold(
+  stateDir: string,
+  key: string,
+  commentUrl: string,
+): Promise<void> {
+  await driveStateIn(stateDir, [
+    "hold",
+    "999",
+    "--key",
+    key,
+    "--kind",
+    "thread",
+    "--outcome",
+    "accepted",
+    "--unconfirmed",
+    "--comment-url",
+    commentUrl,
   ]);
-  expectSpawnExit({ stdout, stderr, exitCode }, 0);
 }
 
 describe("drive-status.ts stale holds — round currency", () => {
-  it("reports an earlier-round thread hold as stale, ignores finding holds, and clears once re-held", async () => {
-    const first = writeFixture({ head: PREV, backlog: "blocking-only" });
-    const counted = await probeIn(first.dir, first.stateDir, PREV, [], {
-      reconcile: false,
-    });
-    expectSpawnExit(exitOf(counted), 0);
-
-    await hold(
-      first.stateDir,
+  it("reports an earlier-round thread hold as stale while ignoring finding and current-round thread holds", async () => {
+    const fx = writeFixture({ head: HEAD, backlog: "blocking-only" });
+    await bumpRoundIn(fx.stateDir, PREV);
+    await holdIn(
+      fx.stateDir,
       "PRRT_stale",
       "thread",
       "https://github.com/o/r/pull/999#discussion_r1",
     );
-    await hold(first.stateDir, "staleFinding", "finding");
+    await holdIn(fx.stateDir, "staleFinding", "finding");
 
-    const next = writeFixture({ head: HEAD, backlog: "blocking-only" });
-    const stale = await probeIn(next.dir, first.stateDir, HEAD, [], {
+    const stale = await probeIn(fx.dir, fx.stateDir, HEAD, [], {
       reconcile: false,
     });
     expectSpawnExit(exitOf(stale), 0);
@@ -98,13 +134,13 @@ describe("drive-status.ts stale holds — round currency", () => {
     ]);
 
     // A thread hold made in the current round is not stale.
-    await hold(
-      first.stateDir,
+    await holdIn(
+      fx.stateDir,
       "PRRT_current",
       "thread",
       "https://github.com/o/r/pull/999#discussion_r2",
     );
-    const withCurrent = await probeIn(next.dir, first.stateDir, HEAD, [], {
+    const withCurrent = await probeIn(fx.dir, fx.stateDir, HEAD, [], {
       reconcile: false,
     });
     expectSpawnExit(exitOf(withCurrent), 0);
@@ -116,15 +152,26 @@ describe("drive-status.ts stale holds — round currency", () => {
         currentRound: 2,
       },
     ]);
+  });
 
-    // Re-running hold records the fresh round, clearing staleness.
-    await hold(
-      first.stateDir,
+  it("clears a stale thread hold once re-held in the current round", async () => {
+    const fx = writeFixture({ head: HEAD, backlog: "blocking-only" });
+    await bumpRoundIn(fx.stateDir, PREV);
+    await holdIn(
+      fx.stateDir,
       "PRRT_stale",
       "thread",
       "https://github.com/o/r/pull/999#discussion_r1",
     );
-    const cleared = await probeIn(next.dir, first.stateDir, HEAD, [], {
+    await bumpRoundIn(fx.stateDir, HEAD);
+    await holdIn(
+      fx.stateDir,
+      "PRRT_stale",
+      "thread",
+      "https://github.com/o/r/pull/999#discussion_r1",
+    );
+
+    const cleared = await probeIn(fx.dir, fx.stateDir, HEAD, [], {
       reconcile: false,
     });
     expectSpawnExit(exitOf(cleared), 0);
@@ -172,28 +219,25 @@ describe("drive-status.ts stale holds — unconfirmed and unreadable", () => {
   });
 });
 
-async function priorThreadHold() {
-  const prior = writeFixture({ head: PREV, backlog: "blocking-only" });
-  const result = await probeIn(prior.dir, prior.stateDir, PREV);
-  expectSpawnExit(exitOf(result), 0);
-  await hold(
-    prior.stateDir,
+async function seedPriorThreadHold(stateDir: string): Promise<void> {
+  await bumpRoundIn(stateDir, PREV);
+  await holdIn(
+    stateDir,
     "PRRT_prior",
     "thread",
     "https://github.com/o/r/pull/999#discussion_r3",
   );
-  return prior;
 }
 
 it("reports staleness in the round counted for a conflicting head without a review stamp", async () => {
-  const prior = await priorThreadHold();
   const next = writeFixture({
     head: HEAD,
     reviewedSha: null,
     mergeable: "CONFLICTING",
     threads: [{ id: "PRRT_prior", path: "a.ts", bot: true }],
   });
-  const gate = await probeIn(next.dir, prior.stateDir, HEAD);
+  await seedPriorThreadHold(next.stateDir);
+  const gate = await probeIn(next.dir, next.stateDir, HEAD);
   expectSpawnExit(exitOf(gate), 0);
   expect(gate.state).toBe("ROUND_READY");
   expect(gate.json.staleHolds).toEqual([
@@ -202,9 +246,9 @@ it("reports staleness in the round counted for a conflicting head without a revi
 });
 
 it("does not report a thread hold stale at a non-counting gate after a push", async () => {
-  const prior = await priorThreadHold();
   const next = writeFixture({ head: HEAD, backlog: "blocking-only" });
-  const gate = await probeIn(next.dir, prior.stateDir, HEAD, ["--no-count"]);
+  await seedPriorThreadHold(next.stateDir);
+  const gate = await probeIn(next.dir, next.stateDir, HEAD, ["--no-count"]);
   expectSpawnExit(exitOf(gate), 0);
   expect(gate.state).toBe("ROUND_READY");
   expect(gate.json.staleHolds).toEqual([]);
