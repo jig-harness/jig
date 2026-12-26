@@ -9,7 +9,7 @@
 // - Lock-screen privacy (no repo name, title, comment, code, or secret)
 // - O(1) incremental inspection (no scan over all items per send)
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -700,23 +700,8 @@ describe("Hub Web Push end-to-end", () => {
       await pushOf(hub).flush();
       expect(sent).toHaveLength(1);
 
-      let openScans = 0;
-      const lookedUp: string[] = [];
-      const origOpen = hub.hub.openWorkItems;
-      const origItem = hub.hub.workItem;
-      (hub.hub as { openWorkItems: typeof origOpen }).openWorkItems = (
-        ...args
-      ) => {
-        openScans += 1;
-        return origOpen(...args);
-      };
-      (hub.hub as { workItem: typeof origItem }).workItem = (
-        workId,
-        ...rest
-      ) => {
-        lookedUp.push(workId);
-        return origItem(workId, ...rest);
-      };
+      using openWorkItems = spyOn(hub.hub, "openWorkItems");
+      using workItem = spyOn(hub.hub, "workItem");
 
       scratch.advance(2_000);
       await keepReadyPull(hub, scratch.clock.now(), {
@@ -724,7 +709,8 @@ describe("Hub Web Push end-to-end", () => {
         headSha: "f".repeat(40),
       });
       await pushOf(hub).flush();
-      expect(openScans).toBe(0);
+      expect(openWorkItems).not.toHaveBeenCalled();
+      const lookedUp = workItem.mock.calls.map(([workId]) => workId);
       // Only the single changed PR is ever looked up (ingest + revalidate + pre-write check).
       expect([...new Set(lookedUp)]).toEqual([`pull:${FORGE}:1001:77`]);
       expect(sent).toHaveLength(2);
