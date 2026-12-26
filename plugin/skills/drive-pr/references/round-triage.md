@@ -643,8 +643,10 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
 record (`harness:skills/drive-pr/lib/state/budget-decision.ts`) itself from
 those arguments after confirming on the forge that the pull request is still
 `OPEN` on `<apiHead>`, checking `--budget` against `pull_requests.size_budget`
-and validating `--changed-lines` against the local diff when the commits are
-present. No separate decision file is needed. While the resulting
+and validating `--changed-lines` against the local diff. It refuses a count
+it cannot measure, for example when the base commit is not in the checkout:
+fetch the commit and run `drive-status` again. No separate decision file is
+needed. While the resulting
 `size-budget-r<N>` park stands, every gate exits `8` (`HITL_PARKED`, or `9`
 `PR_CONFLICTING` when conflicting) even with live findings, until a person
 answers and re-arms the drive.

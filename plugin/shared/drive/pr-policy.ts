@@ -39,6 +39,7 @@ import { REVIEWER, reviewerArg } from "../forge-logins.ts";
 import { parseTitlePattern } from "../title-pattern.ts";
 import { failed, ok, type Outcome } from "../outcome.ts";
 import { type MapEntry, ruleMap } from "../rule-matcher.ts";
+import { parseSizeRanges, type SizeRange } from "./size-budget.ts";
 
 export const STACKING_MODES = ["none", "native", "branch"] as const;
 export type Stacking = (typeof STACKING_MODES)[number];
@@ -69,6 +70,8 @@ export interface PrPolicy {
   issueLink: IssueLink;
   /** Changed-line budget per pull request; `null` = no budget. */
   sizeBudget: number | null;
+  /** Issue size → expected changed-line range, drawn from merged history. */
+  sizeRanges: SizeRange[];
   labels: string[];
   /** Issue label → the label the pull request carries for it, as the rule matcher reads the map. */
   labelsFromIssue: readonly MapEntry<string>[];
@@ -97,6 +100,7 @@ export const KNOWN_KEYS = [
   "branch_name",
   "issue_link",
   "size_budget",
+  "size_ranges",
   "labels",
   "labels_from_issue",
   "reviewers_from_issue",
@@ -275,9 +279,40 @@ function parseMarkReady(section: Record<string, unknown>): MarkReady {
   return rawMarkReady;
 }
 
+/** Only the size-budget settings of `pull_requests`, without validating unrelated fields. */
+export interface SizePolicy {
+  sizeBudget: number | null;
+  sizeRanges: SizeRange[];
+}
+
+function sizeSection(
+  overlay: Record<string, unknown>,
+): Record<string, unknown> {
+  const raw = overlay.pull_requests;
+  if (raw !== undefined && raw !== null && !isRecord(raw))
+    throw new JigError("pr-policy-invalid", "pull_requests must be a mapping");
+  return (raw ?? {}) as Record<string, unknown>;
+}
+
+/** Validate only `pull_requests.size_budget`, whatever the advisory ranges hold. */
+export function parseSizeBudget(
+  overlay: Record<string, unknown>,
+): number | null {
+  return positiveInt(sizeSection(overlay), "size_budget");
+}
+
+/** Validate only `pull_requests.size_budget` and `pull_requests.size_ranges`. */
+export function parseSizePolicy(overlay: Record<string, unknown>): SizePolicy {
+  return {
+    sizeBudget: parseSizeBudget(overlay),
+    sizeRanges: parseSizeRanges(sizeSection(overlay).size_ranges),
+  };
+}
+
 /** Validate the `pull_requests` section of a parsed overlay. */
 export function parsePrPolicy(overlay: Record<string, unknown>): PrPolicy {
   const section = prSection(overlay);
+  const { sizeBudget, sizeRanges } = parseSizePolicy(overlay);
   const branchName = parseBranchName(section);
   const labels = parseLabels(section);
   const { labelsFromIssue, reviewersFromIssue } = parseIssueMaps(section);
@@ -295,7 +330,8 @@ export function parsePrPolicy(overlay: Record<string, unknown>): PrPolicy {
     markReady,
     branchName,
     issueLink: oneOf(section, "issue_link", ISSUE_LINKS) ?? "closes",
-    sizeBudget: positiveInt(section, "size_budget"),
+    sizeBudget,
+    sizeRanges,
     labels,
     labelsFromIssue,
     reviewersFromIssue,

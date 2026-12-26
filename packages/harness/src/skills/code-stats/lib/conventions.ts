@@ -5,6 +5,8 @@
  * (`--explain`) and list the rules in the HTML report's help.
  */
 
+import { LOCKFILE_GROUPS } from "../../../shared/path-conventions.ts";
+
 export type ConventionKind = "test" | "fixture" | "generated" | "vendored";
 
 export interface Convention {
@@ -140,33 +142,6 @@ export const FIXTURE_CONVENTIONS: readonly Convention[] = [
   },
 ];
 
-/** Lockfiles, by the ecosystem whose package manager writes them. */
-const LOCKFILES: readonly [string, readonly string[]][] = [
-  [
-    "JavaScript",
-    [
-      "bun.lock",
-      "bun.lockb",
-      "package-lock.json",
-      "npm-shrinkwrap.json",
-      "pnpm-lock.yaml",
-      "yarn.lock",
-      "deno.lock",
-    ],
-  ],
-  ["Python", ["poetry.lock", "uv.lock", "Pipfile.lock", "pdm.lock"]],
-  ["Go", ["go.sum"]],
-  ["Rust", ["Cargo.lock"]],
-  ["Ruby", ["Gemfile.lock"]],
-  ["PHP", ["composer.lock"]],
-  ["Java/Kotlin", ["gradle.lockfile"]],
-  [".NET", ["packages.lock.json"]],
-  ["Elixir", ["mix.lock"]],
-  ["Swift", ["Package.resolved"]],
-  ["Dart", ["pubspec.lock"]],
-  ["Nix", ["flake.lock"]],
-];
-
 /** Generated-file conventions, checked by path; banners are a separate detector. */
 export const GENERATED_CONVENTIONS: readonly Convention[] = [
   {
@@ -204,7 +179,7 @@ export const GENERATED_CONVENTIONS: readonly Convention[] = [
     matches: (path, filename) =>
       filename.endsWith(".d.ts") && /(^|\/)dist\//.test(path),
   },
-  ...LOCKFILES.map(
+  ...LOCKFILE_GROUPS.map(
     ([ecosystem, names]): Convention => ({
       ecosystem,
       rule: `lockfile (${names.join(", ")})`,

@@ -53,6 +53,7 @@ describe("parsePrPolicy", () => {
       branchName: DEFAULT_BRANCH_PATTERN,
       issueLink: "closes",
       sizeBudget: null,
+      sizeRanges: [],
       labels: [],
       labelsFromIssue: [],
       reviewersFromIssue: [],
@@ -88,6 +89,7 @@ describe("parsePrPolicy", () => {
       branchName: "feature/{key_lower}-{slug}",
       issueLink: "refs",
       sizeBudget: 400,
+      sizeRanges: [],
       labels: ["agent-authored"],
       labelsFromIssue: [
         { key: "Kind:DB-Migration", result: "needs-dba-review" },

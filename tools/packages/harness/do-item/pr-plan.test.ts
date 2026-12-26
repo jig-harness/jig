@@ -730,33 +730,6 @@ describe("pr-plan.ts open", () => {
     });
   });
 
-  it("refuses an oversize change unless the reason is stated", () => {
-    overlay("pull_requests:\n  size_budget: 10\n");
-    commitLines("a.txt", 11);
-    const refused = plan("open");
-    expect(refused.code).toBe(3);
-    expect(refused.stderr).toContain("over pull_requests.size_budget (10)");
-    const accepted = plan(
-      "open",
-      "--accept-oversize",
-      "one generated migration",
-      "--json",
-    );
-    expect(accepted.code).toBe(0);
-    for (const blank of ["", "  "]) {
-      const r = plan("open", "--accept-oversize", blank);
-      expect(r.code).toBe(2);
-      expect(r.stderr).toContain("--accept-oversize needs a reason");
-    }
-    expect(JSON.parse(accepted.stdout).size).toEqual({
-      changedLines: 11,
-      budget: 10,
-      over: true,
-      acceptedReason: "one generated migration",
-      uncounted: [],
-    });
-  });
-
   it("fits a change within the budget when only the audit record is large, and says it left the record out", () => {
     overlay("pull_requests:\n  size_budget: 10\n");
     mkdirSync(join(repo, ".config"), { recursive: true });

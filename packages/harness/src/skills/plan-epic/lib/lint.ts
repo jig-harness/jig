@@ -7,6 +7,8 @@
 import { Defect } from "../../../../../../plugin/shared/errors.ts";
 import { readExecutionPlan } from "../../../shared/pickup/execution-plan.ts";
 import { currentMs, parseMs } from "../../../../../../plugin/shared/time.ts";
+import type { SizeRange } from "../../../../../../plugin/shared/drive/size-budget.ts";
+import { sizeBudgetWarning } from "../../../../../../plugin/shared/drive/size-budget.ts";
 import { findCycle } from "./graph.ts";
 import {
   type Child,
@@ -34,6 +36,10 @@ type Options = {
   maxAgeDays?: number;
   /** `plan_epic.scope`; the defaults when absent. */
   scope?: PlanEpicScope;
+  /** `pull_requests.size_budget`. */
+  sizeBudget?: number | null | undefined;
+  /** `pull_requests.size_ranges`. */
+  sizeRanges?: SizeRange[] | undefined;
 };
 
 function epicFindings(snap: Snapshot): Finding[] {
@@ -129,10 +135,27 @@ function opsFinding(snap: Snapshot, c: Child): Finding {
   };
 }
 
+function sizeBudgetFinding(c: Child, options: Options): Finding | null {
+  const warning = sizeBudgetWarning(
+    options.sizeRanges ?? [],
+    c.size,
+    options.sizeBudget ?? null,
+  );
+  return warning === null
+    ? null
+    : {
+        code: "size-over-budget",
+        severity: "warn",
+        issue: c.identifier,
+        message: warning,
+      };
+}
+
 function openChildFindings(
   snap: Snapshot,
   c: Child,
   openIds: Set<string>,
+  options: Options,
 ): Finding[] {
   const f: Finding[] = [];
   if (c.size === null)
@@ -142,6 +165,8 @@ function openChildFindings(
       issue: c.identifier,
       message: "no size — weighed as medium on the critical path; size it",
     });
+  const sizeFinding = sizeBudgetFinding(c, options);
+  if (sizeFinding !== null) f.push(sizeFinding);
   if (c.childCount > 0)
     f.push({
       code: "nested-parent",
@@ -290,7 +315,7 @@ export function lint(snap: Snapshot, options: Options = {}): Finding[] {
   return [
     ...epicFindings(snap),
     ...cycleFindings(snap, openIds),
-    ...open.flatMap((c) => openChildFindings(snap, c, openIds)),
+    ...open.flatMap((c) => openChildFindings(snap, c, openIds, options)),
     ...canceledBlockerFindings(snap, openIds),
     ...blockFindings(snap, open),
     ...candidateFindings(snap, open, options.scope ?? DEFAULT_SCOPE),

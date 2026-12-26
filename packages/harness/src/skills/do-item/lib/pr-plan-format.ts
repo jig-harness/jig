@@ -51,7 +51,7 @@ export function formatOpenPlan(plan: OpenPlan): string {
   lines.push(titleLine(plan.title));
   lines.push(...formatPrBodyLines(plan.body));
   lines.push(
-    `size:        ${plan.size.changedLines} changed lines${plan.size.budget === null ? "" : ` of ${plan.size.budget}`}${plan.size.acceptedReason === null ? "" : ` (over budget, accepted: ${plan.size.acceptedReason})`}${uncountedNote(plan.size.uncounted)}`,
+    `size:        ${plan.size.changedLines} changed lines${plan.size.budget === null ? "" : ` of ${plan.size.budget}`}${plan.size.acceptedReason === null ? "" : ` (over budget, accepted ${plan.size.acceptedClass ?? "without a class"}: ${plan.size.acceptedReason})`}${uncountedNote(plan.size.uncounted)}`,
   );
   lines.push(...signalLines(plan.signals));
   if (plan.codeowners !== null)

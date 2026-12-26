@@ -226,13 +226,10 @@ a recurring pattern's label.
 ### 2. Read the discussion
 
 **judgment** — From the conversation (and the skill's arguments, when given),
-extract:
-the problem and for whom; why it matters now; what done looks like; the
-approach discussed, if any; open questions. Draft a title (imperative, one
-line), the type, any applicable size, a priority,
-and a category. Every issue gets a priority: an issue
-filed without one is not low, it is unranked, and no pool can work it in
-order.
+extract the problem and for whom, why it matters now, what done looks like, the
+approach discussed and open questions; draft the title (imperative), type, size,
+priority and category. Every issue gets a priority: an issue filed without one is
+not low, it is unranked, and no pool can work it in order.
 
 The **category** is a classification of its own (a security issue and a
 performance one can share a severity), never derived from the priority. Take
@@ -370,6 +367,8 @@ Then complete the issue, in both cases:
   rule 5 says); the `manual_ops` label when a step outside the code is needed
   (and the checklist from step 5); the `followup` label when the issue
   defers a review finding.
+
+When the issue has a size, check it with `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill do-item size-check --size "<size>"`; when it warns over `pull_requests.size_budget`, say so in step 9 and 13 and split if the work allows (skip without a size: epics, placements).
 
 ### 7. Decide on sub-issues
 

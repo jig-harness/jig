@@ -643,10 +643,12 @@ test.skipIf(process.platform === "win32")(
         { cwd: dir, stdout: "pipe", stderr: "pipe" },
       );
       const deadline = Date.now() + 5_000;
-      while (!existsSync(readyFile) && Date.now() < deadline)
+      // The file exists before its content does, so wait for the pid itself.
+      while (rootPid === 0 && Date.now() < deadline) {
         await Bun.sleep(10);
-      expect(existsSync(readyFile)).toBe(true);
-      rootPid = Number(readFileSync(readyFile, "utf8").trim());
+        if (existsSync(readyFile))
+          rootPid = Number(readFileSync(readyFile, "utf8").trim());
+      }
       expect(rootPid).toBeGreaterThan(0);
 
       child.kill("SIGTERM");

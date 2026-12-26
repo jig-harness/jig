@@ -11,7 +11,8 @@
  *                           [--issue-json <file>] [--json]
  *     jig skill do-item pr-plan open [--issue <KEY>] [--issue-json <file>]
  *                         [--stack-on <branch>]
- *                         [--accept-oversize <reason>] [--json]
+ *                         [--accept-oversize <reason>]
+ *                         [--accept-oversize-class <class>] [--json]
  *
  * `branch` prints the branch name the policy gives the issue on its first
  * line and, on its second, the base to cut it from with what chose it
@@ -91,11 +92,9 @@ import { renderTitle } from "../../../../../plugin/shared/title-pattern.ts";
 import { JigError } from "../../../../../plugin/shared/errors.ts";
 import { isRecord } from "../../../../../plugin/shared/guards.ts";
 import { parseArgs } from "../../../../../plugin/shared/pickup/cli.ts";
-import {
-  measureChange,
-  type Uncounted,
-  uncountedNote,
-} from "../../../../../plugin/shared/drive/change-size.ts";
+import type { Uncounted } from "./lib/change-size.ts";
+import type { OversizeReasonClass } from "../../../../../plugin/shared/drive/size-budget.ts";
+import { checkBranchSize } from "./lib/oversize.ts";
 import { prDiffContext, type Signal } from "./lib/pr-diff-context.ts";
 import {
   type PlannedPrBody,
@@ -120,7 +119,7 @@ export { shellQuote };
 
 const USAGE = [
   "usage: jig skill do-item pr-plan branch --issue <KEY> --title <issue title> [--issue-json <file>] [--json]",
-  "       jig skill do-item pr-plan open [--issue <KEY>] [--issue-json <file>] [--stack-on <branch>] [--accept-oversize <reason>] [--json]",
+  "       jig skill do-item pr-plan open [--issue <KEY>] [--issue-json <file>] [--stack-on <branch>] [--accept-oversize <reason>] [--accept-oversize-class <class>] [--json]",
 ].join("\n");
 
 /**
@@ -181,8 +180,10 @@ export interface OpenPlan {
     changedLines: number;
     budget: number | null;
     over: boolean;
+    /** The class an accepted oversize names, one of the closed list; absent otherwise. */
+    acceptedClass?: OversizeReasonClass;
     acceptedReason: string | null;
-    /** Files changed but not counted in `changedLines` (`UNCOUNTED`). */
+    /** Files changed but not counted in `changedLines` (declared derived, lock or vendored). */
     uncounted: Uncounted[];
   };
   codeowners: string | null;
@@ -469,6 +470,7 @@ async function buildOpenPlan(opts: {
   issue: string | null;
   stackOn: string | null;
   acceptOversize: string | null;
+  acceptOversizeClass: string | null | undefined;
   /** The issue from `--issue-json`; `null` when it was not given. */
   issueJson: IssueJson | null;
 }): Promise<OpenPlan> {
@@ -607,23 +609,18 @@ async function buildOpenPlan(opts: {
     throw new Error(
       `${baseRef} is not available locally; run git fetch ${shellQuote(remote)} ${shellQuote(base)}`,
     );
-  const numstat = await git(
-    ["-C", root, "diff", "--numstat", `${baseRef}...HEAD`],
-    {
-      stderr: "ignore",
-    },
-  );
-  if (numstat.code !== 0)
-    throw new Error(`git diff --numstat ${baseRef}...HEAD failed`);
-  const { changedLines, uncounted } = measureChange(numstat.stdout);
-  const over = policy.sizeBudget !== null && changedLines > policy.sizeBudget;
-  if (over && (opts.acceptOversize ?? "").trim() === "")
-    throw new Refusal(
-      `refused: this change is ${changedLines} changed lines against ${baseRef}${uncountedNote(uncounted)}, over pull_requests.size_budget (${policy.sizeBudget}).`,
-      policy.stacking === "none"
-        ? "Split it into pull requests that each fit and land one after another, or, if it cannot be split, re-run with --accept-oversize <reason> and put that reason in the pull request body."
-        : `Split it into a stack (pull_requests.stacking is ${policy.stacking}; re-run with --stack-on for each upper layer), or, if it cannot be split, re-run with --accept-oversize <reason> and put that reason in the pull request body.`,
-    );
+  const sized = await checkBranchSize({
+    root,
+    remote,
+    base,
+    baseRef,
+    policy,
+    acceptOversize: opts.acceptOversize,
+    acceptOversizeClass: opts.acceptOversizeClass,
+    issueSize: opts.issueJson?.size,
+    warnings,
+  });
+  if (!sized.ok) throw new Refusal(...sized.lines);
 
   await checkRepairOriginStatement(root, baseRef, opts.issueJson, warnings);
 
@@ -670,11 +667,14 @@ async function buildOpenPlan(opts: {
           : plannedIssueLink(root, issue, policy.issueLink, opts.issueJson),
     },
     size: {
-      changedLines,
-      budget: policy.sizeBudget,
-      over,
-      acceptedReason: over ? opts.acceptOversize : null,
-      uncounted,
+      changedLines: sized.changedLines,
+      budget: sized.budget,
+      over: sized.over,
+      ...(sized.acceptedClass === null
+        ? {}
+        : { acceptedClass: sized.acceptedClass }),
+      acceptedReason: sized.acceptedReason,
+      uncounted: sized.uncounted,
     },
     codeowners: findCodeowners(root),
     signals,
@@ -744,7 +744,7 @@ async function branchCommand(
   const title = values.get("title");
   if (issue === null || title === undefined || title.trim() === "")
     throw new CliExit(2, `branch needs --issue and --title\n${USAGE}`);
-  for (const v of ["stack-on", "accept-oversize"])
+  for (const v of ["stack-on", "accept-oversize", "accept-oversize-class"])
     if (values.has(v))
       throw new CliExit(2, `--${v} applies to open, not branch\n${USAGE}`);
   const issueJson = readIssueJsonFor(values, issue.key, policy);
@@ -800,7 +800,7 @@ function readIssueJsonFor(
   return issueJson;
 }
 
-/** What the plan reads of the issue JSON: its labels and its title. */
+/** What the plan reads of the issue JSON: its labels, title, size and type. */
 interface IssueJson {
   labels: string[];
   body: string;
@@ -810,6 +810,8 @@ interface IssueJson {
   title: string | null;
   /** The issue's key as the JSON carries it; `null` when it has none. */
   identifier: string | null;
+  /** The size facet the issue JSON carries, or `null` for none. */
+  size: string | null;
   /** The issue's type facet (work type), `null` for none. */
   type: string | null;
   /** The tracker's own issue type, `null` for none. */
@@ -834,23 +836,26 @@ function readIssueJson(
     throw new CliExit(2, `--issue-json ${file}: ${errorText(e)}\n${USAGE}`);
   }
   const labels = issueLabelsOf(data, file, issue, labelsRequired);
-  const title = isRecord(data) ? data.title : undefined;
-  const body = isRecord(data) ? data.description : undefined;
+  return issueFieldsOf(data, labels);
+}
+
+/** The fields `readIssueJson` returns from the parsed issue `data`. */
+function issueFieldsOf(data: unknown, labels: string[]): IssueJson {
+  const issue = isRecord(data) ? data : {};
+  const text = (v: unknown): string | null =>
+    typeof v === "string" && v.trim() !== "" ? v : null;
+  const title = text(issue.title);
+  const body = typeof issue.description === "string" ? issue.description : "";
   return {
     labels,
-    body: typeof body === "string" ? body : "",
-    bodyIncomplete: typeof body !== "string",
+    body,
+    bodyIncomplete: typeof issue.description !== "string",
     labelsIncomplete: isRecord(data) && !Array.isArray(data.labels),
-    title: typeof title === "string" && title.trim() !== "" ? title : null,
-    identifier:
-      isRecord(data) && typeof data.identifier === "string"
-        ? data.identifier
-        : null,
-    type: isRecord(data) && typeof data.type === "string" ? data.type : null,
-    nativeType:
-      isRecord(data) && typeof data.nativeType === "string"
-        ? data.nativeType
-        : null,
+    title,
+    identifier: typeof issue.identifier === "string" ? issue.identifier : null,
+    size: text(issue.size),
+    type: typeof issue.type === "string" ? issue.type : null,
+    nativeType: typeof issue.nativeType === "string" ? issue.nativeType : null,
   };
 }
 
@@ -902,6 +907,7 @@ async function openCommand(
   if (values.has("title"))
     throw new CliExit(2, `--title applies to branch, not open\n${USAGE}`);
   const acceptOversize = values.get("accept-oversize") ?? null;
+  const acceptOversizeClass = values.get("accept-oversize-class");
   const issueJson = readIssueJsonFor(values, issue, policy);
   if (acceptOversize !== null && acceptOversize.trim() === "")
     throw new CliExit(2, `--accept-oversize needs a reason\n${USAGE}`);
@@ -922,6 +928,7 @@ async function openCommand(
       issue: issue ?? fromJson?.key ?? null,
       stackOn: values.get("stack-on") ?? null,
       acceptOversize,
+      acceptOversizeClass,
       issueJson,
     });
   } catch (e) {
@@ -935,7 +942,14 @@ async function openCommand(
 async function run(argv: string[]): Promise<number> {
   const parsed = parseArgs(argv, {
     flags: ["json"],
-    values: ["issue", "title", "issue-json", "stack-on", "accept-oversize"],
+    values: [
+      "issue",
+      "title",
+      "issue-json",
+      "stack-on",
+      "accept-oversize",
+      "accept-oversize-class",
+    ],
     usage: USAGE,
   });
   if (!parsed.ok) throw new CliExit(2, parsed.message);
@@ -953,7 +967,7 @@ async function run(argv: string[]): Promise<number> {
   );
 }
 
-export async function main(argv: string[]): Promise<number> {
+export async function prPlanMain(argv: string[]): Promise<number> {
   try {
     return await run(argv);
   } catch (e) {

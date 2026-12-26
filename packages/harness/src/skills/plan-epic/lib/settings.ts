@@ -10,6 +10,8 @@ import {
 import { JigError } from "../../../../../../plugin/shared/errors.ts";
 import { opsCheckWords } from "../../../../../../plugin/shared/ops-check.ts";
 import { isRecord } from "./model.ts";
+import { parseSizePolicy } from "../../../../../../plugin/shared/drive/pr-policy.ts";
+import type { SizeRange } from "../../../../../../plugin/shared/drive/size-budget.ts";
 
 export const DEFAULT_MAX_PLAN_AGE_DAYS = 30;
 
@@ -54,6 +56,10 @@ export interface PlanEpicSettings {
   maxPlanAgeDays: number;
   /** `plan_epic.scope`: how strictly the planner proposes moving work an epic may not need. */
   scope: PlanEpicScope;
+  /** `pull_requests.size_budget`, for warning when a child's size implies a pull request over it. */
+  sizeBudget?: number | null;
+  /** `pull_requests.size_ranges`, from the repository's merged history. */
+  sizeRanges?: SizeRange[];
 }
 
 const KNOWN = new Set(["ops_check_command", "max_plan_age_days", "scope"]);
@@ -149,22 +155,29 @@ function parseScope(value: unknown): PlanEpicScope {
 
 function parse(values: Record<string, unknown>): PlanEpicSettings {
   const section = values.plan_epic;
-  if (section === undefined || section === null)
+  if (section === undefined || section === null) {
+    const policy = parseSizePolicy(values);
     return {
       opsCheckCommand: null,
       maxPlanAgeDays: DEFAULT_MAX_PLAN_AGE_DAYS,
       scope: DEFAULT_SCOPE,
+      sizeBudget: policy.sizeBudget,
+      sizeRanges: policy.sizeRanges,
     };
+  }
   if (!isRecord(section)) throw new SettingError("plan_epic must be a mapping");
   for (const key of Object.keys(section))
     if (!KNOWN.has(key))
       throw new SettingError(
         `plan_epic.${key} is not a setting (known: ${[...KNOWN].join(", ")})`,
       );
+  const policy = parseSizePolicy(values);
   return {
     opsCheckCommand: commandWords(section.ops_check_command),
     maxPlanAgeDays: planAgeDays(section.max_plan_age_days),
     scope: parseScope(section.scope),
+    sizeBudget: policy.sizeBudget,
+    sizeRanges: policy.sizeRanges,
   };
 }
 
@@ -175,6 +188,6 @@ export function planEpicSettings(
   try {
     return parse(values);
   } catch (error) {
-    throw withSource(values, ["plan_epic"], error);
+    throw withSource(values, ["plan_epic", "pull_requests"], error);
   }
 }
