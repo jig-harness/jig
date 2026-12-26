@@ -233,9 +233,10 @@ reach:
   `disableSkillShellExecution`.
 - **Scripts beside a skill.** An agent with a shell can run any file it can read, so "delivered but
   not executable" would be a false promise; at the desk it has the person's rights. Until
-  [the owner decides](#questions-for-the-owner), a skill that carries a file that can execute (by
-  mode, first line or extension) is left out whole, and so is a reference that is one. The approval
-  names them. That does not prove the rest harmless.
+  [the owner decides](#questions-for-the-owner), a skill may hold only Markdown, plain text and
+  pictures, by a fixed list of extensions and without an executable mode or a `#!` first line. A
+  skill with any other file is left out whole, and so is such a reference. The approval names them.
+  Text can still hold commands that an agent types itself.
 
 **A stranger's pull request**
 
