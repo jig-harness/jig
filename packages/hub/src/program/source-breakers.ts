@@ -7,6 +7,7 @@ import {
 } from "../core/breaker-registry.ts";
 import { GITHUB_READS } from "./github-source-budget.ts";
 import { Refusal } from "./failure.ts";
+import { JIRA_SIGN_IN_KEY } from "./jira-standing.ts";
 import { ownerKeys } from "./source-owners.ts";
 import type { SourcesConfig, TypedSource } from "./sources-config.ts";
 
@@ -49,7 +50,9 @@ export function breakerRegistry(config: SourcesConfig): BreakerRegistry {
     ],
     linear: [entry(KEYS.linear, GRAPHQL_URL.linear)],
   } satisfies Record<TypedSource["kind"], unknown>;
-  const registry = createRegistry(Object.values(byKind).flat());
+  // No kind of source yet: only its sign-in sends requests.
+  const signIn = entry(JIRA_SIGN_IN_KEY, "https://auth.atlassian.com");
+  const registry = createRegistry([...Object.values(byKind).flat(), signIn]);
   if (!registry.ok) throw new Refusal("invalid-configuration", registry);
   for (const key of declared.keys())
     if (registry.value.get(key) === undefined)

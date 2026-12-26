@@ -25,6 +25,7 @@ import {
 } from "./company-sign-in.ts";
 import { encoder, encodingFor } from "./compress.ts";
 import { verifyHubSocket } from "./files.ts";
+import { callbackQuery, JIRA_CALLBACK_PATH } from "./jira-callback.ts";
 import {
   isSignInPath,
   OFFER_PATH,
@@ -155,16 +156,24 @@ function readOnce(
   return headers;
 }
 
-/** The path to ask the Hub for: the page or a viewer call. The Hub's readiness
+/** The path to ask the Hub for: the page, a viewer call, or the answer to a
+ * consent, which alone has a query. The Hub's readiness
  * probe and its token endpoint for agents trust the loopback address, so they
  * are not passed on, and neither is a path that could mean another one. */
-function served(method = "", url = ""): string | undefined {
+function served(
+  method = "",
+  url = "",
+): Pick<Destination, "path" | "query"> | undefined {
   const [path = ""] = url.split("?");
+  if (method === "GET" && path === JIRA_CALLBACK_PATH) {
+    const query = callbackQuery(url);
+    return query ? { path, query } : undefined;
+  }
   const known =
     method === "GET"
       ? PAGE.has(path)
       : method === "POST" && /^\/feed(?:\/[\w-]+)+$/.test(path);
-  return known ? path : undefined;
+  return known ? { path } : undefined;
 }
 
 function answer(reply: ServerResponse, status: number, text: string): void {
@@ -333,17 +342,17 @@ export function serveThrough(
       return signInOffer(options, reply);
     if (incoming.method === "GET" && asked === COMPANY_OFFER_PATH)
       return companyOffer(options, reply, headers[COOKIE]);
-    const path = served(incoming.method, incoming.url);
-    const auth = toAuthListener(options, incoming, headers, path);
+    const target = served(incoming.method, incoming.url);
+    const auth = toAuthListener(options, incoming, headers, target?.path);
     if (auth) {
       const seconds = limit(auth.path, person);
       return seconds
         ? tooOften(reply, seconds)
         : passOn(options, incoming, reply, headers, auth);
     }
-    if (!path) return answer(reply, 404, "Not found.");
+    if (!target) return answer(reply, 404, "Not found.");
     return passOn(options, incoming, reply, headers, {
-      path,
+      ...target,
       socketPath: options.hubSocketPath,
       identity: {
         "x-jig-front-secret": options.secret,
