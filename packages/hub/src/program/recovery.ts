@@ -38,8 +38,9 @@ export interface RecoveryPorts {
   readonly onFailure?: NonNullable<HubRecoveryOptions["onFailure"]>;
   /** Looks at what the recovery will leave, while it is rehearsed. */
   readonly onRehearsed?: NonNullable<HubRecoveryOptions["onRehearsed"]>;
-  /** Runs after the rehearsal. What it refuses has changed nothing. */
-  readonly beforeFence?: () => Promise<void>;
+  /** Runs after the rehearsal, with the fence that the start is about to move.
+   * What it refuses has changed nothing. */
+  readonly beforeFence?: (current: RecoveryFence) => Promise<void>;
   /** The package that starts, for a handover that was prepared to it. */
   readonly hubDigest?: string;
   /** Inspects replayed decisions so Push keeps transition first positions. */
@@ -184,7 +185,7 @@ export async function recoverAuthority(
       ...(onRehearsed ? { onRehearsed } : {}),
     }),
   );
-  await beforeFence?.();
+  await beforeFence?.(expectedFence);
   const authority = verified(await database.recover(options));
   try {
     const {

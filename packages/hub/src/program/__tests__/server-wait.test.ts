@@ -127,15 +127,62 @@ test("a session that let go of the lock may serve, so nothing waits for it", asy
   expect(sleeps).toEqual([]);
 });
 
+const OTHER = "another Hub used this store";
+
 test("a Hub that started or decided meanwhile keeps the store", async () => {
   let run = "3 7";
   const { wait } = waiting({ lastRun: () => run });
-  wait.requireNoOther();
+  wait.begin();
+  wait.beforeFence(4);
   expect(await wait.again(noDatabase(lost))).toBe(true);
-  wait.requireNoOther();
+  wait.begin();
   run = "4 0";
-  expect(() => wait.requireNoOther()).toThrow("another Hub used this store");
-  // What this start itself left before its next wait is no other Hub's.
+  expect(() => wait.beforeFence(5)).toThrow(OTHER);
+});
+
+test("a Hub that started while a try still ran keeps the store", async () => {
+  let run = "3 7";
+  const { wait, sleeps } = waiting({ lastRun: () => run });
+  wait.begin();
+  run = "4 0";
+  await expect(wait.again(noDatabase(lost))).rejects.toThrow(OTHER);
+  expect(sleeps).toEqual([]);
+});
+
+test("a Hub that started after a try moved the fence keeps the store", async () => {
+  let run = "3 7";
+  const { wait } = waiting({ lastRun: () => run });
+  wait.begin();
+  wait.beforeFence(4);
+  run = "5 0";
+  await expect(wait.again(noDatabase(lost))).rejects.toThrow(OTHER);
+});
+
+test("what a try wrote under its own fence is no other Hub's", async () => {
+  let run = "3 7";
+  const { wait } = waiting({ lastRun: () => run });
+  wait.begin();
+  wait.beforeFence(4);
+  run = "4 0";
   expect(await wait.again(noDatabase(lost))).toBe(true);
-  wait.requireNoOther();
+  wait.begin();
+  wait.beforeFence(5);
+  run = "5 2";
+  expect(await wait.again(noDatabase(lost))).toBe(true);
+});
+
+test("a start that has not waited takes the store over from a Hub that serves", () => {
+  let run = "3 7";
+  const { wait } = waiting({ lastRun: () => run });
+  wait.begin();
+  run = "3 8";
+  wait.beforeFence(4);
+});
+
+test("a Hub that started after a start that has not waited keeps the store", () => {
+  let run = "3 7";
+  const { wait } = waiting({ lastRun: () => run });
+  wait.begin();
+  run = "4 0";
+  expect(() => wait.beforeFence(5)).toThrow(OTHER);
 });

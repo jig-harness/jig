@@ -276,7 +276,10 @@ async function serve(
         clock,
         logger,
         "reconcile",
-        { ...checks, beforeFence: () => requireStoreFree(storage, wait) },
+        {
+          ...checks,
+          beforeFence: (current) => requireStoreFree(storage, wait, current),
+        },
         wait.meet,
       ),
     ),

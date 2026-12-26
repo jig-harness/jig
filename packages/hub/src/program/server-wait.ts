@@ -32,6 +32,8 @@ function serverProblem(error: unknown): string | undefined {
   return problem;
 }
 
+const fenceOf = (run: string | undefined) => run?.split(" ")[0];
+
 const isLock = (error: unknown): boolean =>
   error instanceof PostgresFailure
     ? error.code === LOCKED
@@ -41,8 +43,8 @@ export interface ServerWaitOptions {
   readonly clock: HubClock;
   /** The monotonic reading when this start began. */
   readonly startedAtMs: number;
-  /** What the last run on this store left beside it. A Hub that starts, or that
-   * decides, changes it. */
+  /** What the last run on this store left beside it: its fence, a space and the
+   * count of its commits. A Hub that starts, or that decides, changes it. */
   readonly lastRun: () => string | undefined;
   /** The session that holds the lock on the decisions, or `known` while that
    * session is there. */
@@ -64,16 +66,27 @@ export function serverWait({
   let met: unknown;
   let tries = 0;
   let told: string | undefined;
-  let left: { readonly run: string | undefined } | undefined;
+  let known: { readonly run: string | undefined } | undefined;
+  let hasWaited = false;
+  /** The fence that this try moves to, once it may have. */
+  let ours: number | undefined;
 
-  /** A Hub that started or decided meanwhile keeps the store. */
+  /** A Hub that started meanwhile keeps the store, and once this start has
+   * waited, so does one that decided. What this try wrote itself stands under
+   * its own fence. */
   function requireNoOther() {
-    if (left && lastRun() !== left.run)
+    const run = lastRun();
+    const isOurs = ours !== undefined && fenceOf(run) === String(ours);
+    const isSame = hasWaited
+      ? run === known?.run
+      : fenceOf(run) === fenceOf(known?.run);
+    if (known && !isSame && !isOurs)
       throw new Refusal(
         "recovery-unsafe",
         undefined,
         "another Hub used this store while this start waited for PostgreSQL",
       );
+    return run;
   }
 
   /** What ended the try, when it can pass. */
@@ -121,6 +134,8 @@ export function serverWait({
     /** Before each try. */
     begin() {
       met = undefined;
+      ours = undefined;
+      known ??= { run: lastRun() };
     },
     /** Told what the try met. The first problem of the server explains it. */
     meet(error: unknown) {
@@ -129,14 +144,22 @@ export function serverWait({
         if (AWAY.test(problem) || /^[0-9A-Z]{5}$/.test(problem)) met = error;
       }
     },
-    /** Before a try moves the fence, which would stop the other Hub. */
-    requireNoOther,
+    /** Before a try moves the fence to `next`, which would stop the other Hub.
+     * A start that has not waited takes the store over from a Hub that served
+     * before it, as every start does. */
+    beforeFence(next: number) {
+      requireNoOther();
+      ours = next;
+    },
     /** Wait, and say whether to try again after `error`. This keeps nothing
      * open, so another Hub can start and serve meanwhile. */
     async again(error: unknown): Promise<boolean> {
       const ended = passing(error);
       if (!ended) return false;
-      left = { run: lastRun() };
+      // Another Hub can also have started while this try still ran.
+      hasWaited = true;
+      known = { run: requireNoOther() };
+      ours = undefined;
       const found = ended.locked ? await holder() : "away";
       const session = found === "away" ? undefined : found.session;
       if (found !== "away" && session === undefined) return false;

@@ -95,9 +95,10 @@ const waitForServer = (
 export async function requireStoreFree(
   storage: Config["storage"],
   wait: ServerWait,
+  { coordinatorFenceToken }: RecoveryFence,
 ) {
   await databaseOf(storage).requireUndecided();
-  wait.requireNoOther();
+  wait.beforeFence(coordinatorFenceToken + 1);
 }
 
 /** Run `serve`, and again after each wait for PostgreSQL. It has closed

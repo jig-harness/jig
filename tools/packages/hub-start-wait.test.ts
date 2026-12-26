@@ -37,11 +37,17 @@ async function until(what: string, holds: () => boolean | Promise<boolean>) {
 async function gate(target: string) {
   const sockets = new Set<Socket>();
   let isOpen = true;
+  let isSilent = false;
   const { hostname, port } = new URL(target);
   const server = createServer((client) => {
     client.on("error", () => client.destroy());
     if (!isOpen) {
       client.destroy();
+      return;
+    }
+    if (isSilent) {
+      sockets.add(client);
+      client.resume();
       return;
     }
     const upstream = connect(Number(port), hostname);
@@ -61,7 +67,13 @@ async function gate(target: string) {
     url: url.href,
     open() {
       isOpen = true;
+      isSilent = false;
     },
+    /** New sessions get no answer, and their start stands still. */
+    silence() {
+      isSilent = true;
+    },
+    isAsked: () => sockets.size > 0,
     shut() {
       isOpen = false;
       for (const socket of sockets) socket.destroy();
@@ -127,6 +139,10 @@ async function postgresStore(
     open: () => {
       for (const way of gates) way.open();
     },
+    silence: () => {
+      for (const way of gates) way.silence();
+    },
+    isAsked: () => gates.some((way) => way.isAsked()),
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
   };
 }
@@ -292,6 +308,54 @@ test.skipIf(!address)(
           expect(await readiness(feed)).toBe(200);
           store.open();
           const { exitCode, stderr } = await waits;
+          expect(exitCode).toBe(1);
+          expect(stderr.trimEnd().split("\n").at(-1)).toStartWith(
+            "recovery-unsafe: another Hub used this store",
+          );
+          expect(await readiness(feed)).toBe(200);
+        },
+        { overrides: { ...overrides, databaseUrlFile } },
+      );
+    });
+  },
+  120_000,
+);
+
+test.skipIf(!address).each([
+  ["fails", true],
+  ["goes on", false],
+] as const)(
+  "a start whose try %s never takes the store from a Hub that started during it",
+  async (_what, fails) => {
+    await withProgram(async (program) => {
+      await using store = await postgresStore(program, {
+        database: true,
+        log: false,
+      });
+      const { overrides, direct } = store;
+      const { cwd, config, runBeside, serve } = program;
+      await provision(program, overrides);
+      await serve(async () => undefined, { overrides });
+      const databaseUrlFile = join(cwd, "direct");
+      writeFileSync(databaseUrlFile, direct, { mode: 0o600 });
+      await until("the first Hub is gone", () => !store.isAsked());
+      store.silence();
+      const says = saying(program);
+      const tries = runBeside("start", {
+        overrides: { ...overrides, listeners: { ...config.listeners } },
+        ...says,
+      });
+      await until("the start asks the server", store.isAsked);
+      await serve(
+        async ({ feed }) => {
+          store.shut();
+          if (fails)
+            await Promise.race([
+              tries,
+              until("the start waits", () => existsSync(says.env.SAID)),
+            ]);
+          store.open();
+          const { exitCode, stderr } = await tries;
           expect(exitCode).toBe(1);
           expect(stderr.trimEnd().split("\n").at(-1)).toStartWith(
             "recovery-unsafe: another Hub used this store",
