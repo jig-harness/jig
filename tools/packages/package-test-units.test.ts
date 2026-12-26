@@ -92,3 +92,46 @@ test.skipIf(process.platform === "win32")(
     expect(readFileSync(join(root, "stopped"), "utf8")).toBe(running);
   },
 );
+
+test("rejects invalid package test unit names even without a batch unit log", () => {
+  const root = mkdtempSync(join(scratch, "register-unlogged-"));
+  const badNames = [
+    "",
+    "jig-hub-next-dispatcher.service",
+    "jig-host-test-*.service",
+    "jig-first-run-.service",
+    `jig-host-test-${id(0)}`,
+    "--all",
+  ];
+  writeFileSync(
+    join(root, "call.ts"),
+    `import { registerPackageTestUnit } from ${JSON.stringify(module)};
+    for (const unit of ${JSON.stringify(badNames)}) {
+      let threw = false;
+      try {
+        registerPackageTestUnit(unit);
+      } catch (error) {
+        threw = String(error).includes("Invalid package test unit");
+      }
+      if (!threw) throw new Error("expected rejection for " + JSON.stringify(unit));
+    }
+    registerPackageTestUnit(${JSON.stringify(`jig-first-run-${id(0)}.service`)});
+    `,
+  );
+  const env = { ...process.env };
+  delete env.JIG_PACKAGE_TEST_UNITS;
+  const done = Bun.spawnSync([process.execPath, "call.ts"], {
+    cwd: root,
+    env,
+    timeout: 15_000,
+  });
+  expectSpawnExit(
+    {
+      exitCode: done.exitCode,
+      stdout: done.stdout.toString(),
+      stderr: done.stderr.toString(),
+    },
+    0,
+    "reject invalid names without batch log",
+  );
+});

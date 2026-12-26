@@ -5,14 +5,19 @@ import { runRooted } from "./child.ts";
 export const PACKAGE_UNIT_LOG = "JIG_PACKAGE_TEST_UNITS";
 
 const FIXTURE_UNIT =
-  /^jig-(?:first-run|host-test|unit-test|effects-test)-[a-f0-9-]{36}\.service$/;
+  /^jig-(?:first-run|host-test|unit-test|effects-test)-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.service$/;
+
+/** Refuse any name that is not one exact package-test fixture unit. */
+export function assertPackageTestUnit(unit: string): void {
+  if (!FIXTURE_UNIT.test(unit))
+    throw new Defect(`Invalid package test unit: ${unit}`);
+}
 
 /** Record ownership before starting a service outside the test's process group. */
 export function registerPackageTestUnit(unit: string): void {
+  assertPackageTestUnit(unit);
   const log = process.env[PACKAGE_UNIT_LOG];
   if (!log) return;
-  if (!FIXTURE_UNIT.test(unit))
-    throw new Defect(`Invalid package test unit: ${unit}`);
   appendFileSync(log, `${unit}\n`);
 }
 
