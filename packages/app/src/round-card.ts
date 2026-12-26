@@ -83,6 +83,12 @@ export const STOP_NEXT =
 export const ROUND_PENDING =
   "Your request is waiting on Jig. Check its status below.";
 
+export const ROUND_SETTLED =
+  "Jig finished this request. Check its status below.";
+
+export const ROUND_PAUSED =
+  "Jig is paused and takes no requests until it recovers.";
+
 export const roundNext = (item: ViewerInboxItem): string =>
   oneMoreRoundOf(item)
     ? `One more round makes Jig read the pull request from GitHub again and, if this commit still needs a repair, offer exactly one more round. ${STOP_NEXT}`

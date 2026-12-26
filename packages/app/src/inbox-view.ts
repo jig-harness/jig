@@ -41,7 +41,7 @@ import { answerRepo, type PersonalWrites } from "./personal-write.ts";
 import { prose, revealProse } from "./prose.ts";
 import { type HubPause, pauseText } from "./pause-words.ts";
 import { QuestionPanel } from "./question-panel.ts";
-import { ROUND_PENDING } from "./round-card.ts";
+import { ROUND_PAUSED, ROUND_PENDING, ROUND_SETTLED } from "./round-card.ts";
 import { relayHref } from "./routes.ts";
 import { SendPanel } from "./send-panel.ts";
 import { type SentAnswer, SentAnswers } from "./sent-answers.ts";
@@ -580,8 +580,12 @@ export class InboxView {
   ): string {
     if (press && !may) return NO_ACCESS;
     if (withheld) return mergeWithheld[withheld];
-    if (press === "Round" && this.#settlement?.pending(item))
-      return ROUND_PENDING;
+    if (press === "Round") {
+      const state = this.#settlement?.roundState(item);
+      if (state === "pending") return ROUND_PENDING;
+      if (state === "settled") return ROUND_SETTLED;
+      if (this.#state.pause) return ROUND_PAUSED;
+    }
     return nextOf(item);
   }
 
@@ -634,9 +638,9 @@ export class InboxView {
   /** Whether this stopped-repair item can ask for one more round or a stop
    * right now, both in the list and on its card. */
   #canAskRound(item: ViewerInboxItem, over = false): boolean {
-    if (over || this.#state.kept) return false;
+    if (over || this.#state.kept || this.#state.pause) return false;
     if (this.#pressed.has(item.inboxId)) return false;
-    if (this.#settlement?.pending(item)) return false;
+    if (this.#settlement?.roundState(item) !== undefined) return false;
     if (!this.#mayPress(item)) return false;
     if (this.#settlement && !this.#settlement.hasRow(this.#state, item))
       return false;

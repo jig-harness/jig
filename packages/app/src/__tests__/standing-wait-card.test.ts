@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
 import { inboxRank } from "../inbox-card.ts";
 import { labelOf, nextOf, refOf, titleOf, whyOf } from "../inbox-words.ts";
-import { useDocument } from "./dom.ts";
+import { until, useDocument } from "./dom.ts";
 import { inbox, publication, pull } from "./inbox-fixture.ts";
 
 useDocument();
@@ -58,7 +58,7 @@ test.each([
     item: unrelated,
     said: [
       "PR #7 / Check outside the change",
-      "Run “ci: lint” again for “Export report”?",
+      "“ci: lint” failed outside the change on “Export report”",
       "nothing is wrong with the pull request itself",
       "once Jig reads that the check ran again, or when the pull request gets a new commit",
     ],
@@ -69,7 +69,7 @@ test.each([
     item: refused,
     said: [
       "PR #7 / Commit or base moved",
-      "Check “Export report” on GitHub?",
+      "Commit or base moved on “Export report”",
       "nothing is wrong with the pull request itself",
       "when the pull request gets a new commit or its base branch moves",
     ],
@@ -130,8 +130,124 @@ test("several checks outside the change are all named", () => {
     "round:x",
     unrelated.summary.replace("(“ci: lint”)", "(“ci: lint”, “docs”)"),
   );
+  const oneMore = `one-more-round:${pull.workId}:${"a".repeat(40)}:2`;
   expect(titleOf(item)).toBe(
-    "Run “ci: lint”, “docs” again for “Export report”?",
+    "“ci: lint”, “docs” failed outside the change on “Export report”",
+  );
+  expect(titleOf({ ...item, occurrenceId: oneMore })).toBe(
+    "“ci: lint”, “docs” failed outside the change on “Export report”: one more round, or stop?",
+  );
+  expect(titleOf({ ...item, occurrenceId: oneMore }, { ask: false })).toBe(
+    "“ci: lint”, “docs” failed outside the change on “Export report”",
+  );
+});
+
+test.each([
+  {
+    name: "unrelated check",
+    item: unrelated,
+    plain: "“ci: lint” failed outside the change on “Export report”",
+    ask: "“ci: lint” failed outside the change on “Export report”: one more round, or stop?",
+  },
+  {
+    name: "refused comparison",
+    item: refused,
+    plain: "Commit or base moved on “Export report”",
+    ask: "Commit or base moved on “Export report”: one more round, or stop?",
+  },
+])(
+  "standing-wait round card ($name) matches title, words and buttons across states",
+  async ({ item, plain, ask }) => {
+    const oneMore = `one-more-round:${pull.workId}:${"a".repeat(40)}:2`;
+    const canStartItem = { ...item, occurrenceId: oneMore };
+    const listTitle = (root: HTMLElement) =>
+      root.querySelector(".inbox-row .record-title")?.textContent ?? "";
+    const cardTitle = (detail: HTMLElement) =>
+      detail.querySelector("h2")?.textContent ?? "";
+
+    // Can start: asks for one more round or stop.
+    const canStart = await inbox(OPERATE, canStartItem, row);
+    expect(listTitle(canStart.view.root)).toBe(ask);
+    expect(cardTitle(canStart.view.detail)).toBe(ask);
+    expect(buttons(canStart.view.detail)).toEqual([
+      "One more round",
+      "Stop here",
+    ]);
+    canStart.view.dispose();
+
+    // None can start: plain statement, no question mark, only Stop here.
+    const none = await inbox(OPERATE, item, row);
+    expect(listTitle(none.view.root)).toBe(plain);
+    expect(cardTitle(none.view.detail)).toBe(plain);
+    expect(cardTitle(none.view.detail)).not.toContain("?");
+    expect(buttons(none.view.detail)).toEqual(["Stop here"]);
+    none.view.dispose();
+
+    // Read only: plain statement, no question mark, no buttons.
+    const readOnly = await inbox(["work.read"], canStartItem, row);
+    expect(listTitle(readOnly.view.root)).toBe(plain);
+    expect(cardTitle(readOnly.view.detail)).toBe(plain);
+    expect(cardTitle(readOnly.view.detail)).not.toContain("?");
+    expect(readOnly.view.detail.textContent).toContain(
+      "Your access does not allow this",
+    );
+    expect(buttons(readOnly.view.detail)).toEqual([]);
+    readOnly.view.dispose();
+
+    // Hub paused: plain statement, paused guidance, no buttons.
+    const paused = await inbox(OPERATE, canStartItem, row);
+    paused.set([canStartItem], row, {
+      phase: "busy",
+      pause: { sinceMs: 1_700_000_000_000, cause: "storage", needs: "room" },
+    });
+    expect(listTitle(paused.view.root)).toBe(plain);
+    expect(cardTitle(paused.view.detail)).toBe(plain);
+    expect(cardTitle(paused.view.detail)).not.toContain("?");
+    expect(paused.view.detail.textContent).toContain(
+      "Jig is paused and takes no requests",
+    );
+    expect(buttons(paused.view.detail)).toEqual([]);
+    paused.view.dispose();
+
+    // Request open (recorded) and terminal (applied): plain statement, no stale round buttons.
+    const acted = await inbox(OPERATE, canStartItem, row);
+    await acted.press("One more round");
+    await acted.press("Ask for one round");
+    await until(() =>
+      (acted.view.detail.textContent ?? "").includes("not applied it yet"),
+    );
+    expect(listTitle(acted.view.root)).toBe(plain);
+    expect(cardTitle(acted.view.detail)).toBe(plain);
+    expect(buttons(acted.view.detail)).toEqual(["Check outcome"]);
+    acted.setOutcome("applied");
+    await acted.press("Check outcome");
+    await until(() =>
+      (acted.view.detail.textContent ?? "").includes("Retry: applied."),
+    );
+    expect(listTitle(acted.view.root)).toBe(plain);
+    expect(cardTitle(acted.view.detail)).toBe(plain);
+    expect(acted.view.detail.textContent).toContain(
+      "Jig finished this request. Check its status below.",
+    );
+    expect(buttons(acted.view.detail)).toEqual([]);
+    acted.view.dispose();
+  },
+);
+
+test("an unrelated failed check without a named check still stays state-aware", () => {
+  const unnamed = card(
+    "round:u",
+    "The failed check is outside the pull request's change and did not run again in time — needs a person: PR #7 · Export report",
+  );
+  const oneMore = `one-more-round:${pull.workId}:${"a".repeat(40)}:2`;
+  expect(titleOf(unnamed)).toBe(
+    "A check failed outside the change on “Export report”",
+  );
+  expect(titleOf({ ...unnamed, occurrenceId: oneMore })).toBe(
+    "A check failed outside the change on “Export report”: one more round, or stop?",
+  );
+  expect(titleOf({ ...unnamed, occurrenceId: oneMore }, { ask: false })).toBe(
+    "A check failed outside the change on “Export report”",
   );
 });
 

@@ -72,6 +72,7 @@ function settles(item: ViewerInboxItem) {
     return {
       verb: "round",
       inboxId,
+      occurrence: occurrenceId ?? inboxId,
       ...(oneMore === undefined ? {} : { oneMore }),
     } as const;
   }
@@ -142,9 +143,13 @@ export class InboxSettlement {
     return press === "Merge" ? this.#merge.withheld : undefined;
   }
 
-  /** Whether a request sent from this card still waits on the Hub. */
-  pending(item: ViewerInboxItem): boolean {
-    return pressOf(item) === "Round" && this.#actions.pendingFor(item.inboxId);
+  /** The state of a request sent from a stopped-repair card, if any. */
+  roundState(item: ViewerInboxItem): "pending" | "settled" | undefined {
+    if (pressOf(item) !== "Round") return undefined;
+    return this.#actions.requestStateFor(
+      item.inboxId,
+      item.occurrenceId ?? item.inboxId,
+    );
   }
 
   /** Whether the row that a card's buttons act on is loaded. */

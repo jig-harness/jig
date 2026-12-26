@@ -38,6 +38,8 @@ type StopScope = "drive" | "attempt" | "pickup" | "followup" | "steward";
 interface Settles {
   readonly verb: "retry" | "release" | "round";
   readonly inboxId: string;
+  /** The occurrence of a stopped-repair item that a request belongs to. */
+  readonly occurrence?: string;
   /** The hold a refused item stands for: a release lifts this one alone. */
   readonly holdId?: string;
   /** What a request for one more round names, while one could start. */
@@ -51,6 +53,8 @@ interface Intent {
   readonly holdId?: string;
   /** What the pressed button of a stopped pull request's card said. */
   readonly round?: string;
+  /** The stopped-repair occurrence this request belongs to while still listed. */
+  readonly occurrence?: string;
   readonly send: (signal: AbortSignal) => Promise<{
     requestId: string;
     state: string;
@@ -392,6 +396,7 @@ export class HubActions {
       this.#epoch = state.scopeEpoch;
       this.#intents.clear();
     }
+    this.#pruneRoundIntents(state);
     this.#turnTo(row, settles);
     this.#refreshConfirmation(row, settles);
     this.#row = row;
@@ -399,8 +404,10 @@ export class HubActions {
     this.#human = state.authority?.principalKind === "human";
     this.#describe();
     const asked = row && this.#intent;
-    if (asked && asked.state !== "sending" && isShown(asked, row))
-      this.#intents.delete(asked.key);
+    if (asked && asked.state !== "sending" && isShown(asked, row)) {
+      if (asked.round) asked.state = "applied";
+      else this.#intents.delete(asked.key);
+    }
     this.#more.hidden = settles !== undefined;
     this.root.hidden = !row || !mayOperate(state, row.repoId);
     const recorded = this.#intent?.state === "recorded";
@@ -464,11 +471,35 @@ export class HubActions {
     return this.#task.busy;
   }
 
-  /** Whether a request for `key` is in flight, unconfirmed, or recorded
-   * and waiting to take effect. */
-  pendingFor(key: string): boolean {
-    const state = this.#intents.get(key)?.state;
-    return state === "sending" || state === "unknown" || state === "recorded";
+  /** The state of a request for `key` at `occurrence`, if one stands on this
+   * card. */
+  requestStateFor(
+    key: string,
+    occurrence?: string,
+  ): "pending" | "settled" | undefined {
+    const intent = this.#intents.get(key);
+    if (!intent) return undefined;
+    if (occurrence !== undefined && intent.occurrence !== occurrence)
+      return undefined;
+    return intent.state === "sending" ||
+      intent.state === "unknown" ||
+      intent.state === "recorded"
+      ? "pending"
+      : "settled";
+  }
+
+  /** Drop stopped-repair intents once their item leaves the Inbox or moves to
+   * a newer occurrence. */
+  #pruneRoundIntents(state: LiveState): void {
+    const inbox = state.view?.inbox;
+    if (!inbox || state.kept) return;
+    for (const [key, intent] of this.#intents) {
+      if (intent.occurrence === undefined || intent.state === "sending")
+        continue;
+      const item = inbox.get(key);
+      if (!item || (item.occurrenceId ?? item.inboxId) !== intent.occurrence)
+        this.#intents.delete(key);
+    }
   }
 
   dispose(): void {
@@ -604,6 +635,7 @@ export class HubActions {
       workId,
       verb,
       ...(round ? { round } : {}),
+      ...(settles?.occurrence ? { occurrence: settles.occurrence } : {}),
       ...named,
       send,
       state: "sending",
@@ -625,8 +657,10 @@ export class HubActions {
         this.#recorded?.(intent.workId, intent.verb, intent.round);
         this.#reason.value = "";
         this.#quickReason.value = "";
-        if (this.#row && isShown(intent, this.#row))
-          this.#intents.delete(intent.key);
+        if (this.#row && isShown(intent, this.#row)) {
+          if (intent.round) intent.state = "applied";
+          else this.#intents.delete(intent.key);
+        }
       } catch (error) {
         // A refused first request recorded nothing. The Hub looks a repeat's
         // key up before the revision, so a stale one was never recorded either;
@@ -721,16 +755,19 @@ export class HubActions {
     return row && isSpent(row) ? RETRY_PRESS : undefined;
   }
 
-  #pendingRound(): boolean {
+  #roundSuppressed(): boolean {
+    if (this.#settles?.verb !== "round") return false;
+    if (this.#viewer.state.pause) return true;
     return (
-      this.#settles?.verb === "round" && this.pendingFor(this.#settles.inboxId)
+      this.requestStateFor(this.#settles.inboxId, this.#settles.occurrence) !==
+      undefined
     );
   }
 
   #syncQuick(ready: boolean, early: boolean): void {
-    if (this.#pendingRound()) {
-      if (this.#quickKey === "pending-round") return;
-      this.#quickKey = "pending-round";
+    if (this.#roundSuppressed()) {
+      if (this.#quickKey === "round-suppressed") return;
+      this.#quickKey = "round-suppressed";
       this.#quick.hidden = true;
       replaceWithFocus(this.#quick);
       return;

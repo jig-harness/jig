@@ -63,14 +63,18 @@ const nextOf = (item: ViewerInboxItem, advice: string) =>
 
 const UNRELATED = "The failed check is outside the pull request's change";
 
-function unrelatedCheck(item: ViewerInboxItem): WaitWords {
+function unrelatedCheck(item: ViewerInboxItem, ask: boolean): WaitWords {
   const [, checks] =
     / in time \((“.+?”)\) — needs a person/s.exec(item.summary) ?? [];
   const { ref, name } = workIn(item);
+  const canStart = ask && oneMoreRoundOf(item) !== undefined;
+  const subject = checks
+    ? `${checks} failed outside the change on ${name}`
+    : `A check failed outside the change on ${name}`;
   return {
     label: "Check outside the change",
     ref,
-    title: `Run ${checks ?? "the failed check"} again for ${name}?`,
+    title: canStart ? `${subject}: one more round, or stop?` : subject,
     why: `An agent found that the failure has a cause outside this pull request's change, and nothing has run again since. ${blameless("pull request itself")} ${ENDS} once Jig reads that the check ran again, or when the pull request gets a new commit.`,
     next: nextOf(item, "Run the check again on GitHub, or push a new commit."),
   };
@@ -78,12 +82,14 @@ function unrelatedCheck(item: ViewerInboxItem): WaitWords {
 
 const REFUSED = "A machine refused this head and base as moved";
 
-function refusedComparison(item: ViewerInboxItem): WaitWords {
+function refusedComparison(item: ViewerInboxItem, ask: boolean): WaitWords {
   const { ref, name } = workIn(item);
+  const canStart = ask && oneMoreRoundOf(item) !== undefined;
+  const subject = `Commit or base moved on ${name}`;
   return {
     label: "Commit or base moved",
     ref,
-    title: `Check ${name} on GitHub?`,
+    title: canStart ? `${subject}: one more round, or stop?` : subject,
     why: `A machine found that this commit or its base had moved and started no repair, and Jig has seen neither change since. ${blameless("pull request itself")} ${ENDS} when the pull request gets a new commit or its base branch moves.`,
     next: nextOf(
       item,
@@ -93,12 +99,18 @@ function refusedComparison(item: ViewerInboxItem): WaitWords {
 }
 
 /** The words of such a wait, or undefined for any other item. */
-export function standingWaitOf(item: ViewerInboxItem): WaitWords | undefined {
+export function standingWaitOf(
+  item: ViewerInboxItem,
+  options?: { readonly ask?: boolean },
+): WaitWords | undefined {
   if (item.category !== "budget-exhausted") return undefined;
   if (isSharedWait(item)) return redBase(item);
   if (!item.inboxId.startsWith("round:")) return undefined;
-  if (item.summary.startsWith(UNRELATED)) return unrelatedCheck(item);
-  return item.summary.startsWith(REFUSED) ? refusedComparison(item) : undefined;
+  const ask = options?.ask ?? true;
+  if (item.summary.startsWith(UNRELATED)) return unrelatedCheck(item, ask);
+  return item.summary.startsWith(REFUSED)
+    ? refusedComparison(item, ask)
+    : undefined;
 }
 
 /** Whether one card speaks for every pull request that waits for the check. */

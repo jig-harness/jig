@@ -245,7 +245,7 @@ export function titleOf(
   const kind = kindOf(item);
   if (kind === "question")
     return item.decision?.framing.call.question ?? item.summary;
-  const wait = standingWaitOf(item);
+  const wait = standingWaitOf(item, options);
   if (wait) return wait.title;
   const read = parts(item.summary);
   if (!read) return item.summary;
