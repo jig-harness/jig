@@ -204,11 +204,16 @@ Keep these rules, because no database server enforces them:
 - **Run agents where they cannot open the log**, under another account or in
   an isolation without its directory. Whoever can write the log can rewrite
   what the Hub decided.
-- **Leave the file alone.** The Hub refuses it for good after it was copied
-  back or renamed, after its mode or owner changed, and after another program
-  wrote to it. Changing it back does not help. The
-  files beside it whose names begin with its name belong to it. Open it
-  only read-only, for example with `sqlite3 -readonly`.
+- **Leave the file alone.** Never write a backup over the recovery log in place.
+  If a move of the write-ahead log (`-wal`) into the main file is interrupted,
+  a backup taken since the last completed move can pass the checks on the
+  main file until another move finishes. Without a synchronous copy, the log
+  can then lose acknowledged changes without reporting the loss
+  ([#5395](https://github.com/jig-harness/jig/issues/5395)). The Hub normally
+  refuses a log that was copied back, renamed, written to by another program,
+  or had its mode or owner changed. The files beside it whose names begin with
+  its name belong to it. Open it only read-only, for example with
+  `sqlite3 -readonly`.
 - **Keep it on a local disk**, with more free space than the file that ends in
   `-wal` takes. The Hub moves that file into the log from time to time.
 
@@ -3626,7 +3631,9 @@ Jira Cloud site.
 ### Reading issues from Jira Cloud
 
 Add `jira` to `sources` to read the issues of one Jira Cloud site. The Hub only
-reads Jira: it writes no label, comment or status there.
+reads Jira: it writes no label, comment or status there. Jira stays off until
+[#5412](https://github.com/jig-harness/jig/issues/5412) is closed: do not set
+`sources.jira` before then.
 
 ```json
 "jira": {
