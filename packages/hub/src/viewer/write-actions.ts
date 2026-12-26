@@ -105,9 +105,7 @@ export function writeActions({
         signal,
       });
       const text =
-        request.writeText &&
-        checked?.state === "waiting" &&
-        checked.sentAtMs !== null
+        request.writeText && checked?.state === "waiting"
           ? await textOf(reservationId)
           : {};
       // GitHub can be slow, and the grant may have ended meanwhile.
