@@ -26,7 +26,10 @@ function holdsEvidenceOf(
   );
   for (const { object_id: object, revision, digest } of rows.iterate()) {
     if (kept.get(instanceId, object, revision)?.digest === digest) continue;
-    if (Number(purges.get(object)?.through_rev ?? 0) < revision) return false;
+    // SQLite can hold text for a number, which is neither smaller nor larger.
+    const isPurged =
+      Number(purges.get(object)?.through_rev) >= Number(revision);
+    if (!isPurged) return false;
   }
   return true;
 }

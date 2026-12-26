@@ -317,7 +317,7 @@ export function purgesArePrefix(
         Number(older.recorded_ms) !== Number(newer.recorded_ms)
       )
         return false;
-    } else if (oldRev > newRev) {
+    } else if (!(oldRev <= newRev)) {
       return false;
     }
   }

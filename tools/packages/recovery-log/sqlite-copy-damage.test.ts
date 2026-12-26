@@ -246,22 +246,43 @@ test.each([
   },
 );
 
-test("a damaged copy is never made again from a log that lost evidence without a purge", async () => {
-  await appendWithEvidence("first");
-  {
-    using db = new Database(path);
-    db.run("DELETE FROM recovery_evidence");
-    db.run("PRAGMA wal_checkpoint(TRUNCATE)");
-  }
-  noteChanged(path);
-  damageRow(copyPath, unseenDamage[1][1], "first");
-  const { fault, says } = refusalOf(() =>
-    openSqliteRecoveryLog(path, { copyPath }),
-  );
-  expect(fault).not.toBeInstanceOf(UnusableCopy);
-  expect(says).toContain("set up a new Hub");
-  expect(says).not.toMatch(/rebuild-log|main\.js provision/);
-});
+test.each([
+  ["evidence without a purge", [], []],
+  [
+    "evidence whose revision in the copy is text",
+    ["UPDATE recovery_evidence SET revision='damaged'"],
+    [],
+  ],
+  [
+    "the purge that the copy names by text",
+    [
+      "INSERT INTO purge_marker VALUES ('hub','first','damaged',1)",
+      "DELETE FROM recovery_evidence",
+    ],
+    ["INSERT INTO purge_marker VALUES ('hub','first',1,1)"],
+  ],
+] as const)(
+  "a damaged copy is never made again from a log that lost %s",
+  async (_, inCopy, inLog) => {
+    await appendWithEvidence("first");
+    for (const [file, changes] of [
+      [path, ["DELETE FROM recovery_evidence", ...inLog]],
+      [copyPath, inCopy],
+    ] as const) {
+      using db = new Database(file);
+      for (const change of changes) db.run(change);
+      db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+    }
+    noteChanged(path);
+    damageRow(copyPath, unseenDamage[1][1], "first");
+    const { fault, says } = refusalOf(() =>
+      openSqliteRecoveryLog(path, { copyPath }),
+    );
+    expect(fault).not.toBeInstanceOf(UnusableCopy);
+    expect(says).toContain("set up a new Hub");
+    expect(says).not.toMatch(/rebuild-log|main\.js provision/);
+  },
+);
 
 test("a copy with a damaged payload that no entry names never becomes a log", async () => {
   await appendWithEvidence("first");
