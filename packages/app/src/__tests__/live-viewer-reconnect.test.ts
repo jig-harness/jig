@@ -147,7 +147,14 @@ test("a paused Hub is said to try again only while it does", async () => {
       details: { pausedSinceMs, pausedBy: "storage-error", pauseNeeds },
     }),
   });
-  const needs = [undefined, "nothing", "room", "restart", "unheard-of"];
+  const needs = [
+    undefined,
+    "nothing",
+    "room",
+    "repair",
+    "restart",
+    "unheard-of",
+  ];
   let refusals = 0;
   const viewer = new LiveViewer(
     fixture((message, signal) => {
@@ -176,16 +183,25 @@ test("a paused Hub is said to try again only while it does", async () => {
   );
   expect(said.map(({ pause }) => pause?.needs)).toEqual([
     undefined,
+    undefined,
     "room",
+    "repair",
     "restart",
   ]);
-  const [itself, room, restart] = said.map(({ problem }) => problem);
+  const [unsaid, itself, room, repair, restart] = said.map(
+    ({ problem }) => problem,
+  );
+  // A Hub of an earlier release stays paused until somebody restarts it.
+  expect(unsaid).toContain("Jig is paused or recovering.");
   expect(itself).toContain("Trying again automatically");
   expect(room).toContain("since 2026-01-02 03:04");
   expect(room).toContain("Free space there. Jig then goes on by itself.");
+  expect(repair).toContain("For more than an hour");
+  expect(repair).toContain("(storage-error)");
+  expect(repair).toContain("repair that. Jig then goes on by itself.");
   expect(restart).toContain("(storage-error)");
   expect(restart).toContain("read its log and restart it");
-  expect(`${room}${restart}`).not.toContain("automatically");
+  expect(`${unsaid}${room}${repair}${restart}`).not.toContain("automatically");
   expect(viewer.state.pause).toBeUndefined();
   viewer.dispose();
 });

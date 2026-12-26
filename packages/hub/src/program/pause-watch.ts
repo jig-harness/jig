@@ -16,16 +16,29 @@ export interface PauseWatchOptions {
   readonly whenPaused: Promise<WriterPause>;
   /** Settles once a start is sure to go on from what the disks hold now. */
   readonly proveStart: () => Promise<void>;
-  /** Told of a new report, and of what the last try met. */
+  /** Told of a new report, and in one word of what the last try met. */
   readonly onReport: (report: PauseReport, problem?: string) => void;
   readonly end: (reason: Refusal) => void;
 }
 
+/** What a later try can find changed. Every other refusal is the verdict that
+ * database and log do not fit. */
+const PASSES = [
+  "recovery-unavailable",
+  "storage-unavailable",
+  "hub-busy",
+  "log-busy",
+  "log-full",
+  "log-unavailable",
+] as const satisfies readonly Code[];
+
+const passes: ReadonlySet<Code> = new Set<Code>(PASSES);
+
 /** The fields of the event `hub.recovery-pause`. */
 export const PAUSE_EVENT = {
   sinceMs: "finite",
-  code: { codes: [...FAILURE_CODES] },
-  needs: { codes: ["nothing", "room", "restart"] },
+  code: { codes: [...FAILURE_CODES, ...PASSES] },
+  needs: { codes: ["nothing", "room", "repair", "restart"] },
   problem: "identifier",
 } as const;
 
@@ -60,16 +73,8 @@ export const LONGEST_PROOF_MS = 15 * 60_000;
  * other, two Hubs or a changed file are involved, and a person must look. */
 const SETTLES: ReadonlySet<string> = new Set(["storage-error", "unavailable"]);
 
-/** What a later try can find changed. Every other refusal is the verdict that
- * database and log do not fit. */
-const PASSES: ReadonlySet<Code> = new Set<Code>([
-  "recovery-unavailable",
-  "storage-unavailable",
-  "hub-busy",
-  "log-busy",
-  "log-full",
-  "log-unavailable",
-]);
+/** A fault that lasts longer than this does not pass without a person. */
+export const LONGEST_FAULT_MS = 60 * 60_000;
 
 /** How SQLite, the kernel and PostgreSQL say that a disk is full. */
 const FULL: ReadonlySet<string> = new Set([
@@ -80,15 +85,60 @@ const FULL: ReadonlySet<string> = new Set([
   "53100",
 ]);
 
+interface Tried {
+  readonly needs: PauseReport["needs"] | "end";
+  readonly problem?: string;
+  /** The refusal of a try that can end otherwise the next time. */
+  readonly code?: Code;
+}
+
 /** Nobody knows whether a failure that no check explains can pass, so a person
  * must look at it. */
-function needsAfter(error: unknown): PauseReport["needs"] {
+function triedWith(error: unknown): Tried {
   const refused = primary(error);
-  const known = refused instanceof Refusal;
-  if (known && !PASSES.has(refused.code)) return "restart";
-  if ((known && FULL.has(refused.code)) || FULL.has(problemOf(refused)))
-    return "room";
-  return known ? "nothing" : "restart";
+  const innermost = problemOf(refused);
+  if (!(refused instanceof Refusal))
+    return {
+      needs: FULL.has(innermost) ? "room" : "restart",
+      problem: innermost,
+    };
+  const { code } = refused;
+  // A log in a file answers only `unavailable`, and its refusal says why.
+  const problem = innermost === "unavailable" ? code : innermost;
+  if (!passes.has(code)) return { needs: "restart", problem };
+  const isFull = FULL.has(code) || FULL.has(problem);
+  return { needs: isFull ? "room" : "nothing", problem, code };
+}
+
+/** Keep a start that met a full disk until it has run as long as a service
+ * manager wants, and only then let it end. Otherwise a disk that is full again
+ * after the last look of a paused Hub ends a few quick starts, and the Hub
+ * stays down. `requireRoom` tells a full disk from an error that hides it.
+ * Every other failure ends the start at once. */
+export async function holdFullStart(
+  error: unknown,
+  {
+    clock,
+    startedAtMs,
+    requireRoom,
+    onReport,
+  }: Pick<PauseWatchOptions, "clock" | "startedAtMs" | "onReport"> & {
+    readonly requireRoom: () => void;
+  },
+): Promise<void> {
+  let met = triedWith(error);
+  if (met.needs === "nothing")
+    try {
+      requireRoom();
+    } catch (cause) {
+      met = { ...triedWith(cause), code: met.code };
+    }
+  if (met.needs !== "room") return;
+  const sinceMs = clock.wallMs();
+  const cause = met.code ?? "storage-error";
+  onReport({ sinceMs, cause, needs: "room" }, met.problem);
+  const ranMs = clock.monotonicMs() - startedAtMs;
+  await clock.sleep(Math.max(0, LEAST_RUN_MS - ranMs));
 }
 
 export function watchPause({
@@ -108,7 +158,10 @@ export function watchPause({
   let met: string | undefined;
 
   function tell(next: PauseReport, problem?: string) {
-    const known = report?.needs === next.needs && met === problem;
+    const known =
+      report?.needs === next.needs &&
+      report.cause === next.cause &&
+      met === problem;
     report = next;
     met = problem;
     if (!known) onReport(next, problem);
@@ -116,10 +169,7 @@ export function watchPause({
 
   /** Try once. A stop does not wait for it, and neither does the pause for one
    * that hangs. */
-  async function tryStart(): Promise<{
-    needs: PauseReport["needs"] | "end";
-    problem?: string;
-  }> {
+  async function tryStart(): Promise<Tried> {
     const over = new AbortController();
     try {
       return await Promise.race([
@@ -132,7 +182,7 @@ export function watchPause({
           })),
       ]);
     } catch (error) {
-      return { needs: needsAfter(error), problem: problemOf(primary(error)) };
+      return triedWith(error);
     } finally {
       over.abort();
     }
@@ -142,15 +192,19 @@ export function watchPause({
     const cause = failureFields(reason).code;
     if (!SETTLES.has(cause)) return tell({ sinceMs, cause, needs: "restart" });
     tell({ sinceMs, cause, needs: "nothing" });
-    const runMs = clock.monotonicMs() - startedAtMs;
+    const beganAtMs = clock.monotonicMs();
+    const runMs = beganAtMs - startedAtMs;
     let waitMs: number = Math.max(WAITS_MS[0], LEAST_RUN_MS - runMs);
     for (let tried = 1; ; tried += 1) {
       await clock.sleep(waitMs, signal);
       if (signal.aborted) return;
-      const { needs, problem } = await tryStart();
+      const { needs, problem, code } = await tryStart();
       if (signal.aborted) return;
       if (needs === "end") return end(Refusal.pauseOver());
-      tell({ sinceMs, cause, needs }, problem);
+      const lasts = clock.monotonicMs() - beganAtMs >= LONGEST_FAULT_MS;
+      if (needs === "nothing" && code !== undefined && lasts)
+        tell({ sinceMs, cause: code, needs: "repair" }, problem);
+      else tell({ sinceMs, cause, needs }, problem);
       if (needs === "restart") return;
       waitMs = WAITS_MS[Math.min(tried, WAITS_MS.length - 1)] ?? waitMs;
     }

@@ -1,9 +1,15 @@
 import { expect, test } from "bun:test";
 import type { HubClock } from "../../core/clock.ts";
 import type { PauseReport } from "../../server/types.ts";
+import { PostgresFailure } from "../../storage/postgres/failure.ts";
 import type { WriterPause } from "../../storage/writer-pause.ts";
 import { Refusal } from "../failure.ts";
-import { LEAST_RUN_MS, LONGEST_PROOF_MS, watchPause } from "../pause-watch.ts";
+import {
+  holdFullStart,
+  LEAST_RUN_MS,
+  LONGEST_PROOF_MS,
+  watchPause,
+} from "../pause-watch.ts";
 
 const full = Object.assign(new Error("write"), { code: "ENOSPC" });
 const laterRoom = new Refusal("storage-unavailable", full);
@@ -19,6 +25,7 @@ async function paused(
   let now = 0;
   const waits: number[] = [];
   const reports: PauseReport["needs"][] = [];
+  const problems: (string | undefined)[] = [];
   const ends: Refusal[] = [];
   const idle = Promise.withResolvers<void>();
   const clock: HubClock = {
@@ -50,8 +57,9 @@ async function paused(
       if (outcome === "hangs") await new Promise(() => undefined);
       if (outcome) throw outcome;
     },
-    onReport: ({ needs }) => {
+    onReport: ({ needs }, problem) => {
       reports.push(needs);
+      problems.push(problem);
       if (needs === "restart") idle.resolve();
     },
     end: (why) => {
@@ -65,13 +73,21 @@ async function paused(
   await idle.promise;
   const report = watch.report();
   await watch[Symbol.asyncDispose]();
-  return { waits, reports, ends: ends.map(({ code }) => code), report, tried };
+  return {
+    waits,
+    reports,
+    problems,
+    ends: ends.map(({ code }) => code),
+    report,
+    tried,
+  };
 }
 
 test("a failed write ends the Hub once a start is proven", async () => {
   expect(await paused(full, [undefined])).toEqual({
     waits: [1_000],
     reports: ["nothing"],
+    problems: [undefined],
     ends: ["pause-over"],
     report: { sinceMs: 7, cause: "storage-error", needs: "nothing" },
     tried: 1,
@@ -91,6 +107,50 @@ test("a full disk is named until a try finds room, and each wait is longer", asy
   expect(waits).toEqual([1e3, 5e3, 15e3, 60e3, 300e3, 300e3, 300e3]);
   expect(reports).toEqual(["nothing", "room", "nothing", "room"]);
   expect(ends).toEqual(["pause-over"]);
+});
+
+test("a fault that lasts an hour asks for a person by its name, and the Hub goes on looking", async () => {
+  const lasts = new Refusal(
+    "log-unavailable",
+    Object.assign(new Error("open"), { code: "EACCES" }),
+  );
+  const asked = await paused(full, Array(20).fill(lasts));
+  expect(asked.reports).toEqual(["nothing", "nothing", "repair"]);
+  expect(asked.problems).toEqual([undefined, "EACCES", "EACCES"]);
+  expect(asked.report).toEqual({
+    sinceMs: 7,
+    cause: "log-unavailable",
+    needs: "repair",
+  });
+  expect(asked.ends).toEqual([]);
+  // Not before the hour is over, and at the first look after it.
+  const early = asked.waits.slice(0, 15).reduce((sum, ms) => sum + ms, 0);
+  expect(early).toBeLessThan(60 * 60_000);
+  expect((await paused(full, Array(15).fill(lasts))).report?.needs).toBe(
+    "nothing",
+  );
+  const { report, ends } = await paused(full, [
+    ...Array(20).fill(lasts),
+    undefined,
+  ]);
+  expect([report?.needs, ends]).toEqual(["repair", ["pause-over"]]);
+});
+
+test.each([
+  [
+    "the log's own disk",
+    new Refusal("log-full", { code: "unavailable" }),
+    "log-full",
+  ],
+  [
+    "the disk of the database server",
+    new Refusal("recovery-unavailable", new PostgresFailure("53100", "full")),
+    "53100",
+  ],
+] as const)("a full disk is named: %s", async (_what, refusal, problem) => {
+  const { reports, problems } = await paused(full, [refusal]);
+  expect(reports).toEqual(["nothing", "room"]);
+  expect(problems).toEqual([undefined, problem]);
 });
 
 test("a young run waits, so that no service manager gives up on it", async () => {
@@ -172,4 +232,51 @@ test("a Hub that never paused stops at once, and one that stops never ends itsel
   proof.resolve();
   await Bun.sleep(1);
   expect(ends).toEqual([]);
+});
+
+/** How long a start that ran for a minute waits before `error` ends it, and
+ * what it reports, on a disk that `requireRoom` finds full or not. */
+async function held(error: unknown, isFull: boolean) {
+  const waits: number[] = [];
+  const reports: unknown[] = [];
+  await holdFullStart(error, {
+    clock: {
+      wallMs: () => 7,
+      monotonicMs: () => 60_000,
+      sample: () => 0,
+      sleep: async (ms) => {
+        waits.push(ms);
+        return "elapsed";
+      },
+    },
+    startedAtMs: 0,
+    requireRoom() {
+      if (isFull) throw full;
+    },
+    onReport: (report, problem) => reports.push([report, problem]),
+  });
+  return { waits, reports };
+}
+
+test("a start that a full disk stops waits until it has run long enough", async () => {
+  const waits = [LEAST_RUN_MS - 60_000];
+  const said = (cause: string, problem: string) => ({
+    waits,
+    reports: [[{ sinceMs: 7, cause, needs: "room" }, problem]],
+  });
+  expect(await held(laterRoom, false)).toEqual(
+    said("storage-unavailable", "ENOSPC"),
+  );
+  expect(await held(full, false)).toEqual(said("storage-error", "ENOSPC"));
+  // SQLite can call a full disk an error of the disk or of a lock.
+  expect(await held(later, true)).toEqual(
+    said("recovery-unavailable", "ENOSPC"),
+  );
+});
+
+test("a start that anything else stops ends at once", async () => {
+  const none = { waits: [], reports: [] };
+  expect(await held(later, false)).toEqual(none);
+  expect(await held(new Refusal("recovery-unsafe"), true)).toEqual(none);
+  expect(await held(new TypeError("a defect"), true)).toEqual(none);
 });

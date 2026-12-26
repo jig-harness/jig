@@ -146,7 +146,10 @@ export class LiveViewer {
       phase: expired ? "connecting" : this.#phase,
       parallelWork: this.#parallelWork,
       problem: this.#problem,
-      pause: this.#phase === "busy" ? this.#pause : undefined,
+      pause:
+        this.#phase === "busy" && this.#pause?.needs !== "nothing"
+          ? this.#pause
+          : undefined,
       diagnostic: this.#diagnostic,
       now,
       scopeEpoch: this.#scopeEpoch,

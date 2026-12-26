@@ -64,6 +64,7 @@ export interface StartupLog {
   step<T>(name: StartupStep, work: () => T | Promise<T>): Promise<T>;
   /** Record the whole start, from `sinceMs` to now. */
   complete(): void;
+  isComplete(): boolean;
   /** Record a synchronous block when it ends or throws. */
   span(name: StartupStep): Disposable;
 }
@@ -89,9 +90,11 @@ export function createStartupLog({
       event: "hub.start-step",
       fields: { name, milliseconds: elapsed(startedAtMs) },
     });
+  let done = false;
   return {
     record,
     sinceMs,
+    isComplete: () => done,
     async step(name, work) {
       const startedAtMs = clock.monotonicMs();
       try {
@@ -103,6 +106,7 @@ export function createStartupLog({
       }
     },
     complete() {
+      done = true;
       log({
         level: "info",
         event: "hub.started",

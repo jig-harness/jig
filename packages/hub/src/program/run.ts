@@ -12,6 +12,7 @@ import { LOG_FAULT_CODES } from "../recovery-log/sqlite.ts";
 import { startHub } from "../server.ts";
 import { openAdministration } from "./administration-channel.ts";
 import {
+  holdStart,
   proveStart,
   requirePackage,
   requireProvisioned,
@@ -960,7 +961,7 @@ export async function run(command: "start" | "provision", args: string[]) {
       "shutdown.flush-logger",
       { [Symbol.asyncDispose]: () => logger.idle() },
     );
-    {
+    try {
       // Flush the last storage timings before reporting a clean stop.
       using loopStalls = enableLoopStalls({
         emit: (fields) =>
@@ -977,6 +978,11 @@ export async function run(command: "start" | "provision", args: string[]) {
           }),
       });
       await serve(config, clock, logger, shutdownDeadline, loopStalls, startup);
+    } catch (error) {
+      // Everything is closed again, and a stop ends the wait at once.
+      if (!startup.isComplete())
+        await holdStart(error, config, clock, startedAtMs, logger);
+      throw error;
     }
     logger.log({ level: "info", event: "hub.stopped" });
   } catch (error) {

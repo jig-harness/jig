@@ -275,7 +275,7 @@ export class ViewerError extends Error {
   readonly code: string;
   readonly traceId: string | undefined;
   readonly retryMs: number | undefined;
-  /** The Hub is paused, and what ends that is up to a person. */
+  /** What the Hub says of its pause. */
   readonly pause: HubPause | undefined;
 
   constructor(

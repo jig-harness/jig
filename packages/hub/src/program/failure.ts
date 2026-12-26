@@ -140,7 +140,7 @@ export function problemOf(failure: unknown): string {
     if (
       "code" in at &&
       typeof at.code === "string" &&
-      /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(at.code)
+      /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(at.code)
     )
       problem = at.code;
     at = "cause" in at ? at.cause : undefined;

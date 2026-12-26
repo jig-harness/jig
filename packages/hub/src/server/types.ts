@@ -367,11 +367,12 @@ export interface HubOptions {
 /** A pause of the Hub, for its operator's log and for the dashboard. */
 export interface PauseReport {
   readonly sinceMs: number;
-  /** One closed word. */
+  /** One closed word: what paused it, or what it meets since for `repair`. */
   readonly cause: string;
-  /** What ends it: the Hub itself, the Hub once a disk has room again, or a
-   * person who looks and starts it again. */
-  readonly needs: "nothing" | "room" | "restart";
+  /** What ends it: the Hub itself, the Hub once a disk has room again or a
+   * person has repaired a fault that lasts, or a person who looks and starts
+   * it again. */
+  readonly needs: "nothing" | "room" | "repair" | "restart";
 }
 
 export interface RunningHub {

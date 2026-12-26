@@ -211,6 +211,12 @@ export async function recoverAuthority(
   }
 }
 
+/** The files that a recovery log keeps on this machine. */
+export const logFiles = (source: RecoverySource): string[] =>
+  "logPath" in source
+    ? [source.logPath, ...(source.copyPath ? [source.copyPath] : [])]
+    : [];
+
 /** Ends a start that was only tried. */
 class Proven extends Error {}
 
@@ -222,8 +228,9 @@ export type RecoveryChecks = Pick<
 
 /** Prove, for a Hub that paused under `fence`, that the recovery of its next
  * start would succeed: room for its first writes, and the same checks in the
- * same order, up to where it would first change something. Another start that moved the
- * fence meanwhile is refused, because ours would take the Hub away from it. */
+ * same order, up to where it would first change something. Another start that
+ * moved the fence before or during this is refused, because ours would take the
+ * Hub away from it. */
 export async function proveRecovery(
   source: RecoverySource,
   storage: ListenerStorageConfig,
@@ -236,25 +243,23 @@ export async function proveRecovery(
   const { log, logPath } = connection;
   try {
     await using coordinator = connection.openCoordinator();
-    const current = verified(
-      await coordinator.readCoordinator(fence.instanceId),
-    );
-    if (!matchesFence(current, fence))
-      throw new Refusal(
-        "recovery-unsafe",
-        undefined,
-        "another start took over",
+    const requireOurFence = async () => {
+      const current = verified(
+        await coordinator.readCoordinator(fence.instanceId),
       );
+      if (!matchesFence(current, fence))
+        throw new Refusal(
+          "recovery-unsafe",
+          undefined,
+          "another start took over",
+        );
+    };
+    await requireOurFence();
     // First, because a rehearsal copies the database and names no full disk.
-    const logs: string[] = [];
-    if ("logPath" in source) {
-      logs.push(source.logPath);
-      if (source.copyPath !== undefined) logs.push(source.copyPath);
-    } else {
+    if (!("logPath" in source))
       // The row of the run that serves, which stays as it is.
       verified(await log.recordRun(fence, null));
-    }
-    await databaseOf(storage).requireRoom(logs);
+    await databaseOf(storage).requireRoom(logFiles(source));
     try {
       await recoverAuthority(
         {
@@ -263,7 +268,11 @@ export async function proveRecovery(
           onFailure: failures(logger),
           ...(logPath === undefined ? {} : { logPath }),
           ...checks,
-          beforeFence: () => Promise.reject(new Proven()),
+          // The room and the rehearsal can take long enough for another start.
+          async beforeFence() {
+            await requireOurFence();
+            throw new Proven();
+          },
         },
         storage,
         clock,
