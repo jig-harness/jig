@@ -33,6 +33,7 @@ function fullStorage(due: (repositoryId: string) => readonly number[]) {
     mergeAuthors: () => ({}),
     listedMergeNeedsRead: () => false,
     mergedPullsToAdopt: () => [],
+    mergesAwaitingIssue: () => [],
     adoptMergedPull: async () => unchanged,
   } satisfies AdoptionOptions["storage"];
 }

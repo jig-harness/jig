@@ -1,6 +1,7 @@
 // Scope: pull-request publication, settlement and opening-base state for a Work row.
 import type { PullJudgment } from "../core/pull-readiness.ts";
 import type { Queries } from "./connection.ts";
+import { type AwaitedIssue, followupAwaits } from "./awaited-issue.ts";
 import { type FollowupState, followupState } from "./followup.ts";
 import { wasDoneOutside } from "./outside-work.ts";
 import type { PublicationLinks } from "./publication-links.ts";
@@ -43,6 +44,8 @@ export interface PullState {
   /** Neither opened by an attempt of the Hub nor handed over to it. A read
    * with shared openings serves notifications, which do not say it. */
   readonly outside?: true;
+  /** The issue that the follow-up of a listed author's merge waits for. */
+  readonly followupAwaits?: AwaitedIssue;
   /** Started repair rounds, measured only for a pull request opened here, and
    * the repositories that the hosts named. */
   readonly repairRounds?: {
@@ -123,16 +126,19 @@ function pullState(
   db: Queries,
   workId: string,
   ref: SourceItemRef,
-  { approval }: SourceItemView,
+  item: SourceItemView,
   nowMs: number,
   branch: string | undefined,
   managed?: readonly { readonly hostId?: string; readonly repoId: string }[],
   sharedOpenings?: SharedPullOpenings,
 ): PullState {
   const autoMergeUntilMs = standingUntil(db, workId, nowMs);
+  const own = managed ?? managedPulls(db, ref, sharedOpenings?.pulls);
+  const { approval } = item;
+  const awaits =
+    own.length || sharedOpenings ? undefined : followupAwaits(db, item, nowMs);
   const baseChanged =
     approval && !matchesOpeningBase(db, ref, approval.baseRef, sharedOpenings);
-  const own = managed ?? managedPulls(db, ref, sharedOpenings?.pulls);
   const repoIds = own.flatMap(({ hostId, repoId }) =>
     hostId === undefined ? [] : [repoId],
   );
@@ -142,6 +148,7 @@ function pullState(
     ...(!sharedOpenings && wasDoneOutside(db, ref.partition, own, branch)
       ? { outside: true }
       : {}),
+    ...(awaits === undefined ? {} : { followupAwaits: awaits }),
     ...(repoIds.length
       ? {
           repairRounds: {

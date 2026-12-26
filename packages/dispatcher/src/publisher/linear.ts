@@ -2,6 +2,7 @@
 // and post-merge settlement (comment with PR link and workflow state transition).
 // Every query checks organization.id and team.id so an issue of another team or
 // organization is always refused. Credentials are never logged.
+import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import { sourceKindOf } from "@jig/protocol/source-kind";
 import {
   formatPublicationRefusal,
@@ -44,7 +45,6 @@ const BODY_LIMIT = 32_768;
 const COMMENT_LIMIT = 8_192;
 const LABEL_LIMIT = 64;
 const MAX_COMMENT_PAGES = 20;
-const HOLD_LABEL = "jig:hold";
 const OPEN_TYPES = new Set(["triage", "backlog", "unstarted", "started"]);
 const CLOSED_TYPES = new Set(["completed", "canceled", "duplicate"]);
 
@@ -108,8 +108,8 @@ export function claimRefusal(
   },
 ): string | undefined {
   if (read.isClosed) return "The Linear issue is closed or trashed";
-  if (read.issue.labels.includes(HOLD_LABEL))
-    return `The Linear issue has the label ${HOLD_LABEL}`;
+  const hold = matchedHoldLabel(read.issue.labels, ["jig:hold"]);
+  if (hold) return `The Linear issue has the label ${hold}`;
   if (
     target.assigneeId !== undefined &&
     read.assigneeId !== null &&
