@@ -9,6 +9,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   truncateSync,
   writeFileSync,
 } from "node:fs";
@@ -19,6 +20,9 @@ import { noteChanged } from "../../../packages/hub/src/recovery-log/sqlite-place
 import type { Cut, Outcome } from "./lost-flush-hub.ts";
 
 const program = join(import.meta.dirname, "lost-flush-process.ts");
+
+// The broken disk of these tests finds the name of an open file in /proc.
+const onLinux = test.concurrent.skipIf(process.platform !== "linux");
 
 /** Which file's flush fails, and whether the log has a synchronous copy. */
 type Setup = readonly [copied: boolean, broken: "log" | "copy"];
@@ -105,43 +109,57 @@ for (const [name, setup] of [
   ["the log beside a synchronous copy", [true, "log"]],
   ["the synchronous copy", [true, "copy"]],
 ] as const)
-  test.concurrent(`a write error in ${name} and a power cut in the next start lose nothing`, async () => {
-    const outcomes: (string | number)[] = [];
-    await forEachCut(setup, false, (cut, outcome) =>
-      outcomes.push(summary(outcome, cut)),
-    );
-    expect(outcomes).toEqual(outcomes.map(() => 0));
-  }, 120_000);
+  onLinux(
+    `a write error in ${name} and a power cut in the next start lose nothing`,
+    async () => {
+      const outcomes: (string | number)[] = [];
+      await forEachCut(setup, false, (cut, outcome) =>
+        outcomes.push(summary(outcome, cut)),
+      );
+      expect(outcomes).toEqual(outcomes.map(() => 0));
+    },
+    120_000,
+  );
 
-test.concurrent("a log that lost its end and has no copy never starts with a change missing", async () => {
-  const refusals = new Set<string | number>();
-  await forEachCut([false, "log"], true, (cut, outcome) => {
-    refusals.add(summary(outcome, cut));
-    if ("refused" in outcome)
-      expect(outcome.message).toMatch(/set up a new Hub|put back a backup/);
-  });
-  refusals.delete(0);
-  expect(refusals).toContain("log-older");
-  for (const refusal of refusals) expect(refusal).toBeString();
-}, 120_000);
+onLinux(
+  "a log that lost its end and has no copy never starts with a change missing",
+  async () => {
+    const refusals = new Set<string | number>();
+    await forEachCut([false, "log"], true, (cut, outcome) => {
+      refusals.add(summary(outcome, cut));
+      if ("refused" in outcome)
+        expect(outcome.message).toMatch(/set up a new Hub|put back a backup/);
+    });
+    refusals.delete(0);
+    expect(refusals).toContain("log-older");
+    for (const refusal of refusals) expect(refusal).toBeString();
+  },
+  120_000,
+);
 
-test.concurrent("a log that lost its end refuses beside its copy, and rebuild-log brings back every change", async () => {
-  const setup = [true, "log"] as const;
-  const rebuilt = new Set<string>();
-  await forEachCut(setup, true, async (cut, outcome, directory) => {
-    if (!("refused" in outcome)) {
-      expect(summary(outcome, cut)).toBe(0);
-      return;
-    }
-    expect(outcome.message).toContain("main.js rebuild-log");
-    if (rebuilt.has(outcome.refused)) return;
-    rebuilt.add(outcome.refused);
-    // The next cut needs the very file that the rebuilding moves away.
-    const log = join(directory, "log.sqlite");
-    linkSync(log, join(directory, "kept"));
-    const after = await run<Outcome>("rebuild-and-restore", directory, setup);
-    expect(summary(after, cut)).toBe(0);
-    renameSync(join(directory, "kept"), log);
-  });
-  expect([...rebuilt].sort()).toEqual(["log-behind-copy", "log-invalid"]);
-}, 120_000);
+onLinux(
+  "a log that lost its end refuses beside its copy, and rebuild-log brings back every change",
+  async () => {
+    const setup = [true, "log"] as const;
+    const rebuilt = new Set<string>();
+    await forEachCut(setup, true, async (cut, outcome, directory) => {
+      if (!("refused" in outcome)) {
+        expect(summary(outcome, cut)).toBe(0);
+        return;
+      }
+      expect(outcome.message).toContain("main.js rebuild-log");
+      if (rebuilt.has(outcome.refused)) return;
+      rebuilt.add(outcome.refused);
+      // The next cut needs the very file that the rebuilding moves away.
+      const log = join(directory, "log.sqlite");
+      const { ino } = statSync(log);
+      linkSync(log, join(directory, "kept"));
+      const after = await run<Outcome>("rebuild-and-restore", directory, setup);
+      expect(summary(after, cut)).toBe(0);
+      renameSync(join(directory, "kept"), log);
+      expect(statSync(log).ino).toBe(ino);
+    });
+    expect([...rebuilt].sort()).toEqual(["log-behind-copy", "log-invalid"]);
+  },
+  120_000,
+);
