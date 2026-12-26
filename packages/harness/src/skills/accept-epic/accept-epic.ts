@@ -3,8 +3,8 @@
  * The deterministic half of `/jig:accept-epic`: print a fresh snapshot of an
  * epic for a reviewing session, and post that session's verdict with its
  * `epic-acceptance-meta` envelope and last-line marker. It never closes the
- * epic, moves a tail or files an issue: closure is `epic-sweep.ts
- * --close-accepted` under a person's confirmation.
+ * epic, moves a child or files an issue: closure is `epic-sweep.ts
+ * --close-accepted` or `--settle-followups` under a person's confirmation.
  *
  *   accept-epic.ts snapshot --epic <KEY> [--scope <file>] [--out <file>]
  *   accept-epic.ts post --epic <KEY> --verdict <VERDICT> --report <file> --snapshot <file> [--scope <file>]

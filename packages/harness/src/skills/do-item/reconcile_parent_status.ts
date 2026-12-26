@@ -103,9 +103,9 @@ function extractTailReason(
 ): string {
   const lead = "Every remaining incomplete sub-issue is an extractable tail — ";
   const extract =
-    "verify an ACCEPT or ACCEPT-WITH-FOLLOWUPS verdict from /jig:accept-epic, or a recorded human waiver (the sweep's --accept); then extract each tail, link and comment it back to this epic, and move it to its standing destination. An ACCEPT-WITH-FOLLOWUPS does not close the epic: settle it with epic-sweep.ts --settle-followups and run a fresh /jig:accept-epic, whose clean ACCEPT closes via epic-sweep.ts --close-accepted";
+    "verify an ACCEPT-WITH-FOLLOWUPS verdict from /jig:accept-epic, or a recorded human waiver (the sweep's --accept); then, on a person's confirmation, extract each tail, link and comment it back to this epic, move it to its standing destination and close the epic. For the verdict, epic-sweep.ts --settle-followups does all of that";
   if (parentHasManualOps)
-    return `${lead}but the PARENT itself carries ${labels.manualOps}. ${extract.replace("verify", "Verify")}. Leave the epic open and transition it to "${states.ops_pending}" until its own operator checklist clears.`;
+    return `${lead}but the PARENT itself carries ${labels.manualOps}. ${extract.replace("verify", "Verify")}. Leave the epic open and transition it to "${states.ops_pending}" until its own operator checklist clears or the sweep records its steps on the standing list.`;
   if (postMergeState !== "done")
     return `${lead}${extract}. Leave the epic open and transition it to do_item.post_merge_state "${states[postMergeState]}".`;
   return `${lead}${extract}.`;
@@ -147,7 +147,7 @@ const ACCEPTANCE_BLOCKS: Record<
   "ACCEPT-WITH-FOLLOWUPS": {
     verdict: "followups_required",
     reason:
-      "The epic's newest acceptance verdict is ACCEPT-WITH-FOLLOWUPS, which does not close it. Remove the status-page entries in a pull request and merge it, then settle the follow-ups with epic-sweep.ts --settle-followups, then run a fresh /jig:accept-epic: its clean ACCEPT closes the epic via epic-sweep.ts --close-accepted. Leave the epic open.",
+      "The epic's newest acceptance verdict is ACCEPT-WITH-FOLLOWUPS: its main promise works and follow-ups remain. A person closes it with epic-sweep.ts --settle-followups, which records what is left and closes the epic on their confirmation. Leave the epic open until then.",
   },
 };
 

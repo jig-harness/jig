@@ -1326,9 +1326,14 @@ make, use the entry's term instead.
   reported on), not by how many children it has, and it closes on an
   *acceptance verdict*, never on a count of open children
   ([M9](modules/M9-tasks-memory/README.md#work-item-rules)).
-- **Acceptance verdict** — the recorded outcome of reviewing whether an
-  *epic*'s designed scope is delivered: accepting (with or without follow-ups)
-  or rejecting. An accepting verdict, or a *waiver*, is what lets an epic close
+- **Acceptance verdict** — the recorded outcome of reviewing an *epic*
+  against its designed scope: accepting (with or without follow-ups), or
+  rejecting because its *main promise* does not work. An accepting verdict, or a *waiver*, is what lets an epic close
+  ([M9](modules/M9-tasks-memory/README.md#an-epic-closes-on-an-accepted-verdict)).
+- <a id="main-promise"></a>**Main promise** — the outcome an *epic*'s goal
+  states, in one sentence: what someone can do, or can rely on, once the epic
+  is delivered. An *acceptance verdict* rejects the epic only when this does
+  not work; every other gap is tracked outside the epic
   ([M9](modules/M9-tasks-memory/README.md#an-epic-closes-on-an-accepted-verdict)).
 - **Waiver** — a person's recorded decision, on the *epic* itself, to close it
   without an *acceptance verdict*. It stands in for a review nobody ran and

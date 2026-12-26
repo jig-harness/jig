@@ -215,9 +215,9 @@ flags:
       - the issue is one deliverable split into parts for convenience (a split, not an epic), however many children it has
       - the issue is a mid-tree grouping under an epic that is the real reporting unit
     notes: >-
-      its status rolls up from its sub-issues, and it closes on an accepting
-      review verdict that its designed scope is delivered, or on a recorded
-      human waiver — never on a count of open children. A flag, not a type:
+      its status rolls up from its sub-issues, and it closes on a review
+      verdict that accepts it (rejecting only a main promise that does not
+      work), or on a recorded human waiver — never on a count of open children. A flag, not a type:
       an epic keeps its real type (a defect epic stays `bug`).
 
   - id: has-migration

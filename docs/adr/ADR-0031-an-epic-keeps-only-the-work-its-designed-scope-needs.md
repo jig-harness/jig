@@ -1,11 +1,11 @@
 ---
 title: "ADR-0031: An epic keeps only the work its designed scope needs"
 type: adr
-status: approved
+status: amended
 description: "Work found while an epic is under way stays in it only when its designed scope needs it; the planner proposes moving the rest to a follow-up epic, a person approves, and each repository sets how strictly it applies this"
 lifecycle: permanent
-version: "1.0"
-last_updated: 2026-12-09
+version: "1.1"
+last_updated: 2026-12-25
 owner: maintainers
 decision_date: 2026-12-09
 supersedes: ~
@@ -19,7 +19,7 @@ tags: [adr, epics, scope, planning, work-in-progress, configuration]
 
 # ADR-0031: An epic keeps only the work its designed scope needs
 
-**Status:** Approved · **Date:** 2026-12-09 · **Deciders:** Jig's maintainers
+**Status:** Amended · **Date:** 2026-12-09 · **Deciders:** Jig's maintainers
 
 ## Context
 
@@ -244,3 +244,51 @@ child is linked with `related` and not as a child. The configuration reader will
 `plan_epic.scope` value outside the table above. Review checks that a
 change which adds a child to an epic under way states why the epic's
 designed scope needs it.
+
+## Amendments
+
+### 2026-12-25 · Acceptance rejects only a broken main promise (v1.1)
+
+This record says an epic's designed scope is its goal and its acceptance
+criteria, and that the acceptance review judges delivery against it. The
+review was then applied as a bar that every criterion and every child had to
+clear. An epic whose goal was met stayed open for a partly met criterion, a
+missing proof or one open child, and an accepting verdict with follow-ups
+closed nothing until a second review found nothing left. That brings back what
+this record exists to stop: epics that are delivered and do not close.
+
+The designed scope stays the goal and the criteria, and the review still reads
+the delivered work against all of it. What changes is what blocks:
+
+- **Only the [main promise](../../GLOSSARY.md#main-promise) blocks.** The
+  review rejects an epic only when the outcome its goal states does not work:
+  unbuilt, unmerged or broken. Built and not yet proven is not broken; the
+  missing proof is a follow-up.
+- **A serious defect that leaves the main promise working** becomes its own
+  high-priority bug outside the epic. **Smaller gaps, partly met criteria and
+  missing proof** are bundled into a few follow-up issues. Both are linked to
+  the epic with `related` and never its children, as
+  [ADR-0025](ADR-0025-deferred-findings-stay-outside-epic-scope.md) says of
+  review findings.
+- **An accepting verdict with follow-ups closes the epic**, on the same
+  person's confirmation that moves out what is left. No second review runs.
+- **An open ordinary child does not force a rejection** unless it is the main
+  promise unbuilt. At closure it moves out of the epic, linked back.
+
+Two rules above are narrowed for closure alone. "Only work not yet started is
+proposed for a move" holds while an epic is under way, where moving started
+work reduces nothing. At closure an accepting verdict may propose moving a
+started child, which keeps its state. The rule that a move must also revise a
+criterion that still needs the child is the planner's: at closure, the verdict
+names the criterion as unmet and the child that holds it, so nothing is owed
+and unassigned.
+
+What does not change: a person approves every move and every closure, a
+reviewer who did not deliver the epic judges it, a verdict binds the epic as
+it stood when reviewed, a claim that something is met carries its evidence, a
+rejecting or invalid verdict is never waived, and no epic closes on a count of
+children. The verdict states plainly what is unmet or unproven. A lower bar
+for closing changes what blocks, not what is reported.
+
+**Cost.** An epic can close with an acceptance criterion unmet. The follow-up
+that holds it is then ranked like any other work and may wait.

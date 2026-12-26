@@ -173,7 +173,7 @@ ladder is `in_progress` < `in_review` < `ops_pending`; `done` is completed.
 |-----------|---------------|
 | Every sub-issue of an epic is `done`, or `canceled`/`duplicate` (abandoned, never completing), and its newest verdict is a clean `ACCEPT` (or no review judged it and a person recorded a waiver) | `done` — capped at `ops_pending` if the **parent itself** carries `manual-ops`, and at `do_item.post_merge_state` when that is not `done` |
 | Every sub-issue of an epic is finished and it has no clean `ACCEPT` and no waiver, or its newest verdict is `REJECT` or invalid (a waiver never overrides either) | Unchanged: run `/jig:accept-epic` |
-| Every sub-issue of an epic is finished and its newest verdict is `ACCEPT-WITH-FOLLOWUPS` | Unchanged: settle the follow-ups, then run a fresh `/jig:accept-epic` |
+| Every sub-issue of an epic is finished and its newest verdict is `ACCEPT-WITH-FOLLOWUPS` | Unchanged: a person closes it with the sweep's `--settle-followups` |
 | Every sub-issue of any other parent is `done`, or `canceled`/`duplicate` | `done` — with the same caps |
 | Every open sub-issue is a tail, including a person check in `ops_pending` | Eligible for the epic closure sweep |
 | Every sub-issue is merged-and-parked (`done`, `ops_pending`, `in_review`) or abandoned | The least advanced of those (any sub-issue in `in_review` → `in_review`; otherwise `ops_pending`) |
@@ -192,23 +192,22 @@ removes its active plan and roadmap entries wherever listed. For an epic whose
 scope appears delivered, use the [on-demand sweep procedure](epic-sweep.md) to
 propose closure, record the person's waiver, and transfer tails before
 closing. It uses current tracker facts and the coordinator's explicit scope
-assessments. Closure requires the newest verdict to be a clean `ACCEPT`, or a
-recorded person's waiver where no review judged the epic. The sweep's waiver
+assessments. Closure requires the newest verdict to accept the epic, or a
+recorded person's waiver where no review judged it. The sweep's waiver
 is a trusted tracker comment that links the person's reply and ends with
 `<!-- jig:epic-waiver -->`. A waiver never overrides the newest rejecting
 verdict or an invalid one, and the reconciler never applies it to an
-`ACCEPT-WITH-FOLLOWUPS`: settle the follow-ups first. The sweep's `--accept`
-refuses every epic with a verdict, a clean `ACCEPT` among them, which only
-`--close-accepted` checks against the epic as it stands.
+`ACCEPT-WITH-FOLLOWUPS`, which closes through `--settle-followups`. The
+sweep's `--accept` refuses every epic with a verdict: only the verdict's own
+mode checks it against the epic as it stands.
 
-An epic closes by one of two sweep modes, each on a person's confirmation
+An epic closes by one of three sweep modes, each on a person's confirmation
 ([Close on an acceptance verdict](epic-sweep.md#close-on-an-acceptance-verdict)):
-a clean `ACCEPT` through the sweep's `--close-accepted`, a recorded waiver
+a clean `ACCEPT` through the sweep's `--close-accepted`, an
+`ACCEPT-WITH-FOLLOWUPS` through its `--settle-followups`, which moves what is
+left out of the epic first, and a recorded waiver
 through its `--accept`. Never move an epic to `done` with the tracker's
-`transition`. An `ACCEPT-WITH-FOLLOWUPS` epic's status-page entries are
-removed in a pull request and merged before the tails are settled with the
-sweep's `--settle-followups`, and a fresh `/jig:accept-epic` supplies the
-clean `ACCEPT` that closes it. A target
+`transition`. A target
 the reconciler caps at `ops_pending` or `in_review` still uses the tracker's
 transition with `--post-merge`. The reconciler does not compare an `ACCEPT`
 with the epic's current children and description; `--close-accepted` does, and
@@ -372,7 +371,7 @@ refuses an outdated one, which needs a fresh `/jig:accept-epic`.
    | `reopen_parent` | Revert the parent: transition it back to `decision.parentState` (the canonical `in_progress`; the command refuses the tracker's own name) with `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker transition "<KEY>" in_progress`, and comment that it was closed while its sub-issues are still open |
    | `extract_and_close_eligible` | For an epic, report eligibility and use the on-demand sweep procedure. |
    | `acceptance_required` | Leave the epic open and report `decision.reason`: run `/jig:accept-epic`. A newest `REJECT` or invalid verdict is not overridden by a waiver. |
-   | `followups_required` | Leave the epic open and report `decision.reason`: remove the status-page entries in a pull request and merge it, then settle the follow-ups with the sweep's `--settle-followups`, and run a fresh `/jig:accept-epic`. |
+   | `followups_required` | Leave the epic open and report `decision.reason`: a person closes it with the sweep's `--settle-followups`, on their confirmation. |
    | `set_status` | For an epic whose proposed state is `done`, do not transition it: close it through the sweep's `--close-accepted` (a recorded waiver through its `--accept`) on a person's confirmation, as the epic closure rule above says. For any other target, including an epic capped at `ops_pending` or `in_review`, transition the parent through the tracker script's transition operation with `--post-merge`. On the native Linear transport, verify the cap through the post-merge operation first. Include the configured closing sentence when the cap applies. |
 
    **Operator checklist.** When the parent carries `manual-ops` and the
