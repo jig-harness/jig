@@ -20,6 +20,7 @@ import {
   put,
   refused,
   SECOND,
+  together,
 } from "./hub-jira-offers.ts";
 import { REPO_ID } from "./hub-linear-fixture.ts";
 
@@ -169,7 +170,7 @@ test("a Jira site that refuses everything still opens the breaker and is left al
   expect(run.world.jira.requests.length).toBeLessThanOrEqual(20);
 });
 
-test("a Jira site that goes down mid-listing opens the breaker after a few issue faults", async () => {
+test("a Jira site that goes down mid-listing opens the breaker on the first issue fault", async () => {
   const many = numbersTo(20);
   let outage = false;
   await using run = await openListingHub(
@@ -190,8 +191,8 @@ test("a Jira site that goes down mid-listing opens the breaker after a few issue
   const issueCalls = run.world.jira.requests.filter(
     ({ item }) => item !== "",
   ).length;
-  // At most 5 issues (10 HTTP calls with 1 retry each) before the site check trips the breaker.
-  expect(issueCalls).toBeLessThanOrEqual(10);
+  // One issue (at most 2 HTTP calls with 1 retry) before the site check trips the breaker.
+  expect(issueCalls).toBeLessThanOrEqual(2);
 });
 
 test("after a refused token and a new one, the listing comes back within five minutes even with sick issues", async () => {
@@ -354,4 +355,52 @@ ${LATER}
   expect(run.jiraRead()).toMatchObject({ state: "ok", reason: null });
   expect(run.offeredAt.has(80)).toBe(true);
   expect(run.offeredAt.has(81)).toBe(true);
+});
+
+test("a whole-site outage on the last reconciliation read opens the breaker and stops later start checks", async () => {
+  await using world = await openJiraHub();
+  const { jira, clock, intake } = world;
+  const wallBase = clock.wallMs() - clock.monotonicMs();
+  const health = () => intake.sourceHealth([REPO_ID]);
+  const sourceState = () =>
+    health().sourceReads?.find(({ source }) => source === "jira")?.state;
+  put(world, 1);
+  await using _running = intake.start();
+  await world.pass(
+    () => itemOf(world, 1) !== undefined && sourceState() === "ok",
+  );
+  await together(world, 5_000);
+  jira.issues.delete("20001");
+  let outageAt: number | null = null;
+  jira.state.override = ({ item }) => {
+    if (outageAt === null && item === "20001") outageAt = clock.monotonicMs();
+    return outageAt === null ? undefined : refused(500);
+  };
+  await world.pass(() => outageAt !== null, 6 * MINUTE);
+  await together(world, 5_000);
+  const hold = health().hubCircuitBreakers.holds.find(
+    ({ scopeId }) => scopeId === "jira-reads",
+  );
+  expect(hold).toEqual(
+    expect.objectContaining({ scopeId: "jira-reads", cause: "server-fault" }),
+  );
+  expect(
+    (hold?.heldSinceAtMs ?? Infinity) - wallBase - (outageAt ?? 0),
+  ).toBeLessThanOrEqual(2_000);
+  const beforeStart = jira.requests.length;
+  const startOf = intake.issues?.jira?.startOf;
+  expect(startOf).toBeDefined();
+  const checked = { done: false };
+  const checking = startOf?.(
+    "10001",
+    "20001",
+    new AbortController().signal,
+  ).then(() => {
+    checked.done = true;
+  });
+  await world.pass(() => checked.done, 8_000);
+  await checking;
+  expect(
+    jira.requests.slice(beforeStart).filter(({ item }) => item === "20001"),
+  ).toHaveLength(0);
 });

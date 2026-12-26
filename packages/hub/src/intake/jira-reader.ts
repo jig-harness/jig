@@ -47,9 +47,6 @@ export interface JiraReaderOptions
 const LISTED_PER_PAGE = "100";
 /** The storage records at most this many IDs of an inventory at once. */
 const IDS_PER_PAGE = "500";
-/** After this many single-issue faults in a row, check the site itself so a
- * whole-site outage that began after a search still opens the circuit breaker. */
-const SITE_CHECK_AFTER = 5;
 /** How long an isolated unreachable or timed-out issue waits before retry. */
 const ISOLATED_HOLD_MS = 300_000;
 
@@ -229,12 +226,15 @@ async function missingIssue(
 
 async function readIssue(
   session: Session,
-  issuePages: PageReader<RestPage>,
   issueId: string,
   context: JiraContext,
 ): Promise<ReadOutcome<TargetAnswer>> {
-  const { project } = session;
-  const answer = await issuePages.page(issuePage(issueId, JIRA_ISSUE_FIELDS));
+  const { pages, project } = session;
+  const answer = await pages.page(
+    issuePage(issueId, JIRA_ISSUE_FIELDS),
+    undefined,
+    true,
+  );
   if (!answer.ok) return await missingIssue(session, answer);
   const issue = object(answer.value.data);
   if (issue?.id !== issueId) return unread("invalid-reply");
@@ -242,7 +242,7 @@ async function readIssue(
   if (inProject === undefined) return unread("invalid-reply");
   // The issue was moved, and its new project may be another Hub's.
   if (inProject !== project.projectId) return unread("not-visible");
-  const facts = jiraFacts(issue, project, issuePages.startedAtMs, context);
+  const facts = jiraFacts(issue, project, pages.startedAtMs, context);
   return facts ? ok(facts) : unread("invalid-reply");
 }
 
@@ -250,12 +250,13 @@ async function readIssue(
  * Undefined when Jira gave no whole answer about the project. */
 async function numberedIssue(
   { pages, project }: Session,
-  issuePages: PageReader<RestPage>,
   number: number,
 ): Promise<NumberedIssue | undefined> {
   const keyOf = (of: Json | undefined) => text(of?.key, 100)?.toUpperCase();
-  const found = await issuePages.page(
+  const found = await pages.page(
     issuePage(`${project.key}-${number}`, "project"),
+    undefined,
+    true,
   );
   if (found.ok) {
     const issue = object(found.value.data);
@@ -282,7 +283,6 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
   const context = { sourceInstanceId, projects };
   const partition = trackerPartition(sourceInstanceId);
   const { background, pollFrom, readFrom } = trackerLanes(options);
-  let failedInARow = 0;
   const subject = (projectId: string) =>
     ({
       kind: "tracker",
@@ -311,7 +311,6 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
     if (!profile.ok) return profile;
     const timeZone = timeZoneOf(profile.value.data);
     if (timeZone === undefined) return unread("invalid-reply");
-    failedInARow = 0;
     answered();
     return ok(timeZone);
   }
@@ -333,7 +332,6 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
       fields: "project,status,updated",
     });
     if (!page.ok) return page;
-    failedInARow = 0;
     const { next, authorityGeneration } = page.value;
     const issues: ListedIssue[] = [];
     for (const issue of page.value.issues) {
@@ -362,7 +360,6 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
       fields: "id",
     });
     if (!page.ok) return page;
-    failedInARow = 0;
     const { issues, next, authorityGeneration } = page.value;
     const presentIds = issues.flatMap(({ id }) => stableId(id) ?? []);
     if (presentIds.length !== issues.length) return unread("incomplete-read");
@@ -393,24 +390,16 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
     signal: AbortSignal | undefined,
     source: GovernedSource<RestPage>,
   ): Promise<ReadOutcome<TargetAnswer>> {
-    const session = open(project, signal, source);
-    const issuePages = source.isolated
-      ? session.pages
-      : open(project, signal, { ...source, isolated: true }).pages;
-    const answer = await readIssue(session, issuePages, itemId, context);
-    if (source.isolated) return answer;
-    if (answer.ok || answer.failure.code === "not-visible") {
-      failedInARow = 0;
-      return answer;
-    }
+    const answer = await readIssue(
+      open(project, signal, source),
+      itemId,
+      context,
+    );
+    if (source.isolated || answer.ok) return answer;
     const { code, holdUntilAtMs, cause, sent } = answer.failure;
     if (!isIsolatedFault(code) || sent === false) return answer;
-    failedInARow += 1;
-    if (failedInARow >= SITE_CHECK_AFTER) {
-      failedInARow = 0;
-      const siteFailure = await checkSite(project, signal, source);
-      if (siteFailure) return siteFailure;
-    }
+    const siteFailure = await checkSite(project, signal, source);
+    if (siteFailure) return siteFailure;
     return holdUntilAtMs === null && code !== "server-fault"
       ? unread(
           code,
@@ -446,14 +435,7 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
     },
     async issueNumbered(projectId, number, signal) {
       const project = served(projectId);
-      return (
-        project &&
-        (await numberedIssue(
-          open(project, signal),
-          open(project, signal, { ...background, isolated: true }).pages,
-          number,
-        ))
-      );
+      return project && (await numberedIssue(open(project, signal), number));
     },
     async list(of, scope, cursor, signal) {
       const project = served(scopeNamespace(scope));

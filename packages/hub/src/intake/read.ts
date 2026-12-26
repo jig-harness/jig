@@ -224,7 +224,11 @@ export interface PageReader<Page = PageRequest> {
   /** When the read began: the source's facts are at least this fresh. */
   readonly startedAtMs: number;
   readonly authorityGeneration: number | undefined;
-  page(request: Page, lane?: "background"): Promise<ReadOutcome<SourcePage>>;
+  page(
+    request: Page,
+    lane?: "background",
+    isolated?: boolean,
+  ): Promise<ReadOutcome<SourcePage>>;
 }
 
 interface ReadOrigin {
@@ -319,6 +323,7 @@ export function startRead<Page = PageRequest>(
     request: Page,
     budgetKey: string | undefined,
     priority: boolean | undefined,
+    isolated: boolean | undefined,
   ) {
     let thrown: string | undefined;
     let sentAtMs: number | null = null;
@@ -337,7 +342,7 @@ export function startRead<Page = PageRequest>(
             destination,
             budgetKey,
             priority,
-            isolated: source.isolated,
+            isolated,
             deadline,
             onSend: (atMs) => {
               sentAtMs = atMs;
@@ -365,7 +370,7 @@ export function startRead<Page = PageRequest>(
     get authorityGeneration() {
       return generation;
     },
-    async page(request, lane) {
+    async page(request, lane, isolated) {
       const priority = lane === "background" ? false : source.priority;
       const budgetKey =
         lane === "background" ? source.backgroundBudgetKey : source.budgetKey;
@@ -378,6 +383,7 @@ export function startRead<Page = PageRequest>(
         request,
         budgetKey,
         priority,
+        isolated ?? source.isolated,
       );
       if (outcome.ok) {
         // Keep the answer only if the source is still served at the same

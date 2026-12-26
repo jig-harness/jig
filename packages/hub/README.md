@@ -3605,8 +3605,8 @@ reads Jira: it writes no label, comment or status there.
   as Jira reads it. A search only names issues: each changed one is then read
   directly. A single issue that Jira cannot read does not open the site's
   circuit breaker or stop the listing: the other issues go on, Health stays
-  `ok` and names how many issues could not be read, and after five direct issue
-  failures in a row the Hub checks the site itself so a real outage still opens
+  `ok` and names how many issues could not be read, and after a direct issue
+  failure the Hub checks the site itself so a real outage still opens
   the breaker.
 - **States and priorities.** The status categories To Do, In Progress and Done
   count as queued, in progress and done; a resolution such as "Won't Do" or
