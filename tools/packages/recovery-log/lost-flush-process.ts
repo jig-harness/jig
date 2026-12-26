@@ -95,11 +95,17 @@ for (const method of ["run", "query"] as const) {
         return call.call(this, sql, ...rest);
       if (method === "run") return folding(() => call.call(this, sql, ...rest));
       // A query runs when its answer is read. The connection keeps it.
-      const query = call.call(this, sql, ...rest) as { values(): unknown };
+      const query = call.call(this, sql, ...rest) as Record<
+        "all" | "get" | "values",
+        () => unknown
+      >;
       if (stepped.has(query)) return query;
       stepped.add(query);
-      const values = query.values.bind(query);
-      return Object.assign(query, { values: () => folding(values) });
+      for (const read of ["all", "get", "values"] as const) {
+        const answer = query[read].bind(query);
+        query[read] = () => folding(answer);
+      }
+      return query;
     },
   });
 }
@@ -221,6 +227,13 @@ async function meetWriteError() {
   return first;
 }
 
+/** The copy then misses the changes of this run, and the next start brings it up
+ * to date. */
+async function serveWithoutCopy() {
+  await using alone = await (await nextStart(directory, false)).start();
+  acknowledged[VIEWERS[0]] = await alone.grant(VIEWERS[0]);
+}
+
 /** Go on after a Hub that met the error in another process and was killed. */
 function afterKill() {
   const left = JSON.parse(readFileSync(at("left.json"), "utf8"));
@@ -237,6 +250,10 @@ async function cutNextStart(reason: "reconcile" | "restore" = "reconcile") {
     for (const viewer of VIEWERS)
       acknowledged[viewer] = await next.grant(viewer);
   }
+  saveCuts();
+}
+
+function saveCuts() {
   cutting = false;
   const result: Cuts = { cuts, foldedLost };
   writeFileSync(at("cuts.json"), JSON.stringify(result));
@@ -261,13 +278,19 @@ async function report(reason: "reconcile" | "restore") {
   writeFileSync(at("outcome.json"), JSON.stringify(outcome));
 }
 
-if (command === "cuts") {
+if (command === "cuts" || command === "cuts-lagging") {
   {
     await using _first = await meetWriteError();
     // The stop of a Hub that paused over its database can fold that as well.
     cutting = broken === "hub";
   }
+  if (command === "cuts-lagging") await serveWithoutCopy();
   await cutNextStart();
+} else if (command === "cuts-of-rebuild") {
+  await (await meetWriteError())[Symbol.asyncDispose]();
+  cutting = true;
+  await hub.rebuildLog();
+  saveCuts();
 } else if (command === "killed") {
   await meetWriteError();
   const left = { acknowledged, onDisk: onDisk.toString("base64") };
@@ -278,6 +301,9 @@ if (command === "cuts") {
   await cutNextStart(command === "cuts-of-restore" ? "restore" : "reconcile");
 } else if (command === "start-refused") {
   refusing = true;
+  await report("reconcile");
+} else if (command === "remake-copy") {
+  hub.remakeCopy();
   await report("reconcile");
 } else if (command === "start") await report("reconcile");
 else {

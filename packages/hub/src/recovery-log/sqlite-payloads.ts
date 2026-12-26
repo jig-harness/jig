@@ -80,3 +80,13 @@ export async function checkPayloads(db: Database): Promise<CheckedPayloads> {
     return sound;
   }
 }
+
+/** Whether all evidence of a log has its digest. */
+export function evidenceIsWhole(db: Database): boolean {
+  using evidence = db.prepare<{ digest: string; bytes: Uint8Array }, []>(
+    "SELECT digest,bytes FROM recovery_evidence",
+  );
+  for (const { digest, bytes } of evidence.iterate())
+    if (digestBytes(bytes) !== digest) return false;
+  return true;
+}
