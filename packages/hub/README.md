@@ -2910,11 +2910,22 @@ failure and leaves nothing. Neither does one whose dispatcher was killed.
 - **Size:** one input takes at most 64 KiB. What was shortened says `cut`.
 - **What is removed:** every value of the runner's sign-in, tokens and keys of
   known shapes, values named as a password or a token, and email addresses.
-  The text is then searched once more for any part of the sign-in, also broken
-  over lines or encoded. A text that may still hold one is dropped whole, and
+  Names stay: the name of a variable in a sign-in file, and the places of the
+  host's private files that it passes on to an agent. The text is then searched
+  once more for any part of the sign-in, also broken over lines, cut into
+  pieces or encoded. A text that may still hold one is dropped whole, and
   `dropped` says so. When the sign-in cannot be read, no text is kept. A secret
   of an unknown shape that the runner was not given, such as one that a
   repository's own test prints, is not recognized.
+- **A proxy's address** (`ANTHROPIC_BASE_URL` and the other `…_BASE_URL`
+  variables): its host stays in a kept text. Each part of its path that could
+  be a key counts as a credential and is masked, and a text that may still hold
+  one is dropped: every part of 8 signs or more but lower-case words of at most
+  15 letters joined by `-`, `_` or `.` (such as `anthropic-proxy`). So do a
+  login, a query and each of its values, and a fragment, which the host refuses
+  in an address anyway. A key in the host's name, one made of such words alone
+  and one in parts under 8 signs are not recognized: give a proxy its key in
+  the sign-in's token, not in the address.
 
 ### What a marked issue can wait for
 
