@@ -327,7 +327,8 @@ function isAsLeft(path: string): boolean {
     return true;
   } catch (error) {
     const { code } = faultOf(error, path);
-    if (code === "log-invalid" || code === "log-replaced") return false;
+    if (["log-invalid", "log-replaced", "log-moved"].includes(code))
+      return false;
     throw error;
   }
 }
@@ -362,8 +363,11 @@ function faultOfPair(
     return !isCopyUnusable && isAsLeft(copyPath) && !tellsMore(path, copyPath)
       ? fault
       : new NoWholeLog(fault);
-  } catch {
-    return fault; // Without all answers the first refusal stands.
+  } catch (error) {
+    // Without all answers no step is safe to name. Who runs the command again
+    // may get them. Without a copy the first refusal stands.
+    const met = faultOf(error, copyGiven);
+    return ["log-busy", "log-unavailable"].includes(met.code) ? met : fault;
   }
 }
 

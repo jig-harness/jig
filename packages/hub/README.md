@@ -202,7 +202,7 @@ that loses nothing:
   symbolic link, move the link away too. Run `provision` to make a new copy from
   the log. When the copy is damaged, do this only if neither the database nor the
   log was put back from a backup or a snapshot.
-- **Only the copy is whole, and it holds all that the log tells of.** Follow
+- **Otherwise, when the copy is whole and holds all that the log tells of,** follow
   [After the recovery log is lost](#after-the-recovery-log-is-lost).
 - **Neither.** The refusal says that neither file can be made again from the
   other, and changes nothing. Keep both files. Put back the directory of the log

@@ -604,3 +604,35 @@ test("beside a log that does not open, only a copy that holds all it tells of is
   expect(poorer.fault).toMatchObject({ code: "log-replaced", path });
   expectNeither(poorer.says);
 });
+
+test("what can still be read of a damaged log counts, also behind a table that cannot", async () => {
+  await fillBoth();
+  harm(copyPath, losses[0][1]);
+  {
+    using db = new Database(path);
+    db.run("DROP TABLE purge_marker");
+    db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+  }
+  noteChanged(path);
+  expectNeither(refusalOfBoth().says);
+});
+
+test("beside a log that does not open, a copy that was moved is no source", async () => {
+  await fillBoth();
+  harm(copyPath, "UPDATE log_home SET path='/elsewhere/copy.sqlite'");
+  writeFileSync(`${path}-note`, "changed by another program\n");
+  expectNeither(refusalOfBoth().says);
+});
+
+test("beside a log that does not open, a copy that another program holds names no step but to try again", async () => {
+  await fillBoth();
+  writeFileSync(`${path}-note`, "changed by another program\n");
+  using other = new Database(copyPath);
+  other.run("BEGIN IMMEDIATE");
+  const { fault, says } = refusalOfBoth();
+  expect(fault).toMatchObject({ code: "log-busy", path: copyPath });
+  expect(says).toContain("run this again");
+  expect(says).not.toMatch(/rebuild-log|main\.js provision/);
+  other.run("ROLLBACK");
+  expect(refusalOfBoth().says).toContain("main.js rebuild-log");
+});
