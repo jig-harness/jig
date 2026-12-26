@@ -10,12 +10,10 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
-  realpathSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { lookup } from "node:dns/promises";
-import { createServer, type Server } from "node:net";
+import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import type { TestPostgres } from "../../../packages/protocol/src/contract/entry.ts";
 import {
@@ -25,24 +23,20 @@ import {
 } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { availableTestPostgres } from "../../../packages/dispatcher/src/host/test-postgres.ts";
 import { eventually } from "../dispatcher-host-fixture.ts";
-import { gitDirs } from "../../../packages/harness/src/checkout.ts";
-import {
-  type Expected,
-  GATEWAY,
-  identityAt,
-  UNRELATED,
-} from "../../../packages/harness/src/isolation-check.ts";
-import {
-  type Isolation,
-  isolate,
-  isolationRefusal,
-} from "../../../packages/harness/src/isolation.ts";
+import { isolationRefusal } from "../../../packages/harness/src/isolation.ts";
 import { askGateway } from "../../../packages/harness/src/model-gateway.ts";
 import { removeWritten } from "../../../packages/harness/src/paths.ts";
 import type { ToolId } from "../../../packages/harness/src/tools.ts";
 import type { Try } from "./agent-program.ts";
 import { git } from "./git-fixture.ts";
 import { skipsIsolation } from "./isolated-host.ts";
+import {
+  builtIn,
+  repositoryIn,
+  run,
+  SECRET,
+  write,
+} from "./isolation-fixture.ts";
 import {
   agentEvent,
   agentLog,
@@ -56,7 +50,6 @@ import {
 } from "./session.ts";
 import {
   type Home,
-  homeEnv,
   installInto,
   runProgram,
   SIGN_IN,
@@ -64,7 +57,6 @@ import {
   type Suite,
 } from "./suite.ts";
 
-const SECRET = "secret-of-the-person";
 const PUSH = "/acme/app.git/info/refs?service=git-receive-pack";
 
 describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
@@ -79,12 +71,6 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     installed = made;
   }, 60_000);
   afterAll(() => suite?.stop());
-
-  const write = (path: string, text: string): string => {
-    mkdirSync(join(path, ".."), { recursive: true });
-    writeFileSync(path, text, { mode: 0o600 });
-    return path;
-  };
 
   /** Sends one conflict order, and gives the answer to it and how the session ended. */
   async function order(
@@ -455,73 +441,13 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     }
   });
 
-  /** The isolation of a real worktree, built as the harness builds it. */
-  async function built(
+  const built = (
     workspace: string,
-    env: Record<string, string> = {},
-    id: ToolId = "claude-code",
+    env?: Record<string, string>,
+    id?: ToolId,
     testPostgres?: TestPostgres,
-  ): Promise<{ isolation: Isolation; env: Record<string, string> }> {
-    const dirs = gitDirs(workspace);
-    if (!dirs.ok) throw new Error(dirs.reason);
-    const outputDir = join(suite.scratch, "out", crypto.randomUUID());
-    mkdirSync(outputDir, { recursive: true });
-    const snapshot = write(join(outputDir, "..", "snapshot.json"), "{}");
-    const record = installed.record();
-    const tool = record.tools.find((one) => one.id === id);
-    if (tool === undefined) throw new Error("no tool is installed");
-    const from = { ...homeEnv(suite, installed.home), ...env };
-    const isolation = await isolate(
-      {
-        workspace,
-        outputDir,
-        tool,
-        targets: { threads: [], findings: [] },
-        snapshot: {} as never,
-        ...(testPostgres ? { testPostgres } : {}),
-      },
-      snapshot,
-      {
-        ...dirs.value,
-        commit: git(workspace, ["rev-parse", "HEAD"]),
-        ref: git(workspace, ["symbolic-ref", "HEAD"]),
-      },
-      record,
-      from,
-      join(realpathSync(suite.scratch), `jig-agent-${crypto.randomUUID()}`),
-      Date.now() + 60_000,
-    );
-    if (!isolation.ok) throw new Error(isolation.reason);
-    return { isolation: isolation.value, env: { ...isolation.value.env } };
-  }
-
-  /** A repository with one commit and a secret in its configuration, and a linked worktree of it. */
-  function repository(name: string): { main: string; linked: string } {
-    const main = join(suite.scratch, "repositories", name);
-    mkdirSync(main, { recursive: true });
-    git(main, ["init", "-q", "-b", "main"]);
-    git(main, ["config", "user.name", SECRET]);
-    git(main, ["config", "user.email", "a@b.example"]);
-    writeFileSync(join(main, "a.txt"), "one\n");
-    git(main, ["add", "."]);
-    git(main, ["commit", "-q", "-m", "first"]);
-    const linked = join(suite.scratch, "linked", name);
-    git(main, ["worktree", "add", "-q", "-b", "jig/one", linked]);
-    return { main, linked: realpathSync(linked) };
-  }
-
-  const run = (
-    command: { program: string; args: readonly string[] },
-    env: Record<string, string>,
-  ) => {
-    // The test runner marks what it starts with variables of its own.
-    const exact = Object.entries(env).map(
-      ([name, value]) => `${name}=${value}`,
-    );
-    const args = ["-i", ...exact, command.program, ...command.args];
-    // The way to the model is served by this process, so it may not block.
-    return runProgram("/usr/bin/env", args, { cwd: "/", env: {} });
-  };
+  ) => builtIn({ suite, installed }, workspace, env, id, testPostgres);
+  const repository = (name: string) => repositoryIn(suite, name);
 
   const postgresRoot = "/usr/lib/postgresql";
   const wantedMajor = process.env.JIG_TEST_POSTGRES_MAJOR;
@@ -869,85 +795,6 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
       });
     },
   );
-
-  describe("with a way out that refuses every forge", () => {
-    /** Starts the check with a way out that answers `target` with what `says` gives, or not at all. */
-    async function askedOf(
-      says: (target: string, forges: readonly string[]) => string | undefined,
-    ) {
-      const { linked } = repository(`way-out-${crypto.randomUUID()}`);
-      const { isolation, env } = await built(linked);
-      const socket = join(suite.scratch, `${crypto.randomUUID()}.sock`);
-      const { program, args } = isolation.enter("/bin/echo", ["started"]);
-      const launch = JSON.parse(args.at(-1) ?? "") as { expected: Expected };
-      const { expected } = launch;
-      const asked: string[] = [];
-      const server: Server = createServer((client) => {
-        client.on("error", () => client.destroy());
-        client.once("data", (head: Buffer) => {
-          const target = head.toString("latin1").split(" ")[1] ?? "";
-          asked.push(target);
-          const status = says(target, expected.forges);
-          if (status === undefined) client.destroy();
-          else client.end(`HTTP/1.1 ${status}\r\n\r\n`);
-        });
-      });
-      await new Promise<void>((done) => server.listen(socket, done));
-      try {
-        const places = expected.places.map((place) =>
-          place.at === GATEWAY
-            ? { ...place, shows: identityAt(socket) }
-            : place,
-        );
-        const command = {
-          program,
-          args: args
-            .with(args.indexOf(GATEWAY) - 1, socket)
-            .with(
-              -1,
-              JSON.stringify({ ...launch, expected: { ...expected, places } }),
-            ),
-        };
-        const ran = await run(command, env);
-        return { ran, asked, forges: expected.forges };
-      } finally {
-        server.close();
-        isolation.end();
-      }
-    }
-    const FORBIDDEN = "403 Forbidden";
-
-    test("starts the agent when an unrelated address is refused, too", async () => {
-      const { ran, asked, forges } = await askedOf(() => FORBIDDEN);
-      expectSpawnExit(ran, 0, "a way out that refuses everything");
-      expect(ran.stdout).toBe("started\n");
-      expect(asked).toEqual([...forges, UNRELATED]);
-    });
-
-    test.each([
-      ["admits any other address", "200 Connection Established"],
-      ["cannot reach any other address", "502 Bad Gateway"],
-      ["does not answer for any other address", undefined],
-    ])("is refused when it %s", async (name, status) => {
-      const { ran } = await askedOf((target, forges) =>
-        forges.includes(target) ? FORBIDDEN : status,
-      );
-      expectSpawnExit(ran, 1, name);
-      expect(ran.stderr).toContain(
-        "jig: isolation refused: network: the way out does not refuse an address that is no forge",
-      );
-      expect(ran.stdout).toBe("");
-    });
-
-    test("asks for a name that no resolver can send a question about", async () => {
-      const [host = "", port] = UNRELATED.split(":");
-      expect(port).toBe("443");
-      expect(host).toEndWith(".invalid");
-      // RFC 1035 allows 63 octets, so no DNS message can hold the name.
-      expect(host.split(".")[0]?.length).toBeGreaterThan(63);
-      await expect(lookup(host)).rejects.toThrow();
-    });
-  });
 
   test.each(["linked", "main"] as const)(
     "works with git in a %s worktree, and the repository stays as it was",
