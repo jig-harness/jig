@@ -152,6 +152,14 @@ export async function requestTokens(
     throw new RenewalProblem("Atlassian gave no refresh token");
   if (typeof refreshToken !== "string" || !REFRESH_TOKEN.test(refreshToken))
     throw new LostAnswer("Atlassian's answer holds no pair of tokens");
+  // Atlassian documents the field for both requests, so one without it is odd.
+  // Before the token: wrong scopes count whatever else cannot be used.
+  if (typeof scope !== "string" || !areScopes(config, scope.split(" ")))
+    throw new OnlyRefreshToken(
+      "The app's scopes are not the ones set up",
+      refreshToken,
+      true,
+    );
   if (
     typeof accessToken !== "string" ||
     !ACCESS_TOKEN.test(accessToken) ||
@@ -163,13 +171,6 @@ export async function requestTokens(
     throw new OnlyRefreshToken(
       "Atlassian's answer holds no access token that can be used",
       refreshToken,
-    );
-  // Atlassian documents the field for both requests, so one without it is odd.
-  if (typeof scope !== "string" || !areScopes(config, scope.split(" ")))
-    throw new OnlyRefreshToken(
-      "The app's scopes are not the ones set up",
-      refreshToken,
-      true,
     );
   return {
     accessToken,

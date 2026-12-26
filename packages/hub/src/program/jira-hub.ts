@@ -3,7 +3,7 @@
 // outbound budget, and the Hub hears whether any Jira sign-in of this machine
 // needs a person. A Hub that does not answer holds no renewal back: the pace in
 // the sign-in file bounds that one too.
-import { readdirSync } from "node:fs";
+import { accessSync, constants, existsSync, readdirSync } from "node:fs";
 import { askHub } from "./administration-cli.ts";
 import { readConfig } from "./config.ts";
 import { PassingProblem } from "./credential-files.ts";
@@ -15,7 +15,9 @@ import {
   type JiraSignInConfig,
   needsPerson,
   recordedState,
+  signInFile,
   type Standing,
+  tokenFile,
 } from "./jira-sign-in.ts";
 import { JIRA_BUDGET_SPENT } from "./jira-standing.ts";
 
@@ -27,19 +29,29 @@ export interface HubOfSignIn {
   tell(standing: Standing): Promise<void>;
 }
 
+type Named = Pick<JiraSignInConfig, "app" | "cloudId">;
+
+/** A refusal takes the token before the status says so, and a stop may come in
+ * between. */
+const lacksToken = (config: Named) =>
+  existsSync(signInFile(config)) && !existsSync(tokenFile(config));
+
 /** Whether any sign-in of this machine needs a person, so that a Hub that has
- * just started hears of all of them from the first run of any. */
+ * just started hears of all of them from the first run of any. One whose status
+ * cannot be read or written needs one too. */
 function anyNeedsPerson(): boolean {
   return readdirSync(SIGN_INS).some((name) => {
     const [, cloudId = "", app] = /^(.+)-(read|write)$/.exec(name) ?? [];
     if (!isCloudId(cloudId) || (app !== "read" && app !== "write"))
       return false;
+    const config = { cloudId, app } as const;
     let isNeeded = true;
     try {
-      assertFixed(folderOf({ cloudId, app }));
-      isNeeded = needsPerson(recordedState({ cloudId, app }));
+      assertFixed(folderOf(config));
+      accessSync(folderOf(config), constants.W_OK);
+      isNeeded = needsPerson(recordedState(config)) || lacksToken(config);
     } catch (error) {
-      // Its own run is refused for the same reason.
+      // Its own run fails for the same reason, or could not write its status.
       void error;
     }
     return isNeeded;

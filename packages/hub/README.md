@@ -4180,7 +4180,8 @@ right away in Jira first.
 
 A renewal takes five requests to Atlassian, or more with many projects. When the
 Hub's budget is spent, nothing is sent until the next hour. A Hub that does not
-answer holds no renewal back, and the journal says `jira-hub-not-asked`.
+answer or cannot count now holds no renewal back, and the journal says
+`jira-hub-not-asked`.
 
 `status.json` holds the site, the account, the last renewal and a state:
 
@@ -4197,8 +4198,10 @@ all-clear when it is over. They reach viewers with `health.read` for any
 repository, so they say only that a Jira sign-in needs a person; the reason is
 in `status.json` and the journal. Every run tells the Hub how all the sign-ins
 below `/var/lib/jig-jira` stand, so a Hub that has just started sends no
-all-clear for one that still needs somebody. Remove the folder of a sign-in that
-you gave up, or its last state goes on counting.
+all-clear for one that still needs somebody. A sign-in without its `token`, or
+whose status cannot be read or written, as on a full disk, needs somebody too:
+its `status.json` is then empty, and the journal has the reason. Remove the
+folder of a sign-in that you gave up, or its last state goes on counting.
 
 A folder that others may change and a lock that does not end leave the status as
 it was; the run then fails and its journal names the reason. A damaged
@@ -4226,9 +4229,10 @@ run `consent-jira` with `--account` and the ID of the account.
 - **A token that is already out.** Removing the file does not end it at
   Atlassian: a reader that kept a copy can use it until its end, within the
   account's rights in Jira.
-- **A stop between Atlassian's refusal and the note of it.** The next run finds
-  the refusal only by asking again; until Atlassian answers, the reader keeps
-  the token that passed before.
+- **A stop between Atlassian's refusal and the note of it,** or, on a full disk
+  that takes no note, before the token is removed. The next run finds the
+  refusal only by asking again; until Atlassian can be asked, the reader keeps
+  the token that passed before, at most until its end in about an hour.
 - **The person at the browser.** The callback proves whose browser came back, not
   that they wanted to: a link made with this consent's `state` can end it, and
   it is started again. A pasted address proves nobody. At the first consent the
@@ -4244,9 +4248,6 @@ run `consent-jira` with `--account` and the ID of the account.
   somebody has to consent again.
 - **A clock that is set back.** It ends the waits after a refusal early, and the
   Hub's budget may grant nothing until the clock has caught up.
-- **An answer with other scopes and no access token that can be used.** It counts
-  as an answer that decides nothing, and the token that passed stays until the
-  next try.
 - **Two runs in the same moment.** While one sign-in is just being refused,
   another one's run can tell the Hub that all is well. The next run corrects it,
   with a second alarm.

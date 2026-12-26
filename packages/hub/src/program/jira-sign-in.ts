@@ -355,6 +355,17 @@ export function recordedState(config: Named): unknown {
     : "waiting";
 }
 
+/** An earlier status must not go on saying that all is well. A full disk still
+ * empties a file, and an empty status counts as one that needs a person. */
+export function emptyStatus(config: Named): void {
+  try {
+    closeSync(openSync(statusFile(config), "w", 0o600));
+  } catch (error) {
+    // Then nobody writes in this folder, which counts as well.
+    void error;
+  }
+}
+
 /** The standing beside the sign-in. No secret is in it. A run that changes
  * nothing writes nothing. */
 export function recordStanding(
@@ -381,6 +392,7 @@ export function recordStanding(
       replace(file, text);
   } catch (error) {
     // The sign-in stands without it.
+    emptyStatus(config);
     console.error(
       JSON.stringify({
         event: "jira-sign-in-status-not-written",

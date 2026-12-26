@@ -28,6 +28,7 @@ import { assertFixed } from "./jira-folder.ts";
 import { hubOf } from "./jira-hub.ts";
 import {
   type Attempt,
+  emptyStatus,
   folderOf,
   type JiraSignInConfig,
   keep,
@@ -305,13 +306,23 @@ function failed(
   return standingAfter(error, held);
 }
 
+function turnOf(config: JiraSignInConfig): Disposable {
+  try {
+    return takeTurn(signInFile(config), JIRA_TURN_MS);
+  } catch (error) {
+    // A lock that cannot be used, and not one that another run holds.
+    if (!(error instanceof PassingProblem)) emptyStatus(config);
+    throw error;
+  }
+}
+
 /** One run under the lock, with its standing beside the sign-in. */
 async function run(
   config: JiraSignInConfig,
   admit: Admit,
 ): Promise<Standing | undefined> {
   assertFixed(folderOf(config));
-  using _turn = takeTurn(signInFile(config), JIRA_TURN_MS);
+  using _turn = turnOf(config);
   let standing: Standing | undefined;
   try {
     standing = await renewDue(config, admit);

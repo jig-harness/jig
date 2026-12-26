@@ -105,6 +105,16 @@ for (const [name, change, words] of [
     "scopes",
   ],
   ["names no scope", { tokenAnswer: { scope: undefined } }, "scopes"],
+  [
+    "names other scopes beside an access token that cannot be used",
+    { tokenAnswer: { scope: "write:jira-work", access_token: undefined } },
+    "scopes",
+  ],
+  [
+    "names no scope and has no access token that can be used",
+    { tokenAnswer: { scope: undefined, expires_in: undefined } },
+    "scopes",
+  ],
 ] satisfies [string, Partial<Atlassian>, string][])
   test(`a renewed token that ${name} is not handed on`, async () => {
     await signIn();
