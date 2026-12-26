@@ -118,6 +118,20 @@ const ENDED = [
 export const isDisowned = (error: unknown): boolean =>
   error instanceof HubRefusal && ENDED.includes(error.code);
 
+/** What else the Hub says of the host and not of its work. A signature is asked
+ * for again first, so one that still expires means a wrong clock. */
+const ABOUT_HOST = [
+  "credential-suspended",
+  "instance-mismatch",
+  "signature-expired",
+];
+
+/** The Hub's answer about one piece of work, and not about this host. */
+export const refusesWork = (error: unknown): error is HubRefusal =>
+  error instanceof HubRefusal &&
+  !isDisowned(error) &&
+  !ABOUT_HOST.includes(error.code);
+
 /** The forms of a status to try in turn, each with whether it reports room:
  * as sampled, then with the account windows and capacity older Hubs know. */
 function statusForms(
