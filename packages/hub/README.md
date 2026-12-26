@@ -203,7 +203,7 @@ share a file system. The copy covers a lost first disk, and
 checks the copy in the same way, and makes no log from a damaged one.
 
 When the copy is damaged and the log is damaged too, or misses changes that the
-copy counts, neither file can be made again from the other. The refusal says so
+copy names, neither file can be made again from the other. The refusal says so
 and changes nothing. Keep both files. Put back the directory of the log that the
 Hub used last, if it was only moved. Otherwise
 [set up a new Hub](#after-the-recovery-log-is-lost).

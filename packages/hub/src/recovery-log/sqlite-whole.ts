@@ -7,7 +7,7 @@ import {
   type RecoveryFence,
 } from "./port.ts";
 import { validCopySuffix } from "./sqlite-entries.ts";
-import { evidenceIsWhole } from "./sqlite-payloads.ts";
+import { digestsAreWhole } from "./sqlite-payloads.ts";
 import { RecoveryLogFault } from "./sqlite-place.ts";
 
 export interface HeadTableRow {
@@ -57,7 +57,7 @@ export function readHeadsMap(
 
 /** Whether nothing in a log or its copy is known to be damaged: SQLite's own
  * check, every entry with its payload up to the heads that the file names, and
- * all evidence. */
+ * all other payloads and evidence. */
 export function isWhole(db: Database, path: string): boolean {
   const [found] = db.query("PRAGMA integrity_check(1)").values();
   if (found?.[0] !== "ok") return false;
@@ -66,6 +66,6 @@ export function isWhole(db: Database, path: string): boolean {
   return Boolean(
     heads &&
       validCopySuffix(db, fence, new Map(), heads) &&
-      evidenceIsWhole(db),
+      digestsAreWhole(db),
   );
 }

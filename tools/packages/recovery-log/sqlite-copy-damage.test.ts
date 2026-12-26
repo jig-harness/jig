@@ -179,7 +179,8 @@ function damageRowAgain(file: string) {
   noteChanged(file);
 }
 
-test("a sound copy that went another way is refused as replaced, and can become a log", async () => {
+/** The log and the copy each took a change that the other one misses. */
+async function partWays() {
   await appendWithEvidence("first");
   {
     using log = openSqliteRecoveryLog(path);
@@ -191,6 +192,10 @@ test("a sound copy that went another way is refused as replaced, and can become 
     const next = entry("in the copy", await readHead(copy));
     expect(await copy.append(next)).toMatchObject({ ok: true });
   }
+}
+
+test("a sound copy that went another way is refused as replaced, and can become a log", async () => {
+  await partWays();
   const { fault, says } = refusalOf(() =>
     openSqliteRecoveryLog(path, { copyPath }),
   );
@@ -200,4 +205,34 @@ test("a sound copy that went another way is refused as replaced, and can become 
   expect(await rebuildSqliteRecoveryLog(path, copyPath, "hub")).toMatchObject({
     ok: true,
   });
+});
+
+test("a damaged copy that went another way, with as many changes, is never made again from the log", async () => {
+  await partWays();
+  damageRow(copyPath, unseenDamage[2][1], "first");
+  const { fault, says } = refusalOf(() =>
+    openSqliteRecoveryLog(path, { copyPath }),
+  );
+  expect(fault).not.toBeInstanceOf(UnusableCopy);
+  expect(says).toContain("set up a new Hub");
+  expect(says).not.toMatch(/rebuild-log|main\.js provision/);
+});
+
+test("a copy with a damaged payload that no entry names never becomes a log", async () => {
+  await appendWithEvidence("first");
+  {
+    using db = new Database(copyPath);
+    db.run(
+      `INSERT INTO recovery_payload VALUES ('hub','sha256:${"0".repeat(64)}',X'00')`,
+    );
+    db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+  }
+  noteChanged(copyPath);
+  removeLog();
+  await expect(
+    rebuildSqliteRecoveryLog(path, copyPath, "hub"),
+  ).rejects.toMatchObject({ code: "log-invalid", path: copyPath });
+  expect(
+    readdirSync(directory).filter((name) => name.startsWith("log.")),
+  ).toEqual([]);
 });

@@ -81,14 +81,17 @@ export async function checkPayloads(db: Database): Promise<CheckedPayloads> {
   }
 }
 
-/** Whether all evidence of a log has its digest. */
-export function evidenceIsWhole(db: Database): boolean {
-  using evidence = db.prepare<{ digest: string; bytes: Uint8Array }, []>(
-    "SELECT digest,bytes FROM recovery_evidence",
-  );
-  // SQLite can hold a number or text here.
-  for (const { digest, bytes } of evidence.iterate())
-    if (!(bytes instanceof Uint8Array) || digestBytes(bytes) !== digest)
-      return false;
+/** Whether every payload of a log, also one that no entry names, and all its
+ * evidence have their digests. */
+export function digestsAreWhole(db: Database): boolean {
+  for (const table of ["recovery_payload", "recovery_evidence"]) {
+    using rows = db.prepare<{ digest: string; bytes: Uint8Array }, []>(
+      `SELECT digest,bytes FROM ${table}`,
+    );
+    // SQLite can hold a number or text here.
+    for (const { digest, bytes } of rows.iterate())
+      if (!(bytes instanceof Uint8Array) || digestBytes(bytes) !== digest)
+        return false;
+  }
   return true;
 }

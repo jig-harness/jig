@@ -40,6 +40,7 @@ import {
   placeDraft,
   settleDraft,
 } from "./sqlite-draft.ts";
+import { holdsHistoryOf } from "./sqlite-history.ts";
 import {
   faultOf,
   identity,
@@ -290,14 +291,17 @@ function isUnusable(path: string): boolean {
   }
 }
 
-/** Whether a damaged copy counts more changes than the log. One that cannot say
- * so counts none. */
-function isAhead(copyPath: string, path: string): boolean {
+/** Whether a damaged copy tells of changes that the log does not hold. One that
+ * cannot be read far enough tells of none. */
+function tellsMore(copyPath: string, path: string): boolean {
   try {
     using copy = new Database(copyPath, { readonly: true });
     verifyFormat(copy, copyPath);
     using log = new Database(path, { readonly: true });
-    return countChanges(copy) > countChanges(log);
+    return (
+      countChanges(copy) > countChanges(log) ||
+      !holdsHistoryOf(copy, copyPath, log, path)
+    );
   } catch (error) {
     if (faultOf(error, copyPath).code === "log-invalid") return false;
     throw error;
@@ -307,8 +311,8 @@ function isAhead(copyPath: string, path: string): boolean {
 /** Why the copy of a log that opened was refused. An error of SQLite while the
  * two are compared does not say which of them it met, and a difference does not
  * say which of them is damaged. So this checks the copy, and when that fails the
- * log. The operator is told to make the copy again only from a whole log that is
- * not behind it, and to make a log only from a whole copy. */
+ * log. The operator is told to make the copy again only from a whole log that
+ * holds all it tells of, and to make a log only from a whole copy. */
 function faultBesideLog(
   fault: RecoveryLogFault,
   path: string,
@@ -318,7 +322,7 @@ function faultBesideLog(
     return fault;
   try {
     if (!isUnusable(copyPath)) return fault;
-    return isAhead(copyPath, path) || isUnusable(path)
+    return tellsMore(copyPath, path) || isUnusable(path)
       ? new NoWholeLog(fault)
       : new UnusableCopy(copyPath, fault);
   } catch {

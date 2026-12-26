@@ -254,7 +254,7 @@ function payloadsArePrefix(
   }
 }
 
-function authorityAdvancesArePrefix(
+export function authorityAdvancesArePrefix(
   older: Database,
   newer: Database,
   instanceId: string,
@@ -283,7 +283,7 @@ function authorityAdvancesArePrefix(
   return true;
 }
 
-function readPurgeMap(
+export function readPurgeMap(
   db: Database,
   instanceId: string,
 ): Map<string, PurgeTableRow> | undefined {
@@ -300,7 +300,7 @@ function readPurgeMap(
   return markers;
 }
 
-function purgesArePrefix(
+export function purgesArePrefix(
   olderMarkers: ReadonlyMap<string, PurgeTableRow>,
   newerMarkers: ReadonlyMap<string, PurgeTableRow>,
   exact: boolean,
@@ -416,7 +416,7 @@ function runIsPrefix(
   return runRowFits(a, b, exact);
 }
 
-function fenceIsPrefix(
+export function fenceIsPrefix(
   olderFence: RecoveryFence,
   newerFence: RecoveryFence,
   exact: boolean,
