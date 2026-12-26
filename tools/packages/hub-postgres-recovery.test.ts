@@ -10,6 +10,10 @@ import {
   type AppendRecoveryEntry,
   EMPTY_RECOVERY_CHECKPOINT,
 } from "../../packages/hub/src/recovery-log/port.ts";
+import {
+  openPostgresRecoveryCoordinator,
+  openPostgresRecoveryLog,
+} from "../../packages/hub/src/recovery-log/postgres.ts";
 import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
 import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
 import * as storage from "../../packages/hub/src/storage/index.ts";
@@ -27,6 +31,7 @@ import { sendRequest } from "./hub-server-wire.ts";
 import { cutProxy } from "./postgres-cut-proxy.ts";
 import { KILLS, NOW, openHub, second } from "./postgres-recovery-hub.ts";
 import { disposableDatabase } from "./postgres-test-database.ts";
+import { recoveryDatabase } from "./recovery-log/postgres-fixture.ts";
 
 const address = process.env.JIG_HUB_POSTGRES_TEST_URL;
 
@@ -183,6 +188,78 @@ async function serveDecision(authority: storage.RecoveredHubStorage) {
   return result.value;
 }
 
+function isSigned({ headers }: Awaited<ReturnType<typeof sendRequest>>) {
+  return headers.some(
+    (value, i) => i % 2 === 0 && value.toLowerCase() === "x-jig-signature",
+  );
+}
+
+const joinStatusRequest = {
+  path: "/v1/join-status",
+  body: JSON.stringify({
+    kind: "join.status",
+    v: 1,
+    id: "join",
+    payload: {
+      joinId: "a".repeat(32),
+      pollToken: JOIN_POLL_TOKEN,
+      challenge: "c".repeat(43),
+    },
+  }),
+};
+
+for (const engine of ["SQLite", "PostgreSQL"] as const)
+  test.skipIf(!address)(
+    `a Hub on ${engine} reports recovery-paused when its recovery log is unavailable`,
+    async () => {
+      await using f = await prepared();
+      const partitions = f.db.query("SELECT p FROM partition_head").all() as {
+        p: string;
+      }[];
+      await using anchor = await recoveryDatabase(
+        initial.instanceId,
+        partitions.map(({ p }) => p),
+      );
+      await using proxy = await cutProxy(anchor.login("writer"));
+      const log = anchor.use(
+        openPostgresRecoveryLog(proxy.url, { timeoutMs: 2_000 }),
+      );
+      const coordinator = anchor.use(
+        openPostgresRecoveryCoordinator(anchor.login("operator")),
+      );
+      const options = { log, coordinator, onFailure: () => undefined };
+      using authority =
+        engine === "SQLite"
+          ? await openLite(f, options)
+          : await openHub(f.url, f.anchor, options);
+      const server = await serveDecision(authority);
+      try {
+        const send = () =>
+          sendRequest(server.listeners.host, joinStatusRequest);
+        const first = await send();
+        expect(first.status).toBe(200);
+        expect(isSigned(first)).toBe(true);
+
+        await proxy.close();
+        const reply = await send();
+        const ready = await sendRequest(server.listeners.feed, {
+          path: "/ready",
+          method: "GET",
+        });
+        expect(ready.status).toBe(503);
+        expect(authority.serving()).toBe(true);
+        expect(reply.status).toBe(503);
+        expect(isSigned(reply)).toBe(false);
+        const message = JSON.parse(reply.bytes.toString());
+        expect(message.payload.code).toBe("recovery-paused");
+        expect(message.meta.retryMs).toBeUndefined();
+      } finally {
+        await server.stop();
+      }
+    },
+    30_000,
+  );
+
 for (const how of ["answer-lost", "request-lost"] as const)
   test.skipIf(!address)(
     `a host can tell whether a late COMMIT ${how === "answer-lost" ? "was stored" : "paused the Hub"}`,
@@ -196,20 +273,10 @@ for (const how of ["answer-lost", "request-lost"] as const)
       const server = await serveDecision(authority);
       try {
         await proxy.breakAt({ at: "COMMIT\0", how, delayAnswerMs: 1_500 });
-        const request = {
-          path: "/v1/join-status",
-          body: JSON.stringify({
-            kind: "join.status",
-            v: 1,
-            id: "join",
-            payload: {
-              joinId: "a".repeat(32),
-              pollToken: JOIN_POLL_TOKEN,
-              challenge: "c".repeat(43),
-            },
-          }),
-        };
-        const reply = await sendRequest(server.listeners.host, request);
+        const reply = await sendRequest(
+          server.listeners.host,
+          joinStatusRequest,
+        );
         const ready = await sendRequest(server.listeners.feed, {
           path: "/ready",
           method: "GET",
@@ -221,9 +288,7 @@ for (const how of ["answer-lost", "request-lost"] as const)
         expect(ready.status).toBe(stored ? 200 : 503);
         expect(kept).toEqual(stored ? [{ grant_rev: grant.revision }] : []);
         expect(reply.status).toBe(503);
-        expect(reply.headers.map((value) => value.toLowerCase())).not.toContain(
-          "x-jig-signature",
-        );
+        expect(isSigned(reply)).toBe(false);
         const message = JSON.parse(reply.bytes.toString());
         if (stored) {
           expect(message).toMatchObject({
@@ -233,11 +298,12 @@ for (const how of ["answer-lost", "request-lost"] as const)
             },
             meta: { retryMs: 2_000 },
           });
-          const next = await sendRequest(server.listeners.host, request);
-          expect(next.status).toBe(200);
-          expect(next.headers.map((value) => value.toLowerCase())).toContain(
-            "x-jig-signature",
+          const next = await sendRequest(
+            server.listeners.host,
+            joinStatusRequest,
           );
+          expect(next.status).toBe(200);
+          expect(isSigned(next)).toBe(true);
           expect(positionOf(authority)).toBe(1);
         } else {
           expect(message.payload).toEqual({

@@ -36,8 +36,11 @@ export async function cutProxy(target: URL) {
   const listening = next();
   const url = new URL(target);
   url.port = String(await listening);
+  let closing: Promise<void> | undefined;
+  const close = () => (closing ??= worker.terminate().then(() => undefined));
   return {
     url,
+    close,
     /** Break the first connection that sends such a statement from now on. */
     async breakAt(plan: Break) {
       const ready = next();
@@ -50,9 +53,7 @@ export async function cutProxy(target: URL) {
       worker.postMessage("broken?");
       return (await answer) === 1;
     },
-    async [Symbol.asyncDispose]() {
-      await worker.terminate();
-    },
+    [Symbol.asyncDispose]: close,
   };
 }
 

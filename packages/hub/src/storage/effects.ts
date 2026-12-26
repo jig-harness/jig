@@ -57,6 +57,7 @@ import {
   checkWorkReplay,
   conflict,
   type grantStale,
+  type signingBusy,
   type KeyedRequest,
   replayIdentity,
   saveReplay,
@@ -577,7 +578,7 @@ function newEffectRefusal(
 type SignUnderFence = <T>(
   emit: () => T,
   host?: Omit<CheckedHost, "nowMs">,
-) => Promise<RecoveryResult<T> | typeof grantStale>;
+) => Promise<RecoveryResult<T> | typeof grantStale | typeof signingBusy>;
 
 export function effectOperations(
   mutate: RecoveryMutation,

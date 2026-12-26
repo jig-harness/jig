@@ -657,11 +657,9 @@ async function signingRefusal(
   }
   // Signing may run out of its database budget after the decision committed.
   // Report the temporary failure without another wait or an unfenced signature.
-  const unavailableWhileServing =
-    code === "unavailable" &&
-    context.accepting() &&
-    authority.serving?.() === true;
-  const refusal = unavailableWhileServing
+  const busyWhileServing =
+    code === "busy" && context.accepting() && authority.serving?.() === true;
+  const refusal = busyWhileServing
     ? {
         ...requestFailure("hub-busy", 2_000),
         reason: "The Hub could not sign the reply. Try again.",

@@ -45,6 +45,9 @@ export const grantStale = {
   status: 403,
 } as const;
 
+/** The Hub could not sign now. The log did not refuse, so the next try may. */
+export const signingBusy = { ok: false, code: "busy" } as const;
+
 export function replayIdentity(
   caller: string,
   operation: string,
