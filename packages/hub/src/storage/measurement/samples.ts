@@ -177,12 +177,14 @@ export function relativesOf(tx: Queries): Relatives {
   };
 }
 
-/** The run above one whose reports were all trimmed, from what is left of them. */
+/** The run above one whose reports were all trimmed, from what is left of them.
+ * What is left of a claim names a run above as well, that of its own report,
+ * which need not be the first. */
 const trimmedParentOf = (tx: Queries, runId: string) =>
   first<{ parent: string }>(
     tx,
     sql`SELECT json_extract(lineage,'$.parent') AS parent FROM trimmed_evidence INDEXED BY trimmed_run
-      WHERE p='work' AND json_extract(lineage,'$.run')=${runId}
+      WHERE p='work' AND kind='run' AND json_extract(lineage,'$.run')=${runId}
         AND json_extract(lineage,'$.parent') IS NOT NULL
       ORDER BY source,event_id,revision DESC LIMIT 1`,
   )?.parent ?? null;

@@ -187,15 +187,13 @@ const disagreeing = [
     runEvidence: runOf("middle", { parentRunId: "plain" }),
   }),
 ];
-const aboveBoth = (claims: boolean): Sent[] =>
+const aboveBoth = (claims: boolean, atMs = DAY_ONE + HOUR): Sent[] =>
   ["holding", "plain"].map((run) =>
     sent(run, {
-      completedAtMs: DAY_ONE + HOUR,
+      completedAtMs: atMs,
       runEvidence: runOf(run, {
         includesChildren: run === "holding",
-        ...(claims
-          ? { charges: [claimOf(run, { occurredAtMs: DAY_ONE + HOUR })] }
-          : {}),
+        ...(claims ? { charges: [claimOf(run, { occurredAtMs: atMs })] } : {}),
       }),
       ...TOKENS,
     }),
@@ -217,6 +215,8 @@ test("a claim and the tokens below two reports that name other runs above count 
   // A day counted again reads the runs above its claims ahead, all at once.
   for (const late of [false, true]) {
     const first = await totalsOf(claimed(disagreeing), { late });
+    // The late report has tokens of its own.
+    expect(inputTokens(first)).toEqual([late ? 300 : 200]);
     expect(
       await totalsOf(claimed([...disagreeing].reverse()), { late }),
     ).toEqual(first);
@@ -251,8 +251,89 @@ test("the run above a run whose reports were trimmed is the same in either store
       insert.run(...(row as [string, number, string]));
   };
   const first = await totalsOf(reports, { before: trimmed(false) });
+  expect(inputTokens(first)).toEqual([200]);
   expect(await totalsOf(reports, { before: trimmed(true) })).toEqual(first);
 });
+
+/** The input tokens of a run below, reported beside two runs above long after
+ * the middle run, whose terminal report has a charge. Its proposal names the
+ * one of them, its terminal report the other. */
+async function belowClaimant(
+  proposed: "holding" | "plain",
+  days: { readonly proposal: number; readonly terminal: number },
+) {
+  using f = recoveryFixture();
+  const m = await started(
+    f,
+    [],
+    ["holding", "plain", "middle", "bottom"].map(workOf),
+  );
+  using _hub = m.hub;
+  const reported = async ({ work, report }: Sent) =>
+    assert((await m.report(work, report)).ok, "expected the report");
+  const at = (kind: keyof typeof days) => DAY_ONE + days[kind] * DAY + HOUR;
+  const middle = {
+    proposal: sent("middle", {
+      ...PROPOSAL,
+      completedAtMs: at("proposal"),
+      runEvidence: runOf("middle", { parentRunId: proposed }),
+    }),
+    terminal: sent("middle", {
+      completedAtMs: at("terminal"),
+      runEvidence: runOf("middle", {
+        parentRunId: proposed === "holding" ? "plain" : "holding",
+        charges: [claimOf("middle", { occurredAtMs: at("terminal") })],
+      }),
+    }),
+  };
+  m.clock.ms = DAY_ONE + 37 * DAY;
+  // The earlier one arrives first, and is trimmed first.
+  const kinds = ["proposal", "terminal"] as const;
+  for (const kind of kinds.toSorted((a, b) => days[a] - days[b]))
+    await reported(middle[kind]);
+  await m.settle();
+  const left = f.db
+    .query<{ kind: string }, []>(
+      "SELECT kind FROM trimmed_evidence WHERE p='work' ORDER BY kind",
+    )
+    .all()
+    .map(({ kind }) => kind);
+  m.clock.ms += 5 * HOUR;
+  const below = sent("bottom", {
+    completedAtMs: m.clock.ms - HOUR,
+    runEvidence: runOf("bottom", { parentRunId: "middle" }),
+    ...TOKENS,
+  });
+  for (const each of [...aboveBoth(false, m.clock.ms - HOUR), below])
+    await reported(each);
+  m.clock.ms += 2 * DAY;
+  await m.settle();
+  return { left, input: inputTokens(runTotals(f)) };
+}
+
+for (const [proposed, input] of [
+  ["holding", 200],
+  ["plain", 300],
+] as const)
+  for (const [earlier, days] of [
+    ["proposal", { proposal: 0, terminal: 1 }],
+    ["terminal", { proposal: 1, terminal: 0 }],
+  ] as const)
+    test(`the proposal that names the ${proposed} run above decides, not what is left of a claim, with the ${earlier} report trimmed first`, async () => {
+      expect(await belowClaimant(proposed, days)).toEqual({
+        left: ["claim", "run", "run"],
+        input: [input],
+      });
+      // The same while the reports of the middle run are stored.
+      const recent = {
+        proposal: days.proposal + 34,
+        terminal: days.terminal + 34,
+      };
+      expect(await belowClaimant(proposed, recent)).toEqual({
+        left: [],
+        input: [input],
+      });
+    });
 
 test("the report that counts an attempt is the same in either stored order", async () => {
   const counted = [];
