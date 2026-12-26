@@ -55,6 +55,7 @@ import {
   namespacesHere,
   OBJECTS,
   type Place,
+  UNRELATED,
   VERIFIED,
 } from "./isolation-check.ts";
 import { isCodexTool } from "./clients/types.ts";
@@ -561,10 +562,11 @@ async function wayFor(
       const refused = new Set<string>();
       let isSignedIn = false;
       const note = (target: string): void => {
-        // The check inside asks for every forge, to see it refused.
+        // The check inside asks for these, to see them refused.
         if (
           HOST_PORT.test(target) &&
           !forges.includes(target) &&
+          target !== UNRELATED &&
           refused.size < MOST_REFUSED
         )
           refused.add(target);

@@ -401,7 +401,10 @@ The first program inside is the harness again. It reads from the running system
 whether the isolation holds: separate processes without privileges, exactly the
 expected mounts and each of them showing the file or directory it should, none
 of the private places, no variable that is not on the list or has another
-value, and a way out that refuses every installed forge. It says the result on
+value, and a way out that refuses every installed forge and one address that is
+neither a forge nor a model. That address ends in `.invalid`, which is reserved
+and names no host, and is too long to look up, so asking for it sends nothing off
+the machine. It says the result on
 standard error, as `jig: isolation verified: ...` or
 `jig: isolation refused: <property>: <reason>`, and starts the agent only after
 the first. A refusal ends the order as `dependency-unavailable`. The agent also
