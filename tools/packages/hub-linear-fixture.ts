@@ -23,6 +23,7 @@ import {
   repoPartition,
   trackerPartition,
 } from "../../packages/hub/src/storage/index.ts";
+import { memoryScratchRoot } from "../design/memory-scratch.ts";
 import {
   enrollmentScratch,
   openHost,
@@ -536,7 +537,10 @@ export async function openLinearHub(
     },
   });
   const secrets = readSourceSecrets(parsed);
-  const scratch = enrollmentScratch();
+  // The Hub flushes each commit to disk, about three for each listed issue.
+  // Nothing here loses power, so its files are kept in memory where the
+  // machine has it, and a slow disk does not slow these tests.
+  const scratch = enrollmentScratch({ parent: memoryScratchRoot() });
   const hub = await openHub(scratch, INSTANCE, {
     repositories: served,
   });

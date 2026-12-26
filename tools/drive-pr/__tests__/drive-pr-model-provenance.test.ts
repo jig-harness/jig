@@ -6,12 +6,10 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import {
   DORMANT_ARM,
   park,
@@ -21,6 +19,7 @@ import {
   writeFixture as rawFixture,
 } from "./drive-pr-harness.ts";
 import { FAILING_RUN } from "./drive-loop-harness.ts";
+import { claudeStub } from "./pass-model-drives.ts";
 import { runDrive, runDriveIn } from "./scratch-policy.ts";
 
 useDrivePrSuite();
@@ -117,38 +116,9 @@ async function parkedRearm(
   return parsePrintedArm(parked.stderr);
 }
 
-/** A stand-in `claude` that records every pass argv and flips red CI to green. */
-function redCiStub(): { bin: string; claude: string; log: string } {
-  const bin = mkdtempSync(join(tmpdir(), "drive-provenance-claude-"));
-  const log = join(bin, "argv.log");
-  writeFakeProgram(
-    join(bin, "claude"),
-    [
-      "#!/usr/bin/env bun",
-      "import { appendFileSync, copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';",
-      "import { join } from 'node:path';",
-      "if (process.argv[2] === '--version') process.exit(0);",
-      "appendFileSync(process.env.CLAUDE_ARGV_LOG, JSON.stringify(process.argv.slice(2)) + '\\n');",
-      "const state = process.env.DRIVE_PR_STATE_DIR;",
-      "const calls = join(state, '.calls');",
-      "const n = (existsSync(calls) ? Number(readFileSync(calls, 'utf8')) : 0) + 1;",
-      "writeFileSync(calls, String(n));",
-      "const fixtures = process.env.DRIVE_PR_FIXTURES;",
-      "const copy = (from, name) => copyFileSync(join(from, name), join(fixtures, name));",
-      "if (n === 1) {",
-      "  copy(process.env.RED_FIXTURE, 'check-runs.json');",
-      "  copy(process.env.CLEAN_FIXTURE, 'threads.json');",
-      "} else {",
-      "  copy(process.env.GREEN_FIXTURE, 'check-runs.json');",
-      "}",
-    ].join("\n"),
-  );
-  return { bin, claude: join(bin, "claude"), log };
-}
-
 describe("model provenance across printed re-arm commands", () => {
   it("omits a synthesized default model from the printed re-arm command and preserves unpinned CI-repair routing", async () => {
-    const stub = redCiStub();
+    const stub = claudeStub();
     try {
       const providerEnv = {
         ...QUIET,
@@ -319,7 +289,7 @@ describe("model provenance across printed re-arm commands", () => {
 
 describe("declared context-window enforcement at startup and on CI repair", () => {
   it("refuses an unpinned provider pass when a context window is declared without a matching JIG_PROVIDER_MODEL", async () => {
-    const stub = redCiStub();
+    const stub = claudeStub();
     try {
       const result = await runDrive(
         ROUND_READY,
@@ -380,7 +350,7 @@ describe("declared context-window enforcement at startup and on CI repair", () =
     expectSpawnExit({ ...result, stdout: null }, 0);
   });
   it("refuses a mismatched provider model at startup before running any review pass", async () => {
-    const stub = redCiStub();
+    const stub = claudeStub();
     try {
       const result = await runDrive(
         ROUND_READY,
@@ -418,7 +388,7 @@ describe("declared context-window enforcement at startup and on CI repair", () =
   });
 
   it("refuses a --pass-model override that disagrees with JIG_PROVIDER_MODEL before any pass runs", async () => {
-    const stub = redCiStub();
+    const stub = claudeStub();
     try {
       const result = await runDrive(
         ROUND_READY,
@@ -456,7 +426,7 @@ describe("declared context-window enforcement at startup and on CI repair", () =
   });
 
   it("refuses --pass-model replacing the pass model while a context window is declared without a provider", async () => {
-    const stub = redCiStub();
+    const stub = claudeStub();
     try {
       const result = await runDrive(
         ROUND_READY,

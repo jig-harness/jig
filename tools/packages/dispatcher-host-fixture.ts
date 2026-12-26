@@ -7,14 +7,16 @@ import {
   accessSync,
   chmodSync,
   constants,
+  cpSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import type { Held, Offer } from "../../packages/dispatcher/src/host/slot.ts";
 import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
@@ -25,8 +27,10 @@ import { memoryScratchRoot } from "../design/memory-scratch.ts";
 import { git, gitEnv, runChecked } from "../plugin/artifact.ts";
 import {
   FORGE_HOST,
+  type Home,
   homeEnv,
   installInto,
+  newHome,
   type Suite,
 } from "./harness/suite.ts";
 import {
@@ -213,6 +217,41 @@ function programScratchRoot(): string | undefined {
   }
 }
 
+const installs = new WeakMap<Suite, Promise<Home>>();
+
+async function installOnce(suite: Suite): Promise<Home> {
+  const { ran, ...home } = await installInto(suite, "host-installed");
+  expectSpawnExit(ran, 0, "jig install");
+  return home;
+}
+
+/** A home of its own for one host, with what `jig install` left in the suite's
+ * first. An install copies the program and reads all of it again to check it,
+ * so the hosts of a suite share that read-only file by a link instead. */
+async function installedHome(suite: Suite, name: string): Promise<Home> {
+  const first = installs.get(suite) ?? installOnce(suite);
+  installs.set(suite, first);
+  const from = await first;
+  const program = from.record().harness.path;
+  const home = newHome(suite, name);
+  // A host that is opened again under its name has one already: the record is
+  // written last, so what has one is whole.
+  if (existsSync(home.recordFile)) return home;
+  const own = [program, from.recordFile];
+  cpSync(from.home, home.home, {
+    recursive: true,
+    filter: (source) => !own.includes(source),
+  });
+  linkSync(program, join(home.home, relative(from.home, program)));
+  const record = readFileSync(from.recordFile, "utf8");
+  const inJson = (path: string) => JSON.stringify(path).slice(1, -1);
+  writeFileSync(
+    home.recordFile,
+    record.replaceAll(inJson(from.home), () => inJson(home.home)),
+  );
+  return home;
+}
+
 interface FleetFixture {
   readonly hub: TestHub;
   readonly feeds: Map<string, HubHandler>;
@@ -256,8 +295,7 @@ export async function openExecutionHost(
     parent: programScratchRoot(),
   });
   const at = (...parts: string[]) => join(scratch.directory, ...parts);
-  const home = await installInto(suite, `host-${name}`);
-  expectSpawnExit(home.ran, 0, "jig install");
+  const home = await installedHome(suite, `host-${name}`);
   const program = at("program");
   await buildProgram(program);
   const baseSha = createClone(at("clone"), files, repo);

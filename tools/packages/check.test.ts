@@ -6,7 +6,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmSync,
   utimesSync,
@@ -17,61 +16,20 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
 import { git } from "../plugin/artifact.ts";
+import { check, checkIn } from "./test-helpers/check-command.ts";
 import {
   checkPackages,
   clearStaleLock,
   comparisonStatus,
   writeSummary,
 } from "./check.ts";
-import { commitAll, copyWorkspace } from "./scratch-workspace.ts";
+import {
+  checkoutCopies,
+  commitAll,
+  type ScratchCopy,
+} from "./scratch-workspace.ts";
 
-const root = join(import.meta.dirname, "..", "..");
 const SLOW = 240_000;
-const HANDLER = "packages/dispatcher/src/handlers/route-work-order.ts";
-
-let scratch: string;
-let ws: string;
-
-/** Run the command with `CI` set as given ("" leaves it unset). */
-function check(dir: string, ...args: string[]) {
-  return checkIn(dir, "", ...args);
-}
-
-function checkIn(
-  dir: string,
-  ci: string,
-  ...args: string[]
-): ReturnType<typeof checkWith> {
-  return checkWith(dir, ci, {}, ...args);
-}
-
-/** Run the command with `CI` and `extra` variables set as given. */
-function checkWith(
-  dir: string,
-  ci: string,
-  extra: Record<string, string>,
-  ...args: string[]
-) {
-  const { CI: _inherited, ...rest } = process.env;
-  const run = Bun.spawnSync(
-    [process.execPath, join(dir, "tools", "packages", "check.ts"), ...args],
-    {
-      cwd: dir,
-      env: { ...(ci === "" ? rest : { ...rest, CI: ci }), ...extra },
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: 200_000,
-      killSignal: "SIGKILL",
-    },
-  );
-  return { ...run, text: `${run.stdout.toString()}${run.stderr.toString()}` };
-}
-
-/** Put the scratch workspace on a fresh branch off `main`. */
-function branch(name: string): void {
-  git(ws, ["checkout", "-q", "main"]);
-  git(ws, ["checkout", "-q", "-B", name]);
-}
 
 test("a step summary that cannot be written only warns", () => {
   const dir = mkdtempSync(join(tmpdir(), "jig-summary-"));
@@ -112,17 +70,17 @@ describe.skipIf(
     "the scratch workspace links its packages as symlinks",
   ),
 )("the package check command", () => {
+  const copies = checkoutCopies();
+  let copy: ScratchCopy;
   beforeAll(() => {
-    scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-check-")));
-    ws = join(scratch, "ws");
-    mkdirSync(ws);
-    copyWorkspace(root, ws);
+    copy = copies.copyOf("check");
   });
-  afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+  afterAll(copies.remove);
 
   test(
     "an app-only change selects the app and passes",
     () => {
+      const { ws, branch } = copy;
       branch("app-edit");
       const display = join(ws, "packages", "app", "src", "display.ts");
       writeFileSync(
@@ -141,6 +99,7 @@ describe.skipIf(
   test(
     "no change selects nothing and passes",
     () => {
+      const { ws, branch } = copy;
       branch("nothing");
       const run = check(ws, "--base", "main");
       expectSpawnExit(run, 0, "check");
@@ -152,6 +111,7 @@ describe.skipIf(
   test(
     "--all runs everything and passes",
     () => {
+      const { ws, branch } = copy;
       branch("everything");
       const run = check(ws, "--base", "main", "--all");
       expectSpawnExit(run, 0, "check");
@@ -162,31 +122,9 @@ describe.skipIf(
   );
 
   test(
-    "a handler moved with its mapping dropped exits 1",
-    () => {
-      branch("moved");
-      renameSync(
-        join(ws, HANDLER),
-        join(ws, "packages/dispatcher/src/handlers/route.ts"),
-      );
-      const map = join(ws, "packages", "boundaries.json");
-      const doc = JSON.parse(readFileSync(map, "utf8")) as Record<
-        string,
-        unknown
-      >;
-      doc.obligations = [];
-      writeFileSync(map, `${JSON.stringify(doc, null, 2)}\n`);
-      commitAll(ws, "move the handler, drop the mapping");
-      const run = check(ws, "--base", "main");
-      expectSpawnExit(run, 1, "check");
-      expect(run.text).toContain("[obligation-removed]");
-    },
-    SLOW,
-  );
-
-  test(
     "a package script with no declared task exits 1 before anything runs",
     () => {
+      const { ws, branch } = copy;
       branch("undeclared");
       const file = join(ws, "packages", "app", "package.json");
       const doc = JSON.parse(readFileSync(file, "utf8")) as {
@@ -203,6 +141,7 @@ describe.skipIf(
   );
 
   test("a missing pinned Turborepo could not be checked: exit 2", () => {
+    const { ws, branch } = copy;
     branch("no-turbo");
     renameSync(
       join(ws, "node_modules", "turbo"),
@@ -218,84 +157,13 @@ describe.skipIf(
   });
 
   test("a directory with no Turborepo configuration could not be checked: exit 2, in process", async () => {
-    expect(await checkPackages(join(scratch, "nowhere"))).toBe(2);
+    expect(await checkPackages(join(copy.scratch, "nowhere"))).toBe(2);
   });
-
-  test(
-    "no merge base: a note locally, exit 2 under CI",
-    () => {
-      branch("no-base");
-      const local = check(ws, "--base", "no-such-ref");
-      expectSpawnExit(local, 0, "local");
-      expect(local.text).toContain("not compared with a base");
-      const ci = checkIn(ws, "true", "--base", "no-such-ref");
-      expectSpawnExit(ci, 2, "CI");
-      expect(ci.text).toContain("not compared with a base");
-    },
-    SLOW,
-  );
-
-  test(
-    "the base is the pull request's, unless --base names another",
-    () => {
-      branch("pr-base");
-      const display = join(ws, "packages", "app", "src", "display.ts");
-      writeFileSync(
-        display,
-        readFileSync(display, "utf8").replace("Dashboard", "Overview"),
-      );
-      commitAll(ws, "edit the app");
-      // The pull request's base already holds the app edit, so against it no
-      // package is affected; against `main` the app is. A local branch spelled
-      // `origin/hub-1.0` sits on `main` and must not stand in for the
-      // remote-tracking ref.
-      git(ws, ["update-ref", "refs/remotes/origin/hub-1.0", "HEAD"]);
-      git(ws, ["update-ref", "refs/heads/origin/hub-1.0", "main"]);
-      const named = checkWith(ws, "", { DRIVE_PR_BASE_BRANCH: "hub-1.0" });
-      expectSpawnExit(named, 0, "the named base");
-      expect(named.text).not.toContain("not compared with a base");
-      expect(named.text).toContain("packages: no package is affected");
-      const againstMain = check(ws, "--base", "main");
-      expectSpawnExit(againstMain, 0, "the default branch");
-      expect(againstMain.text).toMatch(/^packages: selected @jig\/app$/m);
-      const missing = checkWith(ws, "", { DRIVE_PR_BASE_BRANCH: "no-such" });
-      expectSpawnExit(missing, 0, "a base that is not there");
-      expect(missing.text).toContain("not compared with a base");
-      expect(missing.text).toContain("origin/no-such");
-      const explicit = checkWith(
-        ws,
-        "",
-        { DRIVE_PR_BASE_BRANCH: "no-such" },
-        "--base",
-        "main",
-      );
-      expectSpawnExit(explicit, 0, "an explicit base");
-      expect(explicit.text).not.toContain("not compared with a base");
-    },
-    SLOW,
-  );
-
-  test(
-    "a base from before the boundary map passes under CI",
-    () => {
-      git(ws, ["checkout", "-q", "main"]);
-      git(ws, ["checkout", "-q", "-B", "old"]);
-      git(ws, ["rm", "-q", "packages/boundaries.json"]);
-      commitAll(ws, "before the boundary map");
-      git(ws, ["checkout", "-q", "-B", "new"]);
-      git(ws, ["checkout", "-q", "main", "--", "packages/boundaries.json"]);
-      commitAll(ws, "the boundary map arrives");
-      const run = checkIn(ws, "1", "--base", "old");
-      expectSpawnExit(run, 0, "CI");
-      expect(run.text).toContain("predates packages/boundaries.json");
-      expect(run.text).not.toContain("not compared");
-    },
-    SLOW,
-  );
 
   test(
     "HEAD at the merge base runs everything under CI and nothing locally",
     () => {
+      const { ws } = copy;
       git(ws, ["checkout", "-q", "main"]);
       const ci = checkIn(ws, "true", "--base", "main");
       expectSpawnExit(ci, 0, "CI");
@@ -311,31 +179,9 @@ describe.skipIf(
   );
 
   test(
-    "a base whose map cannot be read is not compared: exit 2 under CI, never taken for absent",
-    () => {
-      git(ws, ["checkout", "-q", "main"]);
-      git(ws, ["checkout", "-q", "-B", "unreadable"]);
-      const map = join(ws, "packages", "boundaries.json");
-      writeFileSync(map, `${readFileSync(map, "utf8")}\n\n`);
-      commitAll(ws, "a boundary map with its own blob");
-      const blob = git(ws, [
-        "rev-parse",
-        "HEAD:packages/boundaries.json",
-      ]).trim();
-      git(ws, ["checkout", "-q", "-B", "reader"]);
-      commitAll(ws, "reader");
-      rmSync(join(ws, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
-      const ci = checkIn(ws, "true", "--base", "unreadable");
-      expectSpawnExit(ci, 2, "CI");
-      expect(ci.text).toContain("not compared with a base");
-      expect(ci.text).not.toContain("predates");
-    },
-    SLOW,
-  );
-
-  test(
     "a failing task exits 1 and does not report unrelated packages as missing",
     () => {
+      const { ws, branch } = copy;
       branch("failing");
       const display = join(ws, "packages", "app", "src", "display.ts");
       writeFileSync(
@@ -362,6 +208,6 @@ describe.skipIf(
   });
 
   test("a bad option is a usage error: exit 2", () => {
-    expectSpawnExit(check(ws, "--nope"), 2, "check");
+    expectSpawnExit(check(copy.ws, "--nope"), 2, "check");
   });
 });

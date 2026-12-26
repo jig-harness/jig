@@ -251,8 +251,24 @@ function transpilerOf(loader: Bun.JavaScriptLoader): Bun.Transpiler {
   return transpiler;
 }
 
+/**
+ * `make` with what it made of each file kept until the file's text changes:
+ * most of a walk is parsing, and a process that walks for several changes, as
+ * the tests of the plans do, then parses each file once.
+ */
+function perText<T>(make: (file: string, source: string) => T) {
+  const made = new Map<string, { source: string; value: T }>();
+  return (file: string, source: string): T => {
+    const last = made.get(file);
+    if (last?.source === source) return last.value;
+    const value = make(file, source);
+    made.set(file, { source, value });
+    return value;
+  };
+}
+
 /** The specifiers `source` loads at run time; throws when it does not parse. */
-function scanSpecifiers(file: string, source: string): string[] {
+const scanSpecifiers = perText((file, source): readonly string[] => {
   const loader = loaderOf(file);
   if (loader === undefined) return [];
   // The scanner refuses a `#!` line, which Bun itself skips when running.
@@ -260,7 +276,7 @@ function scanSpecifiers(file: string, source: string): string[] {
   return transpilerOf(loader)
     .scanImports(body)
     .map((entry) => entry.path);
-}
+});
 
 /** The known file a relative specifier in `from` loads, if any. */
 function resolveSpecifier(
@@ -332,12 +348,21 @@ interface Edges {
   opaque: string[];
 }
 
+/** The directory paths and the file names (with any path) `source` spells. */
+const scanSpelled = perText((file, source) => {
+  const text = withoutTypeOnly(file, source);
+  return {
+    dirs: new Set((text.match(DIR_PATH) ?? []).map(bare)),
+    files: [...new Set(text.match(FILE_NAME))].map(bare),
+  };
+});
+
 /** Adds what `file` imports and, for test code, the file names it spells. */
 function addEdges(
   edges: Edges,
   file: string,
   source: string,
-  specifiers: string[],
+  specifiers: readonly string[],
   known: Set<string>,
   tests: Set<string>,
 ) {
@@ -352,10 +377,9 @@ function addEdges(
     !VERIFIER_INPUTS.test(file)
   )
     return;
-  const text = withoutTypeOnly(file, source);
-  edges.dirs.set(file, new Set((text.match(DIR_PATH) ?? []).map(bare)));
-  for (const spelled of new Set(text.match(FILE_NAME))) {
-    const path = bare(spelled);
+  const { dirs, files } = scanSpelled(file, source);
+  edges.dirs.set(file, dirs);
+  for (const path of files) {
     const name = posix.basename(path);
     const named = edges.namedBy.get(name);
     if (named === undefined) edges.namedBy.set(name, [{ by: file, path }]);
