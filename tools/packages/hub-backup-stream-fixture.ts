@@ -33,7 +33,7 @@ export const LONGER_LOG = { host: 450, work: 900 };
 /** Takes the backups beside the writes, kills the Hub and restores them. The
  * writes `afterFirst` come between the first backup and the second, so that
  * one restore replays them all without each of the others doing so too. */
-export async function backUpBesideWrites(afterFirst = { host: 0, work: 0 }) {
+export async function backUpBesideWrites(afterFirst?: typeof LONGER_LOG) {
   await withProgram(
     async ({ cwd, config, clock, run, runBeside, serve, enrollment }) => {
       const logPath = join(dirname(config.databasePath), "recovery-log.sqlite");
@@ -176,7 +176,8 @@ export async function backUpBesideWrites(afterFirst = { host: 0, work: 0 }) {
                 if (result.exitCode === 0) {
                   expect(existsSync(target)).toBe(true);
                   succeeded.push(target);
-                  if (succeeded.length === 1) await moreWrites(afterFirst);
+                  if (afterFirst && succeeded.length === 1)
+                    await moreWrites(afterFirst);
                 } else {
                   expect(result.stderr).toContain("hub-busy");
                   expect(result.stderr).not.toContain("recovery-unsafe");
