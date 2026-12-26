@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import {
+  accessSync,
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -14,6 +17,7 @@ import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import {
   installPassGuardShims,
   PASS_GUARD_SHIM_DIR_ENV,
+  type PathProbeFs,
   realBinaryForAuthorizedCall,
   signalExitCode,
 } from "../../../packages/harness/src/shared/drive-pass-shim.ts";
@@ -220,6 +224,181 @@ describe("drive-pass-shim platform helpers", () => {
         "git --version past unreadable and non-directory PATH entries",
       );
       expect(r.stdout).toStartWith("git version");
+    },
+  );
+
+  const makeErrno = (code: string, msg: string): NodeJS.ErrnoException => {
+    const err = new Error(msg) as NodeJS.ErrnoException;
+    err.code = code;
+    return err;
+  };
+  const defaultProbeFs: PathProbeFs = {
+    statSync: (candidate) => statSync(candidate, { throwIfNoEntry: false }),
+    accessSync,
+  };
+
+  it("continues past every expected PATH miss code and non-executable access error", () => {
+    const root = scratch("pass-shim-expected-misses-");
+    const shimDir = join(root, "shim");
+    const badDir = join(root, "bad");
+    const goodDir = join(root, "good");
+    const tree = join(root, "repo");
+    for (const d of [shimDir, badDir, goodDir, tree]) mkdirSync(d);
+    const badGh = join(badDir, "gh");
+    const goodGh = join(goodDir, "gh");
+    writeExecutable(goodGh, "#!/bin/sh\nexit 0\n");
+    writeExecutable(join(goodDir, "git"), "#!/bin/sh\nexit 0\n");
+
+    for (const code of ["ENOENT", "EACCES", "EPERM", "ENOTDIR", "ELOOP"]) {
+      const probeFs: PathProbeFs = {
+        statSync: (c) => {
+          if (c === badGh) throw makeErrno(code, `${code}: ${c}`);
+          return defaultProbeFs.statSync(c);
+        },
+        accessSync: defaultProbeFs.accessSync,
+      };
+      const env = {
+        PATH: [shimDir, badDir, goodDir].join(delimiter),
+        [PASS_GUARD_SHIM_DIR_ENV]: shimDir,
+      };
+      expect(realBinaryForAuthorizedCall("gh", env, probeFs)).toBe(goodGh);
+
+      const installed = installPassGuardShims(
+        { [PASS_GUARD_ENV]: "1", PATH: [badDir, goodDir].join(delimiter) },
+        tree,
+        probeFs,
+      );
+      expect(installed.ok).toBe(true);
+      if (!installed.ok) throw new Error(installed.reason);
+      cleanups.push(installed.cleanup);
+      if (process.platform !== "win32" && installed.shimDir !== null) {
+        expect(existsSync(join(installed.shimDir, "gh"))).toBe(true);
+      }
+    }
+
+    if (process.platform !== "win32") {
+      const nonExecProbe: PathProbeFs = {
+        statSync: (c) =>
+          c === badGh
+            ? { isFile: () => true, mode: 0o755 }
+            : defaultProbeFs.statSync(c),
+        accessSync: (c, mode) => {
+          if (c === badGh) throw makeErrno("EACCES", `EACCES: ${c}`);
+          defaultProbeFs.accessSync(c, mode);
+        },
+      };
+      const env = {
+        PATH: [shimDir, badDir, goodDir].join(delimiter),
+        [PASS_GUARD_SHIM_DIR_ENV]: shimDir,
+      };
+      expect(realBinaryForAuthorizedCall("gh", env, nonExecProbe)).toBe(goodGh);
+    }
+  });
+
+  it("fails shim installation closed with tool and path named on unexpected filesystem errors", () => {
+    const root = scratch("pass-shim-unexpected-errors-");
+    const shimDir = join(root, "shim");
+    const badDir = join(root, "bad");
+    const goodDir = join(root, "good");
+    const onlyGitDir = join(root, "only-git");
+    const tree = join(root, "repo");
+    for (const d of [shimDir, badDir, goodDir, onlyGitDir, tree]) mkdirSync(d);
+    const badGh = join(badDir, "gh");
+    writeExecutable(join(goodDir, "gh"), "#!/bin/sh\nexit 0\n");
+    writeExecutable(join(goodDir, "git"), "#!/bin/sh\nexit 0\n");
+    writeExecutable(join(onlyGitDir, "git"), "#!/bin/sh\nexit 0\n");
+
+    const cases: ReadonlyArray<readonly [string, "stat" | "access"]> =
+      process.platform === "win32"
+        ? [
+            ["EIO", "stat"],
+            ["ESTALE", "stat"],
+          ]
+        : [
+            ["EIO", "stat"],
+            ["ESTALE", "stat"],
+            ["EIO", "access"],
+          ];
+    for (const [code, phase] of cases) {
+      const failingFs: PathProbeFs = {
+        statSync: (c) => {
+          if (c === badGh) {
+            if (phase === "stat")
+              throw makeErrno(code, `${code}: i/o failure at ${c}`);
+            return { isFile: () => true, mode: 0o755 };
+          }
+          return defaultProbeFs.statSync(c);
+        },
+        accessSync: (c, mode) => {
+          if (c === badGh && phase === "access")
+            throw makeErrno(code, `${code}: access failure at ${c}`);
+          defaultProbeFs.accessSync(c, mode);
+        },
+      };
+      const lookupEnv = {
+        PATH: [shimDir, badDir].join(delimiter),
+        [PASS_GUARD_SHIM_DIR_ENV]: shimDir,
+      };
+      expect(() =>
+        realBinaryForAuthorizedCall("gh", lookupEnv, failingFs),
+      ).toThrow(
+        new RegExp(
+          `cannot inspect gh at ${badGh.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
+        ),
+      );
+
+      if (process.platform !== "win32") {
+        for (const fallbackDir of [goodDir, onlyGitDir]) {
+          const installed = installPassGuardShims(
+            {
+              [PASS_GUARD_ENV]: "1",
+              PATH: [badDir, fallbackDir].join(delimiter),
+            },
+            tree,
+            failingFs,
+          );
+          expect(installed.ok).toBe(false);
+          if (installed.ok) {
+            installed.cleanup();
+            throw new Error(`expected ${code} (${phase}) to fail installation`);
+          }
+          expect(installed.reason).toContain("gh");
+          expect(installed.reason).toContain(badGh);
+          expect(installed.reason).toContain(code);
+        }
+      }
+    }
+  });
+
+  it.skipIf(
+    skipsOnWindows(
+      "file-system",
+      "ENAMETOOLONG path-component limit differs on Windows",
+    ),
+  )(
+    "fails shim installation closed with tool and path named on real ENAMETOOLONG",
+    () => {
+      const root = scratch("pass-shim-enametoolong-");
+      const tree = join(root, "repo");
+      mkdirSync(tree);
+      const tooLongDir = join(root, "a".repeat(300));
+      const baseEnv = withoutLeakyGitEnv(process.env);
+      const basePath = baseEnv.PATH ?? "/usr/bin:/bin";
+      const installed = installPassGuardShims(
+        {
+          ...baseEnv,
+          [PASS_GUARD_ENV]: "1",
+          PATH: [tooLongDir, basePath].join(delimiter),
+        },
+        tree,
+      );
+      expect(installed.ok).toBe(false);
+      if (installed.ok) {
+        installed.cleanup();
+        throw new Error("expected ENAMETOOLONG to fail shim installation");
+      }
+      expect(installed.reason).toContain("git");
+      expect(installed.reason).toContain(join(tooLongDir, "git"));
     },
   );
 });
