@@ -733,7 +733,10 @@ describe("what counts as a credential", () => {
       "X9p4L8z3",
     );
     expect(clean("refused: mode=fast")).toBe("refused: mode=fast");
-    const written = encodeURIComponent(opaque).toLowerCase();
+    const written = encodeURIComponent(opaque).replace(
+      /%[0-9A-F]{2}/g,
+      (sign) => sign.toLowerCase(),
+    );
     expect(clean(`refused ${written}`) ?? "").not.toContain("X9p4L8z3");
     const raw = credentialsOf(runner as Parameters<typeof credentialsOf>[0], {
       ANTHROPIC_BASE_URL: "https://proxy.example.com/?auth=Q7m2%2bX9p4L8z3",
