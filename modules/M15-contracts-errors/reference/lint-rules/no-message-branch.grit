@@ -4,7 +4,9 @@
 // The message is for people; a caller branches on the error's type or code.
 // Only a catch clause is matched, which is what tells a caught error's
 // `.message` from an unrelated object's without a type checker; inside one,
-// every `.message` test is flagged, an unrelated object's included. Not found,
+// every `.message` test is flagged, an unrelated object's included. `test` and
+// `exec` are matched by name on any receiver, a regular expression or not: the
+// pattern engine does not know what a name is bound to. Not found,
 // and left to review: a helper that tests the message of an error it received
 // as a parameter, a `switch` on the message, a destructured `{ message }`,
 // bracket access, another string method in the chain, and a promise's

@@ -32,6 +32,12 @@ type checker. Inside one, every `.message` test is flagged, an unrelated
 object's included. The module's rule (branch on type or code, never on the
 message) is wider than the gate; what the gate cannot see is left to review.
 
+The rules match names, not what a name is bound to, which GritQL plugins cannot
+see. A class of a file's own that is called `TypeError` is flagged when it is
+thrown, and `logger.exec(err.message)` inside a `catch` clause is flagged as a
+regular expression's `exec` is. Rename such a class, and suppress such a call
+where it stands (`// biome-ignore lint/plugin: <reason>`).
+
 ## Wiring
 
 Register each rule in `biome.json` with the files it covers. The scope and
