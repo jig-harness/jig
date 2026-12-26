@@ -4,66 +4,58 @@
 // The message is for people; a caller branches on the error's type or code.
 // Only a catch clause is matched, which is what tells a caught error's
 // `.message` from an unrelated object's without a type checker; inside one,
-// every `.message` test is flagged, an unrelated object's included. Not found,
+// every `.message` test is flagged, an unrelated object's included. `test` and
+// `exec` are matched by name on any receiver, a regular expression or not: the
+// pattern engine does not know what a name is bound to. Not found,
 // and left to review: a helper that tests the message of an error it received
 // as a parameter, a `switch` on the message, a destructured `{ message }`,
 // bracket access, another string method in the chain, and a promise's
 // `.catch(callback)`, which is not a catch clause.
-or {
-  `$obj.message.startsWith($_)`,
-  `$obj.message.endsWith($_)`,
-  `$obj.message.includes($_)`,
-  `$obj.message.match($_)`,
-  `$obj.message.indexOf($_)`,
-  `$obj.message.search($_)`,
-  `$obj?.message.indexOf($_)`,
-  `$obj?.message.search($_)`,
-  `$obj.message?.indexOf($_)`,
-  `$obj.message?.search($_)`,
-  `$obj?.message?.indexOf($_)`,
-  `$obj?.message?.search($_)`,
-  `$obj?.message.startsWith($_)`,
-  `$obj?.message.endsWith($_)`,
-  `$obj?.message.includes($_)`,
-  `$obj?.message.match($_)`,
-  `$obj.message?.startsWith($_)`,
-  `$obj.message?.endsWith($_)`,
-  `$obj.message?.includes($_)`,
-  `$obj.message?.match($_)`,
-  `$obj?.message?.startsWith($_)`,
-  `$obj?.message?.endsWith($_)`,
-  `$obj?.message?.includes($_)`,
-  `$obj?.message?.match($_)`,
-  `$obj.message.toLowerCase().startsWith($_)`,
-  `$obj.message.toLowerCase().endsWith($_)`,
-  `$obj.message.toLowerCase().includes($_)`,
-  `$obj.message.toUpperCase().startsWith($_)`,
-  `$obj.message.toUpperCase().endsWith($_)`,
-  `$obj.message.toUpperCase().includes($_)`,
-  `$obj.message === $_`,
-  `$obj.message !== $_`,
-  `$_ === $obj.message`,
-  `$_ !== $obj.message`,
-  `$obj.message == $_`,
-  `$obj.message != $_`,
-  `$_ == $obj.message`,
-  `$_ != $obj.message`,
-  `$obj?.message === $_`,
-  `$obj?.message !== $_`,
-  `$obj?.message == $_`,
-  `$obj?.message != $_`,
-  `$_ === $obj?.message`,
-  `$_ !== $obj?.message`,
-  `$_ == $obj?.message`,
-  `$_ != $obj?.message`,
-  `$obj.message.toLowerCase() === $_`,
-  `$obj.message.toLowerCase() !== $_`,
-  `$obj.message.toUpperCase() === $_`,
-  `$obj.message.toUpperCase() !== $_`,
-  `$_.test($obj.message)`,
-  `$_.exec($obj.message)`
-} as $test where {
+// The node kinds and the catch clause come before the patterns: Biome then
+// tries the patterns inside catch clauses only, not on every node of a file.
+
+// The message as a test may read it: whole or in one case, each step optional.
+pattern message_text() {
+  or {
+    `$_.message`,
+    `$_?.message`,
+    `$_.message.toLowerCase()`,
+    `$_?.message.toLowerCase()`,
+    `$_.message?.toLowerCase()`,
+    `$_?.message?.toLowerCase()`,
+    `$_.message.toUpperCase()`,
+    `$_?.message.toUpperCase()`,
+    `$_.message?.toUpperCase()`,
+    `$_?.message?.toUpperCase()`
+  }
+}
+
+or { JsCallExpression(), JsBinaryExpression() } as $test where {
   $test <: within JsCatchClause(),
+  $test <: or {
+    or {
+      `$text.startsWith($...)`,
+      `$text?.startsWith($...)`,
+      `$text.endsWith($...)`,
+      `$text?.endsWith($...)`,
+      `$text.includes($...)`,
+      `$text?.includes($...)`,
+      `$text.match($...)`,
+      `$text?.match($...)`,
+      `$text.indexOf($...)`,
+      `$text?.indexOf($...)`,
+      `$text.search($...)`,
+      `$text?.search($...)`,
+      `$_.test($text)`,
+      `$_.exec($text)`
+    } where { $text <: message_text() },
+    or {
+      `$left === $right`,
+      `$left !== $right`,
+      `$left == $right`,
+      `$left != $right`
+    } where { or { $left <: message_text(), $right <: message_text() } }
+  },
   register_diagnostic(
     span = $test,
     message = "jig/no-message-branch: the message is for people, not a discriminant. Branch on the error's type or code.",
