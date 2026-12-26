@@ -18,7 +18,6 @@ import {
 import type {
   AppendRecoveryEntry,
   RecoveryPurgeMarker,
-  RecoveryResult,
 } from "../recovery-log/port.ts";
 import {
   changed,
@@ -43,7 +42,7 @@ import { directoryOperations } from "./directory.ts";
 import { effectOutcomeOperations } from "./effect-outcomes.ts";
 import { effectOperations } from "./effects.ts";
 import { effectEvidenceOperations } from "./sent-text.ts";
-import { grantStale, signingBusy } from "./replay.ts";
+import { grantStale, type Signed, signingBusy } from "./replay.ts";
 import {
   type GatheredGroup,
   type GatheredPart,
@@ -454,7 +453,7 @@ function coordinatorWriter(
   function sign<T>(
     emit: () => T,
     host?: Omit<CheckedHost, "nowMs">,
-  ): Promise<RecoveryResult<T> | typeof grantStale | typeof signingBusy> {
+  ): Promise<Signed<T>> {
     // An answer has a reader who waits, and signing it costs no flush.
     const signed = async () => {
       if (hasPaused() || disposed) return failure("unavailable");
@@ -476,12 +475,7 @@ function coordinatorWriter(
         return signingBusy;
       }
     };
-    return writeFirst(() =>
-      exclusively<RecoveryResult<T> | typeof grantStale | typeof signingBusy>(
-        signed,
-        true,
-      ),
-    );
+    return writeFirst(() => exclusively<Signed<T>>(signed, true));
   }
 
   /** Whether this writer can still decide: it was not paused or disposed, its
