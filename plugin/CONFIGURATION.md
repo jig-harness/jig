@@ -917,11 +917,14 @@ pass for. Three checks per tool, `pass:<tool>:places`, `:network` and
   account owns and can change, a variable names a proxy where no direct
   connection opens, or the tool's own configuration can put a
   sandbox around a pass's commands (Codex without `drive.codex_bypass`), which
-  the doctor cannot look into.
+  the doctor cannot look into. Only `drive.codex_bypass: true` with an empty
+  `drive.codex_pass_args` warns that a Codex pass can reach them; with any
+  `drive.codex_pass_args`, the doctor does not try those arguments against Codex
+  and reports "could not be tested".
 
 To ask about the network, each run opens one connection to `1.1.1.1`, port 443,
 sends nothing and closes it. With `jig doctor --offline`, Jig opens no
-connection of its own and asks the tools it starts not to; the network check
+connection of its own and asks Claude Code not to; the network check
 then says "could not be tested (switched off)", never "denied". Without it,
 Claude Code can go online when the doctor has it list its plugins.
 
