@@ -112,6 +112,11 @@ export function restText(work: WorkItem): string[] {
   )
     return [];
   if (settled.granted) return ["Another attempt is available."];
+  if (settled.restWanted)
+    return [
+      "Another attempt is available.",
+      "Choose Dispatch to start it. With the pickup label it starts by itself.",
+    ];
   // A later attempt that its host gave back unspent leaves the rest open too.
   return (isSettled(work) || (order?.remaining ?? 0) > 0) &&
     (settled.followup === "done" || settled.followup === "person")
