@@ -845,7 +845,11 @@ Some evidence outlives the 28 days, because something still needs it:
 - the history of an open item, and the newest scope event of every issue, which
   names the pulls that finish it;
 - the charges of work that has not merged;
-- a run, report or claim that younger evidence is counted in.
+- a run, report or claim that younger evidence is counted in;
+- a run above other old evidence, and a claim that stands for a later claim of
+  its charge, until that evidence has gone too. It goes in a later step, and a
+  late report between the two would count it again without the row it is
+  counted in.
 
 A purge names one repository and a time. It is a purge marker in the recovery
 log, under `measurement:` and the repository, so a restored copy applies it
