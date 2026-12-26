@@ -6,4 +6,7 @@
   then changed the log unannounced, and every later start refused it as
   `log-replaced` although every decision was there. An opening that fails now
   leaves the log and its synchronous copy as they were.
+- **A Hub that is killed while it moves its write-ahead log into the recovery
+  log, started again and then hit by a power failure keeps its log (jig#5387).**
+  The next start could refuse it as `log-replaced`.
   **Consumer action:** none.
