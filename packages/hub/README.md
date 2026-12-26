@@ -4843,14 +4843,20 @@ pass in a row on, each one is the log's `hub.measurement` event with the fault
 `time-untrusted`. A step that fails is the same event, with the kind of
 partition and the code of the refusal or the kind of the error.
 
-A finished day is counted in pages of at most 200 stored facts, or 25 in the
-work partition, where a fact costs more reads. Each page is a decision of its
-own, so listeners run between two of them. The pages stay in memory, and the
-last decision stores all totals of the day at once. A Hub that stops in between
-has stored nothing of that day and counts it again. Evidence that arrives
-meanwhile has its page counted again. The report of a run has the whole day
-counted again, because it can change which claim of a charge counts. Confirmed
-charges are read together in the last decision.
+A finished day is counted in pages of at most 200 stored facts. A merge and a
+fact of the work partition cost more reads, so a page holds at most 25 of those.
+Each page is a decision of its own, so listeners run between two of them. The
+pages stay in memory, and the last decision stores all totals of the day at
+once. A Hub that stops in between has stored nothing of that day and counts it
+again. Evidence that arrives meanwhile has its page counted again. The report of
+a run has the whole day counted again, because it can change which claim of a
+charge counts. Confirmed charges are read together in the last decision.
+
+Evidence that has had its time goes in decisions of at most 40 facts of each
+kind. A pass takes at most 500 decisions for each partition and the next one
+goes on ten minutes later, so a pass counts up to 100,000 checks or removes up
+to 20,000 reports of them. A Hub that was away for a month with 100,000 facts a
+day in one repository has its totals after about five hours.
 
 ### Reading measurements
 
