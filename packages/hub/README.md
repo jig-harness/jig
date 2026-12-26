@@ -270,7 +270,7 @@ then ends for the service manager to start it again. Free space and restart it
 to go on earlier. Until then nothing listens, so only this log tells of it.
 
 The check for room doesn't cover the disk that holds PostgreSQL's own
-write-ahead log (WAL): it writes a temporary table, which passes while that disk
+write-ahead log: it writes a temporary table, which passes while that disk
 is full. Watch that disk on the server.
 
 A start whose PostgreSQL server is away, for the database or for the recovery

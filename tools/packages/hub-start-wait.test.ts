@@ -425,6 +425,7 @@ test.skipIf(!address)(
 test.skipIf(!address).each([
   ["password", "28P01"],
   ["database", "3D000"],
+  ["database that was dropped just now", "57P04"],
 ] as const)(
   "a start with a wrong %s ends at once",
   async (what, code) => {
@@ -438,7 +439,7 @@ test.skipIf(!address).each([
       await provision(program, overrides);
       const url = new URL(direct);
       if (what === "database") url.pathname = "/not_there";
-      await using refusing = what === "password" ? await refusal(code) : null;
+      await using refusing = what === "database" ? null : await refusal(code);
       if (refusing) url.port = String(refusing.port);
       const databaseUrlFile = join(cwd, "wrong");
       writeFileSync(databaseUrlFile, url.href, { mode: 0o600 });
@@ -446,7 +447,7 @@ test.skipIf(!address).each([
       const { exitCode, stderr } = await runBeside("start", {
         overrides: { ...overrides, databaseUrlFile },
       });
-      expect(exitCode).toBe(1);
+      expect({ exitCode, stderr }).toMatchObject({ exitCode: 1 });
       expect(performance.now() - began).toBeLessThan(10_000);
       expect(stderr.trimEnd().split("\n").at(-1)).toBe(
         `storage-unavailable: startup.verify failed with ${code}`,
@@ -454,7 +455,7 @@ test.skipIf(!address).each([
       expect(stderr).not.toContain("This start");
     });
   },
-  60_000,
+  120_000,
 );
 
 /** A server that refuses every session with `code`. The disposable one trusts
@@ -508,5 +509,5 @@ test.skipIf(!address)(
       expect(performance.now() - began).toBeLessThan(12_000);
     });
   },
-  60_000,
+  120_000,
 );

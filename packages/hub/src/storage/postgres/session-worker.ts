@@ -40,15 +40,14 @@ function failed(error: unknown): SessionReply {
 }
 
 /** Why there is no connection. A server that cannot be reached can come back.
- * One that has no TLS, or another certificate, is refused by its own code. */
+ * Any other refusal, such as a missing TLS, has the code that names it. */
 function unconnected(error: unknown): SessionReply {
-  const reply = failed(error);
-  const { errno, code } = error as { errno?: unknown; code?: unknown };
-  const isAway =
-    typeof errno === "string" ||
-    typeof code !== "string" ||
-    /^(?:ERR_POSTGRES_CONNECTION_|E[A-Z]+$)/.test(code);
-  return isAway || !("code" in reply) ? reply : { ...reply, code };
+  const { errno, code, message } = error as Record<string, unknown>;
+  const named = typeof errno === "string" ? errno : code;
+  return typeof named !== "string" ||
+    /^(?:ERR_POSTGRES_CONNECTION_|E[A-Z]+$)/.test(named)
+    ? failed(error)
+    : { code: named, message: String(message ?? error) };
 }
 
 const connecting = serverOf(server).reserve();
