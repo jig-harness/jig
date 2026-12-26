@@ -619,7 +619,7 @@ describe("Hub Web Push end-to-end", () => {
   });
 
   const BURST_DECISIONS = 200;
-  // 200 issues + 200 five-write escalated effects + one Hub restart replay.
+  // 200 issues + 200 five-write escalated effects + Hub restarts.
   const BURST_TIMEOUT_MS = 30_000 + BURST_DECISIONS * 450;
 
   test(
@@ -634,7 +634,6 @@ describe("Hub Web Push end-to-end", () => {
         push: {
           vapid,
           lookup: PUBLIC_DNS,
-          coalesceMs: 60_000,
           sendRaw: async (req) => {
             sent.push(decryptPush(req.body, device));
             return { status: 201, retryAfterHeader: null };
@@ -661,6 +660,11 @@ describe("Hub Web Push end-to-end", () => {
         }),
       );
 
+      // Seed the delivery cursor, then stop the worker while writing the burst.
+      // Its periodic retry sweep could otherwise drain a partially written batch.
+      await pushOf(hub).flush();
+      await pushOf(hub).stop();
+
       const { hostId, incarnation } = host.state.current();
       const journalState = {
         seq: 0,
@@ -682,6 +686,8 @@ describe("Hub Web Push end-to-end", () => {
         );
       }
 
+      expect(sent).toHaveLength(0);
+      await hub.restart();
       await pushOf(hub).flush();
       expect(sent).toHaveLength(1);
       expect(sent[0]?.kind).toBe("need-parked");
