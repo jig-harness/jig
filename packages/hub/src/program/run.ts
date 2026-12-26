@@ -115,8 +115,8 @@ import {
 } from "../push/runtime.ts";
 import { preparePushSeed } from "../push/seed.ts";
 
-function viewerPickupLabels(source: IssueSource | undefined): string[] {
-  return [source?.pickupLabel, source?.linear?.pickupLabel].filter(
+function viewerPickupLabels(s: IssueSource | undefined): string[] {
+  return [s?.pickupLabel, s?.linear?.pickupLabel, s?.jira?.pickupLabel].filter(
     (label) => label !== undefined,
   );
 }

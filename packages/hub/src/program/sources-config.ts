@@ -16,6 +16,7 @@ import {
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import type { ConnectorRepository } from "../identity/connector-grant.ts";
 import type { GithubRepository } from "../intake/github-reader.ts";
+import type { JiraProject } from "../intake/jira-facts.ts";
 import {
   mappedRepositories,
   type TeamRepositories,
@@ -101,22 +102,49 @@ export interface SourcesConfig {
      * one chosen by the issue's label. */
     readonly teamRepositories?: Readonly<Record<string, TeamRepositories>>;
   };
+  /** One Jira Cloud site, which the Hub only reads. */
+  readonly jira?: SourceAccess & {
+    readonly tokenFile: string;
+    readonly cloudId: string;
+    /** Where people open its issues. Nothing is read from this address. */
+    readonly site: string;
+    readonly projects: readonly JiraProject[];
+    /** An open Jira issue with this label may be offered without a command. */
+    readonly pickupLabel?: string;
+  };
 }
 
 /** One configured source, with its kind. */
 export type TypedSource =
   | ({ readonly kind: "github" } & NonNullable<SourcesConfig["github"]>)
-  | ({ readonly kind: "linear" } & NonNullable<SourcesConfig["linear"]>);
+  | ({ readonly kind: "linear" } & NonNullable<SourcesConfig["linear"]>)
+  | ({ readonly kind: "jira" } & NonNullable<SourcesConfig["jira"]>);
+
+/** The sources of one configuration, without what binds them. */
+type Sources = Pick<SourcesConfig, "github" | "linear" | "jira">;
 
 /** The configured sources as a list. What the Hub does for every source goes
  * over this list and chooses by kind, so another kind is added here once. */
 export const typedSources = ({
   github,
   linear,
-}: Pick<SourcesConfig, "github" | "linear">): readonly TypedSource[] => [
+  jira,
+}: Sources): readonly TypedSource[] => [
   ...(github ? [{ kind: "github", ...github } as const] : []),
   ...(linear ? [{ kind: "linear", ...linear } as const] : []),
+  ...(jira ? [{ kind: "jira", ...jira } as const] : []),
 ];
+
+/** A site as a source instance. Its cloud ID stays when it is renamed. */
+export const jiraInstanceId = ({
+  cloudId,
+}: Pick<NonNullable<SourcesConfig["jira"]>, "cloudId">) => `jira.${cloudId}`;
+
+/** The one address that takes the token of an app for a site. */
+export const jiraBase = ({
+  cloudId,
+}: Pick<NonNullable<SourcesConfig["jira"]>, "cloudId">) =>
+  `https://api.atlassian.com/ex/jira/${cloudId}`;
 
 const same = (value: string) => value;
 
@@ -369,6 +397,53 @@ function linearSource(value: unknown) {
   };
 }
 
+const CLOUD_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
+const JIRA_SITE = /^https:\/\/[a-z0-9][a-z0-9-]{0,62}\.atlassian\.net$/;
+const JIRA_PROJECT_ID = /^[1-9]\d{0,18}$/;
+const JIRA_PROJECT_KEY = /^[A-Z][A-Z0-9_]{0,63}$/;
+
+const matching = (value: unknown, form: RegExp, what: string): string =>
+  typeof value === "string" && form.test(value)
+    ? value
+    : fail(`Invalid Jira ${what}`);
+
+function jiraProjects(value: unknown): readonly JiraProject[] {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return fail("Invalid Jira projects");
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length === 0 || entries.length > MAX_SUBJECTS)
+    return fail("Invalid Jira projects");
+  const projects = entries.map(([projectId, project]) => {
+    exact(project, ["key", "repositoryId"]);
+    return {
+      projectId: matching(projectId, JIRA_PROJECT_ID, "project ID"),
+      key: matching(project.key, JIRA_PROJECT_KEY, "project key"),
+      repositoryId: contractId(project.repositoryId, "repositoryId"),
+    };
+  });
+  return new Set(projects.map(({ key }) => key)).size === projects.length
+    ? projects
+    : fail("Two Jira projects have the same key");
+}
+
+function jiraSource(value: unknown) {
+  const { pickupLabel, ...source } = Object(value) as Record<string, unknown>;
+  exact(source, ["tokenFile", "callsPerHour", "cloudId", "site", "projects"]);
+  const label = pickupLabel === undefined ? undefined : labelName(pickupLabel);
+  // Jira takes no label with a space, so nothing would ever be marked with one.
+  if (label !== undefined && /\s/.test(label))
+    return fail("Invalid pickupLabel");
+  return {
+    webhookSecretFiles: [],
+    tokenFile: path(source.tokenFile),
+    callsPerHour: callsPerHourOf(source.callsPerHour),
+    cloudId: matching(source.cloudId, CLOUD_ID, "cloudId"),
+    site: matching(source.site, JIRA_SITE, "site"),
+    projects: jiraProjects(source.projects),
+    ...(label === undefined ? {} : { pickupLabel: label }),
+  };
+}
+
 function registries(value: unknown): readonly ConfiguredRegistry[] {
   const parsed = parseRegistryConfiguration({ registries: value });
   if (!parsed.ok) return fail("Invalid registries");
@@ -457,12 +532,32 @@ function checkLinear(config: SourcesConfig): void {
         fail("teamRepositories names an unconfigured repository");
 }
 
+/** Each Jira project goes to a configured repository. The Hub keeps the binding
+ * of a project itself, and tells it from a Linear team by its ID. */
+function checkJira({ github, linear, jira, registries }: SourcesConfig): void {
+  if (!jira) return;
+  for (const { projectId, repositoryId } of jira.projects) {
+    if (!github?.repositories.some((one) => one.repositoryId === repositoryId))
+      fail("A Jira project names an unconfigured repository");
+    if (linear?.teamIds.includes(projectId))
+      fail("A Jira project has the ID of a Linear team");
+  }
+  const instanceId = jiraInstanceId(jira);
+  if (
+    registries.some(({ location }) =>
+      location.trackerInstanceIds.includes(instanceId),
+    )
+  )
+    fail("A registry cannot hold the bindings of a Jira site");
+}
+
 export function readSources(value: unknown): SourcesConfig {
   if (!value || typeof value !== "object" || Array.isArray(value))
     return fail("Invalid sources");
   const {
     github,
     linear,
+    jira,
     checkpointKeys: keys,
     breakers: declared,
     registryTokenFile: shared,
@@ -470,7 +565,7 @@ export function readSources(value: unknown): SourcesConfig {
     ...rest
   } = value as Record<string, unknown>;
   exact(rest, []);
-  if (github === undefined && linear === undefined)
+  if (github === undefined && linear === undefined && jira === undefined)
     return fail("The sources name neither github nor linear");
   const named = registries(listed);
   const forge = github === undefined ? undefined : githubSource(github);
@@ -485,9 +580,11 @@ export function readSources(value: unknown): SourcesConfig {
     ...registryFile,
     ...(forge === undefined ? {} : { github: forge }),
     ...(linear === undefined ? {} : { linear: linearSource(linear) }),
+    ...(jira === undefined ? {} : { jira: jiraSource(jira) }),
   };
   for (const { location } of named) registryTokenFile(config, location.ownerId);
   checkLinear(config);
+  checkJira(config);
   return config;
 }
 
@@ -506,6 +603,12 @@ function subjectsOf(source: TypedSource): readonly SourceSubject[] {
         trackerInstanceId: source.organizationId,
         trackerNamespace,
       }));
+    case "jira":
+      return source.projects.map(({ projectId }) => ({
+        kind: "tracker",
+        trackerInstanceId: jiraInstanceId(source),
+        trackerNamespace: projectId,
+      }));
   }
 }
 
@@ -523,15 +626,25 @@ export const targetOf = ({
   repoId: repositoryId,
 });
 
-/** The configured repositories a team maps to: the default first, then by label. */
+/** Where the issues of a Linear team or a Jira project go. */
+export const namespaceMapping = (
+  { linear, jira }: Sources,
+  namespace: string,
+): TeamRepositories | undefined =>
+  linear?.teamRepositories?.[namespace] ??
+  jira?.projects.find(({ projectId }) => projectId === namespace)?.repositoryId;
+
+/** The configured repositories that a Linear team or a Jira project maps to:
+ * the default first, then by label. */
 export const teamTargets = (
-  { github, linear }: Pick<SourcesConfig, "github" | "linear">,
+  sources: Sources,
   teamId: string,
 ): readonly GithubRepository[] =>
-  mappedRepositories(linear?.teamRepositories?.[teamId]).flatMap(
+  mappedRepositories(namespaceMapping(sources, teamId)).flatMap(
     (id) =>
-      github?.repositories.find(({ repositoryId }) => repositoryId === id) ??
-      [],
+      sources.github?.repositories.find(
+        ({ repositoryId }) => repositoryId === id,
+      ) ?? [],
   );
 
 /** The target repositories of a mapped tracker subject: undefined when it is
@@ -585,6 +698,9 @@ export const mergeRepositories = (config: SourcesConfig | undefined) =>
       inRegistry: !!config?.registries.some(
         ({ location }) => location.ownerId === ownerId,
       ),
+      ...(config?.jira
+        ? { issueSites: { [jiraInstanceId(config.jira)]: config.jira.site } }
+        : {}),
     }),
   );
 
@@ -640,11 +756,23 @@ function appToken({
   };
 }
 
-/** Read the webhook secrets, and prove that every token can be read. */
+/** Check a token file that can still be missing: the other sources do not wait
+ * for it. */
+function laterToken(file: string): void {
+  try {
+    storedToken(file, 0o600);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+
+/** Read the webhook secrets, and prove that every token that has to be there
+ * can be read. */
 export function readSourceSecrets(config: SourcesConfig): SourceSecrets {
-  const { github, linear, registryTokenFile: shared } = config;
+  const { github, linear, jira, registryTokenFile: shared } = config;
   if (shared !== undefined) storedToken(shared);
   if (linear) storedToken(linear.tokenFile, 0o600);
+  if (jira) laterToken(jira.tokenFile);
   // A link or a copy would give one owner's credential to another as well.
   const owners = (github?.owners ?? []).map(
     ({ tokenFile }) => storedToken(tokenFile).token,
