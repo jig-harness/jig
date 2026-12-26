@@ -2,19 +2,26 @@
 // that was cut off still holds the lock on the decisions: one start waits and
 // then serves, and it never takes the store from a Hub that serves.
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { SQL } from "bun";
 import {
   type Program,
   provisionAnchor,
-  withProgram,
+  shareProgramBuilds,
 } from "./hub-program-install.ts";
 import { sendRequest } from "./hub-server-wire.ts";
 import { disposableDatabase } from "./postgres-test-database.ts";
 
 const address = process.env.JIG_HUB_POSTGRES_TEST_URL;
+const withProgram = shareProgramBuilds();
 const LOCK = "SELECT pg_advisory_xact_lock(hashtext('jig-hub-decisions'))";
 
 async function readiness(feed: string) {
@@ -193,6 +200,38 @@ function saying({ cwd }: Program) {
   return { preload, env: { SAID: join(cwd, "said") } };
 }
 
+/** Observe the startup backoff after the refusal has been announced. The
+ * program clock can then finish an armed wait after the test moves the fault. */
+function watchBackoff(program: Program) {
+  const { cwd, clock } = program;
+  const { env } = saying(program);
+  const backoffs = join(cwd, "startup-backoffs");
+  writeFileSync(backoffs, "");
+  const preload = join(cwd, "startup-backoff.js");
+  writeFileSync(
+    preload,
+    `${SAYS}
+const { existsSync } = require("node:fs");
+const schedule = globalThis.setTimeout;
+globalThis.setTimeout = Object.assign((run, ms, ...args) => {
+  const timer = schedule(run, ms, ...args);
+  if ((ms === 5000 || ms === 15000) && existsSync(process.env.SAID))
+    appendFileSync(process.env.BACKOFFS, ms + "\\n");
+  return timer;
+}, schedule);
+`,
+  );
+  clock.movesTimers();
+  return {
+    preload,
+    env: { ...env, BACKOFFS: backoffs },
+    wait: (ms: number) =>
+      until(`a startup backoff of ${ms} ms`, () =>
+        readFileSync(backoffs, "utf8").split("\n").includes(String(ms)),
+      ),
+  };
+}
+
 test.skipIf(!address).each([
   ["database", { database: true, log: false }],
   ["log", { database: false, log: true }],
@@ -203,25 +242,23 @@ test.skipIf(!address).each([
     await withProgram(async (program) => {
       await using store = await postgresStore(program, where);
       const { overrides } = store;
-      const { serve } = program;
+      const { serve, clock } = program;
       await provision(program, overrides);
       await serve(async ({ feed }) => expect(await readiness(feed)).toBe(200), {
         overrides,
       });
       store.shut();
-      const says = saying(program);
-      // Said with the first failure, long before the server is back.
-      const back = until("the start says so", () =>
-        existsSync(says.env.SAID),
-      ).then(async () => {
-        await Bun.sleep(2_000);
-        store.open();
-      });
-      const lines = await serve(
+      const says = watchBackoff(program);
+      const start = serve(
         async ({ feed }) => expect(await readiness(feed)).toBe(200),
         { overrides, ...says, startMs: 60_000 },
       );
-      await back;
+      const back = says.wait(5_000).then(() => {
+        // Both the first attempt and its first retry met the outage.
+        store.open();
+        clock.set(5_000);
+      });
+      const [lines] = await Promise.all([start, back]);
       expect(pausesOf(lines)).toEqual([
         expect.objectContaining({ needs: "nothing" }),
       ]);
@@ -242,10 +279,10 @@ test.skipIf(!address)(
         log: false,
       });
       const { overrides, direct } = store;
-      const { serve } = program;
+      const { serve, clock } = program;
       await provision(program, overrides);
       await serve(async () => undefined, { overrides });
-      const says = saying(program);
+      const says = watchBackoff(program);
       const { held, letGo, session, close } = holdLock(direct);
       try {
         await Promise.race([held, session]);
@@ -257,18 +294,17 @@ test.skipIf(!address)(
           },
           { overrides, ...says, startMs: 60_000 },
         );
-        await Promise.race([
-          start,
-          until("the start says so", () => existsSync(says.env.SAID)),
-        ]);
-        await Bun.sleep(3_000);
+        await Promise.race([start, says.wait(5_000)]);
         expect(served).toBe(false);
         letGo();
         expect(await session).toBe(1);
-        // The lock is free, and the session is still there.
-        await Bun.sleep(6_000);
+        // Make the next check while the lock is free and the session is still
+        // open. It must schedule another wait for that same session.
+        clock.set(5_000);
+        await Promise.race([start, says.wait(15_000)]);
         expect(served).toBe(false);
         await close();
+        clock.set(20_000);
         expect(pausesOf(await start)).toEqual([
           expect.objectContaining({ needs: "nothing", problem: "55P03" }),
         ]);
