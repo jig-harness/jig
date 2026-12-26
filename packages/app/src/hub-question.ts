@@ -6,6 +6,7 @@ import type {
   ViewerInboxItem,
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
+import { mayOperate } from "./hub-actions.ts";
 import type { LiveState } from "./live-viewer.ts";
 
 export type Option = ViewerDecision["framing"]["call"]["options"][number];
@@ -42,11 +43,9 @@ export function hubDecision(
 }
 
 /** Whoever may operate the repository's work, as a person. */
-export function mayAnswer({ authority }: LiveState): boolean {
+export function mayAnswer(state: LiveState, repoId: string): boolean {
   return (
-    authority?.principalKind === "human" &&
-    authority.capabilities.includes("work.operate") &&
-    authority.capabilities.includes("work.read")
+    state.authority?.principalKind === "human" && mayOperate(state, repoId)
   );
 }
 

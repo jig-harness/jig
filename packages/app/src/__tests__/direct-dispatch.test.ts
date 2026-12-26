@@ -162,6 +162,27 @@ async function openHosted(options?: {
   return { fixture, actions, calls, confirm, reload };
 }
 
+test("hosted Dispatch is hidden where the viewer only reads the repository", async () => {
+  const { fixture, actions } = await openHosted();
+  try {
+    expect(find(actions.root, "Dispatch")?.disabled).toBe(false);
+    actions.update(
+      fixture.set({
+        authority: {
+          ...hello,
+          githubPickupLabel: "jig:hub-pickup",
+          repositories: [REPO, "example/other"],
+          operateRepositories: ["example/other"],
+        },
+      }),
+      hostedRow,
+    );
+    expect(find(actions.root, "Dispatch")).toBeUndefined();
+  } finally {
+    actions.dispose();
+  }
+});
+
 test("hosted Dispatch sends work.dispatch to the Hub first, then adds jig:hub-pickup on GitHub", async () => {
   const order: string[] = [];
   const { fixture, actions, calls, confirm } = await openHosted({

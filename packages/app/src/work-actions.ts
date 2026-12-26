@@ -3,7 +3,7 @@
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { mayStartAgain } from "./direct-dispatch.ts";
 import { h } from "./dom.ts";
-import { HubActions } from "./hub-actions.ts";
+import { HubActions, mayOperate } from "./hub-actions.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import {
   dispatchFault,
@@ -20,7 +20,7 @@ function isDispatchable(row: ViewerRowUpdate, state: LiveState): boolean {
   const { authority } = state;
   return (
     authority?.principalKind === "human" &&
-    authority.capabilities.includes("work.operate") &&
+    mayOperate(state, row.repoId) &&
     (row.state === "waiting" || row.state === "stopped") &&
     (row.driveState === undefined ||
       row.driveState === "held" ||
