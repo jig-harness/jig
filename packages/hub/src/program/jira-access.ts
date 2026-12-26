@@ -2,8 +2,8 @@
 // Jira issue is offered.
 //
 // The rule: a period starts when the token file holds another token, holds
-// none, or Jira refuses the token (401 to any read; 403 or 404 to a read of the
-// whole site). The site is readable once each of `JIRA_SITE_READS` was begun
+// none, or Jira refuses the token (401 to any read; non-quota 403 or 404 to a
+// read of the whole site). The site is readable once each of `JIRA_SITE_READS` was begun
 // and answered usably within the current period. An answer to a read from an
 // earlier period changes nothing, whatever order the answers come in.
 import type { Fetch } from "../adapters/sources/http.ts";
