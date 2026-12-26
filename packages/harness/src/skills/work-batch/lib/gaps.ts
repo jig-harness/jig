@@ -15,6 +15,7 @@
 
 import { withScreenCoverage } from "../../../shared/facet-screens.ts";
 import { JIRA_TIMEOUT_MS } from "../../../shared/tracker/jira/transport.ts";
+import { swallow } from "../../../../../../plugin/shared/errors.ts";
 import { carriedLabel } from "../../../../../../plugin/shared/pr-labels/projection.ts";
 import { currentMs } from "../../../../../../plugin/shared/time.ts";
 import type {
@@ -172,7 +173,13 @@ export async function readPool(
     );
     return {
       issues,
-      sizeGaps: await batchScreens(tracker, policy, sizeGaps, allowance),
+      sizeGaps: await batchScreens(
+        tracker,
+        policy,
+        sizeGaps,
+        allowance,
+        warnings,
+      ),
     };
   } catch (err) {
     warnings.push(
@@ -246,20 +253,59 @@ export function batchScreenAllowance(total = JIRA_TIMEOUT_MS) {
 }
 export type BatchScreenAllowance = ReturnType<typeof batchScreenAllowance>;
 
+function screenCheckWarning(
+  failed: ReadonlyArray<{ identifier: string; message: string }>,
+): string {
+  const shown = failed
+    .slice(0, 5)
+    .map((f) => sanitizeForDisplay(f.identifier))
+    .join(", ");
+  const more = failed.length > 5 ? ` and ${failed.length - 5} more` : "";
+  const reasons = [
+    ...new Set(
+      failed.map(
+        (f) => sanitizeForDisplay(f.message).trim() || "unknown error",
+      ),
+    ),
+  ];
+  const detail =
+    reasons.length <= 2
+      ? reasons.join("; ")
+      : `${reasons.slice(0, 2).join("; ")}; and ${reasons.length - 2} more error(s)`;
+  const noun =
+    failed.length === 1 ? "its edit screen offers" : "their edit screens offer";
+  return `screen check failed for ${shown}${more} (${detail}); whether ${noun} size is unknown`;
+}
+
 /** Check only the fields whose absence can lead to advice about batching. */
 export async function batchScreens(
   tracker: Tracker,
   policy: BatchPolicy,
   issues: PoolIssue[],
   allowance: BatchScreenAllowance,
-) {
+  warnings?: string[],
+): Promise<PoolIssue[]> {
   if (!policy.facets || !tracker.unavailableFacets) return issues;
-  return allowance(async (signal) => {
-    const checked: PoolIssue[] = [];
-    for (const issue of issues)
-      checked.push(await withScreenCoverage(tracker, issue, signal, ["size"]));
-    return checked;
+  const failed: Array<{ identifier: string; message: string }> = [];
+  const checked = await allowance(async (signal) => {
+    const out: PoolIssue[] = [];
+    for (const issue of issues) {
+      try {
+        out.push(await withScreenCoverage(tracker, issue, signal, ["size"]));
+      } catch (err) {
+        swallow(err, `work-batch screen check failed for ${issue.identifier}`);
+        failed.push({
+          identifier: issue.identifier,
+          message: err instanceof Error ? err.message : String(err),
+        });
+        out.push(issue);
+      }
+    }
+    return out;
   });
+  if (failed.length > 0 && warnings !== undefined)
+    warnings.push(screenCheckWarning(failed));
+  return checked;
 }
 
 /** A seed or fixed member may be outside the sized pool. */

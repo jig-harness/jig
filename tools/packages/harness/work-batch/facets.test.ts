@@ -10,6 +10,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../../../../packages/harness/src/skills/work-batch/candidates.ts";
 import {
+  batchScreenAllowance,
+  batchScreens,
+} from "../../../../packages/harness/src/skills/work-batch/lib/gaps.ts";
+import {
   describeReason,
   excludeReason,
 } from "../../../../packages/harness/src/skills/work-batch/lib/eligibility.ts";
@@ -100,6 +104,127 @@ describe("the pool, by the size facet", () => {
     expect(ids(p.candidates)).toEqual(["ENG-10"]);
     expect(p.labellingGaps.map((g) => [g.identifier, g.missing])).toEqual([
       ["ENG-11", ["priority"]],
+    ]);
+  });
+
+  it("keeps batchable epic children and checks later unsized children when one child screen lookup fails", async () => {
+    const epic = faceted("ENG-9", { labels: [...base, "epic"], isEpic: true });
+    const tracker = fakeTracker([epic], {
+      children: {
+        "ENG-9": [
+          faceted("ENG-10"),
+          faceted("ENG-11", { size: null, nativeType: "Bug" }),
+          faceted("ENG-12", { size: null, nativeType: "Sub-task" }),
+          faceted("ENG-13"),
+        ],
+      },
+    });
+    const lookedUp: string[] = [];
+    tracker.unavailableFacets = async (_type, _facets, key) => {
+      lookedUp.push(key ?? "");
+      if (key === "ENG-11") throw new Error("500 Internal Server Error");
+      if (key === "ENG-12") return ["size"];
+      return [];
+    };
+    const p = await run(tracker, catalog(), F, "ENG-9", opts(), root());
+    expect(ids(p.candidates)).toEqual(["ENG-10", "ENG-13"]);
+    expect(lookedUp).toEqual(["ENG-11", "ENG-12"]);
+    expect(p.excluded).toEqual([
+      expect.objectContaining({
+        identifier: "ENG-11",
+        reason: { kind: "not-batchable-size", size: null },
+      }),
+      expect.objectContaining({
+        identifier: "ENG-12",
+        reason: { kind: "not-batchable-size", size: null, unavailable: true },
+      }),
+    ]);
+    expect(p.warnings).toEqual([expect.stringContaining("ENG-11")]);
+    expect(p.warnings[0]).toContain("500 Internal Server Error");
+  });
+
+  it("keeps batchable children and warns without calling later screens when one child screen lookup times out", async () => {
+    const tracker = fakeTracker([]);
+    const lookedUp: string[] = [];
+    tracker.unavailableFacets = async (_type, _facets, key, signal) => {
+      lookedUp.push(key ?? "");
+      return await new Promise<Array<"priority" | "type" | "size">>(
+        (_resolve, reject) => {
+          signal?.addEventListener(
+            "abort",
+            () => reject(signal.reason ?? new Error("aborted")),
+            { once: true },
+          );
+        },
+      );
+    };
+    const warnings: string[] = [];
+    const checked = await batchScreens(
+      tracker,
+      F,
+      [
+        faceted("ENG-10"),
+        faceted("ENG-11", { size: null, nativeType: "Bug" }),
+        faceted("ENG-12", { size: null, nativeType: "Bug" }),
+        faceted("ENG-13"),
+      ],
+      batchScreenAllowance(25),
+      warnings,
+    );
+    expect(checked.map((i) => i.identifier)).toEqual([
+      "ENG-10",
+      "ENG-11",
+      "ENG-12",
+      "ENG-13",
+    ]);
+    expect(lookedUp).toEqual(["ENG-11"]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("ENG-11");
+    expect(warnings[0]).toContain("ENG-12");
+  });
+
+  it("keeps remaining labelling gaps when one gap screen lookup fails during readPool", async () => {
+    const tracker = fakeTracker([
+      faceted("ENG-1"),
+      faceted("ENG-2", { size: null, nativeType: "Bug" }),
+      faceted("ENG-3", { size: null, nativeType: "Sub-task" }),
+      faceted("ENG-4", { size: null, nativeType: "Task" }),
+    ]);
+    tracker.unavailableFacets = async (_type, _facets, key) => {
+      if (key === "ENG-2") throw new Error("403 Forbidden");
+      if (key === "ENG-3") return ["size"];
+      return [];
+    };
+    const p = await run(tracker, catalog(), F, "billing", opts(), root());
+    expect(ids(p.candidates)).toEqual(["ENG-1"]);
+    expect(p.labellingGaps.map((g) => [g.identifier, g.missing])).toEqual([
+      ["ENG-2", ["size"]],
+      ["ENG-4", ["size"]],
+    ]);
+    expect(p.warnings).toEqual([expect.stringContaining("ENG-2")]);
+    expect(p.warnings[0]).toContain("403 Forbidden");
+  });
+
+  it("caps listed keys, deduplicates errors, and sanitizes control characters when many screen lookups fail", async () => {
+    const tracker = fakeTracker([]);
+    const issues = Array.from({ length: 6 }, (_, i) =>
+      faceted(`ENG-${i + 1}`, { size: null, nativeType: "Bug" }),
+    );
+    tracker.unavailableFacets = async (_type, _facets, key) => {
+      if (key === "ENG-2") throw new Error("502\nBad\u001b[31m Gateway");
+      throw new Error("500 Internal Server Error");
+    };
+    const warnings: string[] = [];
+    const checked = await batchScreens(
+      tracker,
+      F,
+      issues,
+      batchScreenAllowance(),
+      warnings,
+    );
+    expect(checked).toHaveLength(6);
+    expect(warnings).toEqual([
+      "screen check failed for ENG-1, ENG-2, ENG-3, ENG-4, ENG-5 and 1 more (500 Internal Server Error; 502Bad[31m Gateway); whether their edit screens offer size is unknown",
     ]);
   });
 });
