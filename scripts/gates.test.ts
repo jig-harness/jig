@@ -1201,7 +1201,7 @@ test("the changelog must carry the current plugin version, and every change note
   expect(checkChangelog(dir, base)).toBe(0);
   manifest("codex", "1.3.0");
   expect(checkChangelog(dir, base)).toBe(1);
-  // Jig's own changelog: the check-changelog stage (scripts/gates-plan.test.ts).
+  // Jig's own changelog: its gate stage (gates-plan.test.ts checks the wiring).
 });
 
 test("Jig's workflows pass the PR-target safety lint, and an unsafe one fails it", () => {

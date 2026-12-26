@@ -82,6 +82,18 @@ test("the gate set prepares the protocol before the cheap stages", async () => {
   ]);
 });
 
+test("the changelog stage runs the changelog check on the repository", async () => {
+  // gates.test.ts checks the rules on a fixture; this stage is where Jig's own
+  // changelog and notes are checked, in the CI checks leg.
+  const { CHECKS } = await import("./gates.ts");
+  const { checkChangelog } = await import("./check-changelog.ts");
+  const stage = CHECKS.find(
+    ({ name }) => name === "bun scripts/check-changelog.ts",
+  );
+  const runs: unknown = stage && "check" in stage ? stage.check : null;
+  expect(runs).toBe(checkChangelog);
+});
+
 test("the website sync stage rejects malformed records without Git history", async () => {
   const { CHECKS } = await import("./gates.ts");
   const stage = CHECKS.find(

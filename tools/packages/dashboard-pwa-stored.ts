@@ -24,26 +24,27 @@ declare const indexedDB: {
   };
 };
 
-/** Whether the page has kept a view. */
-export function storedViewExists(): Promise<boolean> {
+/** Whether the page has kept a view; null when the read failed. */
+export function storedViewExists(): Promise<boolean | null> {
   return new Promise((resolve) => {
     const open = indexedDB.open("jig-relay-view");
     open.onupgradeneeded = () => open.transaction?.abort();
     open.onerror = () => resolve(false);
     open.onsuccess = () => {
       const db = open.result;
-      // A read that fails answers no, so the wait asks again.
+      // A read that fails answers null: not a yes, and not the no of a
+      // page that kept nothing.
       let read: ViewRead;
       try {
         read = db.transaction("head").objectStore("head").get("view");
       } catch {
         db.close();
-        resolve(false);
+        resolve(null);
         return;
       }
       read.onerror = () => {
         db.close();
-        resolve(false);
+        resolve(null);
       };
       read.onsuccess = () => {
         db.close();
@@ -53,8 +54,9 @@ export function storedViewExists(): Promise<boolean> {
   });
 }
 
-/** Whether the kept view holds Work's active page for both mine and everyone. */
-export function storedWorkChoices(): Promise<boolean> {
+/** Whether the kept view holds Work's active page for both mine and
+ * everyone; null when the read failed. */
+export function storedWorkChoices(): Promise<boolean | null> {
   return new Promise((resolve) => {
     const open = indexedDB.open("jig-relay-view");
     open.onupgradeneeded = () => open.transaction?.abort();
@@ -66,12 +68,12 @@ export function storedWorkChoices(): Promise<boolean> {
         read = db.transaction("head").objectStore("head").get("view");
       } catch {
         db.close();
-        resolve(false);
+        resolve(null);
         return;
       }
       read.onerror = () => {
         db.close();
-        resolve(false);
+        resolve(null);
       };
       read.onsuccess = () => {
         db.close();
@@ -98,11 +100,11 @@ export function storedWorkChoices(): Promise<boolean> {
  * three of those. */
 export async function untilStored(
   page: Page,
-  stored: () => Promise<boolean>,
+  stored: () => Promise<boolean | null>,
 ): Promise<void> {
   const by = performance.now() + 30_000;
   let kept = await page.evaluate(stored);
-  while (!kept && performance.now() < by) {
+  while (kept !== true && performance.now() < by) {
     await Bun.sleep(50);
     kept = await page.evaluate(stored);
   }
