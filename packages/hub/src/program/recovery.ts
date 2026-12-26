@@ -23,6 +23,7 @@ import { Refusal, checked, checkedAsync, primary } from "./failure.ts";
 import {
   connect,
   type Logger,
+  type Meet,
   type RecoveryConnection,
 } from "./recovery-connection.ts";
 
@@ -39,6 +40,8 @@ export interface RecoveryPorts {
   readonly onRehearsed?: NonNullable<HubRecoveryOptions["onRehearsed"]>;
   /** Runs after the rehearsal. What it refuses has changed nothing. */
   readonly beforeFence?: () => Promise<void>;
+  /** Told of the new fence once the log has confirmed it. */
+  readonly onFenced?: NonNullable<HubRecoveryOptions["onFenced"]>;
   /** The package that starts, for a handover that was prepared to it. */
   readonly hubDigest?: string;
   /** Inspects replayed decisions so Push keeps transition first positions. */
@@ -122,6 +125,7 @@ export async function recoverAuthority(
     onFailure,
     onRehearsed,
     beforeFence,
+    onFenced,
     hubDigest,
     pushTransitionKeys,
   }: RecoveryPorts,
@@ -175,6 +179,7 @@ export async function recoverAuthority(
     now: clock.wallMs,
     ...(hubDigest === undefined ? {} : { start: { hubDigest, cleanStop } }),
     ...(onFailure ? { onFailure } : {}),
+    ...(onFenced ? { onFenced } : {}),
     ...(pushTransitionKeys ? { pushTransitionKeys } : {}),
   };
   verified(
@@ -355,10 +360,16 @@ export async function connectRecovery(
   reason: Reason = "reconcile",
   checks: Pick<
     RecoveryPorts,
-    "onRehearsed" | "beforeFence" | "hubDigest" | "pushTransitionKeys"
+    | "onRehearsed"
+    | "beforeFence"
+    | "onFenced"
+    | "hubDigest"
+    | "pushTransitionKeys"
   > = {},
+  meet?: Meet,
 ) {
-  const connection = connect(source, logger);
+  const connection = connect(source, logger, meet);
+  const report = failures(logger);
   const { log, logPath } = connection;
   try {
     await using coordinator = connection.openCoordinator();
@@ -366,7 +377,10 @@ export async function connectRecovery(
       {
         log,
         coordinator,
-        onFailure: failures(logger),
+        onFailure(error, context) {
+          meet?.(error);
+          report(error, context);
+        },
         ...(logPath === undefined ? {} : { logPath }),
         ...checks,
       },
