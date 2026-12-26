@@ -226,6 +226,25 @@ test("a report that arrives late, before the rows already looked at, goes as wel
   expect(left(f, "stays")).toBe(LOOKED_AT);
 });
 
+test("a report that arrives late, in the millisecond of the last row looked at, goes as well", async () => {
+  using f = recoveryFixture();
+  const at = DAY_ONE + 13 * 3_600_000;
+  // The late report's event begins with "result","alpha", before these.
+  const m = await settledHub(f, [["stays-0", at], ...younger(1)]);
+  using _hub = m.hub;
+  await m.settle();
+  expect(
+    await m.report(ALPHA, {
+      completedAtMs: at,
+      runEvidence: runOf("late-1"),
+    }),
+  ).toMatchObject({ ok: true, changed: true });
+  expect(left(f, "late")).toBe(1);
+  await m.settle();
+  expect(left(f, "late")).toBe(0);
+  expect(left(f, "stays")).toBe(1);
+});
+
 test("rows go once a purge took what they stayed for", async () => {
   using f = recoveryFixture();
   const m = await settledHub(f, [
