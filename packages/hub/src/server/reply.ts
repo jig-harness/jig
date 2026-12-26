@@ -33,6 +33,7 @@ export interface ReplyContext {
   readonly signer: ReplySigner;
   readonly authority: HubOptions["authority"];
   readonly paused?: HubOptions["paused"];
+  readonly accepting: () => boolean;
   /** Refusals waiting to be signed under the authority's fence. */
   readonly refusals: { waiting: number };
   readonly now: () => number;
@@ -654,13 +655,19 @@ async function signingRefusal(
     );
     if (safeRefusal.ok) return safeRefusal.value;
   }
-  return frameRefusal(
-    context,
-    "host",
-    correlation,
-    requestFailure("recovery-paused"),
-    false,
-  );
+  // Signing may run out of its database budget after the decision committed.
+  // Report the temporary failure without another wait or an unfenced signature.
+  const unavailableWhileServing =
+    code === "unavailable" &&
+    context.accepting() &&
+    authority.serving?.() === true;
+  const refusal = unavailableWhileServing
+    ? {
+        ...requestFailure("hub-busy", 2_000),
+        reason: "The Hub could not sign the reply. Try again.",
+      }
+    : requestFailure("recovery-paused");
+  return frameRefusal(context, "host", correlation, refusal, false);
 }
 
 /** An unauthenticated caller can provoke refusals at no cost, and signing one

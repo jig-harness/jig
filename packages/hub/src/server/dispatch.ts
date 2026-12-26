@@ -110,7 +110,6 @@ export interface DispatchContext
   readonly lanes: ReturnType<typeof createLanes>;
   readonly challengeQuota: ReturnType<typeof createChallengeQuota>;
   readonly serviceWorker: boolean;
-  readonly accepting: () => boolean;
 }
 
 async function authenticate(

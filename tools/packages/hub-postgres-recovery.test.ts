@@ -1,10 +1,17 @@
 // The one coordinator over a PostgreSQL store: the same decisions leave the
 // same log and rows as over SQLite, and a Hub that dies at any step of a
 // decision comes back with what its log holds, and with nothing else.
+import type { JoinStatusRequest } from "@jig/protocol/contract";
 import { expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { expectSpawnKilled } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import type { AppendRecoveryEntry } from "../../packages/hub/src/recovery-log/port.ts";
+import {
+  type AppendRecoveryEntry,
+  EMPTY_RECOVERY_CHECKPOINT,
+} from "../../packages/hub/src/recovery-log/port.ts";
+import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
+import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
 import * as storage from "../../packages/hub/src/storage/index.ts";
 import { provisionPostgres } from "../../packages/hub/src/storage/postgres/connection.ts";
 import { RECORDED_TABLES } from "../../packages/hub/src/storage/row-changes.ts";
@@ -15,6 +22,8 @@ import {
   reserveLaunch,
 } from "../design/hub-storage-recovery-fixture.ts";
 import { pull } from "../design/hub-storage-read-fixture.ts";
+import { JOIN_POLL_TOKEN, MANIFEST_DIGEST } from "./hub-server-data.ts";
+import { sendRequest } from "./hub-server-wire.ts";
 import { cutProxy } from "./postgres-cut-proxy.ts";
 import { KILLS, NOW, openHub, second } from "./postgres-recovery-hub.ts";
 import { disposableDatabase } from "./postgres-test-database.ts";
@@ -120,6 +129,129 @@ const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 const positionOf = (hub: Pick<storage.RecoveredHubStorage, "partitionHead">) =>
   hub.partitionHead("directory")?.sequence;
+
+/** Use a host route with one database decision before the reply is signed. */
+async function serveDecision(authority: storage.RecoveredHubStorage) {
+  const loopback = { hostname: "127.0.0.1", port: 0 };
+  const packageDigest = "b".repeat(64);
+  const result = await startHub({
+    instanceId: initial.instanceId,
+    recoveryEpoch: initial.recoveryEpoch,
+    authority,
+    signingKey: generateKeyPairSync("ed25519").privateKey,
+    listeners: { host: loopback, webhooks: loopback, feed: loopback },
+    relay: new Map(),
+    startup: {
+      packageDigest,
+      expectedPackageDigest: packageDigest,
+      expectedManifestDigest: MANIFEST_DIGEST,
+      schemaVersion: HUB_SCHEMA_VERSION,
+      recovery: {
+        local: EMPTY_RECOVERY_CHECKPOINT,
+        anchor: EMPTY_RECOVERY_CHECKPOINT,
+        recoveryEpoch: initial.recoveryEpoch,
+        quarantineEndsAtMs: null,
+      },
+    },
+    auth: { enrollment: () => true },
+    handlers: {
+      host: {
+        async "join.status"({ message }) {
+          const { id, payload } = message as JoinStatusRequest;
+          const decision = await authority.recordDirectoryGrant(grant);
+          if (!decision.ok) throw new RequestRefusal("recovery-paused");
+          return {
+            status: 200,
+            message: {
+              kind: "join.status",
+              v: 1,
+              id: "joined",
+              replyTo: id,
+              payload: {
+                joinId: payload.joinId,
+                challenge: payload.challenge,
+                status: "pending",
+                retryMs: 3_000,
+              },
+            },
+          };
+        },
+      },
+    },
+  });
+  if (!result.ok) throw new Error(result.failure.reason);
+  return result.value;
+}
+
+for (const how of ["answer-lost", "request-lost"] as const)
+  test.skipIf(!address)(
+    `a host can tell whether a late COMMIT ${how === "answer-lost" ? "was stored" : "paused the Hub"}`,
+    async () => {
+      await using f = await prepared();
+      await using proxy = await cutProxy(f.database.url);
+      using authority = await openHub(proxy.url.href, f.anchor, {
+        timeoutMs: 2_000,
+        onFailure: () => undefined,
+      });
+      const server = await serveDecision(authority);
+      try {
+        await proxy.breakAt({ at: "COMMIT\0", how, delayAnswerMs: 1_500 });
+        const request = {
+          path: "/v1/join-status",
+          body: JSON.stringify({
+            kind: "join.status",
+            v: 1,
+            id: "join",
+            payload: {
+              joinId: "a".repeat(32),
+              pollToken: JOIN_POLL_TOKEN,
+              challenge: "c".repeat(43),
+            },
+          }),
+        };
+        const reply = await sendRequest(server.listeners.host, request);
+        const ready = await sendRequest(server.listeners.feed, {
+          path: "/ready",
+          method: "GET",
+        });
+        const kept = await f.database
+          .owner`SELECT grant_rev::int FROM access_revision WHERE p='directory' AND subject=${grant.subject}`;
+        const stored = how === "answer-lost";
+        expect(await proxy.broken()).toBe(true);
+        expect(ready.status).toBe(stored ? 200 : 503);
+        expect(kept).toEqual(stored ? [{ grant_rev: grant.revision }] : []);
+        expect(reply.status).toBe(503);
+        expect(reply.headers.map((value) => value.toLowerCase())).not.toContain(
+          "x-jig-signature",
+        );
+        const message = JSON.parse(reply.bytes.toString());
+        if (stored) {
+          expect(message).toMatchObject({
+            payload: {
+              code: "hub-busy",
+              reason: expect.stringContaining("Try again"),
+            },
+            meta: { retryMs: 2_000 },
+          });
+          const next = await sendRequest(server.listeners.host, request);
+          expect(next.status).toBe(200);
+          expect(next.headers.map((value) => value.toLowerCase())).toContain(
+            "x-jig-signature",
+          );
+          expect(positionOf(authority)).toBe(1);
+        } else {
+          expect(message.payload).toEqual({
+            code: "recovery-paused",
+            reason: "The Hub cannot verify its recovery state",
+          });
+          expect(message.meta.retryMs).toBeUndefined();
+        }
+      } finally {
+        await server.stop();
+      }
+    },
+    30_000,
+  );
 
 test.skipIf(!address)(
   "the same decisions leave the same log entries and rows as over SQLite, and each engine restores the other's log",

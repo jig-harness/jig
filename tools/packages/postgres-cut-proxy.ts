@@ -19,6 +19,8 @@ export interface Break {
     | "closed-before"
     /** The connection closes when the server has answered. */
     | "closed-after";
+  /** Deliver a withheld answer after this delay, if the client is still there. */
+  readonly delayAnswerMs?: number;
   /** Whether later connections are refused as well. */
   readonly alone?: boolean;
   /** A second break, once this one has happened. */
@@ -62,13 +64,14 @@ function serve(server: { hostname: string; port: number }) {
     state: State;
     upstream?: Bun.Socket<undefined>;
     readonly early: Buffer[];
+    delayAnswerMs: number | undefined;
   }
   const listener = Bun.listen<Pair>({
     hostname: "127.0.0.1",
     port: 0,
     socket: {
       async open(client) {
-        client.data = { state: "open", early: [] };
+        client.data = { state: "open", early: [], delayAnswerMs: undefined };
         if (refusing) return void client.end();
         const pair = client.data;
         pair.upstream = await Bun.connect({
@@ -77,6 +80,12 @@ function serve(server: { hostname: string; port: number }) {
             data(_socket, bytes) {
               if (pair.state === "closing") client.end();
               else if (pair.state === "open") client.write(bytes);
+              else if (pair.delayAnswerMs !== undefined) {
+                const answer = Buffer.from(bytes);
+                setTimeout(() => {
+                  if (pair.delayAnswerMs !== undefined) client.write(answer);
+                }, pair.delayAnswerMs).unref();
+              }
             },
             close: () => void client.end(),
           },
@@ -99,13 +108,16 @@ function serve(server: { hostname: string; port: number }) {
             return void client.end();
           }
           pair.state = found.how === "answer-lost" ? "silent" : "closing";
+          pair.delayAnswerMs = found.delayAnswerMs;
         }
         if (pair.upstream) pair.upstream.write(bytes);
         else pair.early.push(Buffer.from(bytes));
       },
       // A silent network tells the server nothing about the client either.
       close: ({ data }) => {
-        if (data.state === "open" || data.state === "closing")
+        const delayed = data.delayAnswerMs !== undefined;
+        data.delayAnswerMs = undefined;
+        if (delayed || data.state === "open" || data.state === "closing")
           data.upstream?.end();
       },
     },

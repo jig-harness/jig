@@ -356,7 +356,7 @@ export interface HubOptions {
     | "signAdmission"
     | "signReservation"
   > &
-    Partial<Pick<RecoveredHubStorage, "isWriting">>;
+    Partial<Pick<RecoveredHubStorage, "isWriting" | "serving">>;
   readonly auth?: HubAuth;
   readonly handlers?: HubHandlers;
   readonly lanes?: HubLanes;
