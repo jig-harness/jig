@@ -148,6 +148,8 @@ const PACKAGE_FORMS = [
   /^bun tools\/formal\/check-formal\.ts --check$/,
   // The slow runner note: it reads the failure records of the jobs before it.
   /^bun scripts\/slow-runner\/run\.ts(?: [\w"$./-]+)*$/,
+  // The recorded test times: read before the tests and refreshed after them.
+  /^bun scripts\/test-timings\.ts (?:check|refresh)(?: [\w"$./-]+)+$/,
   // The proof-routing step: it only lists the changed catalog's name.
   /^git diff --name-only [\w./^-]+(?: [\w./^-]+)*$/,
 ];
@@ -271,7 +273,7 @@ export function runsOf(script: Script): Runs | null {
 
 /** The actions a job sets itself up with, none of which runs a test. */
 export const QUIET_ACTION =
-  /^(?:actions\/(?:checkout|cache|upload-artifact|download-artifact)|jdx\/mise-action)@/;
+  /^(?:actions\/(?:checkout|cache(?:\/(?:restore|save))?|upload-artifact|download-artifact)|jdx\/mise-action)@/;
 
 /** What could bring a repository's files to a job that checks none out. */
 const FETCHES = /\b(?:git|gh repo|tar|unzip|docker|(?:ba)?sh)\b/;
