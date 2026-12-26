@@ -324,11 +324,11 @@ The explicit `--rules-file-pointer` opt-in records that mode and requires a read
   matched against `contextBundles[]` by ID, commit and role, refusing missing, extra or duplicate
   mounts. `appliedContextBundles[]` records what ran; generated-file digest and left-out list stay
   in the attempt's local record at first.
-- Two additive optional changes ([ADR-0020](../docs/adr/ADR-0020-protocol-chapters-are-generated-and-gated.md),
-  [ADR-0034](../docs/adr/ADR-0034-rolling-upgrades-after-hub-activation.md)): (1) machines advertise
-  shared-content support so the hub offers such work nowhere else; (2) `bundle-unavailable` carries
-  a closed cause when the receiving hub supports it. Retry transient causes up to the **bounded**
-  cap across machines and dispatcher restarts. Permanent causes wait at once.
+- Negotiate bundle and decline-cause support before enabling shared-content work. Mixed versions keep
+  the old wire format for ordinary work. Activation on an older hub is refused. A capable hub holds
+  shared-content work until a capable machine is available. With no negotiated support, refuse a
+  bundle offer before claim using the old decline shape. Otherwise `bundle-unavailable` carries a closed
+  cause. The hub caps transient retries across machines and restarts and holds permanent causes at once.
 
 ## Build order
 
@@ -342,10 +342,10 @@ The explicit `--rules-file-pointer` opt-in records that mode and requires a read
    clashes with loaded skills. Refuse when an admin lock or an unsupported client stops delivery.
 3. **Managed runs:** the named authority decision record and
    [scoped activation](https://github.com/jig-harness/jig/issues/3582) first; then additive protocol
-   fields gated by **generated-schema checks (`ADR-0020`) and mixed-version compatibility tests
-   (`ADR-0034`, new hub with old dispatcher and old hub with new dispatcher)** before emitting any
-   offer with `contextBundles[]`; then offers for one small repository on Linux. Done when: a rule
-   and a skill reach a real isolated run of each program; adapters preserve existing settings and
+   fields gated by [generated-schema checks](../docs/adr/ADR-0020-protocol-chapters-are-generated-and-gated.md).
+   Test both [mixed-version pairs](../docs/adr/ADR-0034-rolling-upgrades-after-hub-activation.md).
+   Ordinary work keeps running and shared-content work gets no offer. Pilot one small Linux
+   repository. A rule and a skill reach an isolated run of each program. Adapters preserve existing settings and
    policy (Jig's Claude guard, OpenCode `plugin.use`/`provider.use` policies), keep checkout skills
    out of native discovery, and read ordinary and nested instructions from the trusted base
    revision ([`working-rules.ts`](../packages/harness/src/working-rules.ts)); a contradicting
