@@ -20,24 +20,17 @@ import type { RecoveredHubStorage } from "../storage/recovered.ts";
 import { operatorAccess } from "./operator-access.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 
-const REPLY_MARK_PREFIX = "<!-- jig:reply ";
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+const QUOTE_PREFIX = /^ {0,3}>[ \t]?/;
+const LIST_PREFIX = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+/;
 const BLANK_LINE = /\r?\n[ \t]*\r?\n/;
 
 interface Fence {
   readonly char: string;
   readonly len: number;
-}
-
-function isTruncatedReplyMark(tail: string): boolean {
-  if (REPLY_MARK_PREFIX.startsWith(tail)) return tail.length >= 4;
-  if (!tail.startsWith(REPLY_MARK_PREFIX)) return false;
-  return /^[0-9a-f]{0,32}(?: --?)?$/.test(tail.slice(REPLY_MARK_PREFIX.length));
-}
-
-function hasBlankLineBefore(text: string, at: number): boolean {
-  return /\r?\n\r?\n$/.test(text.slice(Math.max(0, at - 4), at));
+  readonly quotes: number;
+  readonly indent: number;
 }
 
 function closingTicks(text: string, from: number, count: number): number {
@@ -49,46 +42,102 @@ function closingTicks(text: string, from: number, count: number): number {
   return -1;
 }
 
-function fenceAt(line: string): Fence | undefined {
-  const match = FENCE_OPEN.exec(line);
-  if (!match) return undefined;
+function stripQuotes(
+  line: string,
+  limit = Number.POSITIVE_INFINITY,
+): {
+  readonly quotes: number;
+  readonly rest: string;
+} {
+  let quotes = 0;
+  let rest = line;
+  while (quotes < limit) {
+    const match = QUOTE_PREFIX.exec(rest);
+    if (!match) break;
+    quotes += 1;
+    rest = rest.slice(match[0].length);
+  }
+  return { quotes, rest };
+}
+
+function stripSpaces(line: string, count: number): string | undefined {
+  let seen = 0;
+  while (seen < count && line[seen] === " ") seen += 1;
+  return seen === count ? line.slice(count) : undefined;
+}
+
+function stripListMarkers(line: string): {
+  readonly indent: number;
+  readonly rest: string;
+} {
+  let indent = 0;
+  let rest = line;
+  while (true) {
+    const match = LIST_PREFIX.exec(rest);
+    if (!match) break;
+    indent += match[0].length;
+    rest = rest.slice(match[0].length);
+  }
+  return { indent, rest };
+}
+
+function fenceAt(
+  line: string,
+  listIndent: number,
+): { readonly fence: Fence | undefined; readonly listIndent: number } {
+  const { quotes, rest: afterQuotes } = stripQuotes(line);
+  const isBlank = /^[ \t]*$/.test(afterQuotes);
+  const leading = /^ */.exec(afterQuotes)?.[0].length ?? 0;
+  const baseIndent = isBlank || leading >= listIndent ? listIndent : 0;
+  const afterBase =
+    baseIndent > 0 ? afterQuotes.slice(baseIndent) : afterQuotes;
+  const marked = stripListMarkers(afterBase);
+  const indent = baseIndent + marked.indent;
+  const match = FENCE_OPEN.exec(marked.rest);
+  if (!match) return { fence: undefined, listIndent: indent };
   const [, run = "", info = ""] = match;
-  return run[0] === "`" && info.includes("`")
-    ? undefined
-    : { char: run[0] ?? "`", len: run.length };
+  if (run[0] === "`" && info.includes("`"))
+    return { fence: undefined, listIndent: indent };
+  return {
+    fence: { char: run[0] ?? "`", len: run.length, quotes, indent },
+    listIndent: indent,
+  };
 }
 
-function closesFence(line: string, fence: Fence): boolean {
-  const run = FENCE_CLOSE.exec(line)?.[1] ?? "";
-  return run[0] === fence.char && run.length >= fence.len;
+function insideFence(line: string, fence: Fence): "stay" | "close" | "ended" {
+  const { quotes, rest } = stripQuotes(line, fence.quotes);
+  if (quotes < fence.quotes) return "ended";
+  if (/^[ \t]*$/.test(rest)) return "stay";
+  const body = stripSpaces(rest, fence.indent);
+  if (body === undefined) return "ended";
+  const run = FENCE_CLOSE.exec(body)?.[1] ?? "";
+  return run[0] === fence.char && run.length >= fence.len ? "close" : "stay";
 }
 
-function stepFenceLine(
+function stepLine(
   text: string,
   at: number,
-  fence: Fence | undefined,
-):
-  | {
-      readonly slice: string;
-      readonly next: number;
-      readonly fence: Fence | undefined;
-    }
-  | undefined {
+  state: { fence: Fence | undefined; listIndent: number },
+): { readonly slice: string; readonly next: number } | undefined {
   if (at > 0 && text[at - 1] !== "\n") return undefined;
   const nl = text.indexOf("\n", at);
   const lineEnd = nl === -1 ? text.length : nl;
   const line = text.slice(at, lineEnd).replace(/\r$/, "");
   const next = nl === -1 ? text.length : nl + 1;
-  if (fence)
-    return {
-      slice: text.slice(at, next),
-      next,
-      fence: closesFence(line, fence) ? undefined : fence,
-    };
-  const opened = fenceAt(line);
-  return opened
-    ? { slice: text.slice(at, next), next, fence: opened }
-    : undefined;
+  if (state.fence) {
+    const move = insideFence(line, state.fence);
+    if (move === "ended") {
+      state.fence = undefined;
+    } else {
+      if (move === "close") state.fence = undefined;
+      return { slice: text.slice(at, next), next };
+    }
+  }
+  const opened = fenceAt(line, state.listIndent);
+  state.listIndent = opened.listIndent;
+  if (!opened.fence) return undefined;
+  state.fence = opened.fence;
+  return { slice: text.slice(at, next), next };
 }
 
 function stepCodeSpan(
@@ -102,56 +151,39 @@ function stepCodeSpan(
   return { slice: text.slice(at, next), next };
 }
 
-function stepComment(
-  sent: SentText,
-  at: number,
-): {
-  readonly slice: string;
-  readonly next: number;
-  readonly trimmedMark: boolean;
-} {
-  const { text } = sent;
-  const close = text.indexOf("-->", at + 4);
-  if (close !== -1) return { slice: "", next: close + 3, trimmedMark: false };
-  const isMark =
-    sent.cut &&
-    sent.title === null &&
-    hasBlankLineBefore(text, at) &&
-    isTruncatedReplyMark(text.slice(at));
-  return isMark
-    ? { slice: "", next: text.length, trimmedMark: true }
-    : { slice: "<!--", next: at + 4, trimmedMark: false };
-}
-
 /** Remove closed HTML comments outside fenced code blocks and inline code
- * spans, and strip a trailing truncated Jig reply mark without falsely keeping
- * `cut: true`. Literal unclosed `<!--` tokens stay intact. */
+ * spans. Literal unclosed `<!--` tokens stay intact, and `cut` is preserved. */
 export function visibleSentText(sent: SentText): SentText {
   const { text } = sent;
   let out = "";
   let i = 0;
-  let fence: Fence | undefined;
-  let trimmedMark = false;
+  const state: { fence: Fence | undefined; listIndent: number } = {
+    fence: undefined,
+    listIndent: 0,
+  };
   while (i < text.length) {
-    const fenced = stepFenceLine(text, i, fence);
+    const fenced = stepLine(text, i, state);
     if (fenced) {
-      ({ fence, next: i } = fenced);
       out += fenced.slice;
+      i = fenced.next;
     } else if (text[i] === "`") {
       const span = stepCodeSpan(text, i);
       out += span.slice;
       i = span.next;
     } else if (text.startsWith("<!--", i)) {
-      const comment = stepComment(sent, i);
-      out += comment.slice;
-      i = comment.next;
-      trimmedMark ||= comment.trimmedMark;
+      const close = text.indexOf("-->", i + 4);
+      if (close !== -1) {
+        i = close + 3;
+      } else {
+        out += "<!--";
+        i += 4;
+      }
     } else {
       out += text[i];
       i += 1;
     }
   }
-  return { ...sent, text: out.trim(), cut: trimmedMark ? false : sent.cut };
+  return { ...sent, text: out.trim() };
 }
 
 /** How long GitHub may take. The page waits a little longer. */

@@ -521,21 +521,36 @@ test("literal unclosed or code-quoted HTML comments stay in the shown text", asy
   }
 });
 
-test("a reply cut only inside its hidden reply mark is shown as complete", () => {
-  const visible = "r".repeat(1_970);
-  const full = `${visible}\n\n<!-- jig:reply ${"a".repeat(32)} -->`;
-  const cut = excerptOf(null, full);
-  expect(cut.cut).toBe(true);
-  expect(visibleSentText(cut)).toEqual({
+test("fenced code inside blockquotes and lists keeps comments, and cut stays set on unclosed tails", () => {
+  for (const [text, expected] of [
+    [
+      "> ```html\n> <!-- kept -->\n> ```\n<!-- gone -->\nAfter.",
+      "> ```html\n> <!-- kept -->\n> ```\n\nAfter.",
+    ],
+    [
+      "> ```\n> <!-- kept -->\n<!-- gone -->\nAfter.",
+      "> ```\n> <!-- kept -->\n\nAfter.",
+    ],
+    [
+      "- ```html\n  <!-- kept -->\n  ```\n<!-- gone -->\nAfter.",
+      "- ```html\n  <!-- kept -->\n  ```\n\nAfter.",
+    ],
+    [
+      "- item\n  - sub\n\n    ```html\n    <!-- kept -->\n    ```\n<!-- gone -->\nAfter.",
+      "- item\n  - sub\n\n    ```html\n    <!-- kept -->\n    ```\n\nAfter.",
+    ],
+  ] as const) {
+    expect(visibleSentText({ title: TITLE, text, cut: false })).toEqual({
+      title: TITLE,
+      text: expected,
+      cut: false,
+    });
+  }
+  // An unclosed `<!--` at the excerpt boundary keeps both its text and `cut: true`.
+  const prefix = `${"r".repeat(1_994)}\n\n<!--`;
+  expect(visibleSentText({ title: null, text: prefix, cut: true })).toEqual({
     title: null,
-    text: visible,
-    cut: false,
-  });
-  // A reply whose visible body itself exceeds the limit stays marked as cut.
-  const longer = `${"r".repeat(2_010)}\n\n<!-- jig:reply ${"a".repeat(32)} -->`;
-  expect(visibleSentText(excerptOf(null, longer))).toEqual({
-    title: null,
-    text: "r".repeat(2_000),
+    text: prefix,
     cut: true,
   });
 });

@@ -295,8 +295,8 @@ describe("a local drive's round on every platform", () => {
       drivenPr: "42",
       drivenWorktree: realpathSync(repo.dir),
     });
-    expect(prompt).toContain("guarded-push.ts");
-    expect(prompt).toContain("base-sync.ts");
-    expect(prompt).toContain("resolve-thread.ts");
+    expect(prompt).toContain(
+      "Do not push, do not start a base merge, do not post or edit comments, and do not resolve review threads — not through guarded-push.ts, base-sync.ts or resolve-thread.ts either",
+    );
   });
 });
