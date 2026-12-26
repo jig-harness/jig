@@ -41,7 +41,6 @@ import {
   settleDraft,
 } from "./sqlite-draft.ts";
 import {
-  DamagedCopy,
   faultOf,
   identity,
   locate,
@@ -53,6 +52,7 @@ import {
   rewriteWal,
   stamp,
   syncDirectory,
+  UnusableCopy,
 } from "./sqlite-place.ts";
 
 const LOG_APPLICATION_ID = 0x4a4c4f47; // JLOG
@@ -273,12 +273,13 @@ function closeAll(closes: readonly (() => void)[]) {
     }
 }
 
-/** Whether SQLite itself says that a file is damaged. A file that cannot be
- * read just now throws. */
-function isDamaged(path: string): boolean {
+/** Whether a file is no log at all: SQLite says that it is damaged, or it is
+ * empty or of another format. A file that cannot be read just now throws. */
+function isUnusable(path: string): boolean {
   try {
     using db = new Database(path, { readonly: true });
     db.run(LOCK_WAIT);
+    verifyFormat(db, path);
     return db.query("PRAGMA integrity_check(1)").values()[0]?.[0] !== "ok";
   } catch (error) {
     if (faultOf(error, path).code === "log-invalid") return true;
@@ -287,7 +288,8 @@ function isDamaged(path: string): boolean {
 }
 
 /** Why the copy of a log that opened was refused. An error of SQLite while the
- * two are compared does not say which of them it met. */
+ * two are compared does not say which of them it met. This reads both files
+ * once more, as each start does that compares them. */
 function faultBesideLog(
   fault: RecoveryLogFault,
   path: string,
@@ -296,8 +298,8 @@ function faultBesideLog(
   if (fault.code !== "log-invalid" && fault.code !== "log-replaced")
     return fault;
   try {
-    return isDamaged(copyPath) && !isDamaged(path)
-      ? new DamagedCopy(copyPath, fault)
+    return isUnusable(copyPath) && !isUnusable(path)
+      ? new UnusableCopy(copyPath, fault)
       : fault;
   } catch {
     return fault; // Without both answers the first refusal stands.

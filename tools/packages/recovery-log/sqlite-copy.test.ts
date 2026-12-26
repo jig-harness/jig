@@ -10,6 +10,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,11 +20,11 @@ import { EMPTY_RECOVERY_CHECKPOINT } from "../../../packages/hub/src/recovery-lo
 import { reconcileCopyOnOpen } from "../../../packages/hub/src/recovery-log/sqlite-copy.ts";
 import { syncSqliteRecoveryCopy } from "../../../packages/hub/src/recovery-log/sqlite-file.ts";
 import {
-  DamagedCopy,
   noteChanged,
   noteChanging,
   sameFileSystem,
   stamp,
+  UnusableCopy,
 } from "../../../packages/hub/src/recovery-log/sqlite-place.ts";
 import {
   createSqliteRecoveryCopy,
@@ -226,6 +227,9 @@ function damage(file: string, table = "recovery_entry") {
 test.each([
   ["the copy", ["copy"], "copy"],
   ["the copy's first page", ["copy-head"], "copy"],
+  ["a copy cut to nothing", ["copy-empty"], "copy"],
+  ["a copy that lost its end", ["copy-short"], "copy"],
+  ["a copy of another format", ["copy-foreign"], "copy"],
   ["the log", ["log"], "log"],
   ["both files", ["log", "copy"], "log"],
 ] as const)(
@@ -237,12 +241,26 @@ test.each([
       expect(await log.append(next)).toMatchObject({ ok: true });
     }
     for (const file of broken)
-      if (file === "copy-head") {
-        writeFileSync(copyPath, "damaged".repeat(1000));
+      if (file === "log" || file === "copy")
+        damage(file === "log" ? path : copyPath);
+      else {
+        rmSync(`${copyPath}-wal`, { force: true });
+        if (file === "copy-head")
+          writeFileSync(copyPath, "damaged".repeat(1000));
+        else if (file === "copy-empty") truncateSync(copyPath);
+        else if (file === "copy-short")
+          truncateSync(copyPath, statSync(copyPath).size - 4096);
+        else {
+          using other = new Database(copyPath);
+          other.run("PRAGMA application_id=1");
+          other.run("PRAGMA wal_checkpoint(TRUNCATE)");
+        }
         noteChanged(copyPath);
-      } else damage(file === "log" ? path : copyPath);
+      }
     const files = [path, copyPath].flatMap((file) => [file, `${file}-wal`]);
-    const before = files.map((file) => readFileSync(file));
+    const read = (file: string) =>
+      existsSync(file) ? readFileSync(file) : Buffer.alloc(0);
+    const before = files.map(read);
     let refusal: unknown;
     try {
       openSqliteRecoveryLog(path, { copyPath })[Symbol.dispose]();
@@ -253,8 +271,8 @@ test.each([
       code: "log-invalid",
       path: named === "copy" ? copyPath : path,
     });
-    expect(refusal instanceof DamagedCopy).toBe(named === "copy");
-    expect(files.map((file) => readFileSync(file))).toEqual(before);
+    expect(refusal instanceof UnusableCopy).toBe(named === "copy");
+    expect(files.map(read)).toEqual(before);
   },
 );
 
@@ -275,7 +293,7 @@ test("a copy that was put back from an older one is refused as replaced, not as 
     refusal = error;
   }
   expect(refusal).toMatchObject({ code: "log-replaced", path: copyPath });
-  expect(refusal).not.toBeInstanceOf(DamagedCopy);
+  expect(refusal).not.toBeInstanceOf(UnusableCopy);
   expect(readFileSync(copyPath)).toEqual(readFileSync(older));
 });
 

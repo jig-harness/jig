@@ -46,11 +46,11 @@ export class RecoveryLogFault extends Error {
   }
 }
 
-/** The synchronous copy is damaged, and the log beside it is whole. */
-export class DamagedCopy extends RecoveryLogFault {
+/** The synchronous copy is damaged or no log, and the log beside it is whole. */
+export class UnusableCopy extends RecoveryLogFault {
   constructor(copyPath: string, cause: unknown) {
     super("log-invalid", copyPath, cause);
-    this.name = "DamagedCopy";
+    this.name = "UnusableCopy";
   }
 }
 

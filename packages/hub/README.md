@@ -185,17 +185,18 @@ relies on it. A disk that fails again there refuses the start.
 
 With `recoveryCopyPath`, a second SQLite file on another disk keeps a
 synchronous copy of the log. Every append, erasure and fence move is synced in
-the copy before the Hub acknowledges it, and a copy that cannot be written
-stops the Hub. A start refuses a log that is behind its copy, because the
-database and log may have been rolled back together. A copy that misses only
-the last entries is brought up to date by the start. A copy that is damaged
-beside a whole log refuses the start as `log-invalid`, and the line names the
-copy: stop the Hub, move the copy and its `-wal`, `-shm` and `-note` files away
-and run `provision`, which makes a new copy from the log. Do this only if
-neither the database nor the log was put back from a backup or a snapshot. The
-Hub warns with `hub.recovery-copy` when the copy and the log share a file
-system. The copy covers a lost first disk, and `rebuild-log` makes the log
-again from it under a new recovery epoch.
+the copy before the Hub acknowledges it, and a copy that cannot be written stops
+the Hub. A start refuses a log that is behind its copy, because the database and
+log may have been rolled back together. A copy that misses only the last entries
+is brought up to date by the start. A copy that is damaged, empty or no log at
+all beside a whole log refuses the start as `log-invalid`, and the line names
+the copy. Finding that out reads both files once more, like the comparison at
+every start. If `recoveryCopyPath` is right, stop the Hub, move the copy and its
+`-wal`, `-shm` and `-note` files away and run `provision`, which makes a new
+copy from the log. Do this only if neither the database nor the log was put back
+from a backup or a snapshot. The Hub warns with `hub.recovery-copy` when the
+copy and the log share a file system. The copy covers a lost first disk, and
+`rebuild-log` makes the log again from it under a new recovery epoch.
 
 Keep these rules, because no database server enforces them:
 
