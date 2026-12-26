@@ -328,10 +328,10 @@ all each exit 2. Input it could not read never passes.
 It reads the shape its rules depend on, not every value GitHub accepts:
 whether a cron expression is valid or a Node runtime is still supported is
 decided by GitHub when it loads the workflow or action, and is a dedicated
-workflow linter's check (actionlint, for one). A copy of GitHub's grammar and
-runtime list here would drift from GitHub's own, so the lint requires that a
-schedule names cron entries and that an action names a known kind of
-runtime, and stops there.
+workflow linter's check (arbitre or actionlint, for example). A copy of
+GitHub's grammar and runtime list here would drift from GitHub's own, so the
+lint requires that a schedule names cron entries and that an action names a
+known kind of runtime, and stops there.
 
 ## How to adopt
 
