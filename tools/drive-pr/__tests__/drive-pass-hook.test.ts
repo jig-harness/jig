@@ -312,7 +312,7 @@ describe.skipIf(
       writeFileSync(file, HOOKS_OFF);
       const pass = await startPass(h);
       expect(pass.started).toBeNull();
-      expect(pass.said).toContain(`${file} turns hooks off`);
+      expect(pass.said).toContain(`disableAllHooks in ${file} turns hooks off`);
     },
   );
 
@@ -334,13 +334,45 @@ describe.skipIf(
     writeFileSync(file, HOOKS_OFF);
     const pass = await startPass({ ...h, cwd: join(h.dir, "linked") });
     expect(pass.started).toBeNull();
-    expect(pass.said).toContain(`${file} turns hooks off`);
+    expect(pass.said).toContain(`disableAllHooks in ${file} turns hooks off`);
   });
 
   it("does not start the pass when its --settings turn hooks off", async () => {
     const pass = await startPass(host(), ["--settings", HOOKS_OFF]);
     expect(pass.started).toBeNull();
     expect(pass.said).toContain("--settings turns hooks off");
+  });
+
+  it.each([
+    ["--bare", ["--bare"], {}, "{}"],
+    ["--safe-mode", ["--safe-mode"], {}, "{}"],
+    ["CLAUDE_CODE_SIMPLE", [], { CLAUDE_CODE_SIMPLE: "1" }, "{}"],
+    [
+      "CLAUDE_CODE_SAFE_MODE",
+      ["--settings", '{"env":{"CLAUDE_CODE_SAFE_MODE":"true"}}'],
+      {},
+      "{}",
+    ],
+    ["CLAUDE_CODE_SIMPLE", [], {}, '{"env":{"CLAUDE_CODE_SIMPLE":"1"}}'],
+  ])(
+    "does not start the pass in a mode without hooks (%s, case %#)",
+    async (name, words, env, user) => {
+      const h = host();
+      writeFileSync(join(h.dir, "home", ".claude", "settings.json"), user);
+      const pass = await startPass({ ...h, env: { ...h.env, ...env } }, words);
+      expect(pass.started).toBeNull();
+      expect(pass.said).toContain(`${name} turns hooks off`);
+    },
+  );
+
+  it("starts the pass when such a mode is named but off", async () => {
+    const h = host();
+    const env = {
+      ...h.env,
+      CLAUDE_CODE_SIMPLE: "0",
+      CLAUDE_CODE_SAFE_MODE: "",
+    };
+    expect((await startPass({ ...h, env })).started).not.toBeNull();
   });
 
   it("keeps a settings file's path rules on the folder that file is in", () => {

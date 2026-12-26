@@ -209,23 +209,43 @@ function withHook(
   };
 }
 
+/** The modes of Claude Code that run no hooks, by option and by environment variable. */
+const HOOKLESS_OPTIONS = ["--bare", "--safe-mode"];
+const HOOKLESS_ENV = ["CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"];
+
+/** The variable in `env` that starts Claude Code in a mode without hooks. */
+const hooklessEnv = (env: unknown): string | undefined =>
+  isRecord(env)
+    ? HOOKLESS_ENV.find((name) =>
+        /^\s*(1|true|yes|on)\s*$/i.test(String(env[name])),
+      )
+    : undefined;
+
 /**
- * Which of the host's own settings turns hooks off, the guard with them. The
- * pass does not turn them on again: that would run the checkout's hooks too.
+ * What of the host's own turns hooks off, the guard with them. The pass does
+ * not turn them on again: that would run the checkout's hooks too.
  */
 function hooksOff(
+  argv: readonly string[],
   settings: Record<string, unknown> | null,
   { cwd, env }: PassPlace,
 ): string | undefined {
-  if (settings?.disableAllHooks === true) return "the pass's --settings";
   const search = skillSearch(cwd, env);
+  const user = read(join(search.claudeDir, "settings.json"));
+  const mode =
+    HOOKLESS_OPTIONS.find((option) => argv.includes(option)) ??
+    [env, settings?.env, user?.env].map(hooklessEnv).find(Boolean);
+  if (mode !== undefined) return mode;
+  if (settings?.disableAllHooks === true)
+    return "disableAllHooks in the pass's --settings";
   // A linked worktree has the main checkout's local settings beside its own.
   const local = [cwd, localSettingsRoot(search)].map((root) =>
     join(root, ".claude", "settings.local.json"),
   );
-  return [join(search.claudeDir, "settings.json"), ...local].find(
-    (file) => read(file)?.disableAllHooks === true,
+  const file = [join(search.claudeDir, "settings.json"), ...local].find(
+    (path) => read(path)?.disableAllHooks === true,
   );
+  return file && `disableAllHooks in ${file}`;
 }
 
 const isInline = (value: string): boolean => value.trimStart().startsWith("{");
@@ -263,11 +283,11 @@ function withPassHook(
   const given = optionValues(argv, "--settings").at(-1);
   const value = given?.value ?? "{}";
   const settings = settingsOf(value, place.cwd);
-  const off = hooksOff(settings, place);
+  const off = hooksOff(argv, settings, place);
   if (off !== undefined)
     return failed(
       "settings",
-      `${off} turns hooks off (disableAllHooks), the turn-budget guard with them; a pass does not run without it`,
+      `${off} turns hooks off, the turn-budget guard with them; a pass does not run without it`,
     );
   const merged = settings === null ? null : withHook(settings, command);
   if (merged === null)
