@@ -136,17 +136,12 @@ export function sourceHealth({
               },
       )
       .concat(storage.gappedSources(GITHUB_FORGE))
-      .flatMap(({ source, trackerInstanceId, repositoryId, namespace }) => {
+      .flatMap((entry) => {
+        const { repositoryId, namespace } = entry;
         const tracker =
-          source === "forge"
+          entry.source === "forge"
             ? null
-            : trackerInstanceId !== null
-              ? sourceKindOf(trackerInstanceId)
-              : config.jira?.projects.some(
-                    ({ projectId }) => projectId === namespace,
-                  )
-                ? "jira"
-                : "linear";
+            : sourceKindOf(entry.trackerInstanceId);
         // An issue that was never read may belong to any repository of its team.
         const ids = repositoryId
           ? [repositoryId]

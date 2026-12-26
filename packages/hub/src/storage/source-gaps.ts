@@ -6,16 +6,23 @@ import { canonicalJson, parseStoredJson } from "./records.ts";
 import type { InventoryScope } from "./source-model.ts";
 import { openGap } from "./source-reads.ts";
 
-export interface GappedSource {
-  /** `forge` for the repository and the issues it keeps itself. */
-  readonly source: "forge" | "tracker";
-  /** Which tracker instance the gap belongs to; null for the forge. */
-  readonly trackerInstanceId: string | null;
-  /** The repository's ID, or the tracker's own name for where an issue is when
-   * nobody has read yet which repository it belongs to. */
-  readonly repositoryId: string | null;
-  readonly namespace: string | null;
-}
+export type GappedSource =
+  | {
+      /** `forge` for the repository and the issues it keeps itself. */
+      readonly source: "forge";
+      readonly trackerInstanceId: null;
+      readonly repositoryId: string | null;
+      readonly namespace: string | null;
+    }
+  | {
+      /** A separate tracker whose instance ID names its kind. */
+      readonly source: "tracker";
+      readonly trackerInstanceId: string;
+      /** The repository's ID, or the tracker's own name for where an issue is when
+       * nobody has read yet which repository it belongs to. */
+      readonly repositoryId: string | null;
+      readonly namespace: string | null;
+    };
 
 function names(key: string): readonly unknown[] {
   const stored = parseStoredJson(key);
@@ -32,6 +39,29 @@ function namespaceOf(item: string): string | null {
 
 const REPOSITORY = "repo:";
 const TRACKER = "tracker:";
+
+function gappedSourceOf(
+  { p, item, repo }: { p: string; item: string; repo: string | null },
+  forgeId: string,
+): GappedSource | undefined {
+  const isRepository = p.startsWith(REPOSITORY);
+  if (!isRepository && !p.startsWith(TRACKER)) return undefined;
+  const isForge = isRepository || p === `${TRACKER}${forgeId}`;
+  const namespace = isRepository
+    ? text(names(p.slice(REPOSITORY.length))[1])
+    : namespaceOf(item);
+  const repositoryId = repo ?? (isForge ? namespace : null);
+  if (isForge)
+    return {
+      source: "forge",
+      trackerInstanceId: null,
+      repositoryId,
+      namespace,
+    };
+  const trackerInstanceId = p.slice(TRACKER.length);
+  if (!trackerInstanceId) return undefined;
+  return { source: "tracker", trackerInstanceId, repositoryId, namespace };
+}
 
 export function sourceGapOperations(db: Queries) {
   return {
@@ -72,28 +102,16 @@ export function sourceGapOperations(db: Queries) {
             WHERE h.kind IN ('repo','tracker') AND ${openGap("e")}`,
         );
         const found = new Map<string, GappedSource>();
-        for (const { p, item, repo } of rows) {
-          const isRepository = p.startsWith(REPOSITORY);
-          const isForge = isRepository || p === `${TRACKER}${forgeId}`;
-          const namespace = isRepository
-            ? text(names(p.slice(REPOSITORY.length))[1])
-            : namespaceOf(item);
-          const repositoryId = repo ?? (isForge ? namespace : null);
-          const source = isForge ? "forge" : "tracker";
-          const trackerInstanceId =
-            !isForge && p.startsWith(TRACKER) ? p.slice(TRACKER.length) : null;
+        for (const row of rows) {
+          const entry = gappedSourceOf(row, forgeId);
+          if (!entry) continue;
           found.set(
             JSON.stringify([
-              source,
-              trackerInstanceId,
-              repositoryId ?? [namespace],
+              entry.source,
+              entry.trackerInstanceId,
+              entry.repositoryId ?? [entry.namespace],
             ]),
-            {
-              source,
-              trackerInstanceId,
-              repositoryId,
-              namespace,
-            },
+            entry,
           );
         }
         return [...found.values()];

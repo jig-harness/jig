@@ -784,3 +784,25 @@ test("gappedSources keeps open gaps of Jira and Linear apart on the same reposit
     },
   ]);
 });
+
+test("gappedSources skips rows whose partition is neither repo: nor tracker:<instance>", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const entity = '["team-1","item-1"]';
+  const body = JSON.stringify({
+    status: "open",
+    reason: "budget-exhausted",
+    holdUntilAtMs: 2_000,
+  });
+  for (const partition of ["other:1", "tracker:"]) {
+    f.db
+      .query("INSERT INTO partition_head VALUES (?, 'tracker', 0, NULL, NULL)")
+      .run(partition);
+    f.db
+      .query(
+        "INSERT INTO event_record VALUES (?, 'coverage-gap', ?, 1, ?, 1500, ?)",
+      )
+      .run(partition, entity, entity, body);
+  }
+  expect(store.gappedSources("github.com")).toEqual([]);
+});
