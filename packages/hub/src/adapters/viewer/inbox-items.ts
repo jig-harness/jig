@@ -389,29 +389,41 @@ function followupEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   };
 }
 
-/** Whether the attempt still owes a result that only its host can publish. */
-const owesResult = ({ terminal, publication }: Attempt): boolean =>
-  terminal === null && !!publication && publication.state !== "opened";
+/** What an attempt still owes that only its host can say or do. A stop gives
+ * up an unpublished result, but settles no write. An unknown write counts also
+ * after the work was closed, because it still keeps other work waiting, and
+ * only a viewer is told of it who may see the host. One that opened its pull
+ * request and owes nothing more is ended by the Hub. */
+function owedByHost(
+  { item, settled, controls }: WorkItem,
+  { terminal, publication, hasUnknownWrite }: Attempt,
+  hostVisible: boolean,
+): string | undefined {
+  if (!publication) return undefined;
+  const isGivenUp = terminal !== null || controls.includes("stop");
+  if (!isGivenUp && publication.state !== "opened")
+    // A merged pull request counts while its follow-up is owed.
+    return !sourceEnd(item) || settled?.followup
+      ? "an unpublished result"
+      : undefined;
+  return hasUnknownWrite && hostVisible
+    ? "a write of unknown outcome"
+    : undefined;
+}
 
-/** Whether a person still has to decide about the work. A merged pull request
- * counts while its follow-up is owed. */
-const isUndecided = ({ item, settled, controls }: WorkItem): boolean =>
-  !controls.includes("stop") && (!sourceEnd(item) || !!settled?.followup);
-
-/** An unpublished result whose host stayed away. The Hub starts nothing in its
- * place, so a person waits for the host or stops the work. */
+/** An unpublished result, or a write of unknown outcome beside an open pull
+ * request or after a stop, whose host stayed away. The Hub starts nothing in
+ * its place, so a person waits for the host, or stops the work of an
+ * unpublished result, or revokes the host of an unknown write. */
 function awayEntry(
   work: WorkItem,
   repoId: string,
+  hostVisible: boolean,
   nowMs: number,
 ): RankedItem | undefined {
   const { attempt } = work;
-  if (
-    !attempt ||
-    nowMs < attempt.leaseExpiresAtMs + RESULT_AWAY_MS ||
-    !owesResult(attempt) ||
-    !isUndecided(work)
-  )
+  const owed = attempt && owedByHost(work, attempt, hostVisible);
+  if (!owed || nowMs < attempt.leaseExpiresAtMs + RESULT_AWAY_MS)
     return undefined;
   const inboxId = inboxSubjectId("away", `${work.workId}:${attempt.number}`);
   return {
@@ -425,9 +437,7 @@ function awayEntry(
         `${work.workId}:${attempt.number}:${attempt.leaseExpiresAtMs}`,
       ),
       category: "budget-exhausted",
-      summary: clipSummary(
-        `Machine away with an unpublished result: ${itemName(work)}`,
-      ),
+      summary: clipSummary(`Machine away with ${owed}: ${itemName(work)}`),
       createdAtMs: attempt.leaseExpiresAtMs,
     },
   };
@@ -441,7 +451,12 @@ const AUTO_OR_HELD_REASONS = new Set([
   "review",
   "jig-working",
 ]);
-const AUTO_REPAIR_REASONS = new Set(["check-failed", "conflict", "threads"]);
+const AUTO_REPAIR_REASONS = new Set([
+  "check-failed",
+  "conflict",
+  "threads",
+  "findings",
+]);
 const AUTO_CI_STATUS = new Set(["failed", "running", "queued"]);
 
 function mergeReadyEntry(
@@ -575,6 +590,7 @@ function exhaustedEntry(
   work: WorkItem,
   repoId: string,
   hostVisible: boolean,
+  writeVisible: boolean,
 ): RankedItem | undefined {
   const { attempt } = work;
   const eligible =
@@ -585,7 +601,9 @@ function exhaustedEntry(
     attempt.terminal !== null &&
     !isSettled(work) &&
     work.order?.remaining === 0 &&
-    !(hostVisible && isPublished(work));
+    !(hostVisible && isPublished(work)) &&
+    // The Hub refuses a retry while the outcome of a write is unknown.
+    !(writeVisible && attempt.hasUnknownWrite);
   if (!eligible) return undefined;
   const inboxId = retryInboxId(work.workId, attempt.number);
   return {
@@ -740,10 +758,16 @@ export function createInboxItems({
       // The card of a write with an unknown outcome comes first.
       escalatedWork.has(work.workId)
         ? undefined
-        : awayEntry(work, repoId, nowMs),
+        : awayEntry(work, repoId, hostVisible, nowMs),
       mergeReadyEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
       humanMergeBlockerEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
-      exhaustedEntry(work, repoId, hostVisible),
+      exhaustedEntry(
+        work,
+        repoId,
+        hostVisible,
+        // The write of a revoked host is seen by whoever sees the whole fleet.
+        hostVisible || escalatedWork.has(work.workId),
+      ),
     ].filter((entry): entry is RankedItem => entry !== undefined);
   }
 

@@ -49,6 +49,25 @@ test("the pane says what Jig could not read", () => {
   ]);
 });
 
+test("the pane names each finding that waits for an answer", () => {
+  expect(
+    status(
+      waiting({
+        waitsFor: ["findings"],
+        openFindings: ["high at src/a.ts:12", "blocker at src/b.ts"],
+      }),
+    ),
+  ).toEqual([
+    "Waiting",
+    "Waiting for the reviewer’s severe findings to be answered. Open findings: high at src/a.ts:12, blocker at src/b.ts.",
+  ]);
+  expect(
+    status(waiting({ waitsFor: ["evidence"], unread: ["findings"] }))[1],
+  ).toBe(
+    "Waiting for fresh facts from GitHub. Jig could not read the findings in the reviewer’s summary.",
+  );
+});
+
 test("one unread fact reads as one", () => {
   expect(
     status(waiting({ waitsFor: ["evidence"], unread: ["threads"] }))[1],

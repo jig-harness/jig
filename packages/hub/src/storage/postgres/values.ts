@@ -30,6 +30,9 @@ const givenText = (held: string) =>
     },
   );
 
+/** The type of a column that SQLite calls `REAL`: `float8`. */
+const REAL_TYPE = 701;
+
 /** A whole number is a bigint, and a yes or no is 1 or 0. An object or a list
  * out of a document is its text (`functions.ts`). */
 function storedValue(value: unknown): unknown {
@@ -40,9 +43,21 @@ function storedValue(value: unknown): unknown {
   return typeof own === "string" ? givenText(own) : own;
 }
 
-export const storedRow = (
-  row: Readonly<Record<string, unknown>>,
-): Record<string, unknown> =>
-  Object.fromEntries(
-    Object.entries(row).map(([name, value]) => [name, storedValue(value)]),
+/** What a statement answered. The number of a `REAL` stays a number, also a
+ * whole one: only the type of its column tells it from a bigint. */
+export function storedAnswer(
+  rows: readonly Readonly<Record<string, unknown>>[],
+  columns: readonly { readonly name: string; readonly type: number }[],
+): Record<string, unknown>[] {
+  const reals = columns
+    .filter(({ type }) => type === REAL_TYPE)
+    .map(({ name }) => name);
+  return rows.map((row) =>
+    Object.fromEntries(
+      Object.entries(row).map(([name, value]) => [
+        name,
+        reals.includes(name) ? value : storedValue(value),
+      ]),
+    ),
   );
+}

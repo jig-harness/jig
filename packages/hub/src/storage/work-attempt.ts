@@ -17,6 +17,7 @@ import {
   type Queries,
   storedInteger,
 } from "./connection.ts";
+import { STOPPED, writeUnderWay } from "./lapse.ts";
 import {
   type AgentRun,
   agentRunOf,
@@ -69,6 +70,9 @@ export interface WorkAttempt {
   readonly agentRun?: AgentRun;
   /** Absent until it has a result. */
   readonly publication?: PublicationWithApproval;
+  /** It has a result, and is open or was ended by a stop while the outcome of
+   * a write is unknown. */
+  readonly hasUnknownWrite?: true;
 }
 
 const BOUNDED_CODE = /^[a-z][a-z0-9-]{0,31}$/;
@@ -84,6 +88,19 @@ const unstartedField = (unstarted: bigint) =>
 
 const noReasonField = (proposal: string | null) =>
   proposalRecord(proposal)?.gaveNoReason ? { gaveNoReason: true as const } : {};
+
+const unknownWriteField = (
+  db: Queries,
+  workId: string,
+  attempt: number,
+  terminal: string | null,
+  publication: PublicationWithApproval | undefined,
+) =>
+  publication !== undefined &&
+  (terminal === null || terminal === STOPPED) &&
+  writeUnderWay(db, workId, attempt)
+    ? { hasUnknownWrite: true as const }
+    : {};
 
 function answeredField(proposal: string | null) {
   const question = proposalRecord(proposal)?.question;
@@ -247,6 +264,7 @@ function readNewestAttempt(
       ...(question ? { question } : answeredField(row.proposal)),
       ...(agentRun ? { agentRun } : {}),
       ...(publication ? { publication } : {}),
+      ...unknownWriteField(db, workId, number, row.terminal, publication),
     },
   };
 }

@@ -3,12 +3,17 @@
 import { describe, expect, test } from "bun:test";
 import {
   createHarness,
+  probeOk,
+  probeRequest,
   TRACKER,
   uniqueRequestId,
 } from "../../packages/hub/src/core/__tests__/harness.ts";
 import { createGraphqlTransport } from "../../packages/hub/src/adapters/sources/graphql-transport.ts";
 import { startDeadline } from "../../packages/hub/src/core/clock.ts";
-import { governedCall } from "../../packages/hub/src/core/governed-call.ts";
+import {
+  governedCall,
+  runProbe,
+} from "../../packages/hub/src/core/governed-call.ts";
 import { createGithubReader } from "../../packages/hub/src/intake/index.ts";
 import { FORGE, HEAD } from "./hub-intake-fixture.ts";
 import {
@@ -16,6 +21,7 @@ import {
   forbidden,
   list,
   openReads,
+  outage,
   PULL,
   pullAnswer,
   pullData,
@@ -40,6 +46,8 @@ function forge({ pages = 5, checkPages = 1, pageMs = 4_000 } = {}) {
     updatedAt: "2026-12-16T10:00:00Z",
     title: "Add a sample",
     conclusion: "SUCCESS",
+    /** The checks that ended in another way, by their place in the list. */
+    ended: {} as Record<number, string>,
     baseConclusion: "SUCCESS",
     isDraft: false,
     generation: 1,
@@ -50,6 +58,7 @@ function forge({ pages = 5, checkPages = 1, pageMs = 4_000 } = {}) {
     hidden: undefined as ReturnType<typeof forbidden> | undefined,
     /** What changes just before the pages are asked for again. */
     beforeReplay: undefined as (() => void) | undefined,
+    beforeCheckReplay: undefined as (() => void) | undefined,
   };
   const part = <T>(
     cursor: unknown,
@@ -85,12 +94,15 @@ function forge({ pages = 5, checkPages = 1, pageMs = 4_000 } = {}) {
           name: `gate-${index}`,
           isRequired: true,
           status: "COMPLETED",
-          conclusion,
+          conclusion:
+            (oid === HEAD ? state.ended[index] : undefined) ?? conclusion,
           checkSuite: { app: { slug: "sample" } },
         })),
       },
     },
   });
+  const baseChecks = (cursor: unknown) =>
+    checks(cursor, state.baseConclusion, pullData().baseRefOid);
   const pull = (variables: Readonly<Record<string, unknown>>, number = 7) =>
     pullData({
       number,
@@ -100,11 +112,7 @@ function forge({ pages = 5, checkPages = 1, pageMs = 4_000 } = {}) {
       updatedAt: state.updatedAt,
       mergeable: "MERGEABLE",
       headRef: checks(variables.checks),
-      baseChecksRef: checks(
-        variables.baseChecks,
-        state.baseConclusion,
-        pullData().baseRefOid,
-      ),
+      baseChecksRef: baseChecks(variables.baseChecks),
       baseRef: { target: { oid: pullData().baseRefOid, file: null } },
       reviewThreads: threads(variables.threads),
     });
@@ -157,6 +165,7 @@ function forge({ pages = 5, checkPages = 1, pageMs = 4_000 } = {}) {
             ),
           },
         });
+      if (operation === "JigPullCheckReplay") state.beforeCheckReplay?.();
       if (operation === "JigPullCheckReplay")
         return enclosing({
           pullRequest: {
@@ -164,7 +173,9 @@ function forge({ pages = 5, checkPages = 1, pageMs = 4_000 } = {}) {
             ...Object.fromEntries(
               names.map((name) => [
                 name.replace("check", "checkPage"),
-                checks(variables[name]),
+                query.includes(`${name.replace("check", "checkPage")}: baseRef`)
+                  ? baseChecks(variables[name])
+                  : checks(variables[name]),
               ]),
             ),
           },
@@ -191,6 +202,13 @@ function forge({ pages = 5, checkPages = 1, pageMs = 4_000 } = {}) {
     resolved,
     reader,
     clock: harness.clock,
+    /** Wait out the hold an outage left, and let the recovery check pass. */
+    async recover() {
+      await harness.clock.advance(80_000);
+      expect(
+        (await runProbe(harness, probeRequest({ send: probeOk }))).ok,
+      ).toBe(true);
+    },
     /** Read the pull once, and say how it ended. */
     async read() {
       const before = asked.length;
@@ -241,12 +259,22 @@ describe("a pull too large for one read is read in parts", () => {
     ]);
   });
 
-  test("after a page that the source refused for now", async () => {
+  // An outage holds the source until its recovery check passes.
+  test.each([
+    ["refused for now", refused("quota-wait"), "quota-wait"],
+    ["could not be reached", outage, "unreachable"],
+    [
+      "failed on its side",
+      { ...outage, cause: "server-fault" },
+      "server-fault",
+    ],
+  ] as const)("after a page that the source %s", async (_, failing, end) => {
     const on = forge({ pageMs: 3_000 });
     expect((await on.read()).end).toBe("deadline-passed");
-    on.state.failing = refused("quota-wait");
-    expect((await on.read()).end).toBe("quota-wait");
+    on.state.failing = failing;
+    expect((await on.read()).end).toBe(end);
     on.state.failing = undefined;
+    if (failing.kind === "remote-failure") await on.recover();
     const last = await on.read();
     expect(last).toMatchObject({ end: "found", open: 5 * PER_PAGE });
     expect(last.asked).toHaveLength(3);
@@ -414,6 +442,124 @@ describe("what an earlier part got does not stand for what is there now", () => 
       asked: ["Readiness first first", "ThreadReplay first 1 2"],
     });
   });
+
+  /** A pull whose second read gets every page, and then finds with its second
+   * request for the checks what `change` did. */
+  const movedAtTheEnd = async (
+    change: (on: ReturnType<typeof forge>) => void,
+  ) => {
+    const on = forge({ checkPages: 2 });
+    expect((await on.read()).end).toBe("deadline-passed");
+    on.state.pageMs = 1;
+    on.state.beforeCheckReplay = () => change(on);
+    const second = await on.read();
+    expect(second.end).toBe("source-moved");
+    expect(second.asked).toEqual([
+      ...["2", "3", "4"].map((page) => `Readiness first ${page}`),
+      "CheckReplay first 1",
+    ]);
+    on.state.beforeCheckReplay = undefined;
+    return on;
+  };
+  const PAGES = ["Readiness first first", "Readiness 1 first"];
+  /** A failed check makes the checks of the base count too. */
+  const FAILED_ANEW = [...PAGES, "CheckReplay first 1 first 1"];
+  const PASSED_ANEW = [...PAGES, "CheckReplay first 1"];
+
+  // The first page shows a change of the first check, and not of the second.
+  test.each([0, 1])(
+    "when only the second request for the checks shows that check %d ended",
+    async (check) => {
+      const on = await movedAtTheEnd(({ state }) => {
+        state.ended[check] = "FAILURE";
+      });
+      expect(await on.read()).toMatchObject({
+        end: "found",
+        failed: true,
+        checks: 2,
+        open: 5 * PER_PAGE,
+        asked: [...FAILED_ANEW, "ThreadReplay first 1 2 3 4"],
+      });
+    },
+  );
+
+  test("when the checks change in one read after the other", async () => {
+    const on = await movedAtTheEnd(({ state }) => {
+      state.ended[1] = "FAILURE";
+    });
+    on.state.beforeCheckReplay = () => {
+      on.state.ended[1] = "SUCCESS";
+    };
+    expect(await on.read()).toMatchObject({
+      end: "source-moved",
+      asked: FAILED_ANEW,
+    });
+    expect(await on.read()).toMatchObject({
+      end: "found",
+      failed: false,
+      asked: [...PASSED_ANEW, "ThreadReplay first 1 2 3 4"],
+    });
+  });
+
+  test("and changing checks do not keep the threads longer than an hour", async () => {
+    const on = await movedAtTheEnd(({ state }) => {
+      state.ended[1] = "FAILURE";
+    });
+    await on.clock.advance(2_400_000);
+    on.state.beforeCheckReplay = () => {
+      on.state.ended[1] = "SUCCESS";
+    };
+    expect((await on.read()).asked).toEqual(FAILED_ANEW);
+    on.state.beforeCheckReplay = undefined;
+    await on.clock.advance(2_400_000);
+    const last = await on.read();
+    expect(last.end).toBe("found");
+    expect(last.asked).toContain("Readiness first 4");
+  });
+
+  test.each([
+    ["the source refuses its first page", { failing: refused("quota-wait") }],
+    ["it takes the threads over", { pageMs: 6_000 }],
+  ])("nor does a read that is cut short while %s", async (_, cut) => {
+    const on = await movedAtTheEnd(({ state }) => {
+      state.ended[1] = "FAILURE";
+    });
+    await on.clock.advance(2_400_000);
+    Object.assign(on.state, cut);
+    expect((await on.read()).end).not.toBe("found");
+    Object.assign(on.state, { failing: undefined, pageMs: 1 });
+    await on.clock.advance(2_400_000);
+    const last = await on.read();
+    expect(last.end).toBe("found");
+    expect(last.asked).toContain("Readiness first 4");
+  });
+
+  test("when a thread was resolved while the checks changed: it starts over", async () => {
+    const on = await movedAtTheEnd(({ state, resolved }) => {
+      state.ended[1] = "FAILURE";
+      resolved.add(0);
+    });
+    expect((await on.read()).end).toBe("source-moved");
+    const last = await on.read();
+    expect(last).toMatchObject({ end: "found", open: 5 * PER_PAGE - 1 });
+    expect(last.asked).toContain("Readiness first 4");
+  });
+
+  test.each([
+    ["became a draft", { isDraft: true }],
+    ["changed", { updatedAt: "2026-12-16T11:00:00Z" }],
+  ])(
+    "when the pull %s next to its checks: it starts over",
+    async (_, change) => {
+      const on = await movedAtTheEnd(({ state }) => {
+        state.ended[1] = "FAILURE";
+        Object.assign(state, change);
+      });
+      const last = await on.read();
+      expect(last).toMatchObject({ end: "found", failed: true });
+      expect(last.asked).toContain("Readiness first 4");
+    },
+  );
 
   test("when a check of the base ended after the last page was read", async () => {
     const on = forge({ pages: 2, pageMs: 6_000 });

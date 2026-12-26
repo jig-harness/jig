@@ -15,7 +15,7 @@ import {
 } from "../../packages/hub/src/storage/postgres/connection.ts";
 import {
   heldValue,
-  storedRow,
+  storedAnswer,
 } from "../../packages/hub/src/storage/postgres/values.ts";
 import { postgresText } from "../../packages/hub/src/storage/postgres/dialect.ts";
 import { DIFFERENCES } from "../../packages/hub/src/storage/postgres/differences.ts";
@@ -96,8 +96,10 @@ const expressions: readonly string[] = [
   `${V} LIKE 'b%'`,
   `CAST(${V} AS TEXT)`,
   `CAST(${V} AS INTEGER)`,
+  `CAST(${V} AS REAL)`,
   "CAST(t AS INTEGER)",
   "CAST(n AS TEXT)",
+  "CAST(n AS REAL)",
   `COALESCE(${V},'')`,
   `COALESCE(${V},0)`,
   `COALESCE(${V},t,'none')`,
@@ -344,7 +346,7 @@ test("a text comes back as it was, also with the character PostgreSQL can't hold
   for (const text of texts) {
     const held = heldValue(text);
     expect(held).not.toMatch(/\0|\\u0000/);
-    expect(storedRow({ text: held })).toEqual({ text });
+    expect(storedAnswer([{ text: held }], [])).toEqual([{ text }]);
   }
   // A document still says the same as the value that is taken out of it.
   const value = "\0\\u0000\uFDD0\\ufdd0\\\uFDD0";

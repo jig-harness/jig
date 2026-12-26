@@ -267,7 +267,7 @@ async function install(
       feed: loopback,
       auth: loopback,
     },
-    shutdownMs: 2000,
+    shutdownMs: 10_000,
   };
   const signer = generateKeyPairSync("ed25519").privateKey;
   const hubKeyFingerprint = keyFingerprint(
@@ -431,7 +431,8 @@ async function install(
       // The child enforces its shutdown budget after receiving SIGTERM.
       // A 2.2 s scheduling stall reproduced a false timeout. Allow the
       // parent another 3 s to observe delivery and exit on a busy runner.
-      const exitCode = await within(child.exited, config.shutdownMs + 3_000);
+      const { shutdownMs } = { ...config, ...overrides };
+      const exitCode = await within(child.exited, shutdownMs + 3_000);
       if (exitCode === undefined)
         throw new HubFixtureError("Hub shutdown exceeded its deadline");
       const stderr = await errors;

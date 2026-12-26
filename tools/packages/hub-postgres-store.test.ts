@@ -658,7 +658,14 @@ test.skipIf(!address)(
         VALUES (${ref.partition},'forge',${`read-${atMs}`},${atMs},${ref.item},${atMs},'complete',
           ${JSON.stringify({ trust: "trusted", observation: { headSha: seen, state } })})`);
     const asked = (tx: Queries) =>
-      askedOneMoreRoundAt(tx, ref, work, head, round, askedAtMs + HOUR);
+      askedOneMoreRoundAt(
+        tx,
+        ref,
+        work,
+        head,
+        [oneMoreRoundId(work, head, 6), round],
+        askedAtMs + HOUR,
+      );
     /** Every step of a request's life, as this engine reads it. */
     const life = (tx: Queries) => {
       const target = JSON.stringify([ref.partition, ref.item]);
@@ -697,6 +704,27 @@ test.skipIf(!address)(
       control(tx, "r3", "stop", target, {});
       endStoppedRounds(tx);
       seen.push(asked(tx));
+      // Only a round that surely started has ended its request before the stop.
+      for (const [index, end] of [
+        null,
+        "released:host-shutdown",
+        "released:completed",
+        "failed",
+      ].entries()) {
+        tx.run(sql`DELETE FROM attempt`);
+        tx.run(sql`INSERT INTO attempt(p,work_id,attempt_no,host_id,boot,generation,lease_id,expires_ms,terminal,granted_ms)
+          VALUES ('work',${work},6,'host','boot',1,'lease',2,${end},1)`);
+        control(tx, `again-${index}`, "retry", work, {
+          args: { expectedInboxId: round },
+          attempt: 5,
+          recordedAtMs: askedAtMs,
+        });
+        endStoppedRounds(tx);
+        seen.push(asked(tx));
+        tx.run(
+          sql`DELETE FROM control_request WHERE request_id=${`again-${index}`}`,
+        );
+      }
       return seen;
     };
     using f = fixture();
@@ -713,6 +741,10 @@ test.skipIf(!address)(
       undefined,
       askedAtMs,
       undefined,
+      undefined,
+      undefined,
+      askedAtMs,
+      askedAtMs,
     ]);
     await using store = await postgres();
     using pg = await openPostgresStorage(store.config);
