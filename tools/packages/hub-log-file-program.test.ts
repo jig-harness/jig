@@ -2,11 +2,15 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import {
+  closeSync,
   copyFileSync,
   existsSync,
+  openSync,
+  readdirSync,
   rmSync,
   statSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -194,6 +198,51 @@ test("an error escaping the Hub command is fatal and logs only its kind and plac
     });
     expect(at).toContainEqual(expect.stringMatching(/main\.js:\d+:\d+$/));
     expect(result.stderr).not.toContain("private-marker");
+  });
+}, 60_000);
+
+/** Take every row out of an index of a database that nobody has open, as a
+ * power cut can that loses the index's page. */
+function emptyIndex(database: string) {
+  using db = new Database(database, { readonly: true });
+  using asked = db.prepare(
+    "SELECT rootpage,(SELECT page_size FROM pragma_page_size) FROM sqlite_schema WHERE name='sqlite_autoindex_partition_head_1'",
+  );
+  const [root = 0, size = 0] = (asked.values()[0] ?? []).map(Number);
+  const page = Buffer.alloc(size);
+  // The header of an index page without cells.
+  page.set([10, 0, 0, 0, 0, size >> 8, size & 255, 0]);
+  const file = openSync(database, "r+");
+  writeSync(file, page, 0, size, (root - 1) * size);
+  closeSync(file);
+}
+
+function integrity(database: string) {
+  using db = new Database(database, { readonly: true });
+  using check = db.prepare("PRAGMA integrity_check(1)");
+  return check.values()[0]?.[0];
+}
+
+test("backup refuses a database with a damaged index until the documented repair", async () => {
+  await withProgram(async (program) => {
+    const { run } = program;
+    const { database, log, in: at } = paths(program);
+    const overrides = logAt(log);
+    run("provision", overrides);
+    emptyIndex(database);
+    expect(integrity(database)).not.toBe("ok");
+    const backup = at("backup.sqlite");
+    run("backup", overrides, 'section "After the database is damaged"', [
+      backup,
+    ]);
+    expect(readdirSync(dirname(backup)).join()).not.toContain("backup");
+    {
+      using db = new Database(database, { readwrite: true });
+      db.run("REINDEX");
+    }
+    expect(integrity(database)).toBe("ok");
+    run("backup", overrides, undefined, [backup]);
+    expect(integrity(backup)).toBe("ok");
   });
 }, 60_000);
 

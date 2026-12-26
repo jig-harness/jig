@@ -1,6 +1,9 @@
 import type { Failure, HubStartupFailureCode } from "../server.ts";
 import type { LogFaultCode, RecoveryLogFault } from "../recovery-log/sqlite.ts";
-import { ForeignInstance } from "../storage/connection.ts";
+import {
+  type DamagedDatabase,
+  ForeignInstance,
+} from "../storage/connection.ts";
 
 export type Code =
   | HubStartupFailureCode
@@ -84,6 +87,13 @@ export class Refusal extends Error {
   }
   static busy(cause?: unknown, detail = busyHint) {
     return new Refusal("hub-busy", cause, detail);
+  }
+  static damaged(path: string, cause: DamagedDatabase) {
+    return new Refusal(
+      "storage-unavailable",
+      cause,
+      `${path}: this database is damaged, so no backup was written. Keep the backups you have, stop the Hub, and follow the README's section "After the database is damaged"`,
+    );
   }
   static log(fault: RecoveryLogFault, cause: unknown = fault) {
     const { code, path } = fault;

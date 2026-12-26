@@ -2,7 +2,7 @@
 // knows: `provision <configuration> --schema 12`, or 7 for a database that never
 // recorded a rollout.
 import { Database } from "bun:sqlite";
-import { verifyStored } from "../storage/connection.ts";
+import { settleLog, verifyStored } from "../storage/connection.ts";
 import {
   BEFORE_HEAD_CHANGES,
   BEFORE_ROLLOUTS,
@@ -63,6 +63,7 @@ export function returnSchema(args: readonly string[]) {
       );
     checked("storage-unavailable", () => {
       verifyStored(storage);
+      settleLog(storage.databasePath);
       returnTo(storage.databasePath, takeAway);
     });
     console.log(JSON.stringify({ schema: Number(version) }));

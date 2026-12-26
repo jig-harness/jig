@@ -445,7 +445,9 @@ read, and refuses a file that exists. First it rehearses the restore of that
 file, which reads every entry of the recovery log: a log that lost or changed
 an entry is found now, not when you need the backup. If the Hub is too busy
 writing or restarts during the backup, `backup` refuses as `hub-busy` without
-writing the file; try again. Encrypt the file and
+writing the file; try again. It also checks the whole copy with SQLite's
+`integrity_check`, which takes seconds for each GB, and writes no file when the
+database [is damaged](#after-the-database-is-damaged). Encrypt the file and
 store it away from the Hub machine.
 The backup does not contain the recovery log, and cannot be restored without it.
 
@@ -628,6 +630,37 @@ the new generation, settles any effects it had already started, and claims new
 work once the quarantine ends; no dispatcher restart is needed. The restore
 does not write to a registry, so the generation in a source's own record stays
 as its owner left it.
+
+### After the database is damaged
+
+When the disk reports a write error at a commit, the Hub pauses with
+`storage-error`. The next start writes the database's write-ahead log to the
+disk again before it moves that log into the database, and so do `restore` and
+an upgrade by `provision`. While the disk still refuses, they refuse too and
+leave the database as it is.
+
+Releases before this one did not do that. A power failure during the start after
+such an error could leave a database whose pages or indexes do not fit each
+other. No start looks for that, since the check reads the whole file: a Hub can
+serve from a damaged index. `backup` finds it and refuses. To look yourself, or
+to repair it:
+
+1. Stop the Hub, keep it from starting again by itself, and keep a copy of the
+   database with its `-wal` and `-run` files.
+2. As the service account, make every index again and check the result:
+
+   ```sh
+   sqlite3 /var/lib/hub/hub.sqlite 'REINDEX; PRAGMA integrity_check;'
+   ```
+
+3. If the answer is `ok`, start the Hub and take a new backup.
+4. With any other answer or an error, put back a backup made before the damage,
+   or delete the database with its `-wal` and `-shm` files and `provision` a new
+   one. Then run `restore`, which replays from the recovery log what is missing,
+   as [Back up and restore](#back-up-and-restore) says.
+
+A backup that an earlier release made after the damage can carry it. Check one
+with `PRAGMA integrity_check` before you rely on it.
 
 ### Go back to a release with schema 12
 

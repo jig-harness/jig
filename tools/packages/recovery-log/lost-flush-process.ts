@@ -1,4 +1,4 @@
-// A Hub whose recovery log, or its copy, meets a write error at a flush, and its next start.
+// A Hub whose recovery log, its copy or its database's log meets a write error at a flush, and its next start.
 // At each step of that start it saves what a power cut there would leave. Linux
 // reports a failed flush once: the pages it could not write are still read as
 // written, and are on no disk until somebody writes them again. The other
@@ -7,7 +7,7 @@ import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
 import { basename, join } from "node:path";
-import type { Cut, Outcome } from "./lost-flush-hub.ts";
+import type { Cut, Cuts, Outcome } from "./lost-flush-hub.ts";
 
 // An import of `node:fs` would bind its names before they are replaced below.
 const fs: typeof import("node:fs") = createRequire(import.meta.url)("node:fs");
@@ -21,6 +21,8 @@ const nameOf = (file: number) =>
   basename(readlinkSync(`/proc/self/fd/${file}`));
 
 let failing = false;
+/** The disk still refuses every flush of that file. */
+let refusing = false;
 /** Its pages that are on no disk, and those written again since but not
  * flushed. */
 const lost = new Set<number>();
@@ -55,6 +57,8 @@ Object.assign(fs, {
     });
   },
   fsyncSync(file: number) {
+    if (refusing && nameOf(file) === wal)
+      throw Object.assign(new Error("EIO"), { code: "EIO" });
     step();
     real.fsyncSync(file);
     flushed(file);
@@ -74,19 +78,27 @@ Object.assign(fs, {
     return written;
   },
 });
+const stepped = new WeakSet<object>();
 for (const method of ["run", "query"] as const) {
   const call = Database.prototype[method] as (...args: unknown[]) => unknown;
   Object.assign(Database.prototype, {
     [method](this: Database, sql: string, ...rest: unknown[]) {
       if (!/^COMMIT$|wal_checkpoint/.test(sql))
         return call.call(this, sql, ...rest);
-      step();
-      const result = call.call(this, sql, ...rest);
-      step();
-      return result;
+      if (method === "run") return folding(() => call.call(this, sql, ...rest));
+      // A query runs when its answer is read. The connection keeps it.
+      const query = call.call(this, sql, ...rest) as { values(): unknown };
+      if (stepped.has(query)) return query;
+      stepped.add(query);
+      const values = query.values.bind(query);
+      return Object.assign(query, { values: () => folding(values) });
     },
   });
 }
+const close = Database.prototype.close;
+Database.prototype.close = function (throwOnError) {
+  folding(() => close.call(this, throwOnError));
+};
 
 const pageOf = (bytes: Buffer, number: number) =>
   bytes.subarray(number * page, (number + 1) * page);
@@ -104,12 +116,40 @@ function withoutLost(pages: Iterable<number>) {
   return bytes;
 }
 
+/** Run what may move the log into the database. The disk takes the pages it
+ * writes there one by one. */
+function folding<T>(run: () => T): T {
+  step();
+  const main = at("hub.sqlite");
+  const before = cutting ? readFileSync(main) : undefined;
+  const cut = before && state();
+  const result = run();
+  if (before && cut) {
+    const after = readFileSync(main);
+    const partly = Buffer.concat([
+      before,
+      Buffer.alloc(Math.max(0, after.length - before.length)),
+    ]);
+    if (!after.equals(before) && lost.size > 0) foldedLost = true;
+    for (let number = 0; number * page < after.length; number += 1) {
+      if (pageOf(partly, number).equals(pageOf(after, number))) continue;
+      pageOf(after, number).copy(pageOf(partly, number));
+      const files = { ...cut.files, "hub.sqlite": partly.toString("base64") };
+      cuts.push({ ...cut, files, folding: true });
+    }
+  }
+  step();
+  return result;
+}
+
 const acknowledged: Record<string, number> = {};
 const cuts: Cut[] = [];
 let cutting = false;
+let foldedLost = false;
 let everLost: number[] = [];
-function step() {
-  if (!cutting) return;
+
+/** What a power cut leaves now. */
+function state(pages: Iterable<number> = lost, neverWrittenAgain = false): Cut {
   const files: Record<string, string> = {};
   const noted: string[] = [];
   for (const name of fs.readdirSync(directory).sort()) {
@@ -118,46 +158,80 @@ function step() {
     const main = name.replace(/-note$/, "");
     if (main !== name && hub.isNoted(at(main))) noted.push(main);
   }
-  const save = (pages: Iterable<number>, neverWrittenAgain: boolean) => {
-    const cut = {
-      files: { ...files, [wal]: withoutLost(pages).toString("base64") },
-      noted,
-      acknowledged: { ...acknowledged },
-      neverWrittenAgain,
-    };
-    if (!cuts.some((known) => Bun.deepEquals(known, cut))) cuts.push(cut);
+  return {
+    // A clean stop can take the log away.
+    files: files[wal]
+      ? { ...files, [wal]: withoutLost(pages).toString("base64") }
+      : files,
+    noted,
+    acknowledged: { ...acknowledged },
+    neverWrittenAgain,
   };
-  save(lost, false);
-  save(everLost, true);
 }
 
-const { nextStart, VIEWERS } = await import("./lost-flush-hub.ts");
-const hub = await nextStart(directory, copied === "copy");
+function step() {
+  if (!cutting) return;
+  const save = (cut: Cut) => {
+    if (!cuts.some((known) => Bun.deepEquals(known, cut))) cuts.push(cut);
+  };
+  save(state());
+  if (broken !== "hub") save(state(everLost, true));
+}
 
-async function writeErrorAndNextStart() {
+const { NEW, nextStart, VIEWERS } = await import("./lost-flush-hub.ts");
+const logged: unknown[] = [];
+const hub = await nextStart(directory, copied === "copy", (input) =>
+  logged.push(input),
+);
+
+/** Serve until the write error, and note what it took from the disk. */
+async function meetWriteError() {
   await hub.provision();
-  {
-    await using first = await hub.start();
-    for (const viewer of VIEWERS)
-      acknowledged[viewer] = await first.grant(viewer);
-    onDisk = readFileSync(at(wal));
-    failing = true;
-    await assert.rejects(first.grant(VIEWERS[0]));
-    assert(!failing, "The write error was not met");
-    inMemory = readFileSync(at(wal));
-    for (let number = 0; number * page < inMemory.length; number += 1)
-      if (!pageOf(onDisk, number).equals(pageOf(inMemory, number)))
-        lost.add(number);
-    everLost = [...lost];
+  if (broken === "hub") {
+    // The next start folds these, so that the lost commit alone changes some of
+    // their pages. What the log still holds would repair the others.
+    await using earlier = await hub.start();
+    for (let number = 0; number < 80; number += 1)
+      await earlier.grant(`front:${(number * 37) % 80}-${"x".repeat(80)}`);
   }
+  const first = await hub.start();
+  for (const viewer of VIEWERS)
+    acknowledged[viewer] = await first.grant(viewer);
+  onDisk = readFileSync(at(wal));
+  failing = true;
+  // So many rows need new pages, which others point to.
+  const many = Array.from({ length: 200 }, (_, at) => `sample/work-${at}`);
+  await assert.rejects(
+    broken === "hub" ? first.grant(NEW, many) : first.grant(VIEWERS[0]),
+  );
+  assert(!failing, "The write error was not met");
+  inMemory = readFileSync(at(wal));
+  for (let number = 0; number * page < inMemory.length; number += 1)
+    if (!pageOf(onDisk, number).equals(pageOf(inMemory, number)))
+      lost.add(number);
+  everLost = [...lost];
+  return first;
+}
+
+/** Go on after a Hub that met the error in another process and was killed. */
+function afterKill() {
+  const left = JSON.parse(readFileSync(at("left.json"), "utf8"));
+  Object.assign(acknowledged, left.acknowledged);
+  onDisk = Buffer.from(left.onDisk, "base64");
+  inMemory = readFileSync(at(wal));
+  for (const number of left.lost) lost.add(number);
+}
+
+async function cutNextStart(reason: "reconcile" | "restore" = "reconcile") {
   cutting = true;
   {
-    await using next = await hub.start();
+    await using next = await hub.start(reason);
     for (const viewer of VIEWERS)
       acknowledged[viewer] = await next.grant(viewer);
   }
   cutting = false;
-  writeFileSync(at("cuts.json"), JSON.stringify(cuts));
+  const result: Cuts = { cuts, foldedLost };
+  writeFileSync(at("cuts.json"), JSON.stringify(result));
 }
 
 /** Say what this start holds, or why it refused. */
@@ -173,15 +247,32 @@ async function report(reason: "reconcile" | "restore") {
     },
     (error: { code?: string; message?: string }) => ({
       refused: `${error.code}`,
-      message: `${error.message}`,
+      message: `${error.message} ${JSON.stringify(logged)}`,
     }),
   );
   writeFileSync(at("outcome.json"), JSON.stringify(outcome));
 }
 
-if (command === "cuts") await writeErrorAndNextStart();
-else if (command === "start") await report("reconcile");
+if (command === "cuts") {
+  {
+    await using _first = await meetWriteError();
+    // The stop of a Hub that paused over its database can fold that as well.
+    cutting = broken === "hub";
+  }
+  await cutNextStart();
+} else if (command === "killed") {
+  await meetWriteError();
+  const left = { acknowledged, onDisk: onDisk.toString("base64") };
+  writeFileSync(at("left.json"), JSON.stringify({ ...left, lost: [...lost] }));
+  process.kill(process.pid, "SIGKILL");
+} else if (command === "cuts-after-kill" || command === "cuts-of-restore") {
+  afterKill();
+  await cutNextStart(command === "cuts-of-restore" ? "restore" : "reconcile");
+} else if (command === "start-refused") {
+  refusing = true;
+  await report("reconcile");
+} else if (command === "start") await report("reconcile");
 else {
-  await hub.rebuildLog();
+  if (command === "rebuild-and-restore") await hub.rebuildLog();
   await report("restore");
 }

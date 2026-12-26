@@ -2,6 +2,8 @@
 import { join } from "node:path";
 
 export const VIEWERS = ["front:first", "front:second"] as const;
+/** Another one, whose grant meets the write error in the database. */
+export const NEW = "front:new";
 
 /** What a power cut leaves, and what the Hub had acknowledged by then. */
 export interface Cut {
@@ -13,6 +15,14 @@ export interface Cut {
   /** Nobody wrote again what the failed flush lost, as in a Hub that does not
    * know of it. */
   readonly neverWrittenAgain: boolean;
+  /** Only some of the pages that SQLite moves into the database arrived. */
+  readonly folding?: boolean;
+}
+
+export interface Cuts {
+  readonly cuts: readonly Cut[];
+  /** Whether anything moved into the database while its log was on no disk. */
+  readonly foldedLost: boolean;
 }
 
 export type Outcome =
@@ -21,12 +31,13 @@ export type Outcome =
 
 /** Loads the Hub's modules only now, so a caller can put a broken disk under
  * them first. */
-export async function nextStart(directory: string, copied: boolean) {
+export async function nextStart(
+  directory: string,
+  copied: boolean,
+  onLog: (input: unknown) => void = () => undefined,
+) {
   const { createSystemClock } = await import(
     "../../../packages/hub/src/adapters/system-clock.ts"
-  );
-  const { createBoundedLogger } = await import(
-    "../../../packages/hub/src/core/logger.ts"
   );
   const { databaseOf } = await import(
     "../../../packages/hub/src/storage/database.ts"
@@ -60,11 +71,7 @@ export async function nextStart(directory: string, copied: boolean) {
     spendCaps: new Map(),
   };
   const clock = createSystemClock();
-  const logger = createBoundedLogger({
-    clock,
-    writer: { write: async () => undefined },
-    events: {},
-  });
+  const logger = { log: onLog };
   return {
     /** Whether the note beside a file describes it as it is. */
     isNoted: (path: string) =>
@@ -91,7 +98,7 @@ export async function nextStart(directory: string, copied: boolean) {
       );
       const { authority } = started;
       return {
-        async grant(principalId: string) {
+        async grant(principalId: string, repositories = ["sample/work"]) {
           const granted = await authority.grantViewer(
             {
               principalId,
@@ -99,7 +106,7 @@ export async function nextStart(directory: string, copied: boolean) {
               fleetScope: "none",
               expiresAtMs: clock.wallMs() + 86_400_000,
               capabilities: ["work.read"],
-              repositories: ["sample/work"],
+              repositories,
             },
             "admin",
           );

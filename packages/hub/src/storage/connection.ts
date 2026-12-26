@@ -6,7 +6,9 @@ import { drizzle } from "drizzle-orm/bun-sqlite";
 import { type SQL, sql } from "drizzle-orm/sql";
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { addedPartitionKind } from "../recovery-log/integrity.ts";
+import { syncDirectory } from "../recovery-log/sqlite-place.ts";
 import { openAlone } from "./alone.ts";
+import { rewriteFlushed, walPath } from "./disk-flush.ts";
 import type { SpendCaps } from "./launch-spend.ts";
 import { requireHubSchema } from "./schema.ts";
 import { endStatements } from "./statements.ts";
@@ -146,6 +148,13 @@ export class HubStorageError extends Error {
 export class ForeignInstance extends HubStorageError {
   constructor() {
     super("invalid-database", "Hub instance identity mismatch");
+  }
+}
+
+/** SQLite found pages or an index that do not fit the rest of the file. */
+export class DamagedDatabase extends HubStorageError {
+  constructor(message: string, options?: { readonly cause?: unknown }) {
+    super("invalid-database", message, options);
   }
 }
 
@@ -383,11 +392,9 @@ function damage(native: unknown): HubStorageError | undefined {
   const primary = native.errno & 0xff;
   // SQLITE_CORRUPT (11) and SQLITE_NOTADB (26) indicate damaged storage.
   return primary === 11 || primary === 26
-    ? new HubStorageError(
-        "invalid-database",
-        native.message || "Hub SQLite database is corrupt",
-        { cause: native },
-      )
+    ? new DamagedDatabase(native.message || "Hub SQLite database is corrupt", {
+        cause: native,
+      })
     : undefined;
 }
 
@@ -501,6 +508,36 @@ export function readStored<T>(
   }
 }
 
+/** Make every commit in the write-ahead log durable. Call this before opening a
+ * connection that can fold the log into the main file, which closing one does
+ * too. An earlier process may have ended after a flush that failed: what it
+ * wrote last can be read and is on no disk, and a power cut during the fold
+ * would leave the main file with pages that nothing completes. */
+export function settleLog(databasePath: string, waitMs = LOCK_WAIT_MS) {
+  const log = walPath(databasePath);
+  if (!statSync(log, { throwIfNoEntry: false })?.size) return;
+  // The last connection to close folds the log if it can write. This one
+  // cannot, and it closes last, so a disk that still refuses changes nothing.
+  using keeper = new Database(databasePath, { readonly: true });
+  keeper.run(`PRAGMA busy_timeout=${waitMs}`);
+  using look = keeper.prepare("SELECT 1 FROM main.sqlite_schema");
+  look.get();
+  using writer = new Database(databasePath, { readwrite: true });
+  writer.run(`PRAGMA busy_timeout=${waitMs}`);
+  // No other program writes to the log meanwhile. Closing ends this.
+  writer.run("BEGIN IMMEDIATE");
+  try {
+    rewriteFlushed(log);
+    syncDirectory(log);
+  } catch (cause) {
+    throw new HubStorageError(
+      "storage-error",
+      "The disk did not take the database's write-ahead log",
+      { cause },
+    );
+  }
+}
+
 export function connect(config: ListenerStorageConfig) {
   const { databasePath, instance, openWaitMs = LOCK_WAIT_MS } = config;
   identifier(instance.instanceId);
@@ -509,6 +546,7 @@ export function connect(config: ListenerStorageConfig) {
   const path = provisionedPath(databasePath);
   let sqlite: Database;
   try {
+    settleLog(path, openWaitMs);
     sqlite = new Database(path, {
       readwrite: true,
       strict: true,

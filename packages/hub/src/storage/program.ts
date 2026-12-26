@@ -5,6 +5,7 @@ import { syncDirectory } from "../recovery-log/sqlite-place.ts";
 import {
   ForeignInstance,
   type ListenerStorageConfig,
+  settleLog,
   verifyStored,
 } from "./connection.ts";
 import { inspectDatabase, openToRead } from "./origin.ts";
@@ -112,11 +113,11 @@ export function provision(config: ListenerStorageConfig) {
   // SQLite itself clears what a lost database left when it makes a new one.
   if (["", "-journal", "-wal"].every((name) => !isThere(databasePath + name)))
     create(config);
-  if (
-    isProvisioned(databasePath) &&
-    schemaVersion(databasePath) === HUB_SCHEMA_VERSION
-  )
-    return verifyStored(config);
+  if (isProvisioned(databasePath)) {
+    if (schemaVersion(databasePath) === HUB_SCHEMA_VERSION)
+      return verifyStored(config);
+    settleLog(databasePath);
+  }
   using db = new Database(databasePath, { create: true, readwrite: true });
   complete(db, instance);
 }
