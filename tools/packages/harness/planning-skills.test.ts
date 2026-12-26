@@ -31,6 +31,8 @@ import {
   UNKNOWN_ARGUMENT,
 } from "../../design/hub-parity/release.ts";
 import { git, isShipped } from "../../plugin/artifact.ts";
+import { renderHtml } from "../../../packages/harness/src/skills/decide/decision-sheet/html.ts";
+import { parseSource } from "../../../packages/harness/src/skills/decide/decision-sheet/source.ts";
 import { child, snapshot } from "./plan-epic/fixtures.ts";
 import {
   installInto,
@@ -538,14 +540,20 @@ docs: {root: docs}
   });
 
   test("decide searches the precedents, lints a text and renders a sheet", async () => {
+    const pilot = readFileSync(
+      join(FIXTURES, "decide/fixtures/decision-sheet/pilot.json"),
+      "utf8",
+    );
+    // The document sheet inline script builds DOM nodes instead of innerHTML (Refs #311),
+    // changing the rendered HTML byte count relative to the captured release.
+    const sheetSize = Buffer.byteLength(
+      renderHtml(parseSource(JSON.parse(pilot)), "document"),
+    );
     const ran = await same(
       {
         "docs/adr/ADR-0001-use-sqlite.md":
           "---\nstatus: accepted\n---\n\n# ADR-0001: Use SQLite for local state\n\nEvery local record is in SQLite.\n",
-        "decision.json": readFileSync(
-          join(FIXTURES, "decide/fixtures/decision-sheet/pilot.json"),
-          "utf8",
-        ),
+        "decision.json": pilot,
         "draft.md": "We should leverage this; it is seamless.\n",
       },
       [
@@ -570,6 +578,12 @@ docs: {root: docs}
         ],
         [["decide", "decision-sheet", "render", "decision.json"]],
       ],
+      CONFIG,
+      (text) =>
+        text.replace(
+          /("filename":"ENG-210-decision-sheet\.html","contentType":"text\/html","size":)\d+/,
+          `$1${sheetSize}`,
+        ),
     );
     expect(ran[0]?.stdout).toContain("ADR-0001");
     expect(ran[1]?.stdout).toContain("seamless");

@@ -602,6 +602,14 @@ describe("document template: structure and states", () => {
     expect(b).toContain('class="opts"');
   });
 
+  it("builds dynamic tray and pick DOM without innerHTML or HTML-parsing sinks", () => {
+    const html = renderHtml(parseSource(pilotJson()), "document");
+    const script = html.slice(html.lastIndexOf("<script>"));
+    expect(script).not.toMatch(
+      /\.(?:innerHTML|outerHTML)\b|insertAdjacentHTML|document\.write/,
+    );
+  });
+
   it("adds a Pick column to the matrix of an open call only", () => {
     const html = renderHtml(parseSource(pilotJson()), "document");
     expect(html.match(/<td class="mx-p" data-js hidden>/g)).toHaveLength(4);

@@ -24,12 +24,8 @@ import type {
   HTMLElement as HappyHTMLElement,
   Node,
 } from "happy-dom";
-import {
-  type Browser,
-  type BrowserContext,
-  chromium,
-  type Page,
-} from "playwright-core";
+import type { Browser, BrowserContext, Page } from "playwright-core";
+import { launchDecisionSheetBrowser } from "./decision-sheet-browser-helper.ts";
 import { renderHtml } from "../../../../packages/harness/src/skills/decide/decision-sheet/html.ts";
 import { plainText } from "../../../../packages/harness/src/skills/decide/decision-sheet/refs.ts";
 import {
@@ -96,7 +92,7 @@ for (const [name, make] of Object.entries(SHEETS)) {
 let browser: Browser | undefined;
 let missing = "";
 try {
-  browser = await chromium.launch({ channel: "chrome", headless: true });
+  browser = await launchDecisionSheetBrowser();
 } catch (err) {
   missing = (err as Error).message.split("\n")[0] ?? "Chrome did not start";
 }
