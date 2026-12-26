@@ -23,6 +23,10 @@ const MAX_DIGITS = 9;
 export interface TrackerKeys {
   readonly prefixes: readonly string[];
   readonly saidAtMs: number;
+  /** Configured tracker partitions for this repository. When set, stored
+   * issues in removed tracker partitions (such as an archived Jira site) are
+   * ignored. */
+  readonly partitions?: readonly string[] | undefined;
 }
 const NO_TRACKER: TrackerKeys = { prefixes: [], saidAtMs: Infinity };
 /** No tracker has said anything yet. */
@@ -84,16 +88,23 @@ export function namedKeys(
   return [...new Set(found)];
 }
 
+const trackerPartitionsSql = (partitions: readonly string[] | undefined) =>
+  partitions === undefined
+    ? sql`h.p>='tracker:' AND h.p<'tracker;'`
+    : sql`h.p IN (SELECT value FROM json_each(${JSON.stringify(partitions)}))`;
+
 /** The issues of one repository with this number or tracker key. */
 export function issuesNamed(
   db: Queries,
   repositoryId: string,
   name: string,
+  partitions?: readonly string[],
 ): readonly string[] {
+  if (partitions !== undefined && partitions.length === 0) return [];
   return db
     .all<{ p: string; item: string }>(
       sql`SELECT i.p,i.item FROM partition_head AS h CROSS JOIN source_item AS i
-        WHERE h.p>='tracker:' AND h.p<'tracker;' AND i.p=h.p
+        WHERE ${trackerPartitionsSql(partitions)} AND i.p=h.p
           AND i.issue_key=${name} AND i.repo=${repositoryId} ORDER BY i.p,i.item`,
     )
     .flatMap(({ p: partition, item }) => workIdOf({ partition, item }) ?? []);
@@ -101,11 +112,17 @@ export function issuesNamed(
 
 /** Whether the Hub has read another issue of the repository whose key begins
  * the same way. */
-const hasPrefix = (db: Queries, repositoryId: string, prefix: string) =>
+const hasPrefix = (
+  db: Queries,
+  repositoryId: string,
+  prefix: string,
+  partitions?: readonly string[],
+) =>
+  (partitions === undefined || partitions.length > 0) &&
   first(
     db,
     sql`SELECT 1 FROM partition_head AS h CROSS JOIN source_item AS i
-      WHERE h.p>='tracker:' AND h.p<'tracker;' AND i.p=h.p
+      WHERE ${trackerPartitionsSql(partitions)} AND i.p=h.p
         AND i.issue_key>=${`${prefix}-`} AND i.issue_key<${`${prefix}.`}
         AND i.repo=${repositoryId} LIMIT 1`,
   ) !== undefined;
@@ -116,7 +133,9 @@ export const hasKeyPrefix = (
   repositoryId: string,
   prefix: string,
   prefixes: readonly string[] = [],
-) => prefixes.includes(prefix) || hasPrefix(db, repositoryId, prefix);
+  partitions?: readonly string[],
+) =>
+  prefixes.includes(prefix) || hasPrefix(db, repositoryId, prefix, partitions);
 
 /** The first issue key that the pull request names and that no issue of the
  * repository has, although one of the repository's trackers writes such keys. */
@@ -125,17 +144,17 @@ export function awaitedKey(
   { title, closedAtMs }: Pick<SourceItemView, "title" | "closedAtMs">,
   branch: string,
   repositoryId: string,
-  { prefixes, saidAtMs }: TrackerKeys = NO_TRACKER,
+  { prefixes, saidAtMs, partitions }: TrackerKeys = NO_TRACKER,
 ): string | undefined {
   const saidBefore = closedAtMs !== null && closedAtMs > saidAtMs;
   const known = (prefix: string) =>
-    hasKeyPrefix(db, repositoryId, prefix, prefixes);
+    hasKeyPrefix(db, repositoryId, prefix, prefixes, partitions);
   return namedKeys(title, branch, known).find((key) => {
     const { prefix, number } = keyParts(key);
     return (
       number.length <= MAX_DIGITS &&
       (saidBefore || known(prefix)) &&
-      !issuesNamed(db, repositoryId, key).length
+      !issuesNamed(db, repositoryId, key, partitions).length
     );
   });
 }

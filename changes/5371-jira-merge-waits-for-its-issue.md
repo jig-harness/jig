@@ -7,7 +7,16 @@
   serve the repository, a configured Jira project key stays a known prefix
   after a project rename so a merge naming the old key does not go on without
   its issue, and underscores still delimit issue keys in branch names and
-  titles unless a configured or stored tracker uses an underscore project key.
+  titles unless a configured tracker uses an underscore project key. Archived
+  or held issues left in storage from a disabled Jira configuration are ignored
+  when resolving merges, so they never take a merge away from a configured
+  Linear issue.
+- Remaining dual-tracker key collision case: when Linear and Jira both serve
+  the same repository with the same key (for example `OPS-42`), if Linear's
+  copy is already stored and Jira's copy is unread, the merge follows up
+  Linear's stored issue with zero Jira reads (even if Jira's copy is held); if
+  both copies are unread, the Hub asks both trackers, sees two issues with that
+  key, and makes no automatic follow-up.
 - A Jira HTTP 401 on a single issue read is no longer mistaken for a missing
   issue when a subsequent project read succeeds; only 403 and 404 fall through
   to the project check.

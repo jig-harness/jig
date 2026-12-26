@@ -68,6 +68,22 @@ export function createAwaitedIssues(
         : [],
     );
 
+  function configuredPartitions(
+    source: IssueSource,
+    repositoryId: string,
+  ): readonly string[] {
+    const partitions = [trackerPartition(source.forgeId)];
+    for (const tracker of trackerSources(source)) {
+      const mapped = tracker.teams.some((team) =>
+        teamRepositories(team).some(
+          (repository) => repository.repositoryId === repositoryId,
+        ),
+      );
+      if (mapped) partitions.push(trackerPartition(tracker.organizationId));
+    }
+    return [...new Set(partitions)];
+  }
+
   function trackerKeys(source: IssueSource, repositoryId: string): TrackerKeys {
     const known = namespacesOf(source, repositoryId).map(
       ({ storageKey, configuredKey }) => ({
@@ -87,6 +103,7 @@ export function createAwaitedIssues(
       saidAtMs: Math.min(
         ...known.map(({ said }) => said?.saidAtMs ?? -Infinity),
       ),
+      partitions: configuredPartitions(source, repositoryId),
     };
   }
 

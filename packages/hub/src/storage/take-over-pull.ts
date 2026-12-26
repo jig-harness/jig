@@ -125,12 +125,13 @@ function issuesStated(
     .flatMap(({ peer }) => workIdOf(peer) ?? [])
     .filter((id) => id.startsWith(`issue:${forgeId}:${repositoryId}:`));
   const prefixes = trackerKeys?.prefixes ?? [];
+  const partitions = trackerKeys?.partitions;
   return [
     ...new Set([
       ...closed,
       ...namedKeys(title, branch, (prefix) =>
-        hasKeyPrefix(db, repositoryId, prefix, prefixes),
-      ).flatMap((key) => issuesNamed(db, repositoryId, key)),
+        hasKeyPrefix(db, repositoryId, prefix, prefixes, partitions),
+      ).flatMap((key) => issuesNamed(db, repositoryId, key, partitions)),
     ]),
   ];
 }
@@ -153,7 +154,7 @@ function issueBehind(
   const issues =
     named === undefined
       ? issuesStated(db, item, branch, terms)
-      : issuesNamed(db, repositoryId, named);
+      : issuesNamed(db, repositoryId, named, terms.trackerKeys?.partitions);
   if (issues.length > 1) return { refused: "several-issues", issues };
   const [issue] = issues;
   if (issue !== undefined) return { issue };
