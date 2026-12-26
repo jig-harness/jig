@@ -335,15 +335,15 @@ describe.skipIf(skipsIsolation("a refusal of the Hub"))(
       SLOW,
     );
 
-    test(
-      "that no longer takes the host for its own still ends the dispatcher",
-      async () => {
-        const { world, host } = await refusedBeside(
-          "disowned",
-          "credential-revoked",
-        );
+    test.each([
+      ["credential-revoked", REPLACED],
+      ["credential-suspended", 1],
+    ] as const)(
+      "that is about the host still ends the dispatcher: %s",
+      async (code, exitCode) => {
+        const { world, host } = await refusedBeside(code, code);
         await using _ = world;
-        await host.ended(REPLACED);
+        await host.ended(exitCode);
         expect(world.of(REFUSED, "attempt-refused")).toEqual([]);
       },
       SLOW,

@@ -548,7 +548,10 @@ export async function openExecutionHost(
         labels?: readonly string[];
         evidence?: number;
         /** What is asked for, unless it is the pickup of the item. */
-        target?: Offer["target"];
+        target?: Extract<
+          Offer["target"],
+          { targetKind: "pickup" | "followup" }
+        >;
       } = {},
     ) {
       const { evidence = 1, target: named, ...stored } = edit;

@@ -313,6 +313,21 @@ test.each(["internal-defect", "stale-recovery-epoch", "signature-expired"])(
   },
 );
 
+test("a result whose signature stays expired is told four times and no more", async () => {
+  await using host = publisherScratch();
+  const { request } = followupRequest(host, { policy: protecting("") });
+  let told = 0;
+  const started = host.start({
+    report: async () => {
+      told += 1;
+      if (told > 9) throw new Killed();
+      throw new HubRefusal("signature-expired", "The clock is wrong");
+    },
+  });
+  await expect(started.publish(request)).rejects.toThrow("The clock is wrong");
+  expect(told).toBe(4);
+});
+
 test("a kept result that the Hub refuses ends its lease and not its host", async () => {
   await using host = publisherScratch();
   const { request } = followupRequest(host, { policy: protecting("") });

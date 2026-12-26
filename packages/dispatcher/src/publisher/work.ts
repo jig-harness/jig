@@ -8,6 +8,7 @@ import type {
 } from "./effects.ts";
 import { comparisonMoved } from "./prepare-round.ts";
 import { rateRefusal } from "../effects/ledger.ts";
+import { signatureRetries } from "../host/hub.ts";
 import {
   GitHubRateLimited,
   person,
@@ -50,7 +51,6 @@ const UNDECIDED = new Set([
   ...PASSING,
   "internal-defect",
   "stale-recovery-epoch",
-  "signature-expired",
 ]);
 /** The ledger's own words for a try that the hub never admitted. */
 const UNHEARD = new Set([
@@ -241,6 +241,7 @@ export function createPauses(
     goOn,
     /** Repeat what changes nothing until it is answered. */
     async answered<T>(ask: () => Promise<T>): Promise<T> {
+      const signatures = signatureRetries();
       for (let hasWaited = false; ; hasWaited = true) {
         if (signal.aborted) throw new Interrupted();
         try {
@@ -248,7 +249,9 @@ export function createPauses(
           if (hasWaited) goOn();
           return answer;
         } catch (error) {
-          const cause = causeOf(error);
+          const cause: Cause | undefined = signatures.allows(error)
+            ? { for: "hub", reason: codeOf(error) }
+            : causeOf(error);
           if (!cause) throw error;
           await wait(cause, tokenUse.pace(error), undefined, limitWait(error));
         }
