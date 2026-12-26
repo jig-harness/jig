@@ -861,7 +861,7 @@ describe("Linear end-to-end host lifecycle", () => {
   );
 
   test("a SIGKILL at each write (claim state, claim assign, push, PR open, settle comment, settle state) executes every write once", async () => {
-    await using world = await openE2eWorld(true);
+    await using world = await openE2eWorld(true, [60_000, 110_000]);
     const issue = makeLinearIssue("lin-42", {
       identifier: "ENG-42",
       title: "Crash-safe Linear work",
@@ -874,6 +874,7 @@ describe("Linear end-to-end host lifecycle", () => {
     const killed = new Set<string>();
     let activePid: number | undefined;
     const killOnce = async (tag: string) => {
+      world.trace.note(`written: ${tag}`);
       if (killed.has(tag) || activePid === undefined) return;
       killed.add(tag);
       process.kill(activePid, "SIGKILL");
@@ -889,24 +890,23 @@ describe("Linear end-to-end host lifecycle", () => {
     const spawnAndTrack = (input: Record<string, unknown>) =>
       runChildHost(input, {
         approveIn: world.stateDir,
+        trace: world.trace,
         onSpawn: (child) => {
           activePid = child.pid;
         },
       });
 
-    const pickupInput = {
-      mode: "pickup",
+    const common = {
       configFile: world.hostConfigFile,
       hostPackage: HOST_PACKAGE,
+    };
+    const recoverInput = { ...common, mode: "recover" };
+    const pickupInput = {
+      ...common,
+      mode: "pickup",
       patchFile: world.patchFile,
       draftTitle: "Crash-safe Linear work",
       draftBody: "Body.",
-    };
-
-    const recoverInput = {
-      mode: "recover",
-      configFile: world.hostConfigFile,
-      hostPackage: HOST_PACKAGE,
     };
 
     // Kill 1: right after Linear claim state move.
@@ -955,9 +955,8 @@ describe("Linear end-to-end host lifecycle", () => {
     await world.recordMergedPr(pull.number);
     await world.offerFollowup(pull.number);
     const followupInput = {
+      ...common,
       mode: "followup",
-      configFile: world.hostConfigFile,
-      hostPackage: HOST_PACKAGE,
       followupComment: "Settled after crash.",
     };
     const f1 = await spawnAndTrack(followupInput);

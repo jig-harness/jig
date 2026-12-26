@@ -278,6 +278,16 @@ describe("the facts a follow-up does not outlive", () => {
     ]);
   });
 
+  test("a hold label counts in any case, and its case alone is no change", () => {
+    expect(stale(labelled("area:app", "CI:Hold"))).toEqual(["tracker.labels"]);
+    expect(stale(labelled("Ops:Wait"), taken, commits.custom)).toEqual([
+      "tracker.labels",
+    ]);
+    const held = { ...taken, ...labelled("Jig:Hold") };
+    expect(stale(labelled(), held)).toEqual(["tracker.labels"]);
+    expect(stale(labelled("jig:hold"), held)).toEqual([]);
+  });
+
   test("comments may be added in either order, and not removed", () => {
     expect(stale(commented(LATER, EARLIER))).toEqual([]);
     expect(stale(commented(LATER))).toEqual(["tracker.comments"]);
