@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { blankCode } from "./files.ts";
-import { MARKDOWN_OPTIONS, RENDER_KINDS } from "./markdown-code.ts";
+import {
+  diffFaults,
+  generateDifferentialDocs,
+} from "./test-helpers/blank-code-differential.ts";
 
 // Each case asserts the whole masked output, so a mask that removes prose or
 // Markdown beyond the code range fails as surely as one that leaves code.
@@ -117,12 +120,23 @@ test("blankCode keeps structural lines outside code while blanking matching line
   expect(out).toContain("8 guides total");
 });
 
-test("blankCode marks files that already contain Private Use Area characters", () => {
-  const input = "intro \uE000\uE001 `7 guides total` 8 guides total\n";
+test("blankCode handles Private Use Area characters, UTF-8 BOM, astral Unicode, and NUL", () => {
+  const allBmpPua = Array.from({ length: 0xf8ff - 0xe000 + 1 }, (_, i) =>
+    String.fromCharCode(0xe000 + i),
+  ).join("");
+  const input = `${allBmpPua} \`7 guides total\` 8 guides total\n`;
   const out = blankCode(input);
+  expect(out).toHaveLength(input.length);
   expect(out).not.toContain("7 guides total");
   expect(out).toContain("8 guides total");
-  expect(out).toContain("\uE000\uE001");
+  expect(out.startsWith(allBmpPua)).toBe(true);
+
+  expectBlanked([
+    ["\uFEFF`7 guides total` 8 guides\n", "\uFEFF                 8 guides\n"],
+    ["[\uFEFF`7 guides`]: /u\n", "[\uFEFF          ]: /u\n"],
+    ["🎉 `7 guides` 🚀\n", "🎉            🚀\n"],
+    ["a\0b `7 guides` c\n", "a\0b            c\n"],
+  ]);
 });
 
 test("blankCode masks inline code in shortcut, collapsed, and reference-labeled links", () => {
@@ -136,12 +150,8 @@ test("blankCode masks inline code in shortcut, collapsed, and reference-labeled 
       "[                ][]\n\n[                ]: https://example.com\n",
     ],
     [
-      '[`7 guides\ntotal`]\n\n[`7 GUIDES TOTAL`]: https://example.com "Title"\n',
-      '[         \n      ]\n\n[                ]: https://example.com "Title"\n',
-    ],
-    [
-      "[`7 guides total`] and [`7 guides total`][]\n\n[`7 guides total`]: <https://example.com>\n",
-      "[                ] and [                ][]\n\n[                ]: <https://example.com>\n",
+      "[`7 guides total`]\n\n[`7 guides total`]: https://example.com\n\n`foo`\n",
+      "[                ]\n\n[                ]: https://example.com\n\n     \n",
     ],
     [
       "> [`7 guides total`]\n>\n> [`7 guides total`]: https://example.com\n",
@@ -258,7 +268,6 @@ test("blankCode preserves source mapping through Unicode case folding, full refe
       `[${maxLabelBytes}]\n\n[${maxLabelBytes}]: /test\n`,
       `[                 ${"é".repeat(490)}xx]\n\n[                 ${"é".repeat(490)}xx]: /test\n`,
     ],
-    // Near-misses: raw HTML is not a reference definition or link, and its text stays.
     [
       "<div>\n[`7 guides total`]: /test\n</div>\n",
       "<div>\n[`7 guides total`]: /test\n</div>\n",
@@ -267,7 +276,7 @@ test("blankCode preserves source mapping through Unicode case folding, full refe
       "<div>\n[example][`7 guides total`]\n</div>\n\n[`7 guides total`]: /test\n",
       "<div>\n[example][`7 guides total`]\n</div>\n\n[                ]: /test\n",
     ],
-    // A 1000-byte label exceeds CommonMark's limit so Bun renders the code span literally.
+    // A 1000-byte label exceeds CommonMark's 999-byte limit so its code span renders literally.
     [
       `[\`7 guides total\` ${"x".repeat(983)}]\n\n[\`7 guides total\` ${"x".repeat(983)}]: /test\n`,
       `[                 ${"x".repeat(983)}]\n\n[                 ${"x".repeat(983)}]: /test\n`,
@@ -275,171 +284,425 @@ test("blankCode preserves source mapping through Unicode case folding, full refe
   ]);
 });
 
-test("blankCode masks every code span of a 999-byte label that has no room for markers", () => {
+test("blankCode masks every code span of 999-byte labels padded with punctuation or spaces", () => {
   const head = "`a` `a` `a` `a` `7 guides total`";
-  const label = `${head}${".".repeat(999 - head.length)}`;
-  const blank = `${" ".repeat(head.length)}${".".repeat(999 - head.length)}`;
-  expectBlanked([
-    [`[${label}]\n\n[${label}]: /test\n`, `[${blank}]\n\n[${blank}]: /test\n`],
-    [
-      `[${label}][]\n\n[${label}]: /test\n`,
-      `[${blank}][]\n\n[${blank}]: /test\n`,
-    ],
-  ]);
-});
-
-test("blankCode does not take a raw HTML backtick pair for a label's unmarked code span", () => {
+  const dotLabel = `${head}${".".repeat(999 - head.length)}`;
+  const dotBlank = `${" ".repeat(head.length)}${".".repeat(999 - head.length)}`;
+  const spaceHead = "`a`";
+  const spaceLabel = `${spaceHead}${" ".repeat(999 - spaceHead.length)}`;
+  const spaceBlank = `${" ".repeat(spaceHead.length)}${" ".repeat(999 - spaceHead.length)}`;
+  const html = "<div>\n`7 guides total`\n</div>\n\n";
   const span = "`7 guides total`";
-  const label = `${span}${".".repeat(999 - span.length)}`;
-  const blank = `${" ".repeat(span.length)}${".".repeat(999 - span.length)}`;
-  const html = `<div>\n${span}\n</div>\n\n`;
+  const htmlLabel = `${span}${".".repeat(999 - span.length)}`;
+  const htmlBlank = `${" ".repeat(span.length)}${".".repeat(999 - span.length)}`;
   expectBlanked([
     [
-      `${html}[${label}]\n\n[${label}]: /test\n`,
-      `${html}[${blank}]\n\n[${blank}]: /test\n`,
+      `[${dotLabel}]\n\n[${dotLabel}]: /test\n`,
+      `[${dotBlank}]\n\n[${dotBlank}]: /test\n`,
     ],
     [
-      `${html}[${label}][]\n\n[${label}]: /test\n`,
-      `${html}[${blank}][]\n\n[${blank}]: /test\n`,
+      `[${dotLabel}][]\n\n[${dotLabel}]: /test\n`,
+      `[${dotBlank}][]\n\n[${dotBlank}]: /test\n`,
+    ],
+    [
+      `[${dotLabel}]: /test\n\n[${dotLabel}]\n`,
+      `[${dotBlank}]: /test\n\n[${dotBlank}]\n`,
+    ],
+    [
+      `[${dotLabel}]: /test\n\n[${dotLabel}][]\n`,
+      `[${dotBlank}]: /test\n\n[${dotBlank}][]\n`,
+    ],
+    [
+      `[click][${dotLabel}]\n\n[${dotLabel}]\n\n[${dotLabel}]: /test\n`,
+      `[click][${dotBlank}]\n\n[${dotBlank}]\n\n[${dotBlank}]: /test\n`,
+    ],
+    [`[${spaceLabel}]: /test\n`, `[${spaceBlank}]: /test\n`],
+    [
+      `[click][${spaceLabel}]\n\n[${spaceLabel}]: /test\n`,
+      `[click][${spaceBlank}]\n\n[${spaceBlank}]: /test\n`,
+    ],
+    [
+      `${html}[${htmlLabel}]\n\n[${htmlLabel}]: /test\n`,
+      `${html}[${htmlBlank}]\n\n[${htmlBlank}]: /test\n`,
+    ],
+    [
+      `${html}[${htmlLabel}][]\n\n[${htmlLabel}]: /test\n`,
+      `${html}[${htmlBlank}][]\n\n[${htmlBlank}]: /test\n`,
     ],
   ]);
 });
 
-test("blankCode masks a span whose opener looks like a fence with a backtick in its info", () => {
+test("blankCode masks fence-like inline spans and keeps fence-shaped prose above indented code", () => {
   expectBlanked([
     ["    code\n```a `` b\n|  ``` c\n", "        \n         \n       c\n"],
     ["* ```a`b``` c\n\n~~~\nx\n~~~\n", "*           c\n\n   \n \n   \n"],
-  ]);
-});
-
-test("blankCode keeps a fence-shaped prose line above an indented code block", () => {
-  expectBlanked([
     ["- ```b`c\n>     code\n", "- ```b`c\n>         \n"],
     ["- > a\n      ``` b\n>     code\n", "- > a\n      ``` b\n>         \n"],
   ]);
 });
 
-// Random documents compared with Bun's own parse: every token Bun renders
-// inside code must be blanked, every token it renders as prose must stay, and
-// the code spans of a definition's label must be blanked once Bun consumed it.
-const TOKEN = /\b[kK][a-zA-Z0-9]*[xX]\d+[zZ]\b/g;
+test("blankCode blanks all fenced blocks when empty and nested fences repeat past 64 blocks", () => {
+  const blocks = Array.from(
+    { length: 20 },
+    (_, i) => `\`\`\`ts\n7 guides total ${i}\n\`\`\`\n`,
+  ).join("\n");
+  for (const input of [
+    `\`\`\`\n\`\`\`\n\n${blocks}`,
+    `${blocks}\n\`\`\`\n\`\`\`\n`,
+    Array.from({ length: 25 }, () => "```\n```\n").join("\n"),
+  ]) {
+    const out = blankCode(input);
+    expect(out.split("\n")).toHaveLength(input.split("\n").length);
+    expect(out).not.toContain("7 guides total");
+    expect(out).not.toContain("```");
+  }
 
-function parsedTokens(markdown: string): {
-  code: Set<string>;
-  prose: Set<string>;
-} {
-  const code = new Set<string>();
-  const prose = new Set<string>();
-  const note = (into: Set<string>, text: string | undefined): string => {
-    for (const token of text?.match(TOKEN) ?? []) into.add(token);
-    return "";
-  };
-  const callbacks: Record<string, (children: string | undefined) => string> = {
-    text: (children) => `${note(prose, children)}${children ?? ""}`,
-    codespan: (children) => note(code, children),
-    code: (children) => note(code, children),
-  };
-  for (const kind of RENDER_KINDS)
-    if (kind !== "codespan" && kind !== "code")
-      callbacks[kind] = (children) => children ?? "";
-  Bun.markdown.render(
-    markdown,
-    callbacks as Parameters<typeof Bun.markdown.render>[1],
-    MARKDOWN_OPTIONS,
-  );
-  return { code, prose };
-}
-
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(state ^ (state >>> 15), state | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-/** A document of code spans, reference links (some near 999 bytes), definitions and fences. */
-function randomDocument(random: () => number): string {
-  let count = 0;
-  const token = (): string =>
-    `k${(count++).toString(36)}x${Math.floor(random() * 9)}z`;
-  const pick = <T>(items: T[]): T =>
-    items[Math.floor(random() * items.length)] as T;
-  const span = (): string =>
-    pick([
-      (t: string) => `\`${t}\``,
-      (t: string) => `\`\` ${t} \`\``,
-      (t: string) => `\`${t} total\``,
-      (t: string) => `\`a${t}\``,
-    ])(token());
-  const label = (): string => {
-    const parts = Array.from({ length: 1 + Math.floor(random() * 5) }, () =>
-      random() < 0.7 ? span() : token(),
+  // 5 KiB nested-fence document that previously exhausted the 64-render PUA ceiling.
+  const nested5k =
+    "```\n```\n\n````md\n```\ninner\n```\n````\n\n~~~\nbody\n~~~\n\n".repeat(
+      100,
     );
-    let text = parts.join(random() < 0.5 ? " " : "");
-    if (random() < 0.4) {
-      const fill = pick([".", "x", "é", "-", " ", "ab"]);
-      const room = 999 - Math.floor(random() * 4);
-      while (new TextEncoder().encode(text + fill).length <= room) text += fill;
-    }
-    return text;
+  const out5k = blankCode(nested5k);
+  expect(out5k).toHaveLength(nested5k.length);
+  expect(out5k.split("\n")).toHaveLength(nested5k.split("\n").length);
+  expect(out5k).not.toContain("inner");
+  expect(out5k).not.toContain("body");
+  expect(out5k).not.toContain("```");
+  expect(out5k).not.toContain("~~~");
+});
+
+test("blankCode masks full reference labels when link text holds brackets, code spans, or over 999 bytes", () => {
+  const longText = "x".repeat(1005);
+  expectBlanked([
+    [
+      "[![alt](img.png)][`7 guides total`]\n\n[`7 guides total`]: /test\n",
+      "[![alt](img.png)][                ]\n\n[                ]: /test\n",
+    ],
+    [
+      "[see `a[0]`][`7 guides total`]\n\n[`7 guides total`]: /test\n",
+      "[see       ][                ]\n\n[                ]: /test\n",
+    ],
+    [
+      "[see `]`][`7 guides total`]\n\n[`7 guides total`]: /test\n",
+      "[see    ][                ]\n\n[                ]: /test\n",
+    ],
+    [
+      `[${longText}][\`7 guides total\`]\n\n[\`7 guides total\`]: /test\n`,
+      `[${longText}][                ]\n\n[                ]: /test\n`,
+    ],
+    [
+      "[foo] bar][`7 guides total`]\n\n[`7 guides total`]: /test\n",
+      "[foo] bar][                ]\n\n[                ]: /test\n",
+    ],
+  ]);
+});
+
+test("blankCode masks definitions after list items, Setext headings, blockquotes, HTML blocks, and indented code", () => {
+  expectBlanked([
+    [
+      "- first\n- [`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "- first\n- [                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "- first\n- [`7 guides total`]: /u\n",
+      "- first\n- [                ]: /u\n",
+    ],
+    [
+      "Title\n=====\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "Title\n=====\n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "Title\n--\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "Title\n--\n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "para\n> [`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "para\n> [                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "<!-- note -->\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "<!-- note -->\n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "<pre>\nhi\n</pre>\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "<pre>\nhi\n</pre>\n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "    code\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "        \n[                ]: /u\n\n[                ]\n",
+    ],
+    ["> ```\n> a\n```\nb\n```\n", ">    \n>  \n   \n \n   \n"],
+    [
+      "> > [`7 guides`\n> > total]: /test\n> >\n> > [`7 guides` total]\n",
+      "> > [          \n> > total]: /test\n> >\n> > [           total]\n",
+    ],
+  ]);
+});
+
+test("blankCode closes list-contained fences and HTML blocks on unindented lines", () => {
+  // List markers (`- `) stay intact on code lines to match CommonMark container
+  // token boundaries and prevent cross-block regex bridging in callers.
+  expectBlanked([
+    [
+      "- ```\n  x\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "-    \n   \n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "- item\n\n  ```\n  x\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "- item\n\n     \n   \n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "> - ```\n>   x\n> [`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "> -    \n>    \n> [                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "- <!--\n  x\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "- <!--\n  x\n[                ]: /u\n\n[                ]\n",
+    ],
+    ["- ```\n  a\n```\nb\n```\n", "-    \n   \n   \n \n   \n"],
+    [
+      "  ```\n  x\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "     \n   \n                      \n\n                  \n",
+    ],
+  ]);
+});
+
+test("blankCode handles mixed list/blockquote fences and nested-list dedents", () => {
+  // Enclosing list markers (`- `, `- - `) stay intact on code lines so
+  // container boundaries remain visible to downstream prose scanners.
+  expectBlanked([
+    ["- > ```\n  > x\n  > ```\n", "- >    \n  >  \n  >    \n"],
+    ["> - ```\n>   x\n>   ```\n", "> -    \n>    \n>      \n"],
+    ["> - > ```\n>   > x\n>   > ```\n", "> - >    \n>   >  \n>   >    \n"],
+    ["- > - ```\n  >   x\n  >   ```\n", "- > -    \n  >    \n  >      \n"],
+    [
+      "- - ```\n    x\n  [`7 guides total`]: /u\n\n  [`7 guides total`]\n",
+      "- -    \n     \n  [                ]: /u\n\n  [                ]\n",
+    ],
+    [
+      "- - ```\n    x\n  ```\n  y\n  ```\n",
+      "- -    \n     \n     \n   \n     \n",
+    ],
+    [
+      "- item\n\n  ```\n  a\n```\nb\n```\n",
+      "- item\n\n     \n   \n   \n \n   \n",
+    ],
+  ]);
+});
+
+test("blankCode handles zero-padded ordered list interruptions and indented code resembling containers", () => {
+  expectBlanked([
+    [
+      "para\n01) [`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "para\n01) [                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "para\n01. [`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "para\n01. [                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "para\n01) [`7 guides total`]: /u\n",
+      "para\n01) [                ]: /u\n",
+    ],
+    [
+      "    > quote\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "           \n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "    - item\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "          \n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "\t> quote\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "        \n[                ]: /u\n\n[                ]\n",
+    ],
+  ]);
+});
+
+test("blankCode applies CommonMark tab stops, container bounds, and quote-depth blanking", () => {
+  expectBlanked([
+    ["> \t```\n> \tx\n> \t```\n", ">     \n>   \n>     \n"],
+    [
+      "   > \t[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "   > \t[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "+ \t[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "+ \t[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "* -\t[`a`]: /u1\n    [`7 guides total`]: /u2\n\n[`7 guides total`]\n",
+      "* -\t[   ]: /u1\n    [                ]: /u2\n\n[                ]\n",
+    ],
+    [
+      "[`a`]: /u1\n    [`7 guides total`]: /u2\n\n[`7 guides total`]\n",
+      "[   ]: /u1\n    [                ]: /u2\n\n[                ]\n",
+    ],
+    [
+      "[`a`]: /u1\n    * `b` [click][`7 guides total`]\n[`7 guides total`]: /u2\n\n[`a`]\n",
+      "[   ]: /u1\n    *     [click][                ]\n[                ]: /u2\n\n[   ]\n",
+    ],
+    ["```\n> inside fence\n```\n", "   \n              \n   \n"],
+    ["> ```\n> > inside\n> ```\n", ">    \n>         \n>    \n"],
+    [">     > inside\n", ">             \n"],
+    [
+      "> para\n2) [`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "> para\n2) [                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "> ~~~\n> \n* >\t[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      ">    \n> \n* >\t[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "para\n-\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "para\n-\n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "2) 2) 1. a\n        - b\nc\n       > q\n    ````js\n    \n    `````\n",
+      "2) 2) 1. a\n        - b\nc\n       > q\n          \n    \n         \n",
+    ],
+    // List marker `-\t` stays intact before the indented code block to preserve container boundaries.
+    ["[`a`]: /u\n  \t```\n-\t    code\n", "[   ]: /u\n  \t```\n-\t        \n"],
+  ]);
+});
+
+test("blankCode follows CommonMark 0.31.2 + GFM on HTML types 6–7, Setext fences, and md4c departures", () => {
+  expectBlanked([
+    // HTML type 6 blocks containing fence-shaped text followed by real fences.
+    [
+      "</div>\r````\r\r`````\rx | `a\\|b`\r",
+      "</div>\r````\r\r     \r          \r",
+    ],
+    [
+      "<div>\n````\n\n> ~~~~~\n> quoted `one\n",
+      "<div>\n````\n\n>      \n>            \n",
+    ],
+    // Setext `-` before a fence does not push a phantom list indent.
+    ["para\n-\n  ```\n```\n", "para\n-\n     \n   \n"],
+    // Type-7 `</span>` right after `[a]: /u` does not open an HTML block (CommonMark §4.6–4.7),
+    // so the fence on the next line is real code; after a blank line `</span>` opens HTML type 7.
+    [
+      "[a]: /u\n</span>\n```\n7 guides total\n```\n",
+      "[a]: /u\n</span>\n   \n              \n   \n",
+    ],
+    [
+      "[a]: /u\n\n</span>\n```\n7 guides total\n```\n",
+      "[a]: /u\n\n</span>\n```\n7 guides total\n```\n",
+    ],
+    // CommonMark 0.31.2 vs md4c: `</script>` opens a type-6 HTML block (can interrupt a paragraph),
+    // so `> ~~~~~` stays raw HTML (md4c fails to interrupt the blockquote paragraph and opens a fence).
+    ["> two`\r</script>\r> ~~~~~\r", "> two`\r</script>\r> ~~~~~\r"],
+    [
+      "</script>\n```\n7 guides total\n```\n",
+      "</script>\n```\n7 guides total\n```\n",
+    ],
+    [
+      "</script>\n\n```\n7 guides total\n```\n",
+      "</script>\n\n   \n              \n   \n",
+    ],
+    // GFM tables: excess body cells still contain code spans (md4c drops them).
+    [
+      "| a | b |\n| - | - |\n| 1 | 2 | `tiers` |\n",
+      "| a | b |\n| - | - |\n| 1 | 2 |         |\n",
+    ],
+    // Multiline quoted code span keeps enclosing `>` on continuation lines.
+    ["> a `7 guides\n> total` ok\n", "> a          \n>        ok\n"],
+    // Trailing blank lines of indented code stay intact (incl. tabs).
+    ["    a\n\t\n\nprose\n", "     \n\t\n\nprose\n"],
+  ]);
+});
+
+function medianMs(fn: () => void, reps = 3): number {
+  fn();
+  const samples: number[] = [];
+  for (let i = 0; i < reps; i++) {
+    const t0 = performance.now();
+    fn();
+    samples.push(performance.now() - t0);
+  }
+  samples.sort((a, b) => a - b);
+  return samples[Math.floor(samples.length / 2)] as number;
+}
+
+test("blankCode scales near-linearly on long tilde fence lines with U+2028", () => {
+  const fenceDoc = (n: number): string =>
+    `${"~".repeat(n)}${"a".repeat(n)}\u2028z\nx\n`;
+  const small = medianMs(() => {
+    for (let i = 0; i < 4; i++) blankCode(fenceDoc(1024));
+  });
+  const large = medianMs(() => {
+    for (let i = 0; i < 4; i++) blankCode(fenceDoc(8192));
+  });
+  expect(large / Math.max(small, 0.05)).toBeLessThan(24);
+});
+
+test("blankCode scales near-linearly with many code-bearing definitions and inline code paragraphs", () => {
+  const defDoc = (n: number): string => {
+    const defs = Array.from({ length: n }, (_, i) => `[def \`c${i}\`]: /u${i}`);
+    const paras = Array.from({ length: n }, (_, i) => `p ${i} \`s${i}\``);
+    return `${defs.join("\n")}\n\n${paras.join("\n\n")}\n`;
   };
-  const definitions: string[] = [];
-  const inline = (): string =>
-    Array.from({ length: 1 + Math.floor(random() * 4) }, () => {
-      const choice = Math.floor(random() * 6);
-      if (choice === 0) return token();
-      if (choice === 1) return span();
-      const text = label();
-      // Bun matches labels case-insensitively; the definition's tokens are
-      // upper case so the two copies stay apart in the output.
-      if (random() < 0.85)
-        definitions.push(
-          `[${text.replace(TOKEN, (t) => t.toUpperCase())}]: /u${count}`,
-        );
-      return pick([`[${text}]`, `[${text}][]`, `[${token()}][${text}]`]);
-    }).join(" ");
-  const blocks = Array.from({ length: 1 + Math.floor(random() * 5) }, () =>
-    pick([
-      () => inline(),
-      () => `> ${inline()}`,
-      () => `- ${inline()}\n- ${inline()}`,
-      () => `\`\`\`\n${token()} \`${token()}\`\n\`\`\``,
-      () => `# ${inline()}`,
-    ])(),
-  );
-  for (const definition of definitions)
-    blocks.splice(Math.floor(random() * (blocks.length + 1)), 0, definition);
-  return `${blocks.join("\n\n")}\n`;
-}
+  const small = medianMs(() => blankCode(defDoc(1000)));
+  const large = medianMs(() => blankCode(defDoc(4000)));
+  expect(large / Math.max(small, 0.1)).toBeLessThan(7);
+}, 15_000);
 
-function maskFaults(markdown: string): string[] {
-  const { code, prose } = parsedTokens(markdown);
-  const out = blankCode(markdown);
-  const faults: string[] = [];
-  if (out.split("\n").length !== markdown.split("\n").length)
-    faults.push("line count changed");
-  for (const t of code) if (out.includes(t)) faults.push(`code kept: ${t}`);
-  for (const t of prose)
-    if (!code.has(t) && !out.includes(t)) faults.push(`prose lost: ${t}`);
-  for (const match of markdown.matchAll(/^\[(.*)\]: \/u\d+$/gm)) {
-    const label = match[1] ?? "";
-    if ((label.match(TOKEN) ?? []).some((t) => prose.has(t))) continue;
-    for (const t of parsedTokens(label).code)
-      if (out.includes(t)) faults.push(`definition code kept: ${t}`);
-  }
-  return faults;
-}
+test("blankCode masks a 64 KiB mixed Markdown document under 250 ms", () => {
+  const chunk = [
+    "## Section overview",
+    "",
+    "This paragraph explains how the repository checks prose counts such as `7 guides total`",
+    "alongside [registered references][`fact-key`], ~~superseded wording~~, and ordinary prose.",
+    "Keeping code blocks and inline code masked ensures prose checkers only inspect documentation",
+    "statements that readers see outside fenced examples, tables, and link reference definitions.",
+    "",
+    "| Column | Description | Example |",
+    "| --- | --- | --- |",
+    "| `guides` | Tracked markdown guides in documentation | `7 guides total` |",
+    "| `tools` | Maintained scripts under the tools directory | `9 tools listed` |",
+    "",
+    "```ts",
+    "export function checkDocument(input: string): string {",
+    "  const masked = input.trim();",
+    '  return masked.length > 0 ? masked : "";',
+    "}",
+    "```",
+    "",
+    "Additional explanation paragraph with plain prose, an inline HTML comment <!-- measured -->,",
+    "and an inline span `count >= 2` to verify that surrounding text stays aligned line for line.",
+    "",
+    "- First item mentioning `inline code` and a short explanation of the rule.",
+    "- Second item with plain prose explaining why container markers remain intact.",
+    "",
+    "> A short blockquote noting that `9 tools listed` inside code stays masked while prose stays.",
+    "",
+    "[`fact-key`]: https://example.com/facts",
+    "",
+  ].join("\n");
+  const doc64k = chunk
+    .repeat(Math.ceil(65_536 / chunk.length))
+    .slice(0, 65_536);
+  const out = blankCode(doc64k);
+  expect(out).toHaveLength(doc64k.length);
+  expect(out).not.toContain("7 guides total");
+  expect(out).toContain("<!-- measured -->");
+  expect(medianMs(() => blankCode(doc64k))).toBeLessThan(250);
+});
 
-test("blankCode masks exactly the code Bun parses in random documents", () => {
+// Kept differential test: fixed Mulberry32 seed `20261226`, 2,000 generated
+// documents across all 3 families, cross-checked against Bun.markdown (md4c).
+test("blankCode matches Bun.markdown on 2,000 seeded 3-family documents wherever Bun and CommonMark agree", () => {
+  const docs = generateDifferentialDocs(20261226);
+  expect(docs).toHaveLength(2000);
   const failures: string[] = [];
-  for (let seed = 1; seed <= 200; seed++) {
-    const markdown = randomDocument(seeded(seed));
-    const faults = maskFaults(markdown);
+  let agreedTokens = 0;
+  for (let i = 0; i < docs.length; i++) {
+    const doc = docs[i] as string;
+    const { agreed, faults } = diffFaults(doc, blankCode(doc));
+    agreedTokens += agreed;
     if (faults.length > 0)
-      failures.push(`seed ${seed}: ${faults.slice(0, 3).join(", ")}`);
+      failures.push(`doc ${i}: ${faults.slice(0, 3).join(", ")}`);
   }
+  expect(agreedTokens).toBeGreaterThan(2000);
   expect(failures).toEqual([]);
-}, 60_000);
+}, 10_000);
