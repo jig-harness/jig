@@ -41,6 +41,7 @@ import {
   placeDraft,
   settleDraft,
 } from "./sqlite-draft.ts";
+import { evidenceIsWhole } from "./sqlite-payloads.ts";
 import {
   faultOf,
   identity,
@@ -296,7 +297,8 @@ function isUnusable(
 
 /** Why the copy of a log that opened was refused. An error of SQLite while the
  * two are compared does not say which of them it met. The operator is told to
- * make the copy again from the log, so every entry of the log is checked first.
+ * make the copy again from the log, so every entry of the log and all its
+ * evidence are checked first.
  * This reads the copy once more, and the log only if the copy is unusable. */
 function faultBesideLog(
   fault: RecoveryLogFault,
@@ -307,7 +309,10 @@ function faultBesideLog(
     return fault;
   try {
     return isUnusable(copyPath) &&
-      !isUnusable(path, (db) => entriesAreWhole(db, path))
+      !isUnusable(
+        path,
+        (db) => entriesAreWhole(db, path) && evidenceIsWhole(db),
+      )
       ? new UnusableCopy(copyPath, fault)
       : fault;
   } catch {

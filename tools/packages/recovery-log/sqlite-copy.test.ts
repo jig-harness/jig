@@ -321,6 +321,33 @@ test.each([
   },
 );
 
+test("a log whose evidence lost its digest is never called whole beside a damaged copy", async () => {
+  {
+    using log = openSqliteRecoveryLog(path, { copyPath });
+    const next = {
+      ...entry("first", EMPTY_RECOVERY_CHECKPOINT),
+      evidence: evidenceOf("object", new TextEncoder().encode("evidence")),
+    };
+    expect(await log.append(next)).toMatchObject({ ok: true });
+  }
+  {
+    using primary = new Database(path);
+    primary.run("UPDATE recovery_evidence SET bytes=X'00'");
+    expect(primary.query("SELECT changes()").values()).toEqual([[1]]);
+  }
+  noteChanged(path);
+  writeFileSync(copyPath, "damaged".repeat(1000));
+  noteChanged(copyPath);
+  let refusal: unknown;
+  try {
+    openSqliteRecoveryLog(path, { copyPath })[Symbol.dispose]();
+  } catch (error) {
+    refusal = error;
+  }
+  expect(refusal).toMatchObject({ code: "log-invalid", path: copyPath });
+  expect(refusal).not.toBeInstanceOf(UnusableCopy);
+});
+
 test("a copy that was put back from an older one is refused as replaced, not as damaged", async () => {
   const older = join(directory, "older.sqlite");
   copyFileSync(copyPath, older);
