@@ -18,17 +18,17 @@ import {
 } from "./jira-atlassian.ts";
 import { STATE_MS } from "./jira-callback.ts";
 import { waitAtHub } from "./jira-callback-wait.ts";
+import { assertFixed } from "./jira-folder.ts";
 import { JIRA_TURN_MS } from "./jira-renewal.ts";
 import {
-  assertOnlyWriter,
-  assertOwnTokenFile,
+  folderOf,
   jiraConfig,
   type JiraSignInConfig,
   keep,
   OFFLINE,
   readClientSecret,
   readSignIn,
-  recordSignInStatus,
+  recordStanding,
   SCOPES,
   signInFile,
 } from "./jira-sign-in.ts";
@@ -229,9 +229,8 @@ async function consent(
   named: string | undefined,
   atHub: AtHub | undefined,
 ): Promise<void> {
+  assertFixed(folderOf(config));
   const secret = readClientSecret(config);
-  assertOnlyWriter(config);
-  assertOwnTokenFile(config);
   expectedAccount(config, named);
   using lines = typedLines();
   const answer = await askForCode(config, atHub, lines);
@@ -243,10 +242,10 @@ async function consent(
   });
   const who = await checkAccess(config, tokens);
   // Read again under the lock: another consent may have come first.
-  assertOwnTokenFile(config);
   await confirm(who, expectedAccount(config, named), lines);
   const consentedAt = Temporal.Now.instant().toString();
-  recordSignInStatus(config, keep(config, { ...who, consentedAt }, tokens));
+  const held = keep(config, { ...who, consentedAt }, tokens);
+  recordStanding(config, held, { state: "signed-in" });
   console.log("Signed in. The renewal timer keeps it from now on.");
 }
 

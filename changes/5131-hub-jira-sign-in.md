@@ -4,7 +4,8 @@
   app and keep that sign-in: `consent-jira` asks for the consent once and checks
   what it reaches, and `renew-tokens` renews the access token, with the same
   checks each time, without giving the hub or the dispatcher the refresh token
-  or the app's secret. On the hub's own machine the browser of the person who
+  or the app's secret. All its files lie in one folder of root for each site and
+  app, and the setting names only the account that may read the access token. On the hub's own machine the browser of the person who
   started it can come back through the front, so that nobody copies an address.
   The hub shows a sign-in that needs a person on Health and through Web Push,
   and counts its requests against an hourly budget. The hub does not read Jira issues yet

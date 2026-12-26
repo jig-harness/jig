@@ -4,6 +4,7 @@
 // check, and the installed commands that ask them.
 import { createHash } from "node:crypto";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -13,6 +14,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { installEnv } from "./artifact-check.ts";
+import { HubFixtureError } from "./hub-server-data.ts";
 
 export const SITE = "11111111-2222-4333-8444-555555555555";
 export const CALLBACK = "https://hub.example.com/sources/jira/callback";
@@ -79,6 +81,8 @@ export function atlassian() {
     challenge: null as string | null,
     projects: ["ABC"],
     pageSize: 50,
+    /** Replaces fields of each page of projects. */
+    page: {} as Record<string, unknown>,
   };
   const nowMs = () => Temporal.Now.instant().epochMilliseconds + state.offsetMs;
   const invalid = () =>
@@ -185,8 +189,15 @@ export function atlassian() {
         ),
       },
       [`/ex/jira/${SITE}/rest/api/3/project/search`]: {
+        startAt: at,
+        maxResults: state.pageSize,
+        total: state.projects.length,
         isLast: at + values.length >= state.projects.length,
+        ...(at + values.length < state.projects.length
+          ? { nextPage: `https://api.atlassian.com/${at + values.length}` }
+          : {}),
         values: values.map((key) => ({ key })),
+        ...state.page,
       },
     };
     const answer = answers[url.pathname.replace("/api.atlassian.com", "")];
@@ -243,24 +254,44 @@ export function atlassian() {
 
 export type Atlassian = ReturnType<typeof atlassian>;
 
-/** The commands of the installed Hub in `cwd`, with one app's files. */
+const SIGN_INS = '"/var/lib/jig-jira"';
+const TEST_SIGN_INS = "process.env.JIG_TEST_SIGN_INS";
+
+/** A copy of the installed Hub for the renewals, as an operator makes one. The
+ * program names one folder of the machine, and the copy gets that name from the
+ * test. Nothing else in it is changed. */
+function renewerOf(cwd: string): string {
+  const copy = join(cwd, "renewer");
+  const program = join(copy, "main.js");
+  if (existsSync(copy)) return program;
+  cpSync(join(cwd, "hub"), copy, { recursive: true });
+  const text = readFileSync(program, "utf8");
+  if (text.split(SIGN_INS).length !== 2)
+    throw new HubFixtureError("the program names its folder otherwise");
+  writeFileSync(program, text.replace(SIGN_INS, TEST_SIGN_INS));
+  return program;
+}
+
+/** The commands of the installed Hub in `cwd`, with one app's files. A second
+ * app of the same machine is given the `root` of the first. */
 export function jiraSignIn(
   cwd: string,
   server: Atlassian,
   url: string,
   app: App = "read",
+  root = join(realpathSync(cwd), crypto.randomUUID()),
 ) {
-  const root = join(realpathSync(cwd), crypto.randomUUID());
-  const signInDirectory = join(root, "sign-in");
-  const reader = join(root, "reader");
-  const tokenFile = join(reader, "jira");
-  const config = join(root, "jira.json");
-  const clock = join(root, "clock");
-  mkdirSync(signInDirectory, { recursive: true, mode: 0o700 });
-  mkdirSync(reader, { mode: 0o700 });
-  writeFileSync(clock, "0");
+  const program = renewerOf(cwd);
+  const signIns = join(root, "sign-ins");
+  const folder = join(signIns, `${SITE}-${app}`);
+  const tokenFile = join(folder, "token");
+  const statusFile = join(folder, "status.json");
+  const config = join(root, `jira-${app}.json`);
+  const clock = join(root, `clock-${app}`);
+  mkdirSync(folder, { recursive: true, mode: 0o711 });
+  writeFileSync(clock, String(server.offsetMs));
   writeFileSync(
-    join(signInDirectory, "client-secret"),
+    join(folder, "client-secret"),
     `${server.clients[app].secret}\n`,
     { mode: 0o600 },
   );
@@ -270,8 +301,7 @@ export function jiraSignIn(
     clientId: server.clients[app].id,
     callback: CALLBACK,
     projects: ["ABC"],
-    signInDirectory,
-    tokenFile,
+    reader: process.getuid?.() ?? 0,
   };
   const configure = (changed: Record<string, unknown> = {}) =>
     writeFileSync(
@@ -283,6 +313,7 @@ export function jiraSignIn(
     ...installEnv(root, join(root, "denied.log")),
     JIG_TEST_ATLASSIAN_URL: url,
     JIG_TEST_CLOCK_FILE: clock,
+    JIG_TEST_SIGN_INS: signIns,
   };
 
   function start(
@@ -296,7 +327,7 @@ export function jiraSignIn(
         "--no-install",
         "--no-env-file",
         ...[PRELOAD, ...preloads].flatMap((file) => ["--preload", file]),
-        join(cwd, "hub", "main.js"),
+        program,
         ...args,
       ],
       {
@@ -331,10 +362,12 @@ export function jiraSignIn(
 
   return {
     root,
+    signIns,
+    folder,
     config,
     tokenFile,
-    signInDirectory,
-    signInFile: join(signInDirectory, "sign-in.json"),
+    statusFile,
+    signInFile: join(folder, "sign-in.json"),
     configure,
     /** Moves the program's clock and Atlassian's together. */
     pass(ms: number) {
@@ -395,9 +428,12 @@ export function jiraSignIn(
     /** Every secret that lies where it must not: the reader gets access
      * tokens in the token file and nothing else, also after a kill. */
     leaked(printed: string): string[] {
+      const own = ["client-secret", "sign-in.json", "sign-in.json.next"];
       const files = [
         config,
-        ...readdirSync(reader).map((name) => join(reader, name)),
+        ...readdirSync(folder)
+          .filter((name) => !own.includes(name))
+          .map((name) => join(folder, name)),
       ];
       return server.secrets.filter(
         (secret) =>
@@ -413,8 +449,8 @@ export function jiraSignIn(
       );
     },
     record: () =>
-      JSON.parse(readFileSync(join(signInDirectory, "sign-in.json"), "utf8")),
-    status: () => JSON.parse(readFileSync(`${tokenFile}.status.json`, "utf8")),
+      JSON.parse(readFileSync(join(folder, "sign-in.json"), "utf8")),
+    status: () => JSON.parse(readFileSync(statusFile, "utf8")),
     token: () => readFileSync(tokenFile, "utf8").split("\n")[0] ?? "",
     /** Whether the reader has an access token, whole or left behind. */
     hasToken: () => existsSync(tokenFile) || existsSync(`${tokenFile}.next`),

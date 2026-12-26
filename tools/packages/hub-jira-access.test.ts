@@ -5,9 +5,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import {
   chmodSync,
-  mkdirSync,
   mkdtempSync,
-  readFileSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -271,76 +269,76 @@ test("an ended consent takes the token away at once", async () => {
   expect(hub.hasToken()).toBe(false);
 }, 60_000);
 
-/** The token's directory lies below one that others may write. */
-function belowShared() {
-  const outer = join(hub.root, "outer");
-  mkdirSync(join(outer, "reader"), { recursive: true, mode: 0o700 });
-  hub.configure({ tokenFile: join(outer, "reader", "jira") });
-  return outer;
-}
-
-test("a token file below a directory that others may change is refused before anything is sent", async () => {
+test("a folder that is a link, or that others may change, is refused before anything is sent", async () => {
   await signIn();
-  const outer = belowShared();
-  chmodSync(outer, 0o777);
   hub.pass(LIFE_MS / 2);
-  const ran = await hub.renew();
-  expectSpawnExit(ran, 1);
-  expect(ran.stderr).toContain("may change the way to");
-  const asked = await hub.consent();
-  expectSpawnExit(asked, 1);
-  expect(asked.asked).toBeUndefined();
-  expect(jira.sent).toEqual([]);
+  const before = hub.token();
+  async function expectRefused(words: string) {
+    const ran = await hub.renew();
+    expectSpawnExit(ran, 1);
+    expect(ran.stderr).toContain(`${words} must be a directory of root`);
+    const asked = await hub.consent();
+    expectSpawnExit(asked, 1);
+    expect(asked.asked).toBeUndefined();
+    expect(jira.sent).toEqual([]);
+    expect(hub.token()).toBe(before);
+  }
+  for (const at of [hub.folder, hub.signIns, hub.root])
+    for (const mode of [0o775, 0o757]) {
+      chmodSync(at, mode);
+      await expectRefused(at);
+      chmodSync(at, 0o711);
+    }
+  // Not even one whose entries only their owners move.
+  chmodSync(hub.signIns, 0o1777);
+  await expectRefused(hub.signIns);
+  chmodSync(hub.signIns, 0o711);
+  for (const at of [hub.folder, hub.signIns]) {
+    renameSync(at, `${at}-moved`);
+    symlinkSync(`${at}-moved`, at);
+    await expectRefused(at);
+    rmSync(at);
+    await expect(hub.renew()).resolves.toMatchObject({ exitCode: 1 });
+    renameSync(`${at}-moved`, at);
+  }
+  expectSpawnExit(await hub.renew(), 0);
+}, 60_000);
 
-  // Neither is one that a link leads to, wherever the link lies.
-  chmodSync(outer, 0o755);
+test("the GitHub renewal writes nothing among the Jira sign-ins", async () => {
+  await signIn();
   const link = join(hub.root, "link");
-  symlinkSync(outer, link);
-  hub.configure({ tokenFile: join(link, "reader", "jira") });
-  const linked = await hub.renew();
-  expectSpawnExit(linked, 1);
-  expect(linked.stderr).toContain("without links");
-  expect(jira.sent).toEqual([]);
+  symlinkSync(hub.folder, link);
+  const before = hub.token();
+  for (const file of [
+    hub.tokenFile,
+    join(link, "token"),
+    join(hub.signIns, "github"),
+  ]) {
+    writeFileSync(
+      hub.config,
+      JSON.stringify({
+        appId: "1",
+        installationId: "2",
+        tokens: [
+          { file, repositories: ["sample"], permissions: { contents: "read" } },
+        ],
+      }),
+    );
+    const ran = await hub.renew();
+    expectSpawnExit(ran, 1);
+    expect(ran.stderr).toBe("invalid-configuration\n");
+  }
+  expect(hub.token()).toBe(before);
 }, 60_000);
 
-test("a directory that is exchanged during a renewal leads no write elsewhere", async () => {
+test("the two apps of one site keep apart on one machine", async () => {
   await signIn();
-  const outer = belowShared();
-  chmodSync(outer, 0o755);
-  // Somebody else's file, under the same name.
-  const other = join(hub.root, "other");
-  mkdirSync(join(other, "reader"), { recursive: true });
-  const target = join(other, "reader", "jira");
-  writeFileSync(target, "precious");
-  hub.pass(LIFE_MS / 2);
-  jira.arrived = async () => {
-    renameSync(outer, `${outer}-gone`);
-    symlinkSync(other, outer);
-  };
-  expectSpawnExit(await hub.renew(), 1);
-  expect(readFileSync(target, "utf8")).toBe("precious");
-}, 60_000);
-
-test("two sign-ins never share a token file", async () => {
-  await signIn();
-  const { tokenFile } = hub;
-  const first = readFileSync(tokenFile, "utf8");
-  const write = jiraSignIn(cwd, jira, server.url.href, "write");
-  write.configure({ tokenFile });
-  const ran = await write.consent({ args: ["--account", HUB_ACCOUNT] });
-  expectSpawnExit(ran, 1);
-  expect(ran.stderr).toContain("another sign-in");
-  expect(jira.sent).toEqual([]);
-  // One that had its own file, and was then given the other's.
-  write.configure();
+  const read = hub.token();
+  const write = jiraSignIn(cwd, jira, server.url.href, "write", hub.root);
   expectSpawnExit(await write.consent({ args: ["--account", HUB_ACCOUNT] }), 0);
-  jira.sent.length = 0;
-  write.configure({ tokenFile });
-  const renewed = await write.renew();
-  expectSpawnExit(renewed, 1);
-  expect(renewed.stderr).toContain("another sign-in");
-  expect(jira.sent).toEqual([]);
-  expect(readFileSync(tokenFile, "utf8")).toBe(first);
+  expect(hub.token()).toBe(read);
+  expect(write.token()).not.toBe(read);
+  expect([hub.record().app, write.record().app]).toEqual(["read", "write"]);
   await expectRenews();
 }, 60_000);
 

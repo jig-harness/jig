@@ -28,6 +28,7 @@ import {
 } from "./credential-files.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { contractId, exact, fail, forgeName, list, path } from "./fields.ts";
+import { SIGN_INS } from "./jira-folder.ts";
 import { renewJira } from "./jira-renewal.ts";
 import { jiraConfig, type JiraSignInConfig } from "./jira-sign-in.ts";
 
@@ -107,8 +108,8 @@ function renewalPaths(dest: string): readonly string[] {
 }
 
 /** One installation, or `installations` with one per owner. A file belongs to
- * one installation only, and no token destination may collide with another's
- * sidecar, lock or staging path. */
+ * one installation only, no token destination may collide with another's
+ * sidecar, lock or staging path, and none lies among the Jira sign-ins. */
 function githubConfig(value: Record<string, unknown>): RenewalConfig {
   const { appId, installations, ...one } = value;
   if (installations !== undefined) exact(one, []);
@@ -126,8 +127,10 @@ function githubConfig(value: Record<string, unknown>): RenewalConfig {
   for (const { tokens } of listed)
     for (const { file: raw } of tokens)
       for (const path of renewalPaths(destination(raw))) {
-        if (owned.has(path))
-          fail("A token file or its renewal files collide with another entry");
+        if (owned.has(path) || path.startsWith(`${SIGN_INS}/`))
+          fail(
+            "A token file or its renewal files collide with another entry or lie among the Jira sign-ins",
+          );
         owned.add(path);
       }
   return { appId: contractId(appId, "appId"), installations: listed };

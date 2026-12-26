@@ -1,27 +1,26 @@
-// Scope: the files of one Jira sign-in through a 3LO app. The sign-in file and
-// the app's secret lie in a directory that only the renewing account enters;
-// the access-token file and its status lie in the reader's own directory.
+// Scope: the files of one Jira sign-in through a 3LO app, all in its folder. Only
+// the renewing account reads the sign-in file, the app's secret and the status;
+// the access-token file belongs to its reader, who cannot write to the folder.
 import {
   closeSync,
-  constants,
   existsSync,
-  fstatSync,
+  fsyncSync,
   openSync,
   readFileSync,
+  rmSync,
   statSync,
 } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { join } from "node:path";
 import {
   parseToken,
   type StoredToken,
   tokenDigestOf,
-  tokenStatusFile,
   tokenText,
 } from "@jig/protocol/token-file";
 import { JIRA_CALLBACK_PATH } from "../server/routes.ts";
-import { destination, RenewalProblem, reasonOf } from "./credential-files.ts";
+import { reasonOf, RenewalProblem, replace } from "./credential-files.ts";
 import { contractId, exact, fail, list, path } from "./fields.ts";
-import { assertFixedPath, removeFixed, replaceFixed } from "./fixed-path.ts";
+import { signInFolder } from "./jira-folder.ts";
 import { readSecretFile } from "./secret-file.ts";
 
 /** The app that only reads is the Hub's, the one that writes a dispatcher's. */
@@ -50,8 +49,8 @@ export interface JiraSignInConfig {
   readonly clientId: string;
   readonly callback: string;
   readonly projects: readonly string[];
-  readonly signInDirectory: string;
-  readonly tokenFile: string;
+  /** The number of the one account that may read the access token. */
+  readonly reader: number;
   /** The configuration of the Hub on this machine, which counts the requests
    * and shows a person when the sign-in needs them. */
   readonly hub?: string;
@@ -104,17 +103,14 @@ function callback(value: unknown): string {
     : fail("Invalid callback");
 }
 
-const isWithin = (directory: string, file: string) =>
-  relative(directory, file).split(sep)[0] !== "..";
-
-/** The reader owns its directory and could replace what lies below it, so
- * neither of the two may hold the other. */
-function apart(signIn: string, tokenFile: string): void {
-  const real = dirname(destination(join(signIn, "sign-in.json")));
-  const reader = dirname(destination(tokenFile));
-  if (isWithin(real, reader) || isWithin(reader, real))
-    fail("The token file and the sign-in directory lie inside one another");
-}
+const MOST_ACCOUNT = 2 ** 32 - 2;
+const account = (value: unknown): number =>
+  typeof value === "number" &&
+  Number.isInteger(value) &&
+  value >= 0 &&
+  value <= MOST_ACCOUNT
+    ? value
+    : fail("Invalid reader");
 
 const jiraApp = (value: unknown): JiraApp =>
   value === "read" || value === "write" ? value : fail("Invalid app");
@@ -132,12 +128,8 @@ export function jiraConfig(given: unknown): JiraSignInConfig {
     "clientId",
     "callback",
     "projects",
-    "signInDirectory",
-    "tokenFile",
+    "reader",
   ]);
-  const signInDirectory = path(value.signInDirectory);
-  const tokenFile = path(value.tokenFile);
-  apart(signInDirectory, tokenFile);
   return {
     app: jiraApp(value.app),
     cloudId: matching(CLOUD_ID, "cloudId")(value.cloudId),
@@ -150,65 +142,34 @@ export function jiraConfig(given: unknown): JiraSignInConfig {
       matching(PROJECT_KEY, "project key"),
       (key) => key,
     ),
-    signInDirectory,
-    tokenFile,
+    reader: account(value.reader),
     ...(hub === undefined ? {} : { hub: path(hub) }),
   };
 }
 
-const ANY_ACCESS = 0o077;
-const WRITE_ACCESS = 0o022;
+type Named = Pick<JiraSignInConfig, "app" | "cloudId">;
+export const folderOf = ({ app, cloudId }: Named): string =>
+  signInFolder(cloudId, app);
+export const signInFile = (config: Named): string =>
+  join(folderOf(config), "sign-in.json");
+export const tokenFile = (config: Named): string =>
+  join(folderOf(config), "token");
 
-/** Refuse a directory that is another's, or that gives others this access. */
-function assertOwn(
-  { signInDirectory }: JiraSignInConfig,
-  forbidden: number,
-): void {
-  const { mode, uid } = statSync(signInDirectory);
-  if (uid !== process.geteuid?.() || (mode & forbidden) !== 0)
-    throw new RenewalProblem(
-      "Only the account that renews may enter the sign-in directory: give it that owner and mode 700",
-    );
-}
-
-export const signInFile = ({ signInDirectory }: JiraSignInConfig) =>
-  join(signInDirectory, "sign-in.json");
-
-/** Nothing in a directory that others write is opened, not even the lock:
- * a link in its place would lead the renewing account to a file of theirs. */
-export function assertOnlyWriter(config: JiraSignInConfig): void {
-  assertOwn(config, WRITE_ACCESS);
-  assertFixedPath(signInFile(config));
-  assertFixedPath(config.tokenFile);
-}
-
-/** The status beside a token says whose it is. Two sign-ins with one token file
- * would hand each reader the other's token. */
-export function assertOwnTokenFile(config: JiraSignInConfig): void {
-  const text = textOf(tokenStatusFile(config.tokenFile));
-  let owner: unknown;
+/** The reader must not go on with a token that would not be handed on now. What
+ * a write that was cut short left of one goes as well. */
+export function takeTokenAway(config: JiraSignInConfig): void {
+  const file = tokenFile(config);
+  for (const name of [file, `${file}.next`]) rmSync(name, { force: true });
+  const folder = openSync(folderOf(config), "r");
   try {
-    owner = JSON.parse(text ?? "{}");
-  } catch (error) {
-    // The reader may have written anything there. It names no other sign-in.
-    void error;
+    fsyncSync(folder);
+  } finally {
+    closeSync(folder);
   }
-  const status = Object(owner) as Record<string, unknown>;
-  if (
-    Object.keys(status).length > 0 &&
-    status.signInDirectory !== config.signInDirectory
-  )
-    throw new RenewalProblem(
-      "The token file belongs to another sign-in: give each its own, or remove its status file when the other one is gone",
-    );
 }
-
-/** The reader must not go on with a token that would not be handed on now. */
-export const takeTokenAway = ({ tokenFile }: JiraSignInConfig): void =>
-  removeFixed(tokenFile);
 
 const isSameList = (one: readonly string[], other: readonly string[]) =>
-  one.toSorted().join() === other.toSorted().join();
+  one.length === other.length && one.every((key) => other.includes(key));
 
 /** Whether the consent was checked against the projects that are served now. */
 export const servesSameProjects = (
@@ -216,14 +177,10 @@ export const servesSameProjects = (
   held: SignIn,
 ): boolean => isSameList(projects, held.projects);
 
-/** Neither the Hub nor the dispatcher may enter the directory of the secret. */
 export function readClientSecret(config: JiraSignInConfig): string {
-  assertOwn(config, ANY_ACCESS);
   let secret = "";
   try {
-    secret = readSecretFile(
-      join(config.signInDirectory, "client-secret"),
-    ).trim();
+    secret = readSecretFile(join(folderOf(config), "client-secret")).trim();
   } catch {
     // The words below say it without quoting the file.
   }
@@ -317,29 +274,17 @@ export function readSignIn(config: JiraSignInConfig): SignIn | undefined {
 }
 
 export const writeSignIn = (config: JiraSignInConfig, held: SignIn): void =>
-  replaceFixed(signInFile(config), `${JSON.stringify(held)}\n`);
+  replace(signInFile(config), `${JSON.stringify(held)}\n`);
 
-/** The text of a plain small file. A link or a pipe is not followed. */
-function readPlain(file: string): string {
-  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = constants;
-  const opened = openSync(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-  try {
-    const stat = fstatSync(opened);
-    return stat.isFile() && stat.size <= MOST_BYTES
-      ? readFileSync(opened, "utf8")
-      : "";
-  } finally {
-    closeSync(opened);
-  }
-}
-
-/** The reader owns this file and may have put anything in its place. */
-export function readAccessToken({
-  tokenFile,
-}: JiraSignInConfig): StoredToken | undefined {
+/** The reader owns this file and may have written anything into it. */
+export function readAccessToken(
+  config: JiraSignInConfig,
+): StoredToken | undefined {
+  const file = tokenFile(config);
   let held: StoredToken | undefined;
   try {
-    held = parseToken(readPlain(tokenFile));
+    if (statSync(file).size <= MOST_BYTES)
+      held = parseToken(readFileSync(file, "utf8"));
   } catch (error) {
     // A file that cannot be read is replaced.
     void error;
@@ -380,21 +325,12 @@ export function keep(
     ...(early > 0 ? { early } : {}),
   };
   writeSignIn(config, held);
-  replaceFixed(
-    config.tokenFile,
+  replace(
+    tokenFile(config),
     tokenText({ token: tokens.accessToken, endsAt: tokens.endsAt }),
+    config.reader,
   );
   return held;
-}
-
-function textOf(file: string): string | undefined {
-  let text: string | undefined;
-  try {
-    text = readPlain(file);
-  } catch (error) {
-    void error;
-  }
-  return text;
 }
 
 /** How the sign-in stands. `waiting` passes by itself; `refused` and `ended`
@@ -405,32 +341,44 @@ export interface Standing {
   readonly reason?: string;
 }
 
-/** The standing beside the access token. No secret is in it. A run that changes
+export const needsPerson = (state: unknown): boolean =>
+  state !== "signed-in" && state !== "waiting";
+
+const statusFile = (config: Named) => join(folderOf(config), "status.json");
+
+/** What the last run wrote down. A sign-in without one is still being set up. */
+export function recordedState(config: Named): unknown {
+  const file = statusFile(config);
+  return existsSync(file)
+    ? (Object(JSON.parse(readFileSync(file, "utf8"))) as Partial<Standing>)
+        .state
+    : "waiting";
+}
+
+/** The standing beside the sign-in. No secret is in it. A run that changes
  * nothing writes nothing. */
-export function recordSignInStatus(
+export function recordStanding(
   config: JiraSignInConfig,
-  held: SignIn,
-  { state, since, reason }: Standing = { state: "signed-in" },
+  held: SignIn | undefined,
+  { state, since, reason }: Standing,
 ): void {
-  const endsAt = readAccessToken(config)?.endsAt;
   const text = `${JSON.stringify({
-    kind: "jira",
     state,
-    app: held.app,
-    cloudId: held.cloudId,
-    signInDirectory: config.signInDirectory,
-    site: held.site,
-    accountId: held.accountId,
-    accountName: held.accountName,
-    consentedAt: held.consentedAt,
-    renewedAt: held.renewedAt,
-    endsAt: endsAt?.toString(),
     since,
     reason,
+    app: config.app,
+    cloudId: config.cloudId,
+    site: held?.site,
+    accountId: held?.accountId,
+    accountName: held?.accountName,
+    consentedAt: held?.consentedAt,
+    renewedAt: held?.renewedAt,
+    endsAt: readAccessToken(config)?.endsAt?.toString(),
   })}\n`;
-  const file = tokenStatusFile(config.tokenFile);
+  const file = statusFile(config);
   try {
-    if (textOf(file) !== text) replaceFixed(file, text);
+    if (!existsSync(file) || readFileSync(file, "utf8") !== text)
+      replace(file, text);
   } catch (error) {
     // The sign-in stands without it.
     console.error(

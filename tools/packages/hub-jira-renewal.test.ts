@@ -100,18 +100,17 @@ test("a token is renewed at half of its life, and a run before that sends nothin
   expect(left).toBeGreaterThan(LIFE_MS - 3 * MINUTE_MS);
   for (const file of [
     hub.tokenFile,
-    `${hub.tokenFile}.status.json`,
+    hub.statusFile,
+    `${hub.signInFile}.lock`,
     hub.signInFile,
   ]) {
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(existsSync(`${file}.next`)).toBe(false);
   }
   expect(hub.status()).toEqual({
-    kind: "jira",
     state: "signed-in",
     app: "read",
     cloudId: SITE,
-    signInDirectory: hub.signInDirectory,
     site: "https://example.atlassian.net",
     accountId: HUB_ACCOUNT,
     accountName: "Jig [31mHub",
@@ -315,7 +314,7 @@ test("an ended consent stops the attempts and is recorded once", async () => {
     accountId: HUB_ACCOUNT,
     reason: "Atlassian ended the consent",
   });
-  rmSync(`${hub.tokenFile}.status.json`);
+  rmSync(hub.statusFile);
   for (let run = 0; run < 3; run += 1) {
     hub.pass(DAY_MS);
     const later = await hub.renew();
@@ -383,31 +382,25 @@ test("a token whose scopes have changed never reaches its reader", async () => {
   await expectSignedIn();
 }, 60_000);
 
-test("the sign-in is used only from a private directory and for its own app", async () => {
+test("the sign-in is used only with a private secret and for its own app", async () => {
   hub.pass(LIFE_MS / 2);
-  chmodSync(hub.signInDirectory, 0o750);
-  const open = await hub.renew();
-  expectSpawnExit(open, 1);
-  expect(open.stderr).toContain("Only the account that renews may enter");
-  chmodSync(hub.signInDirectory, 0o700);
-
-  const secret = join(hub.signInDirectory, "client-secret");
+  const secret = join(hub.folder, "client-secret");
   chmodSync(secret, 0o640);
   expectSpawnExit(await hub.renew(), 1);
   chmodSync(secret, 0o600);
 
-  for (const changed of [{ clientId: "other" }, { app: "write" }]) {
-    hub.configure(changed);
-    const other = await hub.renew();
-    expectSpawnExit(other, 1);
-    expect(other.stderr).toContain("belongs to another site or app");
-  }
-  const inside = join(hub.signInDirectory, "inside");
-  mkdirSync(inside);
+  hub.configure({ clientId: "other" });
+  const other = await hub.renew();
+  expectSpawnExit(other, 1);
+  expect(other.stderr).toContain("belongs to another site or app");
   for (const changed of [
-    { tokenFile: join(hub.signInDirectory, "jira") },
-    { tokenFile: join(inside, "jira") },
-    { tokenFile: join(hub.root, "jira") },
+    // No setting says where anything is written.
+    { tokenFile: join(hub.root, "token") },
+    { signInDirectory: hub.folder },
+    { reader: undefined },
+    { reader: "alice" },
+    { reader: -1 },
+    { reader: 2 ** 32 - 1 },
     { cloudId: "../../other" },
     { callback: "http://hub.example.com/sources/jira/callback" },
     { callback: "https://hub.example.com/elsewhere" },
@@ -473,7 +466,7 @@ test("a reader that changes the end in its file does not put the renewal off", a
 }, 60_000);
 
 test("the status says so when the app's secret is gone", async () => {
-  rmSync(join(hub.signInDirectory, "client-secret"));
+  rmSync(join(hub.folder, "client-secret"));
   expectSpawnExit(await hub.renew(), 1);
   expect(hub.status().state).toBe("refused");
   expect(hub.status().reason).toContain("The app's secret is missing");
@@ -514,30 +507,6 @@ test("a run killed after an answer without a usable access token keeps the sign-
     expect(jira.isLive(hub.token())).toBe(true);
   }
 }, 120_000);
-
-test("a sign-in directory that others may write is not touched", async () => {
-  hub.pass(LIFE_MS / 2);
-  const lock = `${hub.signInFile}.lock`;
-  const target = join(hub.root, "elsewhere");
-  rmSync(lock);
-  symlinkSync(target, lock);
-  const status = hub.status();
-  chmodSync(hub.signInDirectory, 0o770);
-  const ran = await hub.renew();
-  expectSpawnExit(ran, 1);
-  expect(ran.stderr).toContain("Only the account that renews may enter");
-  expect(existsSync(target)).toBe(false);
-  expect(hub.status()).toEqual(status);
-  // Where they may only read, the status can say what to correct.
-  rmSync(lock);
-  chmodSync(hub.signInDirectory, 0o750);
-  expectSpawnExit(await hub.renew(), 1);
-  expect(hub.status()).toMatchObject({
-    state: "refused",
-    accountId: HUB_ACCOUNT,
-  });
-  expect(jira.sent).toEqual([]);
-}, 60_000);
 
 test("a sign-in file that cannot be read is not called damaged", async () => {
   rmSync(hub.signInFile);

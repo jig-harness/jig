@@ -43,6 +43,8 @@ export function destination(file: string): string {
 /** One renewal of a file at a time, so that no slower one puts an older token
  * back. The lock ends with the process that holds it. */
 export function takeTurn(file: string, waitMs: number): Disposable {
+  // Whoever may read the lock could hold it.
+  process.umask(0o077);
   const lock = new Database(`${file}.lock`, { create: true });
   try {
     lock.run(`PRAGMA busy_timeout = ${waitMs}`);
@@ -57,8 +59,9 @@ export function takeTurn(file: string, waitMs: number): Disposable {
 }
 
 /** Put the text in place whole: a reader sees the old token or the new one,
- * and so does the next start after a crash. */
-export function replace(file: string, text: string): void {
+ * and so does the next start after a crash. The file gets the owner of its
+ * directory, or the reader that is named. */
+export function replace(file: string, text: string, reader?: number): void {
   const next = `${file}.next`;
   const directory = openSync(dirname(file), "r");
   try {
@@ -67,7 +70,7 @@ export function replace(file: string, text: string): void {
     const written = openSync(next, "wx", 0o600);
     try {
       writeFileSync(written, text);
-      fchownSync(written, uid, gid);
+      fchownSync(written, reader ?? uid, gid);
       fsyncSync(written);
     } finally {
       closeSync(written);

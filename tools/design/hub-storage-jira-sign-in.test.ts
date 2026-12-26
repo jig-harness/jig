@@ -17,10 +17,6 @@ import { grantedUnits, startOutbound } from "./hub-storage-outbound-fixture.ts";
 import { recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 
 const HOUR_MS = 3_600_000;
-const SIGN_IN = {
-  app: "read",
-  cloudId: "11111111-2222-4333-8444-555555555555",
-};
 
 async function startHub(
   f: ReturnType<typeof recoveryFixture>,
@@ -51,7 +47,7 @@ async function spendAll({
 }: Pick<ReturnType<typeof jiraStanding>, "request">) {
   for (let granted = 0; granted <= JIRA_SIGN_IN_PER_HOUR; granted += 1) {
     try {
-      await request(SIGN_IN);
+      await request();
     } catch (error) {
       expect(error).toMatchObject({ code: "budget-exhausted" });
       return granted;
@@ -64,7 +60,7 @@ test("the renewals of one hour share a budget that a restart does not refill", a
   using f = recoveryFixture();
   const clock = createScriptedClock();
   const first = await startHub(f, clock);
-  await first.request(SIGN_IN);
+  await first.request();
   const granted = grantedUnits(f.db, JIRA_SIGN_IN_KEY);
   expect(granted).toBeGreaterThan(0);
   first[Symbol.dispose]();
@@ -74,55 +70,29 @@ test("the renewals of one hour share a budget that a restart does not refill", a
   expect(await spendAll(second)).toBe(JIRA_SIGN_IN_PER_HOUR - granted);
   expect(grantedUnits(f.db, JIRA_SIGN_IN_KEY)).toBe(JIRA_SIGN_IN_PER_HOUR);
   await clock.advance(HOUR_MS);
-  await second.request(SIGN_IN);
+  await second.request();
 });
 
-test("a sign-in shows while it needs a person, and only then", async () => {
+test("a sign-in that needs a person shows in one general sentence, until none does", async () => {
   using f = recoveryFixture();
   using hub = await startHub(f, createScriptedClock());
-  const tell = (app: string, more: object) =>
-    hub.tell({ ...SIGN_IN, app, ...more });
   expect(hub.health()).toEqual([]);
-  tell("read", { state: "waiting", reason: "Atlassian answered 503" });
-  expect(hub.health()).toEqual([]);
-  tell("read", { state: "ended", since: "2026-12-01T10:20:30Z" });
-  tell("write", { state: "refused", reason: "it may\u001b[31m delete" });
-  expect(hub.health()).toMatchObject([
+  expect(hub.verdicts).toEqual([]);
+  hub.tell({ needsPerson: true });
+  expect(hub.verdicts).toEqual(["refused"]);
+  expect(hub.health()).toEqual([
     {
       source: "jira",
-      name: "read app",
+      name: "sign-in",
       state: "refused",
-      reason: expect.stringMatching(/ended .*2026-12-01T10:20Z.*consent-jira/),
+      readAtMs: null,
+      reason:
+        "A Jira sign-in needs a person. Its status on the Hub's machine says why.",
     },
-    { name: "write app", reason: expect.stringContaining("it may?[31m") },
   ]);
-  tell("read", { state: "signed-in" });
-  expect(hub.verdicts.at(-1)).toBe("refused");
-  tell("write", { state: "signed-in" });
-  expect(hub.verdicts.at(-1)).toBe("accepted");
+  hub.tell({ needsPerson: false });
+  expect(hub.verdicts).toEqual(["refused", "accepted"]);
   expect(hub.health()).toEqual([]);
-
-  for (const wrong of [
-    { app: "other" },
-    { cloudId: "somewhere" },
-    { state: "fine" },
-  ])
-    expect(() =>
-      hub.tell({ ...SIGN_IN, state: "signed-in", ...wrong }),
-    ).toThrow("invalid");
-});
-
-test("no more than sixteen sign-ins are kept", async () => {
-  using f = recoveryFixture();
-  using hub = await startHub(f, createScriptedClock());
-  const tell = (number: number) =>
-    hub.tell({
-      ...SIGN_IN,
-      cloudId: `11111111-2222-4333-8444-${String(number).padStart(12, "0")}`,
-      state: "refused",
-    });
-  for (let number = 0; number < 16; number += 1) tell(number);
-  expect(() => tell(16)).toThrow("too many");
-  tell(3);
-  expect(hub.health()).toHaveLength(16);
+  for (const wrong of [{}, { needsPerson: "yes" }])
+    expect(() => hub.tell(wrong)).toThrow("invalid needsPerson");
 });

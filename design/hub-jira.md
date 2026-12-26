@@ -10,7 +10,8 @@ Linear's.
 
 This is the design of [plan.md](plan.md) item 65. Steps 1 to 3 of its
 [build order](#build-order) are built, and of step 5 the consent, the callback
-on the Hub's machine, the setup check and the renewal.
+on the Hub's machine, the setup check, the renewal with its budget, and the alarm
+for a sign-in that needs a person.
 
 ## What it starts from
 
@@ -313,9 +314,11 @@ the sign-in file (the refresh token, the account ID, the site and the scopes),
 and the consent command replaces that file under the same lock. The Hub and the
 dispatcher, which run all the time, read only the access-token file.
 So two Hub processes side by side during an upgrade are two readers, not two
-renewers. The sign-in file and the secret lie in a directory of their own that
-only root can enter, never beside the access token: the renewal gives a file
-the owner of its directory, and the token's directory is its reader's.
+renewers. No setting says where a file lies: each sign-in has one folder, named
+after its site and its app, below `/var/lib/jig-jira`, which only root can
+change. The setting names only the account that may read the access token. That
+file belongs to the reader, who cannot write to the folder; the others belong to
+root and nobody else reads them.
 
 `renew-tokens` is set up today on the machine that runs the Hub. A dispatcher
 on another machine gets the same program, unit and timer for its write app,
@@ -341,15 +344,18 @@ One renewal:
    A token that is not on disk is never used.
 5. **Check the new token as at the consent,** between the two writes: the site,
    the scopes, the account, its rights and the served projects. The reader gets
-   only a token that passed. One that did not is dropped, and the one the reader
-   has is taken away. The sign-in remembers the served projects it was checked
+   only a token that passed. One that did not is dropped. The refusal is written
+   into the sign-in file, and then the token that the reader has is taken away. A
+   run that was stopped in between is finished by the next one without a request.
+   The sign-in remembers the served projects it was checked
    against; another list needs a new consent.
 
 Each request is taken from the outbound budget of the Hub on the same machine
 before it is sent. A Hub that does not answer holds nothing back, since the pace
-in the sign-in file bounds the renewals too. Every directory on the way to a
-written file belongs to root and nobody else may change it; that is looked at
-again at each write. A token file belongs to one sign-in.
+in the sign-in file bounds the renewals too. Before anything is read or sent,
+the folder and every directory above it are looked at: a link, another owner than
+root or a directory that others may change ends the run. The GitHub renewal
+refuses a file below `/var/lib/jig-jira`, and its unit cannot write there.
 
 | What goes wrong | What happens |
 | --- | --- |
@@ -364,11 +370,12 @@ again at each write. A token file belongs to one sign-in.
 | The machine is lost, or its disk goes back to an old image | The old refresh token was used, so Atlassian refuses it. One new consent by the same account for each app whose files were there; the cursor and the claims go on. |
 | The answer holds a new refresh token, but no access token that can be used | The new refresh token is kept, since the old one is used up. The reader keeps the access token that passed, and the next runs try again. |
 | The new token has other scopes or names none, or does not pass a check | The new refresh token is kept, and the reader's token is taken away. The next try comes after one minute, then two, four and so on up to an hour. The Hub shows what to correct. |
+| A page of the project list contradicts itself, as a last page that names a next one | The list counts as unreadable, which a check refuses. |
 | Atlassian or Jira answers a check with 429 or 5xx, or not at all | Nothing is known against the account: the reader keeps the token that passed, and the runs go on as in an outage. |
 | The Hub's budget is spent | Nothing is sent and no attempt is noted. The next hour's first run goes on. |
 | The sign-in file is damaged | Nothing is sent. The operator removes it and consents again, naming the same account, so that no other can take its place. |
 | Somebody copies the files to a second machine | Both would renew, and Atlassian would end the sign-in for both. Moving is allowed, copying is not, and a rehearsal of a restore leaves these files out. |
-| Atlassian refuses with `invalid_grant` | Under the lock, the sign-in has ended. The program stops trying, takes the reader's token away and records it. |
+| Atlassian refuses with `invalid_grant` | Under the lock, the sign-in has ended. The program stops trying, records it and takes the reader's token away. Only 400, 401 or 403 with that word ends it (Atlassian's page names 403); any other status, as 429, is an outage. |
 | Atlassian refuses the renewal for another reason, as after a wrong client secret | The sign-in is kept and the reader's token taken away. The tries wait longer and longer, as after a failed check. |
 
 The files are private to the account that runs the renewal, the access-token
@@ -550,7 +557,11 @@ dispatchers, proves what fakes cannot: the
 claim race, transitions, how soon history shows a write, how far search lags,
 that a used refresh token is accepted again within the 10 minutes, that a
 code with a wrong PKCE proof is refused, and that a callback on a private address
-is accepted. For the service account it proves
+is accepted. It also shows what Atlassian really sends where the renewal decides
+by it: the status and the word after a consent has ended, the scopes in both
+token answers and in the site's entry, what `mypermissions` answers without a
+project, the fields of each page of the project list, and how soon a role that
+was taken away binds a token that is out. For the service account it proves
 whether one can be assigned issues, whether the issue's history tells it from
 a person, and whether each kind of credential reports its scopes. Atlassian's
 pages do not say whether the Free plan offers service accounts or whether one

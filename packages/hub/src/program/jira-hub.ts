@@ -1,13 +1,22 @@
 // Scope: what `renew-tokens` tells and asks the Hub on its own machine, over the
 // administration socket: each request to Atlassian is taken from the Hub's
-// outbound budget, and how the sign-in stands is shown to a person there. A Hub
-// that does not answer holds no renewal back: the pace in the sign-in file
-// bounds that one too.
+// outbound budget, and the Hub hears whether any Jira sign-in of this machine
+// needs a person. A Hub that does not answer holds no renewal back: the pace in
+// the sign-in file bounds that one too.
+import { readdirSync } from "node:fs";
 import { askHub } from "./administration-cli.ts";
 import { readConfig } from "./config.ts";
 import { PassingProblem } from "./credential-files.ts";
 import type { Admit } from "./jira-atlassian.ts";
-import type { JiraSignInConfig, Standing } from "./jira-sign-in.ts";
+import { assertFixed, SIGN_INS } from "./jira-folder.ts";
+import {
+  folderOf,
+  isCloudId,
+  type JiraSignInConfig,
+  needsPerson,
+  recordedState,
+  type Standing,
+} from "./jira-sign-in.ts";
 import { JIRA_BUDGET_SPENT } from "./jira-standing.ts";
 
 /** The sign-in is locked meanwhile, and the Hub is on this machine. */
@@ -16,6 +25,25 @@ const ANSWER_MS = 3_000;
 export interface HubOfSignIn {
   readonly admit: Admit;
   tell(standing: Standing): Promise<void>;
+}
+
+/** Whether any sign-in of this machine needs a person, so that a Hub that has
+ * just started hears of all of them from the first run of any. */
+function anyNeedsPerson(): boolean {
+  return readdirSync(SIGN_INS).some((name) => {
+    const [, cloudId = "", app] = /^(.+)-(read|write)$/.exec(name) ?? [];
+    if (!isCloudId(cloudId) || (app !== "read" && app !== "write"))
+      return false;
+    let isNeeded = true;
+    try {
+      assertFixed(folderOf({ cloudId, app }));
+      isNeeded = needsPerson(recordedState({ cloudId, app }));
+    } catch (error) {
+      // Its own run is refused for the same reason.
+      void error;
+    }
+    return isNeeded;
+  });
 }
 
 export function hubOf({ hub, app, cloudId }: JiraSignInConfig): HubOfSignIn {
@@ -28,7 +56,7 @@ export function hubOf({ hub, app, cloudId }: JiraSignInConfig): HubOfSignIn {
     try {
       const answer = await askHub(
         readConfig(hub, "provision"),
-        { command, app, cloudId, ...more },
+        { command, ...more },
         ANSWER_MS,
       );
       return answer.ok ? undefined : answer.code;
@@ -49,11 +77,9 @@ export function hubOf({ hub, app, cloudId }: JiraSignInConfig): HubOfSignIn {
           "The Hub's budget for this hour is spent. The renewal goes on in the next one",
         );
     },
-    async tell({ state, since, reason }) {
+    async tell({ state }) {
       await ask("jira-sign-in-standing", {
-        state,
-        ...(since === undefined ? {} : { since }),
-        ...(reason === undefined ? {} : { reason }),
+        needsPerson: needsPerson(state) || anyNeedsPerson(),
       });
     },
   };

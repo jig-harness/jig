@@ -4,7 +4,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import {
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -67,7 +66,7 @@ function expectRefused(ran: Ran, words: string) {
 function expectNothingKept() {
   expect(existsSync(hub.signInFile)).toBe(false);
   expect(existsSync(hub.tokenFile)).toBe(false);
-  for (const name of readdirSync(hub.signInDirectory))
+  for (const name of readdirSync(hub.folder))
     expect(["client-secret", "sign-in.json.lock"]).toContain(name);
 }
 
@@ -337,9 +336,7 @@ test("a list of projects that does not end is given up", async () => {
 }, 60_000);
 
 test("the consent takes no configuration that the renewal refuses", async () => {
-  const inside = join(hub.signInDirectory, "..reader");
-  mkdirSync(inside);
-  hub.configure({ tokenFile: join(inside, "jira") });
+  hub.configure({ reader: "alice" });
   expectRefused(await hub.consent(), "invalid-configuration");
   // The Hub has to know whose browser comes back.
   hub.configure();

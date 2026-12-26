@@ -2,8 +2,9 @@
 // token, and Atlassian answers the old one again for ten minutes. So an attempt
 // is noted before it is sent, the new refresh token is on disk before anything
 // else happens, and a run that was cut short is repeated within that time. The
-// reader gets the access token only when it passes the checks of the consent,
-// and loses the one it has when Atlassian or a check refuses.
+// reader gets the access token only when it passes the checks of the consent.
+// When Atlassian or a check refuses, that is written down first and then the
+// reader's token goes, so the next start finishes what a stop cut short.
 import { tokenDigestOf } from "@jig/protocol/token-file";
 import {
   PassingProblem,
@@ -23,22 +24,23 @@ import {
   requestTokens,
   SignInRefused,
 } from "./jira-atlassian.ts";
+import { assertFixed } from "./jira-folder.ts";
 import { hubOf } from "./jira-hub.ts";
 import {
-  assertOnlyWriter,
-  assertOwnTokenFile,
   type Attempt,
+  folderOf,
   type JiraSignInConfig,
   keep,
   readAccessToken,
   readClientSecret,
   readSignIn,
-  recordSignInStatus,
+  recordStanding,
   servesSameProjects,
   type SignIn,
   signInFile,
   type Standing,
   takeTokenAway,
+  tokenFile,
   type Tokens,
   writeSignIn,
 } from "./jira-sign-in.ts";
@@ -127,26 +129,34 @@ async function renewed(
 }
 
 function report(event: string, config: JiraSignInConfig, more: object): string {
-  const { app, cloudId, tokenFile: file } = config;
-  return JSON.stringify({ event, app, cloudId, file, ...more });
+  const { app, cloudId } = config;
+  return JSON.stringify({
+    event,
+    app,
+    cloudId,
+    file: tokenFile(config),
+    ...more,
+  });
 }
-
-const ended = ({ endedAt }: SignIn): Standing => ({
-  state: "ended",
-  since: endedAt,
-  reason: "Atlassian ended the consent",
-});
 
 const isRefusal = (error: unknown) =>
   error instanceof SignInRefused ||
   error instanceof AccessRefused ||
   (error instanceof OnlyRefreshToken && error.isRefused);
 
-/** The refusal that no later answer has ended, or undefined. */
-const refusedBefore = ({ attempt }: SignIn): Standing | undefined =>
-  attempt?.refusal === undefined
+/** What was written down against the sign-in and holds until an answer ends it,
+ * or undefined. */
+function withdrawn({ endedAt, attempt }: SignIn): Standing | undefined {
+  if (endedAt !== undefined)
+    return {
+      state: "ended",
+      since: endedAt,
+      reason: "Atlassian ended the consent",
+    };
+  return attempt?.refusal === undefined
     ? undefined
     : { state: "refused", since: attempt.firstAt, reason: attempt.refusal };
+}
 
 /** What a failure asks of a person, if anything. An outage after a refusal
  * does not end the refusal. */
@@ -155,54 +165,33 @@ function standingAfter(error: unknown, held?: SignIn): Standing {
   // A file that cannot be written does not mend itself either.
   if (isRefusal(error) || !(error instanceof PassingProblem))
     return { ...now, state: "refused" };
-  return (held && refusedBefore(held)) ?? { ...now, state: "waiting" };
+  return (held && withdrawn(held)) ?? { ...now, state: "waiting" };
 }
 
-/** A failure, and how the sign-in stands after it. */
-class Settled extends Error {
-  readonly standing: Standing;
-  constructor(error: unknown, standing: Standing) {
-    super(reasonOf(error), { cause: error });
-    this.standing = standing;
-  }
-}
-
-/** What a failed attempt leaves on disk, under the lock. The token goes first:
- * a stop after that leaves a reader without one, never with a wrong one. */
+/** What a failed attempt leaves on disk. Only the end of the consent is no
+ * failure to report. */
 function settle(
   config: JiraSignInConfig,
-  held: SignIn,
+  given: SignIn,
   lostBefore: string | undefined,
   error: unknown,
 ): Standing {
-  if (error instanceof ConsentEnded) {
-    takeTokenAway(config);
-    const { attempt: _attempt, ...rest } = held;
-    const over = { ...rest, endedAt: Temporal.Now.instant().toString() };
-    writeSignIn(config, over);
-    recordSignInStatus(config, over, ended(over));
-    console.error(
-      report("jira-sign-in-ended", config, {
-        site: held.site,
-        accountId: held.accountId,
-        endedAt: over.endedAt,
-      }),
-    );
-    process.exitCode = 1;
-    return ended(over);
-  }
+  const isEnd = error instanceof ConsentEnded;
+  const isOver = isEnd || isRefusal(error);
+  if (!isOver && !(error instanceof OnlyRefreshToken)) throw error;
   // The old refresh token is used up, whatever the new pair may do.
-  const refreshToken =
-    error instanceof OnlyRefreshToken ? error.refreshToken : held.refreshToken;
-  const { firstAt, lastAt, refusals = 0 } = held.attempt as Attempt;
-  const standing = standingAfter(error, held);
-  if (isRefusal(error)) {
-    takeTokenAway(config);
+  let held =
+    error instanceof OnlyRefreshToken
+      ? { ...given, refreshToken: error.refreshToken }
+      : given;
+  const { attempt, ...rest } = held;
+  const { firstAt, lastAt, refusals = 0 } = attempt as Attempt;
+  if (isEnd) held = { ...rest, endedAt: Temporal.Now.instant().toString() };
+  else if (isOver) {
     // An answer that was lost before this refusal may still be asked for.
     const isLost = error instanceof SignInRefused && lostBefore !== undefined;
-    writeSignIn(config, {
-      ...held,
-      refreshToken,
+    held = {
+      ...rest,
       attempt: {
         firstAt,
         lastAt,
@@ -210,11 +199,21 @@ function settle(
         refusal: reasonOf(error),
         ...(isLost ? { lostAt: lostBefore } : {}),
       },
-    });
-  } else if (error instanceof OnlyRefreshToken)
-    writeSignIn(config, { ...held, refreshToken });
-  recordSignInStatus(config, held, standing);
-  throw new Settled(error, standing);
+    };
+  }
+  try {
+    writeSignIn(config, held);
+  } finally {
+    // Also where the disk takes no note.
+    if (isOver) takeTokenAway(config);
+  }
+  if (!isEnd) throw error;
+  const { site, accountId, endedAt } = held;
+  console.error(
+    report("jira-sign-in-ended", config, { site, accountId, endedAt }),
+  );
+  process.exitCode = 1;
+  return withdrawn(held) as Standing;
 }
 
 async function attempt(
@@ -241,8 +240,7 @@ async function attempt(
     const who = await checkAccess(config, tokens, admit);
     if (who.accountId !== held.accountId)
       throw new AccessRefused("The token belongs to another account");
-    held = keep(config, held, tokens, early);
-    recordSignInStatus(config, held);
+    keep(config, held, tokens, early);
     console.log(
       report("jira-token-renewed", config, { endsAt: String(tokens.endsAt) }),
     );
@@ -252,59 +250,76 @@ async function attempt(
   }
 }
 
-/** Without the secret nothing renews, which the page must not hide. */
-function secretFor(config: JiraSignInConfig, held: SignIn): string {
-  try {
-    return readClientSecret(config);
-  } catch (error) {
-    recordSignInStatus(config, held, standingAfter(error));
-    throw error;
-  }
-}
-
-/** What this run finds, does and leaves. Undefined where it only waits after a
- * failure that was told already. */
-async function run(
+/** What this run finds and does. Undefined where it only waits after a failure
+ * that was told already. */
+async function renewDue(
   config: JiraSignInConfig,
   admit: Admit,
 ): Promise<Standing | undefined> {
-  assertOnlyWriter(config);
-  using _turn = takeTurn(signInFile(config), JIRA_TURN_MS);
   const held = readSignIn(config);
   if (!held)
     throw new RenewalProblem(
       "No account has consented yet: run consent-jira first",
     );
-  assertOwnTokenFile(config);
-  if (held.endedAt !== undefined) {
-    takeTokenAway(config);
-    recordSignInStatus(config, held, ended(held));
-    return ended(held);
-  }
+  const before = withdrawn(held);
+  // A stop may have come between the note and this.
+  if (before) takeTokenAway(config);
+  if (held.endedAt !== undefined) return before;
   if (!servesSameProjects(config, held)) {
     takeTokenAway(config);
-    const error = new RenewalProblem(
+    throw new RenewalProblem(
       "The served projects have changed: run consent-jira again",
     );
-    recordSignInStatus(config, held, standingAfter(error));
-    throw error;
   }
-  const secret = secretFor(config, held);
+  const secret = readClientSecret(config);
   const nowMs = Temporal.Now.instant().epochMilliseconds;
   const due = dueOf(config, held, nowMs);
-  if (due === "later") return refusedBefore(held);
-  if (due === "no") {
-    recordSignInStatus(config, held);
-    return { state: "signed-in" };
-  }
+  if (due === "later") return before;
+  if (due === "no") return { state: "signed-in" };
   // Before the note: a request that the budget does not grant is no attempt.
-  try {
-    await admit();
-  } catch (error) {
-    throw new Settled(error, standingAfter(error, held));
-  }
+  await admit();
   const early = due === "early" ? (held.early ?? 0) + 1 : 0;
   return await attempt(config, secret, held, early, admit);
+}
+
+/** The sign-in as it is on disk now, if that can be read. */
+function heldNow(config: JiraSignInConfig): SignIn | undefined {
+  let held: SignIn | undefined;
+  try {
+    held = readSignIn(config);
+  } catch (error) {
+    // The run says so itself.
+    void error;
+  }
+  return held;
+}
+
+function failed(
+  config: JiraSignInConfig,
+  error: unknown,
+  held?: SignIn,
+): Standing {
+  const reason = reasonOf(error);
+  console.error(report("jira-token-renewal-failed", config, { reason }));
+  process.exitCode = 1;
+  return standingAfter(error, held);
+}
+
+/** One run under the lock, with its standing beside the sign-in. */
+async function run(
+  config: JiraSignInConfig,
+  admit: Admit,
+): Promise<Standing | undefined> {
+  assertFixed(folderOf(config));
+  using _turn = takeTurn(signInFile(config), JIRA_TURN_MS);
+  let standing: Standing | undefined;
+  try {
+    standing = await renewDue(config, admit);
+  } catch (error) {
+    standing = failed(config, error, heldNow(config));
+  }
+  if (standing) recordStanding(config, heldNow(config), standing);
+  return standing;
 }
 
 /** One run of the timer. */
@@ -314,16 +329,9 @@ export async function renewJira(config: JiraSignInConfig): Promise<void> {
   try {
     standing = await run(config, hub.admit);
   } catch (error) {
-    const isSettled = error instanceof Settled;
-    standing = isSettled ? error.standing : standingAfter(error);
-    console.error(
-      report("jira-token-renewal-failed", config, {
-        reason: isSettled ? error.message : standing.reason,
-      }),
-    );
-    process.exitCode = 1;
-    // It stopped before it knew how the sign-in stands.
-    if (!isSettled && standing.state === "waiting") return;
+    // It never had its turn.
+    standing = failed(config, error);
+    if (standing.state === "waiting") return;
   }
   if (standing) await hub.tell(standing);
 }

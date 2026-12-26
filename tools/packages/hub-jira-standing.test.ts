@@ -22,9 +22,9 @@ import {
 import { frame } from "./hub-viewer-requests.ts";
 import {
   atlassian,
+  HUB_ACCOUNT,
   jiraSignIn,
   LIFE_MS,
-  SITE,
 } from "./jira-sign-in-fixture.ts";
 
 const VIEWER = "front:alice@example.com";
@@ -141,9 +141,11 @@ test("the renewals use the Hub's budget, and a sign-in that needs a person shows
         expectSpawnExit(await hub.renew(), 1);
         expect(await cards()).toMatchObject([
           {
-            name: "read app",
+            name: "sign-in",
             state: "refused",
-            reason: expect.stringContaining("administers"),
+            // What it is about stands on that machine only.
+            reason:
+              "A Jira sign-in needs a person. Its status on the Hub's machine says why.",
           },
         ]);
         await alarmed(programs, { incident: 1, active: 1 });
@@ -166,8 +168,6 @@ test("the renewals use the Hub's budget, and a sign-in that needs a person shows
               command: "jira-sign-in-request",
               actor: "operator",
               instanceId: config.instanceId,
-              app: "read",
-              cloudId: SITE,
             }),
           });
           return ((await answer.json()) as { code?: string }).code;
@@ -189,15 +189,43 @@ test("the renewals use the Hub's budget, and a sign-in that needs a person shows
       { ...apis.start, overrides },
     );
 
-    // The consent ended while no Hub ran. The next Hub hears of it.
-    jira.revoke();
-    expectSpawnExit(await hub.renew(), 1);
-    expect(hub.hasToken()).toBe(false);
+    // A second sign-in of this machine is refused while no Hub runs. The next
+    // Hub hears of it, whichever of the two runs first.
+    const other = jiraSignIn(cwd, jira, server.url.href, "write", hub.root);
+    other.configure({ hub: join(realpathSync(cwd), "config.json") });
+    expectSpawnExit(
+      await other.consent({ args: ["--account", HUB_ACCOUNT] }),
+      0,
+    );
+    hub.pass(4 * MINUTE_MS);
+    expectSpawnExit(await hub.renew(), 0);
+    other.pass(LIFE_MS / 2);
+    jira.permissions = ["DELETE_ISSUES"];
+    expectSpawnExit(await other.renew(), 1);
+    expect(other.hasToken()).toBe(false);
     await serve(
       async ({ host }) => {
         clock.set(2 * HOLD_MS);
+        const programs = enrollment(host);
         expectSpawnExit(await hub.renew(), 0);
-        await alarmed(enrollment(host), { incident: 2, active: 1 });
+        await alarmed(programs, { incident: 2, active: 1 });
+      },
+      { ...apis.start, overrides },
+    );
+    // It starts again. The one that is well reports first, and is no all-clear.
+    await serve(
+      async ({ host }) => {
+        // Past the hour whose requests were spent above.
+        clock.set(7 * HOLD_MS);
+        const programs = enrollment(host);
+        for (const one of [hub, other, hub]) {
+          expectSpawnExit(await one.renew(), 0);
+          await alarmed(programs, { incident: 2, active: 1 });
+        }
+        jira.permissions = [];
+        other.pass(MINUTE_MS);
+        expectSpawnExit(await other.renew(), 0);
+        await alarmed(programs, { incident: 2, active: 0 });
       },
       { ...apis.start, overrides },
     );

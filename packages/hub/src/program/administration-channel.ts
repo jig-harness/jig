@@ -165,8 +165,7 @@ const commands: Readonly<
   "jira-consent-collect": (operations, input) =>
     consentsOf(operations).collect(input),
   "jira-consent-end": (operations, input) => consentsOf(operations).end(input),
-  "jira-sign-in-request": (operations, input) =>
-    standingOf(operations).request(input),
+  "jira-sign-in-request": (operations) => standingOf(operations).request(),
   "jira-sign-in-standing": (operations, input) =>
     standingOf(operations).tell(input),
   "bind-source-bind": (operations, input) =>

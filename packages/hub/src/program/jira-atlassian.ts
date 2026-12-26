@@ -49,6 +49,9 @@ export class OnlyRefreshToken extends PassingProblem {
 export type Admit = () => Promise<void>;
 const always: Admit = () => Promise.resolve();
 
+/** Where `invalid_grant` says that the consent is over. */
+const ENDS_CONSENT: readonly number[] = [400, 401, 403];
+
 /** A refusal that a later try alone does not change. */
 const isFinal = (status: number) =>
   status >= 400 && status < 500 && status !== 408 && status !== 429;
@@ -141,7 +144,7 @@ export async function requestTokens(
     scope,
     error,
   } = fields(body);
-  if (error === "invalid_grant" && status >= 400 && status < 500)
+  if (error === "invalid_grant" && ENDS_CONSENT.includes(status))
     throw new ConsentEnded("Atlassian ended the consent");
   if (isFinal(status)) throw new SignInRefused(`Atlassian answered ${status}`);
   if (status !== 200) throw new PassingProblem(`Atlassian answered ${status}`);
@@ -291,6 +294,16 @@ function servedKeys(
   });
 }
 
+/** Whether what a page says of its place in the list fits what it holds. */
+function isPageAt(at: number, page: Record<string, unknown>): boolean {
+  const { values, isLast, startAt = at, total, nextPage } = page;
+  if (!Array.isArray(values) || startAt !== at) return false;
+  const next = at + values.length;
+  return isLast === true
+    ? nextPage === undefined && (total === undefined || total === next)
+    : isLast === false && (total === undefined || Number(total) > next);
+}
+
 /** The account reaches the served projects, and no other. */
 async function checkProjects(
   { projects }: JiraSignInConfig,
@@ -299,11 +312,12 @@ async function checkProjects(
   const reached = new Set<string>();
   let at = 0;
   for (let pages = 0; pages < MOST_PAGES; pages += 1) {
-    const { values, isLast } = fields(await page(at));
-    if (!Array.isArray(values)) break;
+    const answer = fields(await page(at));
+    if (!isPageAt(at, answer)) break;
+    const values = answer.values as readonly unknown[];
     for (const key of servedKeys(values, projects)) reached.add(key);
     at += values.length;
-    if (isLast === true) {
+    if (answer.isLast === true) {
       const missing = projects.find((key) => !reached.has(key));
       if (missing === undefined) return;
       throw new AccessRefused(`This account does not reach ${missing}`);
