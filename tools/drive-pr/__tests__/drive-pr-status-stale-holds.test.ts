@@ -1,13 +1,14 @@
 /**
- * drive-pr suite: `drive-status.ts --json` reports held items whose recorded
+ * drive-pr suite: `drive-status.ts --json` reports thread holds whose recorded
  * round is not the current round (`staleHolds`), so a pass re-confirms them
- * before triage instead of meeting `claim-held`'s refusal in `finish-round.ts`
- * after its push has landed.
+ * before triage instead of meeting `claim-held --kind thread`'s refusal in
+ * `finish-round.ts` after its push has landed.
  */
 import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
+import { heldReportFields } from "../../../packages/harness/src/skills/drive-pr/lib/status/held-evidence.ts";
 import {
   gitCleanEnv,
   HEAD,
@@ -19,6 +20,7 @@ import {
   writeFixture,
 } from "./drive-pr-harness.ts";
 import { fixtureStateTree } from "./scoped-state-dir.ts";
+import { writeState } from "./state-rows.ts";
 
 useDrivePrSuite();
 
@@ -66,14 +68,20 @@ async function unconfirmedThreadHold(
   expectSpawnExit({ stdout, stderr, exitCode }, 0);
 }
 
-describe("drive-status.ts stale holds", () => {
-  it("reports a hold from an earlier round as stale and clears it once re-held", async () => {
+describe("drive-status.ts stale holds — round currency", () => {
+  it("reports an earlier-round thread hold as stale, ignores finding holds, and clears once re-held", async () => {
     const first = writeFixture({ head: PREV, backlog: "blocking-only" });
     const counted = await probeIn(first.dir, first.stateDir, PREV, [], {
       reconcile: false,
     });
     expectSpawnExit(exitOf(counted), 0);
 
+    await hold(
+      first.stateDir,
+      "PRRT_stale",
+      "thread",
+      "https://github.com/o/r/pull/999#discussion_r1",
+    );
     await hold(first.stateDir, "staleFinding", "finding");
 
     const next = writeFixture({ head: HEAD, backlog: "blocking-only" });
@@ -83,38 +91,50 @@ describe("drive-status.ts stale holds", () => {
     expectSpawnExit(exitOf(stale), 0);
     expect(stale.json.staleHolds).toEqual([
       {
-        key: "staleFinding",
-        kind: "finding",
+        key: "PRRT_stale",
+        kind: "thread",
         round: 1,
         currentRound: 2,
       },
     ]);
 
-    // A hold made in the current round is not stale.
-    await hold(first.stateDir, "currentFinding", "finding");
+    // A thread hold made in the current round is not stale.
+    await hold(
+      first.stateDir,
+      "PRRT_current",
+      "thread",
+      "https://github.com/o/r/pull/999#discussion_r2",
+    );
     const withCurrent = await probeIn(next.dir, first.stateDir, HEAD, [], {
       reconcile: false,
     });
     expectSpawnExit(exitOf(withCurrent), 0);
     expect(withCurrent.json.staleHolds).toEqual([
       {
-        key: "staleFinding",
-        kind: "finding",
+        key: "PRRT_stale",
+        kind: "thread",
         round: 1,
         currentRound: 2,
       },
     ]);
 
     // Re-running hold records the fresh round, clearing staleness.
-    await hold(first.stateDir, "staleFinding", "finding");
+    await hold(
+      first.stateDir,
+      "PRRT_stale",
+      "thread",
+      "https://github.com/o/r/pull/999#discussion_r1",
+    );
     const cleared = await probeIn(next.dir, first.stateDir, HEAD, [], {
       reconcile: false,
     });
     expectSpawnExit(exitOf(cleared), 0);
     expect(cleared.json.staleHolds).toEqual([]);
   });
+});
 
-  it("reports an unconfirmed hold at round -1 as stale with its kind", async () => {
+describe("drive-status.ts stale holds — unconfirmed and unreadable", () => {
+  it("reports an unconfirmed thread hold at round -1 as stale", async () => {
     const fx = writeFixture({ backlog: "blocking-only" });
     const counted = await probeIn(fx.dir, fx.stateDir, HEAD, [], {
       reconcile: false,
@@ -140,5 +160,26 @@ describe("drive-status.ts stale holds", () => {
         currentRound: 1,
       },
     ]);
+  });
+
+  it("reports staleHolds as null (not empty) when the held batch cannot be read", async () => {
+    const unmeasured = heldReportFields(
+      {
+        byKey: new Map([
+          ["PRRT_unread", { key: "PRRT_unread", kind: "thread", round: 1 }],
+        ]),
+        reviewRound: null,
+      },
+      [],
+    );
+    expect(unmeasured.staleHolds).toBeNull();
+
+    const fx = writeFixture({ backlog: "blocking-only" });
+    writeState(fx.stateDir, "999", "{not-json");
+    const r = await probeIn(fx.dir, fx.stateDir, HEAD, [], {
+      reconcile: false,
+    });
+    expectSpawnExit(exitOf(r), 1);
+    expect(r.json.staleHolds).toBeNull();
   });
 });

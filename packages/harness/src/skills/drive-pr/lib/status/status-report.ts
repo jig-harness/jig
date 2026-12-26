@@ -98,11 +98,12 @@ export interface StatusReport extends CiReport {
   /** Unaddressed finding holds whose promised fix has no recorded push stamp. */
   summaryHeldUndispatchedKeys: string[] | null;
   /**
-   * Held items whose recorded round is not the current one — an earlier
-   * round's hold, or an unconfirmed hold at `-1` — each `{ key, kind, round,
-   * currentRound }`. `null` when the held batch could not be read. A pass
-   * re-confirms these before triage because `claim-held` refuses them in
-   * `finish-round.ts` after the push has landed.
+   * Thread holds whose recorded round is not the current one — an earlier
+   * round's hold, or an unconfirmed hold at `-1` — each `{ key, kind: "thread",
+   * round, currentRound }`. `null` when the held batch or its round could not
+   * be read. A pass re-confirms these before triage because
+   * `claim-held --kind thread` refuses them in `finish-round.ts` after the
+   * push has landed.
    */
   staleHolds: StaleHold[] | null;
   parkedItemKeys: string[] | null;

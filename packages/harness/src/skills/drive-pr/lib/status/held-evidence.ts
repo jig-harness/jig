@@ -7,10 +7,10 @@ export interface HeldEvidence {
   reviewRound: number | null;
 }
 
-/** A hold whose recorded `round` is not the round it would be claimed against. */
+/** A thread hold whose recorded `round` is not the round `claim-held` checks against. */
 export interface StaleHold {
   key: string;
-  kind: "thread" | "finding";
+  kind: "thread";
   /** The round recorded on the hold; `-1` for an unconfirmed hold. */
   round: number;
   /** The current round `claim-held` checks the hold against. */
@@ -112,21 +112,23 @@ export function isFindingHoldCurrent(
 }
 
 /**
- * The held items whose recorded round is not the current one — an earlier
+ * The thread holds whose recorded round is not the current one — an earlier
  * round's hold, or an unconfirmed hold still at `-1`. `null` when the held
  * set or its round could not be read (not measured, not an empty list).
+ * Finding holds are excluded: `claim-held --kind finding` checks `verifiedSha`
+ * rather than `round`, `hold --kind finding` forbids `--unconfirmed`, and
+ * undispatched finding holds are reported in `summaryHeldUndispatchedKeys`.
  */
-export function staleHoldsOf(evidence: HeldEvidence): StaleHold[] | null {
+function staleHoldsOf(evidence: HeldEvidence): StaleHold[] | null {
   if (evidence.reviewRound === null) return null;
   const currentRound = evidence.reviewRound;
   const stale: StaleHold[] = [];
   for (const [key, record] of evidence.byKey) {
-    const kind = record.kind;
+    if (record.kind !== "thread") continue;
     const round = record.round;
-    if (kind !== "thread" && kind !== "finding") continue;
     if (typeof round !== "number" || !Number.isInteger(round)) continue;
     if (round === currentRound) continue;
-    stale.push({ key, kind, round, currentRound });
+    stale.push({ key, kind: "thread", round, currentRound });
   }
   return stale.sort((a, b) => a.key.localeCompare(b.key));
 }
@@ -139,8 +141,8 @@ export interface HeldReportFields {
 }
 
 /**
- * Derive the report's held fields: the stale holds, which unaddressed summary
- * findings have a held disposition, and which of those holds carry no
+ * Derive the report's held fields: the stale thread holds, which unaddressed
+ * summary findings have a held disposition, and which of those holds carry no
  * `verifiedSha` push stamp.
  */
 export function heldReportFields(
