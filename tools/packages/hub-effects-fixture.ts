@@ -25,6 +25,7 @@ import {
   type AttemptLease,
   type Effect,
   effectLedger,
+  type LedgerOptions,
   type Observation,
 } from "../../packages/dispatcher/src/effects/ledger.ts";
 import {
@@ -198,6 +199,8 @@ export function machine(directory: string) {
 export interface LedgerParts {
   readonly wrap?: (hub: EffectHub) => EffectHub;
   readonly observe?: (effect: EffectTry) => Observation;
+  /** The text that an effect sent, as the publisher tells it. */
+  readonly sentText?: LedgerOptions["sentText"];
   /** The machine itself, instead of its stand-in. */
   readonly runtime?: Runtime;
   readonly isolatedModels?: ReadonlySet<string>;
@@ -213,6 +216,7 @@ export function openLedger(
     observe = () => undefined,
     runtime = machine(directory).runtime,
     isolatedModels,
+    sentText,
   }: LedgerParts = {},
 ) {
   const enrollment = openEnrollmentState(directory, instanceId).current();
@@ -238,6 +242,7 @@ export function openLedger(
     observe: async (effect) => observe(effect),
     runtime,
     ...(isolatedModels ? { isolatedModels } : {}),
+    ...(sentText ? { sentText } : {}),
   });
   return {
     ...ledger,

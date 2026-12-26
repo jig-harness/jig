@@ -61,6 +61,7 @@ import {
 } from "@jig/protocol/work-rounds";
 import {
   WRITE_ROUTES,
+  WRITE_TEXT_HEADER,
   type WriteCheckReply,
   type WriteCheckRequest,
   type WriteSettleReply,
@@ -242,7 +243,7 @@ const limits: Record<
   "work.publication.decide": [5_000, 16_384],
   "work.answer": [5_000, 16_384],
   // The Hub asks GitHub before it answers either of these.
-  "write.check": [15_000, 16_384],
+  "write.check": [15_000, 32_768],
   "write.settle": [15_000, 16_384],
   "work.dispatch": [10_000, 16_384],
   "host.capacity": [2_000, 1_048_576],
@@ -580,6 +581,7 @@ export class ViewerProtocol {
       [CYCLE_MEDIAN_HEADER]: "1",
       [OPEN_COMMENTS_HEADER]: "1",
       "x-jig-partial-machine-metrics": "1",
+      [WRITE_TEXT_HEADER]: "1",
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });

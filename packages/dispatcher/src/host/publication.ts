@@ -215,6 +215,10 @@ export function hostEffects(
         ? await publisher.observe({ request } as Published)
         : undefined;
     },
+    sentText: ({ request }) =>
+      request.effectKind === "forge.write"
+        ? publisher.sentText({ request } as Published)
+        : undefined,
   });
   /** An effect whose end could not be looked for is named, and the others go
    * on. */

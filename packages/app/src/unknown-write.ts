@@ -15,6 +15,10 @@ const SAID: Readonly<Record<WriteAnswer, string>> = {
   "did-not-arrive": "It did not arrive",
 };
 
+/** The sent lines of a write that has a text of its own. A Hub that does not
+ * know the text says the same. */
+const HAS_TEXT = /^A (?:reply to a review thread|draft pull request) /;
+
 /** How long an item stays open before the Hub is asked to look: the keyboard
  * passes many on its way to one. */
 const STEADY_MS = 150;
@@ -160,7 +164,29 @@ export class UnknownWrite {
     }
   }
 
-  #evidence({ sent, sentAtMs, shown }: WriteCheck): HTMLElement[] {
+  /** The text that was sent, as the characters it is, or that it is unknown. */
+  #text({ sent, text }: WriteCheck): HTMLElement[] {
+    if (!text)
+      return HAS_TEXT.test(sent[0] ?? "")
+        ? [h("p", "muted", "Jig does not know the text that was sent.")]
+        : [];
+    const said = text.text ? revealProse(text.text) : "(no text)";
+    const quote = h("blockquote", "unknown-write-text", said);
+    // A long text scrolls, also from the keyboard.
+    quote.tabIndex = 0;
+    return [
+      ...(text.title === null
+        ? []
+        : [h("p", "unknown-write-title", revealProse(text.title))]),
+      quote,
+      ...(text.cut
+        ? [h("p", "muted", "This is only the beginning of the text.")]
+        : []),
+    ];
+  }
+
+  #evidence(check: WriteCheck): HTMLElement[] {
+    const { sent, sentAtMs, shown } = check;
     const list = (lines: readonly string[]) =>
       lines.map((line) => h("p", "", revealProse(line)));
     return [
@@ -169,6 +195,7 @@ export class UnknownWrite {
         "",
         h("h3", "", "What was sent"),
         ...list(sent),
+        ...this.#text(check),
         sentAtMs === null
           ? h("p", "muted", "Jig never let the machine begin it.")
           : h("p", "muted", "Handed over ", timestamp(sentAtMs)),

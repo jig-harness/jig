@@ -445,7 +445,10 @@ test("however many writes wait, each gets its look", async () => {
   let atMs = 0;
   const passes = Promise.withResolvers<void>();
   const loop = startUnknownWrites({
-    storage: { escalatedEffects: () => waiting },
+    storage: {
+      escalatedEffects: () => waiting,
+      forgetSettledTexts: async () => undefined,
+    },
     writes: {
       again: async (id) => {
         looks.set(id, (looks.get(id) ?? 0) + 1);

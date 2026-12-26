@@ -230,6 +230,7 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
     "X-Jig-Round-Reads": "1",
     "X-Jig-Cycle-Median": "1",
     "X-Jig-Pull-Standing": "1",
+    "X-Jig-Write-Text": "1",
   });
   expect([page.status, await page.text()]).toEqual([200, "page"]);
   expect(page.headers.get("content-security-policy")).toBe(
@@ -265,6 +266,7 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
     "x-jig-round-reads": "1",
     "x-jig-cycle-median": "1",
     "x-jig-pull-standing": "1",
+    "x-jig-write-text": "1",
     "x-jig-viewer": "alice@example.com",
   });
 });

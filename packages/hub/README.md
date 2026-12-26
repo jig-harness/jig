@@ -4894,6 +4894,7 @@ for them:
 | `effect.reconcile` | Records what the host can prove: the effect happened, was refused, or never started. |
 | `effect.abandon` | Gives back a reservation that was never consumed. |
 | `effect.escalate` | Says that the host cannot prove the outcome. The targets stay held until it can, or until the owner decides. |
+| `effect.sent-text` | Hands over an excerpt of the reply or pull request that the host is about to escalate. |
 | `effect.status` | Returns the state of one of the host's own effects. |
 
 An effect with a proven outcome frees its targets, so one attempt can launch,
@@ -4944,8 +4945,15 @@ It looks again two minutes later and then ever more seldom, up to once an hour.
 It never concludes by itself that a write is missing.
 
 What GitHub does not show plainly waits in the Inbox. Its card shows what was
-sent, when, and what GitHub shows now, with a link, and takes one of two
-answers:
+sent, when, and what GitHub shows now, with a link. Of a review reply or a pull
+request it also shows the text that was sent: the title and at most the first
+2,000 characters, without hidden HTML comments. The host hands the text over
+right before it escalates the write. The Hub keeps it in the independent
+evidence store, with only its digest in the database and the recovery log, shows
+it to nobody else, and removes it about a minute after the write is settled. When the
+host or the Hub was of an earlier release at that moment, or the host has no
+record of the text any more, the card says that the text is not known. The card
+takes one of two answers:
 
 - **It arrived** is possible only while GitHub shows something that can be the
   write.

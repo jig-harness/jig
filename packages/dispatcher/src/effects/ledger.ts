@@ -20,6 +20,7 @@ import {
   EnrollmentFailure,
   HubRefusal,
 } from "@jig/protocol/enrollment-failure";
+import type { SentText } from "@jig/protocol/sent-text";
 import { RateLimited } from "../publisher/problem.ts";
 import type { EffectHub } from "./hub.ts";
 import {
@@ -122,6 +123,8 @@ export interface LedgerOptions {
   /** Look at the destination of an effect this host may have handed over. If
    * it throws, it has seen nothing. */
   readonly observe: (effect: EffectTry) => Promise<Observation>;
+  /** An excerpt of the text that this effect sent, if this host has one. */
+  readonly sentText?: (effect: EffectTry) => SentText | undefined;
   /** What the machine knows of its own restarts and the service's. A launch
    * must start its worker as a child of this process, or they prove nothing. */
   readonly runtime?: Runtime;
@@ -344,6 +347,17 @@ export function effectLedger(options: LedgerOptions) {
     return journal.reported(effect);
   }
 
+  /** Tell the hub what the write said. A person can be asked without it. */
+  async function tellText(effect: EffectTry, names: ReturnType<typeof named>) {
+    let sent: SentText | undefined;
+    try {
+      sent = options.sentText?.(effect);
+    } catch {
+      return;
+    }
+    if (sent) await hub.sentText({ ...names, sent }).catch(hubCode);
+  }
+
   /** Hand an effect that nothing settles to the owner, once, and take over
    * the owner's decision when there is one. */
   async function escalate(effect: EffectTry): Promise<EffectTry> {
@@ -354,6 +368,7 @@ export function effectLedger(options: LedgerOptions) {
         journal.move(effect, "uncertain", { code: DECIDED }),
       );
     if (state === "escalated") return journal.reported(effect);
+    await tellText(effect, names);
     const damaged = effect.code === "local-journal-corrupt";
     await hub.escalate({
       idempotencyKey: `escalate:${names.reservationId}`,
