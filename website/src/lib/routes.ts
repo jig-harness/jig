@@ -11,8 +11,7 @@ import { REFERENCE } from "./factory-anchors.ts";
 import { posix } from "node:path";
 
 export const REPO_URL = "https://github.com/jig-harness/jig";
-const REPO_BLOB = `${REPO_URL}/blob/main/`;
-const REPO_TREE = `${REPO_URL}/tree/main/`;
+const REPO_MAIN = [`${REPO_URL}/blob/main/`, `${REPO_URL}/tree/main/`];
 
 /** A module's route id: `M2-generated-artifact-freshness` -> `M2`. */
 function moduleId(dir: string): string {
@@ -85,13 +84,17 @@ export function siteRoute(
  * tree. A path `isFile` knows is a file is one (`LICENSE`); otherwise a path
  * without an extension is taken for a directory.
  */
-function repoUrl(path: string, isFile: Exists = () => false): string {
+function repoUrl(
+  path: string,
+  ref: string,
+  isFile: Exists = () => false,
+): string {
   const p = path.replace(/^\/+/, "");
   const isDir =
     p === "" ||
     p.endsWith("/") ||
     (!isFile(p) && !posix.basename(p).includes("."));
-  return (isDir ? REPO_TREE : REPO_BLOB) + p.replace(/\/+$/, "");
+  return `${REPO_URL}/${isDir ? "tree" : "blob"}/${ref}/${p.replace(/\/+$/, "")}`;
 }
 
 /**
@@ -142,6 +145,10 @@ export interface ResolveContext {
   glossaryAnchor?: (text: string) => string | null;
   exists?: Exists;
   isFile?: Exists;
+  /** The branch or tag the document is read from, `main` unless given. */
+  ref?: string;
+  /** Whether the site shows the target with that anchor, for a link written against `ref`. */
+  lands?: (path: string, anchor: string, ref: string) => boolean;
 }
 
 /**
@@ -151,7 +158,7 @@ export interface ResolveContext {
  */
 function repoTarget(bare: string, from: string): string | null {
   if (/^(https?:)?\/\//.test(bare)) {
-    const prefix = [REPO_BLOB, REPO_TREE].find((u) => bare.startsWith(u));
+    const prefix = REPO_MAIN.find((u) => bare.startsWith(u));
     return prefix ? bare.slice(prefix.length) : null;
   }
   const target = posix.normalize(posix.join(posix.dirname(from), bare));
@@ -166,7 +173,9 @@ function repoTarget(bare: string, from: string): string | null {
  * itself, on that document's page. `glossaryAnchor` resolves a link to
  * the glossary without an anchor (the documents' usual form) to the entry
  * its link text names; `exists` is passed to `siteRoute`, and `isFile` tells
- * a file without an extension from a directory.
+ * a file without an extension from a directory. A document or heading that
+ * the version the site shows does not have (`lands`) opens on GitHub, in the
+ * version the link was written against.
  */
 export function resolveHref(
   href: string,
@@ -178,6 +187,7 @@ export function resolveHref(
     glossaryAnchor = () => null,
     exists,
     isFile,
+    lands = () => true,
   } = context;
   if (
     !href ||
@@ -195,7 +205,10 @@ export function resolveHref(
   const target = repoTarget(bare, from);
   if (target === null) return href;
   const route = siteRoute(target, exists);
-  if (!route) return withAnchor(repoUrl(target, isFile), anchor);
+  // An address on GitHub names main itself, whichever version it stands in.
+  const ref = /^https?:/.test(bare) ? "main" : (context.ref ?? "main");
+  if (!route || !lands(target, anchor, ref))
+    return withAnchor(repoUrl(target, ref, isFile), anchor);
   const glossaryTerm =
     route === "/glossary/" && !anchor ? glossaryAnchor(linkText) : null;
   return withAnchor(

@@ -2,10 +2,11 @@
  * The site's data, read from the repository once per build. Each function
  * reads its files on first use and keeps the result.
  */
-import { readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type GlossaryEntry, parseGlossary } from "../glossary.ts";
-import { read, repoRoot } from "../site.ts";
+import { list, read, repoRoot } from "../site.ts";
+import { REPO_URL } from "../routes.ts";
 import { firstParagraph } from "../source.ts";
 import { parseBrownfield, parseGreenfield } from "./adoption.ts";
 import { reportOf, runCodeStats } from "./code-stats.ts";
@@ -27,7 +28,7 @@ import {
 } from "./principles.ts";
 import { parseProfiles } from "./profiles.ts";
 import { parseReadme } from "./readme.ts";
-import { parseSkills } from "./skills.ts";
+import { parseSkills, type Skill } from "./skills.ts";
 import {
   parseChangelog,
   parseRoadmap,
@@ -81,7 +82,7 @@ const CRITERIA_DIR = "plugin/skills/audit/criteria";
 
 const criteria = once(() => {
   const out = new Map<string, Criterion[]>();
-  for (const f of readdirSync(join(repoRoot, CRITERIA_DIR))) {
+  for (const f of list(CRITERIA_DIR)) {
     if (!/^M\d+-.*\.yaml$/.test(f)) continue;
     const parsed = parseCriteria(read(`${CRITERIA_DIR}/${f}`));
     out.set(parsed.module, parsed.criteria);
@@ -91,9 +92,7 @@ const criteria = once(() => {
 
 /** A module's criteria, and the file they come from. */
 export function criteriaOf(id: string): { list: Criterion[]; source: string } {
-  const file = readdirSync(join(repoRoot, CRITERIA_DIR)).find((f) =>
-    f.startsWith(`${id}-`),
-  );
+  const file = list(CRITERIA_DIR).find((f) => f.startsWith(`${id}-`));
   return {
     list: criteria().get(id) ?? [],
     source: file ? `${CRITERIA_DIR}/${file}` : CRITERIA_DIR,
@@ -110,9 +109,8 @@ export const profiles = once(() =>
 
 export const principles = once((): (Principle & { file: string })[] => {
   const index = parsePrincipleIndex(read("principles/README.md"));
-  return readdirSync(join(repoRoot, "principles"))
+  return list("principles")
     .filter((f) => /^\d\d-.*\.md$/.test(f))
-    .sort()
     .map((f) => {
       const p = parsePrinciple(read(`principles/${f}`));
       return { ...p, oneLiner: index.get(p.n) ?? "", file: `principles/${f}` };
@@ -121,18 +119,35 @@ export const principles = once((): (Principle & { file: string })[] => {
 
 export const skills = once(() => parseSkills(read("plugin/README.md")));
 
-/** What a skill (or the agent) does, as one plain line short enough for a popover. */
-export function skillSummary(name: string): string {
-  const skill = skills().find((s) => s.name === name);
+/** The skills of the checkout, which may have one that no version ships yet. */
+const nextSkills = once(() =>
+  parseSkills(readFileSync(join(repoRoot, "plugin/README.md"), "utf8")),
+);
+
+/**
+ * A skill a document names. FACTORY.md and FEATURES.md follow main, so they
+ * may name one the installable version does not have: it has no page here.
+ */
+function namedSkill(name: string): { skill: Skill; ships: boolean } {
+  const own = skills().find((s) => s.name === name);
+  const skill = own ?? nextSkills().find((s) => s.name === name);
   if (!skill) throw new Error(`no skill ${name}`);
-  return clip(plain(skill.purpose), 220);
+  return { skill, ships: own !== undefined };
+}
+
+/** What a skill (or the agent) does, as one plain line short enough for a popover. */
+export const skillSummary = (name: string): string =>
+  clip(plain(namedSkill(name).skill.purpose), 220);
+
+/** A skill's page, or its source on main while no installable version has it. */
+export function skillHref(name: string): string {
+  const { skill, ships } = namedSkill(name);
+  return ships ? `/skills/${name}/` : `${REPO_URL}/blob/main/${skill.source}`;
 }
 
 /** A plugin entry as the actor that runs something: a skill, or the agent. */
 export function skillActor(name: string): Actor {
-  const skill = skills().find((s) => s.name === name);
-  if (!skill) throw new Error(`no skill ${name}`);
-  return { kind: skill.agent ? "agent" : "skill", name };
+  return { kind: namedSkill(name).skill.agent ? "agent" : "skill", name };
 }
 
 /** The problem a tool under tools/ solves, from its README's first paragraph. */

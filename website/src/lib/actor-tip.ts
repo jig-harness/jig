@@ -9,6 +9,7 @@ import {
   isRoadmapGroup,
   roadmapHref,
   roadmapItem,
+  skillHref,
   skillSummary,
   toolSummary,
 } from "./data/index.ts";
@@ -95,7 +96,7 @@ export function actorTip(a: Actor): ActorTip {
   switch (a.kind) {
     case "skill":
       return {
-        href: `/skills/${a.name}/`,
+        href: skillHref(a.name),
         head: a.name,
         kind: `Skill · jig:${a.name}`,
         body: skillSummary(a.name),
@@ -104,7 +105,7 @@ export function actorTip(a: Actor): ActorTip {
       };
     case "agent":
       return {
-        href: `/skills/${a.name}/`,
+        href: skillHref(a.name),
         head: a.name,
         kind: `Agent · jig:${a.name}`,
         body: skillSummary(a.name),

@@ -200,11 +200,49 @@ const LOOKS = [
       margin-top: 14px;
     }
     li {
-      padding-bottom: 12px;
+      padding: 0 0 8px 26px;
+    }
+    li p {
+      margin-top: 1px;
+      font-size: 15px;
+      line-height: 1.45;
+    }
+    .outcome strong {
+      font-size: 20px;
     }
     .inputs {
       border-right: 0;
       border-bottom: 1px solid var(--line);
+    }
+  }
+  /* On a phone the result stays at the window's lower edge while the
+     questions over it are answered. */
+  @media (width <= 760px) and (height >= 560px) {
+    .next:global(.live) .results {
+      position: sticky;
+      bottom: 0;
+      z-index: 3;
+      padding-block: 6px;
+      border-top: 1px solid var(--line);
+      background: var(--card);
+    }
+    .next:global(.live) .results .eyebrow {
+      display: none;
+    }
+    .next:global(.live) ol {
+      margin-top: 0;
+    }
+    .checking strong {
+      display: block;
+      line-height: 1.3;
+    }
+  }
+  /* On the narrowest phones it is lower, so the middle of the window is free
+     for the question being answered. */
+  @media (width <= 380px) {
+    .next:global(.live) li p {
+      font-size: 14px;
+      line-height: 1.35;
     }
   }
 </style>

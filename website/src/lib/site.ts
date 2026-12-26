@@ -1,16 +1,53 @@
 /**
  * Facts the whole site states, read from the repository at build time so
- * they cannot drift: the plugin's version and its release date.
+ * they cannot drift: the version a reader can install and its release date.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileOf, refOf, type Repository } from "./repository.ts";
+import { REPO_URL } from "./routes.ts";
 
 /** The repository root, given by astro.config.ts. */
 export const repoRoot: string = import.meta.env.JIG_REPO_ROOT;
 
-/** A repository file's text, by its path from the repository root. */
+/** The repository in the versions the site shows (repository.ts). */
+export const repository: Repository = {
+  root: repoRoot,
+  installable: import.meta.env.JIG_INSTALLABLE ?? undefined,
+};
+
+/**
+ * A repository file's text, by its path from the repository root: the
+ * installable version's for what it ships, else the checkout's.
+ */
 export function read(path: string): string {
-  return readFileSync(join(repoRoot, path), "utf8");
+  return readFileSync(fileOf(repository, path), "utf8");
+}
+
+/** The names in a repository folder, in the version `read` reads; none when it has no such folder. */
+export function list(folder: string): string[] {
+  const at = fileOf(repository, folder);
+  return existsSync(at) ? readdirSync(at).sort() : [];
+}
+
+/** A document's address on GitHub, in the version the site shows. */
+export const sourceHref = (path: string): string =>
+  `${REPO_URL}/blob/${refOf(repository, path)}/${path}`;
+
+/** The version a page made from this document describes, when it is an installable one. */
+export const versionOf = (path: string): string | undefined =>
+  refOf(repository, path) === "main" ? undefined : installable().version;
+
+/** The version in the checkout's plugin manifest. */
+function checkoutVersion(): string {
+  const manifest: unknown = JSON.parse(
+    read("plugin/.claude-plugin/plugin.json"),
+  );
+  return typeof manifest === "object" &&
+    manifest !== null &&
+    "version" in manifest
+    ? String(manifest.version)
+    : "";
 }
 
 export interface Release {
@@ -18,15 +55,9 @@ export interface Release {
   date: string;
 }
 
-/** The current plugin version and the date of its changelog heading. */
-export function currentRelease(): Release {
-  const manifest: unknown = JSON.parse(
-    read("plugin/.claude-plugin/plugin.json"),
-  );
-  const version =
-    typeof manifest === "object" && manifest !== null && "version" in manifest
-      ? String(manifest.version)
-      : "";
+/** The version the pages describe, and the date it was released: the checkout's own when a build is asked for none. */
+export function installable(): Release {
+  const version = repository.installable?.version ?? checkoutVersion();
   const heading = new RegExp(
     `^## \\[${version.replace(/\./g, "\\.")}\\] - (\\d{4}-\\d{2}-\\d{2})`,
     "m",
@@ -56,7 +87,8 @@ export function hasPage(href: string): boolean {
 }
 
 /**
- * The site's menu: how Jig works, its dashboard, how to adopt it, then the
+ * The site's menu: how Jig works, its dashboard, its security, the models it
+ * uses, how to adopt it, then the
  * reference behind them. The home page is the logo.
  */
 export const NAV: readonly NavEntry[] = [
@@ -65,12 +97,15 @@ export const NAV: readonly NavEntry[] = [
     href: "/factory/",
     pages: [
       { label: "Overview", href: "/factory/" },
+      { label: "Why Jig", href: "/factory/why/" },
       { label: "The line", href: "/factory/line/" },
       { label: "With a hub", href: "/factory/unattended/" },
       { label: "Architecture", href: "/factory/architecture/" },
     ],
   },
   { label: "Dashboard", href: "/dashboard/" },
+  { label: "Security", href: "/security/" },
+  { label: "Models", href: "/models-and-learning/" },
   {
     label: "Adopt",
     href: "/adopt/",

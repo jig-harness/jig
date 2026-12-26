@@ -16,7 +16,7 @@ export interface ReleaseNotes {
   parts: { title: string; html: string }[];
 }
 
-const dateLabel = (date: string): string =>
+export const dateLabel = (date: string): string =>
   date
     ? new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", {
         day: "numeric",

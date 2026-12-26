@@ -18,8 +18,7 @@ import { parseProfiles } from "./profiles.ts";
 import { parseReadme } from "./readme.ts";
 import { parseSkills } from "./skills.ts";
 import { parseChangelog, parseRoadmap, roadmapAnchor } from "./whats-new.ts";
-import { sections } from "../source.ts";
-import { headingId } from "../view.ts";
+import { headingId, sections } from "../source.ts";
 import {
   MODULE_IDS,
   parseModule as auditModule,

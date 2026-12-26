@@ -46,8 +46,11 @@ function setUp(figure: HTMLElement): void {
   figure.addEventListener("keydown", (event) => {
     const by = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
     if (!by || event.altKey || event.ctrlKey || event.metaKey) return;
-    const at = controls.findIndex((c) => c.contains(event.target as Node));
-    const next = controls[at + by];
+    const shown = controls.filter((c) =>
+      c.checkVisibility({ visibilityProperty: true }),
+    );
+    const at = shown.findIndex((c) => c.contains(event.target as Node));
+    const next = shown[at + by];
     if (at < 0 || !next) return;
     event.preventDefault();
     next.focus({ preventScroll: true });

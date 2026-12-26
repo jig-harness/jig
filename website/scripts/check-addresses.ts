@@ -1,11 +1,14 @@
 // Checks that every address the live site has answered still answers: each
 // line of scripts/addresses.txt is a file of the built site, with its
 // Markdown copy when it is a page, and the anchor in both when it names one.
+// A skill's or a Protocol chapter's page that the installable version does not
+// have is named, not failed: after a rollback the site shows what is there.
 // Exit 1 lists what is gone; exit 2 when there is no build or no list.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cli } from "../../lib/cli.ts";
+import { installableAt, VERSION_VARIABLE } from "../src/lib/repository.ts";
 import { parseMarkdown, parsePage } from "./check-links.ts";
 
 /** The addresses a list holds: one per line, comments and blank lines aside. */
@@ -25,6 +28,20 @@ export function anchorsIn(
     if (id) anchors.set(path, (anchors.get(path) ?? new Set()).add(id));
   }
   return anchors;
+}
+
+/** Whether an address is a skill, agent or chapter that a version's files at `root` do not have. */
+export function notShipped(address: string, root: string): boolean {
+  const [, section, name, contract] =
+    /^\/(skills|protocol)\/([a-z0-9-]+)\/(skill\/)?/.exec(address) ?? [];
+  if (!name) return false;
+  const has = (path: string) => existsSync(join(root, "plugin", path));
+  if (section === "protocol") return !has(`protocol/data/${name}.json`);
+  const readme = has(`skills/${name}/README.md`);
+  const skill = has(`skills/${name}/SKILL.md`);
+  // A skill's contract has a page of its own beside its README's.
+  if (contract) return !(readme && skill);
+  return !(readme || skill || has(`agents/${name}.md`));
 }
 
 const isFile = (path: string): boolean =>
@@ -75,13 +92,26 @@ async function main(): Promise<number> {
     );
     return 2;
   }
-  const gone = await missingAddresses(addresses, dist);
+  const version = installableAt(
+    fileURLToPath(new URL("../..", import.meta.url)),
+    fileURLToPath(
+      new URL("../node_modules/.cache/jig-installable", import.meta.url),
+    ),
+    process.env[VERSION_VARIABLE],
+  );
+  const absent = version
+    ? addresses.filter((address) => notShipped(address, version.root))
+    : [];
+  if (version && absent.length > 0)
+    console.log(`check-addresses: not in ${version.tag}: ${absent.join(" ")}`);
+  const shown = addresses.filter((address) => !absent.includes(address));
+  const gone = await missingAddresses(shown, dist);
   if (gone.length > 0) {
     console.error(`check-addresses: ${gone.length} address(es) gone`);
     for (const line of gone) console.error(line);
     return 1;
   }
-  console.log(`check-addresses: ${addresses.length} addresses answer`);
+  console.log(`check-addresses: ${shown.length} addresses answer`);
   return 0;
 }
 

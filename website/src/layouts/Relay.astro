@@ -1,10 +1,11 @@
 ---
 import "../styles/global.css";
 import "../styles/motion.css";
+import FirstPaint from "../components/FirstPaint.astro";
 import Header from "../components/Header.astro";
 import Logo from "../components/Logo.astro";
 import { REPO_URL } from "../lib/routes.ts";
-import { currentRelease, shownMenu } from "../lib/site.ts";
+import { installable, shownMenu } from "../lib/site.ts";
 
 interface Props {
   title: string;
@@ -15,7 +16,7 @@ const {
   title,
   description = "Delivery practices for teams that build and maintain software with AI coding agents.",
 } = Astro.props;
-const { version } = currentRelease();
+const { version } = installable();
 const pageTitle = title === "Jig" ? "Jig Harness: from issue to merge" : `${title} · Jig Harness`;
 ---
 
@@ -28,16 +29,7 @@ const pageTitle = title === "Jig" ? "Jig Harness: from issue to merge" : `${titl
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>{pageTitle}</title>
-    <script is:inline>
-      // Before the page paints: the reader's choice of the light theme, and
-      // whether the page may move (styles/motion.css).
-      try {
-        if (localStorage.getItem("jig-theme") === "light")
-          document.documentElement.dataset.theme = "light";
-      } catch {}
-      if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
-        document.documentElement.dataset.motion = "on";
-    </script>
+    <FirstPaint />
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>

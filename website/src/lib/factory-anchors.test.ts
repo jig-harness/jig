@@ -8,9 +8,8 @@ import {
   stationHref,
 } from "./factory-anchors.ts";
 import { NAV } from "./site.ts";
-import { sections } from "./source.ts";
+import { headingId, sections } from "./source.ts";
 import { STATION_WORDS } from "./stations.ts";
-import { headingId } from "./view.ts";
 
 const pagesDir = join(import.meta.dir, "../pages/factory");
 const document = readFileSync(

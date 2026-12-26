@@ -5,14 +5,14 @@
   "scripts": {
     "postinstall": "bun ../scripts/protect-installed-dependencies.ts",
     "dev": "bun scripts/build-demo.ts && bun --bun astro dev",
-    "build": "bun scripts/build-demo.ts && bun --bun astro build && bun scripts/markdown-twins.ts && bun scripts/check-links.ts && bun scripts/check-addresses.ts",
+    "build": "bun scripts/build-demo.ts && bun --bun astro build && bun scripts/markdown-twins.ts && bun scripts/check-policy.ts && bun scripts/check-links.ts && bun scripts/check-addresses.ts && bun scripts/check-version.ts",
     "check": "bun scripts/build-demo.ts && bun --bun astro check",
     "preview": "bun --bun astro preview",
     "check-demo": "bun scripts/check-demo.ts",
     "check-figures": "bun scripts/check-figures.ts",
     "dashboard-stills": "bun scripts/dashboard-stills.ts",
     "check-dashboard-stills": "bun scripts/stills.ts",
-    "deploy": "bun run build && bunx --bun wrangler deploy"
+    "deploy": "JIG_SITE_VERSION=stable bun run build && bunx --bun wrangler deploy"
   },
   "dependencies": {
     "@astrojs/markdown-remark": "^7.3.5",

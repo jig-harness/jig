@@ -135,4 +135,22 @@ import Relay from "../../layouts/Relay.astro";
       grid-template-columns: minmax(0, 1fr);
     }
   }
+  /* So a phone's first window shows where the commands are. */
+  @media (width <= 760px) {
+    .two {
+      gap: 20px;
+      padding-block: 22px 36px;
+    }
+    h1.display {
+      margin-bottom: 12px;
+      font-size: clamp(34px, 9.6vw, 42px);
+    }
+    .needs {
+      margin-top: 10px;
+    }
+    .next h3 {
+      font-size: 23px;
+      line-height: 1.25;
+    }
+  }
 </style>

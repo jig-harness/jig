@@ -6,8 +6,7 @@ import { skills } from "../../../lib/data/index.ts";
 import { type Doc as DocEntry, docsMatching } from "../../../lib/docs.ts";
 import { md, mdInline } from "../../../lib/markdown.ts";
 import { modulesRunBy, stationsRunBy } from "../../../lib/skills-view.ts";
-import { sections, withoutTitle } from "../../../lib/source.ts";
-import { headingId } from "../../../lib/view.ts";
+import { headingId, sections, withoutTitle } from "../../../lib/source.ts";
 
 // A skill's page is its human README when it has one, else its SKILL.md.
 export async function getStaticPaths() {

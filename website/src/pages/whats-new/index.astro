@@ -3,11 +3,11 @@ import Release from "../../components/Release.astro";
 import Reading from "../../layouts/Reading.astro";
 import { changelog, roadmap } from "../../lib/data/index.ts";
 import { md, mdInline } from "../../lib/markdown.ts";
-import { byMonth, earlierReleases, latestReleases, rendered } from "../../lib/releases.ts";
+import { byMonth, dateLabel, earlierReleases, latestReleases, rendered } from "../../lib/releases.ts";
 import { REPO_URL } from "../../lib/routes.ts";
-import { currentRelease } from "../../lib/site.ts";
+import { installable } from "../../lib/site.ts";
 
-const { version } = currentRelease();
+const { version, date } = installable();
 const latest = await Promise.all(latestReleases().map(rendered));
 const open = await Promise.all(changelog().releases.filter((r) => r.unreleased && r.parts.length > 0).map(rendered));
 const intro = await Promise.all(changelog().intro.map((p) => mdInline(p, "CHANGELOG.md")));
@@ -30,7 +30,7 @@ const groups = await Promise.all(
 <Reading
   title="What's new"
   description="The latest releases of the jig plugin, every earlier one, and the open roadmap."
-  lead={`<p>The current release is v${version}, from ${latest[0]?.date}. Below are the latest releases and what is planned next.</p>`}
+  lead={`<p>The version you can install is <a href="#v${version}">v${version}</a>, released on ${dateLabel(date)}. Below are the latest releases and what is planned next.</p>`}
   sections={[
     { label: "Latest releases", href: "#latest" },
     { label: "Roadmap", href: "#roadmap" },

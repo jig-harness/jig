@@ -7,6 +7,7 @@ import {
   anchorsIn,
   listedAddresses,
   missingAddresses,
+  notShipped,
 } from "./check-addresses.ts";
 
 const made: string[] = [];
@@ -67,4 +68,29 @@ test("the committed list holds the site's main pages, each once", () => {
   for (const page of ["/", "/adopt/", "/factory/unattended/", "/search.json"])
     expect(list).toContain(page);
   for (const address of list) expect(address).toStartWith("/");
+});
+
+test("an address a version never had is told from one that is gone", () => {
+  const root = mkdtempSync(join(tmpdir(), "version-"));
+  made.push(root);
+  for (const file of [
+    "skills/audit/README.md",
+    "skills/audit/SKILL.md",
+    "skills/adr/SKILL.md",
+    "agents/review-arbiter.md",
+    "protocol/data/mailbox.json",
+  ]) {
+    mkdirSync(join(root, "plugin", file, ".."), { recursive: true });
+    writeFileSync(join(root, "plugin", file), "x");
+  }
+  const absent = (address: string) => notShipped(address, root);
+  expect(absent("/skills/audit/skill/")).toBe(false);
+  expect(absent("/skills/accept-epic/skill/")).toBe(true);
+  expect(absent("/skills/adr/")).toBe(false);
+  expect(absent("/skills/adr/skill/")).toBe(true);
+  expect(absent("/skills/review-arbiter/")).toBe(false);
+  expect(absent("/protocol/mailbox/")).toBe(false);
+  expect(absent("/protocol/addresses/")).toBe(true);
+  expect(absent("/skills/")).toBe(false);
+  expect(absent("/adopt/plugin/")).toBe(false);
 });

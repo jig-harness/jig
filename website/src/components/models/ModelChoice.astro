@@ -1,0 +1,495 @@
+---
+// An issue at the left, whose kind, size and risk the reader sets; the levels
+// of model at the right, the chosen one lit, with the reason under them. The
+// rule is lib/model-choice.ts's, the models are the defaults of Jig's own
+// configuration. scripts/model-choice.ts moves it. Without JavaScript the
+// levels stand with every rule under them.
+import { EFFORT_REASONS, EFFORTS, KINDS, REASONS, SIZES } from "../../lib/model-choice.ts";
+import { parseRoutingModels } from "../../../../plugin/shared/pickup/routing.ts";
+import RunButton from "../RunButton.astro";
+import { SIGNS } from "../../lib/scene.ts";
+
+const models = parseRoutingModels({});
+const named = (runtime: string, tier: "simple" | "standard" | "complex") => {
+  const name = models[runtime]?.[tier] ?? "";
+  return name.charAt(0).toUpperCase() + name.slice(1);
+};
+const LEVELS = (["simple", "standard", "complex"] as const).map((id, i) => ({
+  id,
+  name: id.charAt(0).toUpperCase() + id.slice(1),
+  claude: named("claude-code", id),
+  codex: named("codex", id),
+  n: i,
+}));
+/** The wires in pixels, so that a light runs along them evenly: from the
+    issue to a level's middle, and on a phone from the choice above. */
+const WIRES = [
+  { at: "wide", w: 200, h: 258, d: (n: number) => (n === 1 ? "M0 129H200" : `M0 129H68C124 129 76 ${39 + n * 90} 132 ${39 + n * 90}H200`) },
+  { at: "slim", w: 26, h: 204, d: (n: number) => `M3 0V${18 + n * 72}Q3 ${30 + n * 72} 15 ${30 + n * 72}H26` },
+];
+const RISKS = [
+  { id: "sensitive", name: "It changes a database, a public interface or how personal data is used" },
+  { id: "review", name: "Your team always wants an extra review here, for example on security" },
+];
+---
+
+<div class="board choice" data-choice role="group" aria-label="Which model an issue gets">
+  <form>
+    <fieldset>
+      <legend>Kind of work</legend>
+      <div class="kinds">
+        {KINDS.map((k) => <label><input class="vh" type="radio" name="kind" value={k.id} checked={k.id === "bug"} /><span>{k.name}</span></label>)}
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Size of the issue</legend>
+      <div class="sizes">
+        {SIZES.map((s) => <label><input class="vh" type="radio" name="size" value={s} checked={s === "S"} /><span>{s}</span></label>)}
+      </div>
+    </fieldset>
+    <fieldset class="risks">
+      <legend>Risk</legend>
+      {RISKS.map((r) => <label><input type="checkbox" name={r.id} />{r.name}</label>)}
+    </fieldset>
+  </form>
+  <div class="field">
+    <span class="issue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d={SIGNS.report} /></svg>The issue</span>
+    {WIRES.map((s) => (
+      <svg class={`wires ${s.at}`} width={s.w} height={s.h} viewBox={`0 0 ${s.w} ${s.h}`} aria-hidden="true">
+        {LEVELS.map((l) => (
+          <g class={l.id}>
+            <path class="wire" d={s.d(l.n)} />
+            <path class="spark" pathLength="100" d={s.d(l.n)} />
+          </g>
+        ))}
+      </svg>
+    ))}
+    <ul class="levels">
+      {LEVELS.map((l) => (
+        <li class={l.id}>
+          <strong>{l.name}</strong>
+          <span><small>Claude Code</small>{l.claude}</span>
+          <span><small>Codex</small>{l.codex}</span>
+        </li>
+      ))}
+    </ul>
+  </div>
+  <div class="tell" data-told>
+    <span class="dwell" data-dwell aria-hidden="true"></span>
+    <div class="why stack">
+      {Object.entries(REASONS).map(([id, r]) => <div data-reason={id}><h2 class="display">{r.title}</h2><p>{r.text}</p></div>)}
+    </div>
+    <div class="effort">
+      <p class="vh" data-effort-said>The effort goes from low to max.</p>
+      <p class="meter" aria-hidden="true">{EFFORTS.map((e) => <span data-effort={e}>{e}</span>)}</p>
+      <div class="stack">
+        {EFFORT_REASONS.map((text, id) => <p data-raise={id}><b>Effort.</b> {text}</p>)}
+      </div>
+    </div>
+    <RunButton />
+  </div>
+</div>
+
+<script>
+  import "../../scripts/model-choice.ts";
+</script>
+
+<style>
+  .choice {
+    --row: 78px;
+  }
+  form {
+    display: none;
+    align-content: space-between;
+    gap: 16px;
+    padding: clamp(20px, 2vw, 28px);
+    border-right: 1px solid var(--line);
+  }
+  :global(.live) > form {
+    display: grid;
+  }
+  fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  legend {
+    padding: 0;
+    margin-bottom: 9px;
+    color: var(--muted);
+    font: 500 13px/1.4 var(--mono);
+  }
+  .kinds {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .sizes {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 8px;
+  }
+  .kinds label,
+  .sizes label {
+    position: relative;
+    display: block;
+    cursor: pointer;
+  }
+  .kinds span,
+  .sizes span {
+    display: grid;
+    place-items: center;
+    min-height: var(--tap);
+    padding: 2px 6px;
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    font-size: 15px;
+    font-weight: 650;
+    line-height: 1.2;
+    text-align: center;
+  }
+  label:hover span {
+    border-color: var(--accent);
+  }
+  input:checked + span {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--on-accent);
+    box-shadow: 0 0 20px color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+  input:focus-visible + span {
+    outline: 2px solid var(--focus);
+    outline-offset: 3px;
+  }
+  .risks label {
+    display: flex;
+    align-items: start;
+    gap: 12px;
+    padding: 5px 0;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.4;
+    cursor: pointer;
+  }
+  .risks input {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    margin: 0;
+    accent-color: var(--accent);
+  }
+
+  .field {
+    display: grid;
+    grid-template-columns: auto 200px minmax(0, 1fr);
+    align-items: center;
+    padding: clamp(18px, 2vw, 26px) clamp(18px, 2.6vw, 36px);
+  }
+  .issue {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    font-size: 15px;
+    font-weight: 680;
+  }
+  .issue svg {
+    width: 58px;
+    height: 58px;
+    padding: 15px;
+    border: 1.5px solid var(--accent);
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 0, color-mix(in srgb, var(--accent) 24%, var(--card)), var(--card));
+    box-shadow:
+      0 0 0 5px var(--bg),
+      0 0 0 6px color-mix(in srgb, var(--accent) 20%, transparent),
+      0 0 23px color-mix(in srgb, var(--accent) 24%, transparent);
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  /* The name hangs under the sign, so the wire leaves the sign's middle. */
+  .issue {
+    margin-top: 32px;
+  }
+  .wires {
+    display: block;
+    overflow: visible;
+    fill: none;
+    stroke-linecap: round;
+  }
+  .slim {
+    display: none;
+  }
+  .wire {
+    stroke: var(--line-strong);
+    stroke-width: 1.6;
+    opacity: 0.55;
+    transition:
+      stroke 0.4s,
+      opacity 0.4s;
+  }
+  .spark {
+    stroke: light-dark(var(--ink), #fff);
+    stroke-width: 4;
+    stroke-dasharray: 6 200;
+    opacity: 0;
+  }
+  .levels {
+    display: grid;
+    gap: 12px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .levels li {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr 0.8fr;
+    align-items: center;
+    gap: 12px;
+    min-height: var(--row);
+    padding: 8px clamp(14px, 1.8vw, 24px);
+    border: 1.5px solid var(--line);
+    border-radius: 14px;
+    background: var(--card);
+    transition:
+      border-color 0.4s,
+      box-shadow 0.4s,
+      background-color 0.4s;
+  }
+  .levels strong {
+    font-size: clamp(19px, 1.6vw, 23px);
+    font-weight: 670;
+    letter-spacing: -0.035em;
+  }
+  .levels span {
+    font-size: 16px;
+    font-weight: 650;
+  }
+  .levels small {
+    display: block;
+    color: var(--muted);
+    font: 500 12px/1.5 var(--mono);
+  }
+  .choice[data-level="simple"] .simple .wire,
+  .choice[data-level="standard"] .standard .wire,
+  .choice[data-level="complex"] .complex .wire {
+    stroke: var(--accent);
+    stroke-width: 2.5;
+    opacity: 1;
+    filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 55%, transparent));
+  }
+  .choice[data-level="simple"] .simple .spark,
+  .choice[data-level="standard"] .standard .spark,
+  .choice[data-level="complex"] .complex .spark {
+    animation: go 0.9s ease-in-out;
+  }
+  /* The light runs from the issue to the level, then is gone. */
+  @keyframes go {
+    from {
+      stroke-dashoffset: 0;
+      opacity: 1;
+    }
+    90% {
+      opacity: 1;
+    }
+    to {
+      stroke-dashoffset: -95;
+      opacity: 0;
+    }
+  }
+  .choice[data-level="simple"] li.simple,
+  .choice[data-level="standard"] li.standard,
+  .choice[data-level="complex"] li.complex {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 9%, var(--card));
+    box-shadow: 0 0 26px color-mix(in srgb, var(--accent) 24%, transparent);
+  }
+
+  .tell {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1.15fr 1fr auto;
+    gap: 14px clamp(20px, 2.4vw, 34px);
+    align-items: start;
+    padding: 20px clamp(18px, 2.6vw, 36px) 22px;
+    border-top: 1px solid var(--line);
+  }
+  .choice:not(:global(.live)) .tell {
+    grid-template-columns: 1fr 1fr;
+  }
+  .dwell {
+    position: absolute;
+    inset: -1px 0 auto;
+    height: 1px;
+    background: var(--accent);
+    transform: scaleX(0);
+    transform-origin: left;
+  }
+  h2.display {
+    font-size: clamp(21px, 1.75vw, 25px);
+    letter-spacing: -0.035em;
+    line-height: 1.2;
+  }
+  .tell p {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 15.5px;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+  .tell b {
+    color: var(--ink);
+  }
+  .choice:not(:global(.live)) .why > * + * {
+    margin-top: 16px;
+  }
+  .tell .meter {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 5px;
+    margin: 0 0 9px;
+  }
+  .meter span {
+    padding-top: 6px;
+    border-top: 5px solid var(--line);
+    font: 500 12.5px/1.4 var(--mono);
+    transition: border-color 0.4s;
+  }
+  .meter .now {
+    color: var(--ink);
+    font-weight: 700;
+  }
+  .choice[data-at="low"] [data-effort="low"],
+  .choice[data-at="medium"] :is([data-effort="low"], [data-effort="medium"]),
+  .choice[data-at="high"] :not([data-effort="max"])[data-effort],
+  .choice[data-at="max"] [data-effort] {
+    border-top-color: var(--accent);
+  }
+
+  @media (width > 1000px) {
+    :global(.live).choice {
+      display: grid;
+      grid-template-columns: clamp(330px, 31%, 384px) minmax(0, 1fr);
+      grid-template-rows: 1fr auto;
+    }
+    :global(.live) > form {
+      grid-row: 1 / span 2;
+    }
+  }
+  @media (width <= 1000px) {
+    :global(.live).choice {
+      display: flex;
+      flex-direction: column;
+    }
+    form {
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+    }
+    :global(.live) > .tell {
+      order: 1;
+      border-top: 0;
+      border-bottom: 1px solid var(--line);
+    }
+    :global(.live) > .field {
+      order: 2;
+    }
+  }
+  /* On a phone the reason follows the choice directly, so both are in view. */
+  @media (width <= 700px) {
+    .choice {
+      --row: 60px;
+    }
+    form {
+      gap: 10px;
+      padding: 14px 16px 10px;
+    }
+    legend {
+      margin-bottom: 5px;
+    }
+    .kinds {
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    .sizes {
+      gap: 6px;
+    }
+    .kinds span {
+      font-size: 13.5px;
+    }
+    .risks label {
+      font-size: 14px;
+      line-height: 1.3;
+    }
+    .tell,
+    .choice:not(:global(.live)) .tell {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 12px;
+      padding: 14px 16px;
+    }
+    .tell p {
+      margin-top: 3px;
+      font-size: 15px;
+    }
+    .tell :global(.run) {
+      position: absolute;
+      top: 8px;
+      right: 12px;
+      width: 40px;
+      height: 40px;
+    }
+    .field {
+      grid-template-columns: 26px minmax(0, 1fr);
+      padding: 14px 16px;
+    }
+    .issue,
+    .wide {
+      display: none;
+    }
+    .slim {
+      display: block;
+    }
+    .levels li {
+      grid-template-columns: 1.1fr 1.1fr 0.7fr;
+      gap: 8px;
+      padding: 6px 12px;
+    }
+    :global(.live) .why {
+      padding-right: 44px;
+    }
+  }
+  /* Until its own place is in view, the reason stays at the window's edge. It
+     never lies over the kinds of work: the margin, which the form takes back,
+     keeps it below them, and the page opens with every kind in view. */
+  @media (width <= 700px) and (height >= 560px) {
+    .choice {
+      --kinds: 138px;
+    }
+    :global(.live) > form {
+      margin-bottom: calc(-1 * var(--kinds));
+    }
+    :global(.live) > .tell {
+      position: sticky;
+      bottom: 0;
+      margin-top: var(--kinds);
+      padding-block: 10px;
+      z-index: 3;
+      background: var(--card);
+    }
+  }
+  @media (width <= 359px) {
+    .levels li {
+      grid-template-columns: 1fr auto 46px;
+    }
+    .levels strong {
+      font-size: 17px;
+    }
+    .levels small {
+      font-size: 11px;
+      letter-spacing: -0.04em;
+      white-space: nowrap;
+    }
+  }
+</style>

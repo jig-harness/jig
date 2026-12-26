@@ -1,11 +1,11 @@
 ---
 import Reading from "../../layouts/Reading.astro";
+import { roadmapItem } from "../../lib/data/index.ts";
 import { md } from "../../lib/markdown.ts";
 import { protocolChapters, protocolResources } from "../../lib/protocol-source.ts";
 import { chapterBody } from "../../lib/protocol.ts";
 import { read } from "../../lib/site.ts";
-import { sections } from "../../lib/source.ts";
-import { headingId } from "../../lib/view.ts";
+import { headingId, sections } from "../../lib/source.ts";
 
 export function getStaticPaths() {
   return protocolChapters().map((chapter) => ({ params: { chapter: chapter.chapter }, props: { chapter } }));
@@ -13,6 +13,8 @@ export function getStaticPaths() {
 const { chapter } = Astro.props;
 const from = `plugin/protocol/${chapter.chapter}.md`;
 const body = chapterBody(read(from), chapter);
+// The work a chapter names that the roadmap still lists.
+const open = chapter.planItems.filter((p) => roadmapItem(String(p.item)));
 const resources = protocolResources().filter((r) => r.route.startsWith(`${chapter.chapter}/v${chapter.version}/`));
 ---
 
@@ -27,7 +29,7 @@ const resources = protocolResources().filter((r) => r.route.startsWith(`${chapte
 >
   <p class="status">
     <span>{chapter.status}</span> · Version {chapter.version}
-    {chapter.planItems?.map((item) => <> · <a href={`/whats-new/#rm-item-${item.item}`}>Plan item {item.item}</a></>)}
+    {open.map((item) => <> · <a href={`/whats-new/#rm-item-${item.item}`}>Plan item {item.item}</a></>)}
   </p>
   <div class="prose" set:html={await md(body, from)} />
   <section class="part" id="machine-readable">

@@ -19,7 +19,7 @@ import {
 import { LEVEL_NAME, LEVELS } from "../lib/data/modules.ts";
 import { protocolChapters } from "../lib/protocol-source.ts";
 import type { SearchEntry } from "../lib/search.ts";
-import { headingId } from "../lib/view.ts";
+import { headingId } from "../lib/source.ts";
 
 const plain = (md: string) =>
   md
@@ -103,6 +103,21 @@ const PAGES: [string, string, string][] = [
     "Architecture: what runs where, and who decides",
     "/factory/architecture/",
     "architecture hub server session machine worker publisher viewer administrator lease claim credentials records merge request offline outage",
+  ],
+  [
+    "Security: what an agent can reach, and what is missing",
+    "/security/",
+    "security ciso data credentials tokens secrets isolation sandbox prompt injection hostile issue provider privacy retention audit log encryption backup single sign-on sbom vulnerability report supply chain",
+  ],
+  [
+    "Models and learning: which model does which work",
+    "/models-and-learning/",
+    "model choice routing level tier simple standard complex effort claude codex sonnet opus account usage limit cost price spend cap rounds compare performance learning mistake rule check reflection withdraw",
+  ],
+  [
+    "Why Jig: agents write faster than people can review",
+    "/factory/why/",
+    "why review backlog pull requests pile accountable limits not solve when to wait support contract single sign-on start small audit",
   ],
   [
     "The line",
