@@ -311,7 +311,7 @@ test("a person's stop of a pull request is in its backup, and stands after the r
   expect(on.controls()).toEqual([]);
   // Nothing but the stop held the round back.
   expect(on.due("round")).toEqual([PULL]);
-  expect(await on.offer("round")).toMatchObject({ ok: true });
+  expect(await on.offer("round")).toMatchObject({ ok: true, changed: true });
 });
 
 test("Work can show since when a hold and a stop stand, and when the hold ends", async () => {
