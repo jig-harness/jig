@@ -57,13 +57,16 @@ const CHARGES = sql.raw(`substr(o.event_id,1,10)='["charge",'`);
 
 /** The reports of one run in a complete order: the first of them decides the
  * run above, so it must not depend on how the rows are stored. Each event of
- * one source has one newest row for a run. */
+ * one source has one newest row for a run. The reads name their index: for the
+ * order alone SQLite would go through all work. */
 const RUN_ORDER = sql.raw("ORDER BY o.source,o.event_id");
+const BY_RUN = sql.raw("observation AS o INDEXED BY observation_run");
 
 export const reportsOf = (tx: Queries, runId: string) =>
   readEvidence(
     tx,
     sql`o.p='work' AND o.run_id=${runId} AND ${RESULTS} AND ${newestSql} ${RUN_ORDER}`,
+    BY_RUN,
   );
 
 /** What the facts of one count ask about the runs above them and about the
@@ -154,6 +157,7 @@ export function relativesOf(tx: Queries): Relatives {
         below = readEvidence(
           tx,
           sql`o.p='work' AND o.run_id IN ${listed(runs)} AND ${RESULTS} AND ${newestSql} ${RUN_ORDER}`,
+          BY_RUN,
         );
         const byRun = Map.groupBy(below, ({ runId }) => runId);
         const claiming = new Set(
@@ -177,7 +181,7 @@ export function relativesOf(tx: Queries): Relatives {
 const trimmedParentOf = (tx: Queries, runId: string) =>
   first<{ parent: string }>(
     tx,
-    sql`SELECT json_extract(lineage,'$.parent') AS parent FROM trimmed_evidence
+    sql`SELECT json_extract(lineage,'$.parent') AS parent FROM trimmed_evidence INDEXED BY trimmed_run
       WHERE p='work' AND json_extract(lineage,'$.run')=${runId}
         AND json_extract(lineage,'$.parent') IS NOT NULL
       ORDER BY source,event_id,revision DESC LIMIT 1`,

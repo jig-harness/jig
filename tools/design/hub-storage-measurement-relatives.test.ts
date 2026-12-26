@@ -4,7 +4,14 @@
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
+import type { SQL } from "drizzle-orm/sql";
+import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { countingReport } from "../../packages/hub/src/storage/measurement/delivered.ts";
+import type { Evidence } from "../../packages/hub/src/storage/measurement/model.ts";
+import {
+  relativesOf,
+  samplesOf,
+} from "../../packages/hub/src/storage/measurement/samples.ts";
 import {
   claimOf,
   DAY,
@@ -18,6 +25,7 @@ import {
   startedHub,
   usageOf,
 } from "./hub-measurement-fixture.ts";
+import { onPostgres } from "./hub-storage-fixture.ts";
 import {
   type Fixture,
   recoveryFixture,
@@ -193,8 +201,7 @@ const aboveBoth = (claims: boolean): Sent[] =>
     }),
   );
 
-test("a claim below two reports that name other runs above counts the same in either stored order", async () => {
-  // A day counted again reads the runs above its claims ahead, all at once.
+test("a claim and the tokens below two reports that name other runs above count the same in either stored order", async () => {
   const claimed = (middle: readonly Sent[]) => [
     ...aboveBoth(true),
     ...middle,
@@ -204,12 +211,16 @@ test("a claim below two reports that name other runs above counts the same in ei
         parentRunId: "middle",
         charges: [claimOf("bottom", { occurredAtMs: DAY_ONE + 3 * HOUR })],
       }),
+      ...TOKENS,
     }),
   ];
-  const first = await totalsOf(claimed(disagreeing), { late: true });
-  expect(
-    await totalsOf(claimed([...disagreeing].reverse()), { late: true }),
-  ).toEqual(first);
+  // A day counted again reads the runs above its claims ahead, all at once.
+  for (const late of [false, true]) {
+    const first = await totalsOf(claimed(disagreeing), { late });
+    expect(
+      await totalsOf(claimed([...disagreeing].reverse()), { late }),
+    ).toEqual(first);
+  }
 });
 
 test("the run above a run whose reports were trimmed is the same in either stored order", async () => {
@@ -337,3 +348,39 @@ test("what is left of a claim of a run named like a report goes with its day", a
       .get(charge("proposal"))?.n,
   ).toBe(0);
 });
+
+test.skipIf(onPostgres)(
+  "the reports of a run are found by an index, not by a walk through all work",
+  () => {
+    using f = recoveryFixture();
+    const db = drizzle(f.db);
+    const plans: string[] = [];
+    const explained = {
+      all<T>(query: SQL) {
+        const { sql, params } = new SQLiteSyncDialect().sqlToQuery(query);
+        const plan = f.db.query<{ detail: string }, never[]>(
+          `EXPLAIN QUERY PLAN ${sql}`,
+        );
+        plans.push(
+          ...plan.all(...(params as never[])).map(({ detail }) => detail),
+        );
+        return db.all<T>(query);
+      },
+      run: db.run.bind(db),
+    };
+    const row: Evidence = {
+      ...{ kind: "run", partition: "work", source: "host", eventId: "report" },
+      ...{ revision: 1, binding: "work", occurredAtMs: 1, observedAtMs: 1 },
+      ...{ coverage: "complete", workId: "work", attempt: 1, generation: 1 },
+      ...{ hostId: null, runId: "run", parentRunId: "above", boundary: null },
+      ...{ externalActorId: null, principalId: null },
+      details: { charge: { provider: "p", accountId: "a", chargeId: "c" } },
+    };
+    // One after the other, then the runs above read ahead.
+    samplesOf(explained, row, () => [], relativesOf(explained));
+    relativesOf(explained).readAhead([row]);
+    countingReport(explained, "work", 1);
+    expect(plans.join()).toContain("trimmed_run");
+    expect(plans.filter((step) => step.endsWith("(p=?)"))).toEqual([]);
+  },
+);
