@@ -1,12 +1,16 @@
 // Scope: an installed Hub, enrolled dispatcher and loopback forge with one
 // managed pull request ready for a repair round.
-import { writeFileSync } from "node:fs";
 import { isRecord } from "../../plugin/shared/guards.ts";
 import { eventually, hasUserManager } from "./dispatcher-host-fixture.ts";
-import { type FirstRun, openFirstRun, REPO } from "./first-run-fixture.ts";
+import {
+  type FirstRun,
+  openFirstRun,
+  provisionHub,
+  REPO,
+} from "./first-run-fixture.ts";
 import type { Try } from "./harness/agent-program.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
-import { planAgent, USAGE_LINE } from "./harness/session.ts";
+import { agentLog, planAgent, USAGE_LINE } from "./harness/session.ts";
 import type { Suite } from "./harness/suite.ts";
 import {
   type Program,
@@ -160,7 +164,7 @@ export async function withPull(
   baseBranch = "main",
 ) {
   await withProgram(async (program: Program) => {
-    const { config, clock } = program;
+    const { clock } = program;
     await using world = await openFirstRun(suite, program, publisher);
     const { forge, apis, sources } = world;
     const base =
@@ -174,9 +178,7 @@ export async function withPull(
         Object.assign(repo, { baseBranch });
     }
     await using anchor = await provisionAnchor(postgres ?? "");
-    writeFileSync(config.recoveryUrlFile, anchor.writer);
-    writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
-    program.run("provision", { sources });
+    provisionHub(program, anchor, sources);
     clock.set(-HOLD_MS);
     const review = openReview({
       number: 41,
@@ -251,3 +253,38 @@ export async function withPull(
     );
   });
 }
+
+type Tail<Args extends readonly unknown[]> = Args extends readonly [
+  unknown,
+  ...infer Rest,
+]
+  ? Rest
+  : never;
+
+/** The same for the suite of one test file, which starts after the file is
+ * read. */
+export const roundsOf = (getSuite: () => Suite) => ({
+  /** How many agents were started for the plan of now. */
+  started: () =>
+    agentLog(getSuite()).filter(({ event }) => event === "started").length,
+  plan: (...args: Tail<Parameters<typeof plan>>) => plan(getSuite(), ...args),
+  planAnswer: (...args: Tail<Parameters<typeof planAnswer>>) =>
+    planAnswer(getSuite(), ...args),
+  planRepair: (...args: Tail<Parameters<typeof planRepair>>) =>
+    planRepair(getSuite(), ...args),
+  planResolution: (...args: Tail<Parameters<typeof planResolution>>) =>
+    planResolution(getSuite(), ...args),
+  withPull: (...args: Tail<Parameters<typeof withPull>>) =>
+    withPull(getSuite(), ...args),
+});
+
+/** An open thread with these replies. */
+export const replyOf = (threadId: string, ...replies: string[]) => ({
+  id: threadId,
+  isResolved: false,
+  replies,
+});
+
+/** The parents of the newest commit of the pull request. */
+export const parents = ({ forge }: FirstRun) =>
+  forge.show("--no-patch", "--format=%P", BRANCH).split(" ");

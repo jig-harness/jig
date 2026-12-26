@@ -138,7 +138,9 @@ export async function recoveryDatabase(
 
 /** Fills `work` with entries of 1,200 bytes, chained in the database: the log
  * of one decision per entry, as the Hub's own appends write it. The tables are
- * unlogged only so that filling them does not wait for the standby. */
+ * unlogged only so that filling them does not wait for the standby, and the
+ * references of each row, all to the one instance and partition named here, are
+ * not looked up again for every row. */
 export async function fillLog(
   owner: SQL,
   instanceId: string,
@@ -149,6 +151,7 @@ export async function fillLog(
       "ALTER TABLE public.recovery_entry SET UNLOGGED; ALTER TABLE public.recovery_payload SET UNLOGGED",
     )
     .simple();
+  await owner`SET session_replication_role = replica`;
   await owner
     .unsafe(`DO $$
     DECLARE
@@ -169,6 +172,7 @@ export async function fillLog(
       UPDATE public.anchor_head SET seq = ${length}, digest = previous WHERE p = 'work';
     END $$`)
     .simple();
+  await owner`SET session_replication_role = DEFAULT`;
   const [head] = await owner<{ digest: string }[]>`
     SELECT digest FROM public.anchor_head WHERE p = 'work'`;
   if (!head) throw new HubFixtureError("the filled log has no head");
