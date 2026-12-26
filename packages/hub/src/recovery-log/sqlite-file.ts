@@ -2,11 +2,9 @@ import { Database } from "bun:sqlite";
 import {
   closeSync,
   existsSync,
-  linkSync,
   openSync,
   readSync,
   realpathSync,
-  rmSync,
   statSync,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -36,6 +34,12 @@ import {
   reconcileCopyOnOpen,
   syncSqliteRecoveryCopyWith,
 } from "./sqlite-copy.ts";
+import {
+  dropDraft,
+  dropDraftName,
+  placeDraft,
+  settleDraft,
+} from "./sqlite-draft.ts";
 import {
   faultOf,
   identity,
@@ -110,23 +114,14 @@ export function createSqliteRecoveryLog(
             EMPTY_RECOVERY_CHECKPOINT.digest,
           ]);
       }).immediate();
+      settleDraft(db, draft);
     }
-    // Unlike a rename, a link never replaces a file that exists.
-    try {
-      linkSync(draft, path);
-    } catch (error) {
-      if (existsSync(path))
-        throw new RecoveryLogFault("log-exists", path, error);
-      throw error;
-    }
-    rmSync(draft);
+    placeDraft(draft, path, 0);
     syncDirectory(path);
     // Opening it writes its first note, under the write lock like each later one.
     connect(path).close();
   } catch (error) {
-    if (draft)
-      for (const suffix of ["", "-wal", "-shm"])
-        rmSync(draft + suffix, { force: true });
+    if (draft) dropDraft(draft);
     throw faultOf(error, given);
   }
 }
@@ -192,6 +187,7 @@ function verifyHome(db: Database, path: string) {
   if (!existsSync(noteFile(path)) && countChanges(db) === 0) noteChanged(path);
   if (home.file !== identity(path) || !matchesNote(path, settledChanges))
     throw new RecoveryLogFault("log-replaced", path);
+  dropDraftName(path, settledChanges);
 }
 
 /** Make a private copy of a log readable at its own path, whichever log it is
