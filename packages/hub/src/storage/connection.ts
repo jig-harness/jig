@@ -531,7 +531,7 @@ export function settleLog(
     writer.run(`PRAGMA busy_timeout=${waitMs}`);
     // No other program writes to the log meanwhile.
     writer.run("BEGIN IMMEDIATE");
-    rewriteLog(walPath(databasePath));
+    proveLog(databasePath);
     writer.run("ROLLBACK");
   } catch (error) {
     writer.close();
@@ -539,7 +539,10 @@ export function settleLog(
   }
 }
 
-function rewriteLog(log: string) {
+/** Put the write-ahead log on the disk once more. The caller holds a lock that
+ * keeps every other program from writing to it. */
+export function proveLog(databasePath: string) {
+  const log = walPath(databasePath);
   if (!statSync(log, { throwIfNoEntry: false })?.size) return;
   try {
     rewriteFlushed(log);

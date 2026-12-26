@@ -333,8 +333,11 @@ recovery epoch. If the database was lost too, put back a backup or run
 survived.
 
 If `rebuild-log` ends with an error, as on a full disk, repair the cause and run
-it again. When it then answers `log-exists`, the earlier run had already made
-the log. Run `provision`, which brings the copy up to date, and then `restore`.
+it again. When it then answers `log-exists`, the earlier run may have made the
+log before it ended. If you had moved every older log away before that run, this
+is the new one: run `provision`, which brings the copy up to date, and then
+`restore`. Otherwise it may be an older or refused log: move it away as above and
+run `rebuild-log` again.
 
 ```sh
 bun --no-env-file --no-install main.js rebuild-log hub.json
