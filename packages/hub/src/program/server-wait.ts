@@ -2,6 +2,7 @@
 // off still holds the lock on the decisions. It waits and tries again. Every
 // other refusal ends the start, and so does another start that took over.
 import type { HubClock } from "../core/clock.ts";
+import type { RecoveryFence } from "../recovery-log/port.ts";
 import { PostgresFailure } from "../storage/postgres/failure.ts";
 import { type Code, primary, Refusal } from "./failure.ts";
 import { LEAST_RUN_MS } from "./pause-watch.ts";
@@ -68,7 +69,7 @@ export function serverWait({
   let told: string | undefined;
   let known: { readonly run: string | undefined } | undefined;
   let hasWaited = false;
-  /** The fence that this try moves to, once it may have. */
+  /** The fence that this try got from the log. No other Hub can have it. */
   let ours: number | undefined;
 
   /** A Hub that started meanwhile keeps the store, and once this start has
@@ -144,12 +145,16 @@ export function serverWait({
         if (AWAY.test(problem) || /^[0-9A-Z]{5}$/.test(problem)) met = error;
       }
     },
-    /** Before a try moves the fence to `next`, which would stop the other Hub.
-     * A start that has not waited takes the store over from a Hub that served
-     * before it, as every start does. */
-    beforeFence(next: number) {
-      requireNoOther();
-      ours = next;
+    /** Before a try moves the fence, which would stop the other Hub. A start
+     * that has not waited takes the store over from a Hub that served before
+     * it, as every start does. */
+    requireNoOther,
+    /** Told of the fence that the log gave this try. Until then another start
+     * can get the same one. */
+    fenced({
+      coordinatorFenceToken,
+    }: Pick<RecoveryFence, "coordinatorFenceToken">) {
+      ours = coordinatorFenceToken;
     },
     /** Wait, and say whether to try again after `error`. This keeps nothing
      * open, so another Hub can start and serve meanwhile. */

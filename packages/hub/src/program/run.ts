@@ -278,7 +278,8 @@ async function serve(
         "reconcile",
         {
           ...checks,
-          beforeFence: (current) => requireStoreFree(storage, wait, current),
+          beforeFence: () => requireStoreFree(storage, wait),
+          onFenced: wait.fenced,
         },
         wait.meet,
       ),

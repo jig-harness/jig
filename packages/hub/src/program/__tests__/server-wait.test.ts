@@ -133,56 +133,54 @@ test("a Hub that started or decided meanwhile keeps the store", async () => {
   let run = "3 7";
   const { wait } = waiting({ lastRun: () => run });
   wait.begin();
-  wait.beforeFence(4);
+  wait.requireNoOther();
   expect(await wait.again(noDatabase(lost))).toBe(true);
   wait.begin();
+  run = "3 8";
+  expect(() => wait.requireNoOther()).toThrow(OTHER);
   run = "4 0";
-  expect(() => wait.beforeFence(5)).toThrow(OTHER);
+  expect(() => wait.requireNoOther()).toThrow(OTHER);
 });
 
-test("a Hub that started while a try still ran keeps the store", async () => {
-  let run = "3 7";
-  const { wait, sleeps } = waiting({ lastRun: () => run });
-  wait.begin();
-  run = "4 0";
-  await expect(wait.again(noDatabase(lost))).rejects.toThrow(OTHER);
-  expect(sleeps).toEqual([]);
-});
-
-test("a Hub that started after a try moved the fence keeps the store", async () => {
-  let run = "3 7";
-  const { wait } = waiting({ lastRun: () => run });
-  wait.begin();
-  wait.beforeFence(4);
-  run = "5 0";
-  await expect(wait.again(noDatabase(lost))).rejects.toThrow(OTHER);
-});
+test.each([
+  ["before this try reached the fence", undefined],
+  ["after the log gave this try another one", 4],
+])(
+  "a Hub that got its fence %s keeps the store",
+  async (_when, coordinatorFenceToken) => {
+    let run = "3 7";
+    const { wait, sleeps } = waiting({ lastRun: () => run });
+    wait.begin();
+    wait.requireNoOther();
+    if (coordinatorFenceToken) wait.fenced({ coordinatorFenceToken });
+    // Without an answer of the log, it can be the very one this try asked for.
+    run = coordinatorFenceToken ? "5 0" : "4 0";
+    await expect(wait.again(noDatabase(lost))).rejects.toThrow(OTHER);
+    expect(sleeps).toEqual([]);
+  },
+);
 
 test("what a try wrote under its own fence is no other Hub's", async () => {
   let run = "3 7";
   const { wait } = waiting({ lastRun: () => run });
-  wait.begin();
-  wait.beforeFence(4);
-  run = "4 0";
-  expect(await wait.again(noDatabase(lost))).toBe(true);
-  wait.begin();
-  wait.beforeFence(5);
-  run = "5 2";
-  expect(await wait.again(noDatabase(lost))).toBe(true);
+  for (const [coordinatorFenceToken, left] of [
+    [4, "4 0"],
+    [5, "5 2"],
+  ] as const) {
+    wait.begin();
+    wait.requireNoOther();
+    wait.fenced({ coordinatorFenceToken });
+    run = left;
+    expect(await wait.again(noDatabase(lost))).toBe(true);
+  }
 });
 
-test("a start that has not waited takes the store over from a Hub that serves", () => {
+test("a start that has not waited takes the store over only from a Hub that served before it", () => {
   let run = "3 7";
   const { wait } = waiting({ lastRun: () => run });
   wait.begin();
   run = "3 8";
-  wait.beforeFence(4);
-});
-
-test("a Hub that started after a start that has not waited keeps the store", () => {
-  let run = "3 7";
-  const { wait } = waiting({ lastRun: () => run });
-  wait.begin();
+  wait.requireNoOther();
   run = "4 0";
-  expect(() => wait.beforeFence(5)).toThrow(OTHER);
+  expect(() => wait.requireNoOther()).toThrow(OTHER);
 });

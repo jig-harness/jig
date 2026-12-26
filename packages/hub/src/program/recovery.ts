@@ -38,9 +38,10 @@ export interface RecoveryPorts {
   readonly onFailure?: NonNullable<HubRecoveryOptions["onFailure"]>;
   /** Looks at what the recovery will leave, while it is rehearsed. */
   readonly onRehearsed?: NonNullable<HubRecoveryOptions["onRehearsed"]>;
-  /** Runs after the rehearsal, with the fence that the start is about to move.
-   * What it refuses has changed nothing. */
-  readonly beforeFence?: (current: RecoveryFence) => Promise<void>;
+  /** Runs after the rehearsal. What it refuses has changed nothing. */
+  readonly beforeFence?: () => Promise<void>;
+  /** Told of the new fence once the log has confirmed it. */
+  readonly onFenced?: NonNullable<HubRecoveryOptions["onFenced"]>;
   /** The package that starts, for a handover that was prepared to it. */
   readonly hubDigest?: string;
   /** Inspects replayed decisions so Push keeps transition first positions. */
@@ -124,6 +125,7 @@ export async function recoverAuthority(
     onFailure,
     onRehearsed,
     beforeFence,
+    onFenced,
     hubDigest,
     pushTransitionKeys,
   }: RecoveryPorts,
@@ -177,6 +179,7 @@ export async function recoverAuthority(
     now: clock.wallMs,
     ...(hubDigest === undefined ? {} : { start: { hubDigest, cleanStop } }),
     ...(onFailure ? { onFailure } : {}),
+    ...(onFenced ? { onFenced } : {}),
     ...(pushTransitionKeys ? { pushTransitionKeys } : {}),
   };
   verified(
@@ -185,7 +188,7 @@ export async function recoverAuthority(
       ...(onRehearsed ? { onRehearsed } : {}),
     }),
   );
-  await beforeFence?.(expectedFence);
+  await beforeFence?.();
   const authority = verified(await database.recover(options));
   try {
     const {
@@ -357,7 +360,11 @@ export async function connectRecovery(
   reason: Reason = "reconcile",
   checks: Pick<
     RecoveryPorts,
-    "onRehearsed" | "beforeFence" | "hubDigest" | "pushTransitionKeys"
+    | "onRehearsed"
+    | "beforeFence"
+    | "onFenced"
+    | "hubDigest"
+    | "pushTransitionKeys"
   > = {},
   meet?: Meet,
 ) {
