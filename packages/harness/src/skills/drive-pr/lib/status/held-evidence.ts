@@ -119,31 +119,34 @@ export function isFindingHoldCurrent(
  * rather than `round`, `hold --kind finding` forbids `--unconfirmed`, and
  * undispatched finding holds are reported in `summaryHeldUndispatchedKeys`.
  */
-function staleHoldsOf(evidence: HeldEvidence): StaleHold[] | null {
-  if (evidence.reviewRound === null) return null;
-  const currentRound = evidence.reviewRound;
-  const stale: StaleHold[] = [];
-  for (const [key, record] of evidence.byKey) {
-    if (record.kind !== "thread") continue;
-    const round = record.round;
-    if (typeof round !== "number" || !Number.isInteger(round)) continue;
-    if (round === currentRound) continue;
-    stale.push({ key, kind: "thread", round, currentRound });
-  }
-  return stale.sort((a, b) => a.key.localeCompare(b.key));
+export async function readStaleHolds(pr: string): Promise<StaleHold[] | null> {
+  const snapshot = await readDriveStateSnapshot(pr);
+  if (!snapshot?.ok) return null;
+  // Read after the gate has counted its round, using the same persisted value
+  // as claim-held. A non-counting gate leaves this round alone.
+  const { held, rounds: currentRound } = snapshot.state;
+  return held
+    .filter(({ kind, round }) => kind === "thread" && round !== currentRound)
+    .map(
+      ({ key, round }): StaleHold => ({
+        key,
+        kind: "thread",
+        round,
+        currentRound,
+      }),
+    )
+    .sort((a, b) => a.key.localeCompare(b.key));
 }
 
 /** The held fields `evaluate` copies into the status report. */
 export interface HeldReportFields {
-  staleHolds: StaleHold[] | null;
   summaryHeldKeys: string[] | null;
   summaryHeldUndispatchedKeys: string[] | null;
 }
 
 /**
- * Derive the report's held fields: the stale thread holds, which unaddressed
- * summary findings have a held disposition, and which of those holds carry no
- * `verifiedSha` push stamp.
+ * Report which unaddressed summary findings have a held disposition and which
+ * of those holds still need a `verifiedSha` push stamp.
  */
 export function heldReportFields(
   evidence: HeldEvidence,
@@ -160,7 +163,6 @@ export function heldReportFields(
           .map((finding) => finding.fingerprint)
           .sort((a, b) => a.localeCompare(b));
   return {
-    staleHolds: staleHoldsOf(evidence),
     summaryHeldKeys,
     summaryHeldUndispatchedKeys:
       summaryHeldKeys === null

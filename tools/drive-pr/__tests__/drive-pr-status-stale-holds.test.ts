@@ -8,7 +8,6 @@ import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
-import { heldReportFields } from "../../../packages/harness/src/skills/drive-pr/lib/status/held-evidence.ts";
 import {
   gitCleanEnv,
   HEAD,
@@ -163,17 +162,6 @@ describe("drive-status.ts stale holds — unconfirmed and unreadable", () => {
   });
 
   it("reports staleHolds as null (not empty) when the held batch cannot be read", async () => {
-    const unmeasured = heldReportFields(
-      {
-        byKey: new Map([
-          ["PRRT_unread", { key: "PRRT_unread", kind: "thread", round: 1 }],
-        ]),
-        reviewRound: null,
-      },
-      [],
-    );
-    expect(unmeasured.staleHolds).toBeNull();
-
     const fx = writeFixture({ backlog: "blocking-only" });
     writeState(fx.stateDir, "999", "{not-json");
     const r = await probeIn(fx.dir, fx.stateDir, HEAD, [], {
@@ -182,4 +170,42 @@ describe("drive-status.ts stale holds — unconfirmed and unreadable", () => {
     expectSpawnExit(exitOf(r), 1);
     expect(r.json.staleHolds).toBeNull();
   });
+});
+
+async function priorThreadHold() {
+  const prior = writeFixture({ head: PREV, backlog: "blocking-only" });
+  const result = await probeIn(prior.dir, prior.stateDir, PREV);
+  expectSpawnExit(exitOf(result), 0);
+  await hold(
+    prior.stateDir,
+    "PRRT_prior",
+    "thread",
+    "https://github.com/o/r/pull/999#discussion_r3",
+  );
+  return prior;
+}
+
+it("reports staleness in the round counted for a conflicting head without a review stamp", async () => {
+  const prior = await priorThreadHold();
+  const next = writeFixture({
+    head: HEAD,
+    reviewedSha: null,
+    mergeable: "CONFLICTING",
+    threads: [{ id: "PRRT_prior", path: "a.ts", bot: true }],
+  });
+  const gate = await probeIn(next.dir, prior.stateDir, HEAD);
+  expectSpawnExit(exitOf(gate), 0);
+  expect(gate.state).toBe("ROUND_READY");
+  expect(gate.json.staleHolds).toEqual([
+    { key: "PRRT_prior", kind: "thread", round: 1, currentRound: 2 },
+  ]);
+});
+
+it("does not report a thread hold stale at a non-counting gate after a push", async () => {
+  const prior = await priorThreadHold();
+  const next = writeFixture({ head: HEAD, backlog: "blocking-only" });
+  const gate = await probeIn(next.dir, prior.stateDir, HEAD, ["--no-count"]);
+  expectSpawnExit(exitOf(gate), 0);
+  expect(gate.state).toBe("ROUND_READY");
+  expect(gate.json.staleHolds).toEqual([]);
 });

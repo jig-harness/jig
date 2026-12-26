@@ -348,8 +348,9 @@ the answer is posted. The diagnostic does not certify that the code is fixed.
 
 `staleHolds` lists every thread hold whose recorded `round` is not the current
 round — an earlier round's hold, or an unconfirmed hold still at `-1` — as
-`{ key, kind: "thread", round, currentRound }`, or `null` when the held batch
-or its round could not be read. Finding holds are not listed here:
+`{ key, kind: "thread", round, currentRound }`, or `null` when held state
+was not measured. The report uses the stored round after any counting by
+this gate. Finding holds are not listed here:
 `claim-held --kind finding` checks `verifiedSha` rather than `round`,
 `hold --kind finding` forbids `--unconfirmed`, and undispatched finding holds
 are reported in `work.summaryHeldUndispatchedKeys` above.
@@ -367,10 +368,10 @@ re-run `drive-state.ts`'s `hold` verb with `--key <threadId> --kind thread
 round; re-holding builds a fresh record without `verifiedSha`, so the round's
 push (`finish-round.ts`) must stamp it before `claim-held` accepts it. When it
 no longer stands, reconcile the thread per § 3 (supersede the reply on GitHub
-and run `triage-thread`), or drop an already-settled stale hold with
-`drive-state.ts`'s `release-held` verb (`release-held [PR] --key <threadId>
---if-present`) instead of re-holding. A thread hold that goes stale after this
-gate is still refused by `finish-round.ts` as before.
+and run `triage-thread`). For a thread already resolved on GitHub, follow
+§ 3's stale-hold cleanup, which requires a confirmed superseding verdict.
+A thread hold that goes stale after this gate is still refused by
+`finish-round.ts` as before.
 
 Run this command as shown even inside a pass `drive.ts` spawned — always pass
 `--bump-attempt`, never conditionally. `drive.ts` already recorded this exact

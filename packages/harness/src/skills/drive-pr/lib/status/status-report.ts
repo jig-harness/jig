@@ -6,7 +6,6 @@
 import type { RecordedRoundEvidence } from "../state/churn-facts.ts";
 import type { RoundGap } from "../state/round-records.ts";
 import type { CiReport } from "./evidence.ts";
-import type { StaleHold } from "./held-evidence.ts";
 import type { OpenComments } from "./round-observation.ts";
 import type { ProbeFailure } from "./probe-stop.ts";
 import {
@@ -97,15 +96,6 @@ export interface StatusReport extends CiReport {
   summaryHeldKeys: string[] | null;
   /** Unaddressed finding holds whose promised fix has no recorded push stamp. */
   summaryHeldUndispatchedKeys: string[] | null;
-  /**
-   * Thread holds whose recorded round is not the current one — an earlier
-   * round's hold, or an unconfirmed hold at `-1` — each `{ key, kind: "thread",
-   * round, currentRound }`. `null` when the held batch or its round could not
-   * be read. A pass re-confirms these before triage because
-   * `claim-held --kind thread` refuses them in `finish-round.ts` after the
-   * push has landed.
-   */
-  staleHolds: StaleHold[] | null;
   parkedItemKeys: string[] | null;
   /** The parked keys a `HITL_PARKED` stop waits on; `null` when not measured. */
   actionableParkKeys: string[] | null;
@@ -249,7 +239,6 @@ export function emptyReport(): StatusReport {
     summaryNotBlockingKeys: null,
     summaryHeldKeys: null,
     summaryHeldUndispatchedKeys: null,
-    staleHolds: null,
     parkedItemKeys: null,
     actionableParkKeys: null,
     churnParkKeys: null,
