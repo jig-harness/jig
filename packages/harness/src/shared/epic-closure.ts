@@ -106,10 +106,7 @@ export interface DatedComment extends TrustedComment {
  * skipped comment stands for).
  */
 type CommentAuthority =
-  | "verified-writer"
-  | "verified-non-writer"
-  | "unreadable"
-  | "read-back";
+  "verified-writer" | "verified-non-writer" | "unreadable" | "read-back";
 
 function commentAuthority(comment: TrustedComment): CommentAuthority {
   if (comment.ownReadBack === true && comment.trusted) return "read-back";
@@ -301,10 +298,7 @@ export function encodeEpicAcceptRequest(
 }
 
 export type EpicRecordReadCode =
-  | ReadCode
-  | "duplicate-marker"
-  | "bad-payload"
-  | "key-mismatch";
+  ReadCode | "duplicate-marker" | "bad-payload" | "key-mismatch";
 
 function decodeTrackerRecord<T>(
   body: string,

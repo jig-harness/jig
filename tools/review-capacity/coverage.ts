@@ -29,10 +29,7 @@ import { releaseAtLeast, type TimedRow } from "./rows.ts";
 export const NEED_ROWS_SINCE = "0.314.0";
 
 export type GapReason =
-  | "no rows"
-  | "need rows not written"
-  | "repository failing"
-  | "ticks failing";
+  "no rows" | "need rows not written" | "repository failing" | "ticks failing";
 
 export interface Gap extends Interval {
   reason: GapReason;

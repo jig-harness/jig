@@ -58,8 +58,7 @@ export interface SlackSocketModeOptions {
 }
 
 export type SlackSocketModeTerminalReason =
-  | "reconnect-exhausted"
-  | "unauthorized";
+  "reconnect-exhausted" | "unauthorized";
 
 export type SlackSocketModeStatus =
   | { readonly state: "connected" }
@@ -86,9 +85,7 @@ export interface SlackSocketModeHandle {
 }
 
 export type SlackSocketModeErrorCode =
-  | "invalid-config"
-  | "unauthorized"
-  | "dependency-unavailable";
+  "invalid-config" | "unauthorized" | "dependency-unavailable";
 
 const DEFAULT_SLACK_API = "https://slack.com/api";
 const DEFAULT_OPEN_TIMEOUT_MS = 10_000;

@@ -40,8 +40,7 @@ function transportNotice(
 
 /** Whether the pass restarts, or the stop detail explaining why it does not. */
 export type TransportRestart =
-  | { kind: "continue" }
-  | { kind: "stop"; detail: string };
+  { kind: "continue" } | { kind: "stop"; detail: string };
 
 /**
  * Admit a restart after `reset` within `context.transportRetryBudget`: the

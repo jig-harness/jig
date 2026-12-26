@@ -45,8 +45,7 @@ export async function changesWorkflows(head: string): Promise<boolean | null> {
 }
 
 type ReadOutcome =
-  | { ok: true }
-  | { ok: false; failure: { code: string; reason: string } };
+  { ok: true } | { ok: false; failure: { code: string; reason: string } };
 
 /** Which of the head's reads failed, for the line that says the drive waits; `null` when all read. */
 function unreadReason(

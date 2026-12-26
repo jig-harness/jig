@@ -60,8 +60,7 @@ function conversationTrust(repo: string): RepositoryAuthorTrust {
 
 /** The pull request's conversation, or why it did not read. */
 export type ConversationRead =
-  | { ok: true; value: CommentLike[] }
-  | { ok: false; failure: OutboundFailure };
+  { ok: true; value: CommentLike[] } | { ok: false; failure: OutboundFailure };
 
 /**
  * The pull request's conversation, read as a guarding read

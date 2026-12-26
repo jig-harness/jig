@@ -21,10 +21,7 @@ export type {
 
 /** Distinct billing route classes: never merged and never subject to implicit fallback. */
 export type BillingRouteKind =
-  | "personal-seat"
-  | "api-key"
-  | "gateway"
-  | "shared-account";
+  "personal-seat" | "api-key" | "gateway" | "shared-account";
 
 /** Hub workload stages evaluated at admission. */
 export type WorkloadStage =

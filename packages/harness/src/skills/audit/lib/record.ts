@@ -1268,8 +1268,7 @@ function commitTree(root: string, commit: string): CommitTree | null {
 
 /** The files of the installed Jig plugin, relative to its root, or why they cannot be listed. */
 type PluginFiles =
-  | { readonly files: ReadonlySet<string> }
-  | { readonly unknown: string };
+  { readonly files: ReadonlySet<string> } | { readonly unknown: string };
 let pluginList: PluginFiles | undefined;
 
 function listPlugin(): PluginFiles {

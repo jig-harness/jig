@@ -21,10 +21,7 @@ import {
 import { type NameableHold, unnamedTarget } from "./shown-target.ts";
 
 export type WorkRequest =
-  | WorkRetryRequest
-  | WorkHoldRequest
-  | WorkReleaseRequest
-  | WorkStopRequest;
+  WorkRetryRequest | WorkHoldRequest | WorkReleaseRequest | WorkStopRequest;
 
 export type RequestReceipt = Pick<
   RequestRecordedReply["payload"],

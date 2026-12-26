@@ -343,7 +343,7 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
 
   /** Run in this very turn, unless a write is waiting for the disk. */
   const whenIdle = <T>(run: () => T): T | Promise<T> =>
-    writing ? writing.then(() => whenIdle(run)) : run();
+    writing !== undefined ? writing.then(() => whenIdle(run)) : run();
 
   function refuse(error: unknown) {
     const fault = faultOf(error, path);
@@ -649,7 +649,7 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     run: () => RecoveryResult<T>,
     ends = false,
   ): Promise<RecoveryResult<T>> {
-    while (writing) await writing;
+    while (writing !== undefined) await writing;
     if (stopped || closing) return failure("unavailable");
     const turn = Promise.withResolvers<void>();
     writing = turn.promise;
@@ -700,7 +700,7 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     expected: RecoveryFence,
     run: () => RecoveryResult<T>,
   ): RecoveryResult<T> {
-    if (!writing) return hold(expected, run);
+    if (writing === undefined) return hold(expected, run);
     if (stopped) return failure("unavailable");
     try {
       requireInPlace();
@@ -761,7 +761,7 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
      * its turn has changed nothing, and is refused. */
     close() {
       closing = true;
-      if (writing) void writing.then(closeNow);
+      if (writing !== undefined) void writing.then(closeNow);
       else closeNow();
     },
   };

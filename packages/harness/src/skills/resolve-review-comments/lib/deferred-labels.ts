@@ -52,8 +52,7 @@ import {
 
 /** What a group's label is derived from: the catalog, or why there is none. */
 export type CatalogSource =
-  | { catalog: ChangeAreaCatalog }
-  | { catalog: null; why: string };
+  { catalog: ChangeAreaCatalog } | { catalog: null; why: string };
 
 /** The required groups and categories, the size group aside, an issue carrying only `label` has no label of. */
 export function unfilledGroups(

@@ -96,9 +96,7 @@ export type ConflictResolveOrder = Frame<
 export type ReviewRespondOrder = Frame<"review.respond", ReviewRespondPayload>;
 export type CiRepairOrder = Frame<"ci.repair", CiRepairPayload>;
 export type RoundOrder =
-  | ConflictResolveOrder
-  | ReviewRespondOrder
-  | CiRepairOrder;
+  ConflictResolveOrder | ReviewRespondOrder | CiRepairOrder;
 
 /** `artifactRef`: an immutable file the task wrote under its output directory. */
 export interface ArtifactRef {
@@ -145,10 +143,7 @@ export interface CiProposedPayload extends ProposedBase {
 }
 
 export type ThreadDisposition =
-  | "fixed"
-  | "replied"
-  | "deferred"
-  | "needs-human";
+  "fixed" | "replied" | "deferred" | "needs-human";
 
 export interface ReviewProposedPayload extends ProposedBase {
   patchDigest?: string;

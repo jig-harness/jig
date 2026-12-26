@@ -42,12 +42,7 @@ import {
 export type HubServiceState = "ready" | "not-ready" | "down";
 
 export type LifecycleStage =
-  | "running"
-  | "stopped"
-  | "starting"
-  | "started"
-  | "restarting"
-  | "restarted";
+  "running" | "stopped" | "starting" | "started" | "restarting" | "restarted";
 
 export interface LifecycleProbeObservation {
   readonly phase: string;

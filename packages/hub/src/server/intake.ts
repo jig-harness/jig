@@ -34,9 +34,7 @@ export interface SourceIntakeOptions extends ConnectorOptions {
 }
 
 type IntakeMessage =
-  | TrackerObservedRequest
-  | ForgeObservedRequest
-  | CiObservedRequest;
+  TrackerObservedRequest | ForgeObservedRequest | CiObservedRequest;
 function parseMessage(message: unknown): IntakeMessage {
   if (
     isTrackerObservedRequest(message) ||

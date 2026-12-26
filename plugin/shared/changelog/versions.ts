@@ -19,8 +19,7 @@ export interface VersionFile {
 
 /** Where the version lives. */
 export type VersionSource =
-  | { kind: "files"; files: VersionFile[] }
-  | { kind: "tags" };
+  { kind: "files"; files: VersionFile[] } | { kind: "tags" };
 
 /** A file's text, or null when the file does not exist. */
 export type FileReader = (path: string) => string | null;

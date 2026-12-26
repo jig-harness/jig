@@ -30,8 +30,7 @@ export type Found = {
   readonly holdLabels: readonly string[] | null | undefined;
 };
 export type Located =
-  | Found
-  | Extract<TargetAnswer, { readonly kind: "absent" }>;
+  Found | Extract<TargetAnswer, { readonly kind: "absent" }>;
 
 /** Where an answer holds one item, and the ID it must carry there. */
 export interface Sought {

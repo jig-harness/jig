@@ -62,9 +62,7 @@ export const MAX_SWAPS = 3;
 
 /** A conditional update's answer, or the error of one that failed without an answer. */
 export type SwapAnswer =
-  | "updated"
-  | "conflict"
-  | { failed: string; cause?: unknown };
+  "updated" | "conflict" | { failed: string; cause?: unknown };
 
 /** The record that follows `state`'s at the next generation, linked to its latest version. */
 export function nextRecord(

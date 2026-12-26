@@ -8,9 +8,7 @@ import type { Effects } from "./score.ts";
 import type { Criteria } from "./study-file.ts";
 
 export type StudyVerdict =
-  | "collect-evidence"
-  | "checks-alone"
-  | "evaluate-judge-further";
+  "collect-evidence" | "checks-alone" | "evaluate-judge-further";
 
 /** What is known of a procedure's ordinary pairs under one basis. */
 export interface Measured {

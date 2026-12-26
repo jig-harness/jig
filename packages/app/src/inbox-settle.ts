@@ -12,12 +12,7 @@ import { relayHref } from "./routes.ts";
 import { UnknownWrite } from "./unknown-write.ts";
 
 export type Press =
-  | "Publish"
-  | "Retry"
-  | "Release"
-  | "Merge"
-  | "Round"
-  | "Answer";
+  "Publish" | "Retry" | "Release" | "Merge" | "Round" | "Answer";
 
 type RowRead = {
   key: string;

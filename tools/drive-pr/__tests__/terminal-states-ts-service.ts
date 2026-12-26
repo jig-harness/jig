@@ -10,13 +10,13 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { basename } from "node:path";
-import * as ts from "typescript/unstable/ast";
+import * as ts from "typescript/ast";
 import {
   API,
   type Symbol as CheckerSymbol,
   type NodeHandle,
-} from "typescript/unstable/async";
-import { createVirtualFileSystem } from "typescript/unstable/fs";
+} from "typescript/async";
+import { createFileSystem } from "typescript/fs";
 
 const programs = new Map<string, Promise<unknown>>();
 
@@ -85,21 +85,15 @@ export interface FileChecker {
 /**
  * The TypeScript compiler runs as a separate server process that the
  * checker talks to; starting it costs a few hundred milliseconds, so one
- * process serves every program this module builds, over a virtual file
- * system that holds each scanned source and its tsconfig only while that
- * program is being read. Started on first use; `closeTypeScriptService`
- * stops it.
+ * process serves every program this module builds. Each program is a snapshot
+ * with a file system of its own, which holds only the scanned source and its
+ * tsconfig. Started on first use; `closeTypeScriptService` stops it.
  */
-interface TypeScriptService {
-  readonly api: API;
-  readonly writeFile: (path: string, content: string) => void;
-  readonly removeFile: (path: string) => void;
-}
 
 /** Root of the virtual file system — never a real directory on disk. */
 const VIRTUAL_ROOT = "/terminal-states-consistency";
 
-let service: TypeScriptService | undefined;
+let service: API | undefined;
 let programCount = 0;
 /** A healthy build normally finishes in tens of milliseconds. */
 const PROGRAM_BUILD_TIMEOUT_MS = 12_000;
@@ -117,9 +111,8 @@ export function withProgramBuildBudget<T>(
 ): () => Promise<T> {
   return () => programBuildDeadline.run(performance.now() + timeoutMs, check);
 }
-/** Programs are built one at a time: each one opens and then closes its own
- * project on the shared server, and an overlapping build would read a
- * snapshot another build is still changing. */
+/** Programs are built one at a time, so each build's deadline measures that
+ * build alone and not the others the shared server is working on. */
 let programQueue: Promise<unknown> = Promise.resolve();
 
 /** A compiler-service request that outlived its deadline. */
@@ -187,22 +180,11 @@ export async function buildWithinDeadlineRetrying<T>(
 function abandonTypeScriptService(): void {
   const wedged = service;
   service = undefined;
-  void wedged?.api.close().catch(() => undefined);
+  void wedged?.close().catch(() => undefined);
 }
 
-function typeScriptService(): TypeScriptService {
-  if (service === undefined) {
-    const files = createVirtualFileSystem({});
-    const { writeFile, removeFile } = files;
-    if (writeFile === undefined || removeFile === undefined) {
-      throw new Error("the virtual file system cannot add or remove files");
-    }
-    service = {
-      api: new API({ cwd: VIRTUAL_ROOT, fs: files }),
-      writeFile,
-      removeFile,
-    };
-  }
+function typeScriptService(): API {
+  service ??= new API({ cwd: VIRTUAL_ROOT });
   return service;
 }
 
@@ -213,7 +195,7 @@ export async function closeTypeScriptService(): Promise<void> {
   clearSingleFileProgramCache();
   const running = service;
   service = undefined;
-  await running?.api.close();
+  await running?.close();
 }
 
 /**
@@ -271,28 +253,30 @@ async function buildSingleFileProgram(
   fileName: string,
   source: string,
 ): Promise<{ checker: FileChecker; sourceFile: ts.SourceFile }> {
-  const { api, writeFile, removeFile } = typeScriptService();
+  const api = typeScriptService();
   programCount += 1;
   const directory = `${VIRTUAL_ROOT}/${programCount}`;
   const configPath = `${directory}/tsconfig.json`;
   const sourcePath = `${directory}/${basename(fileName)}`;
-  writeFile(
-    configPath,
-    JSON.stringify({
-      compilerOptions: {
-        target: "esnext",
-        module: "esnext",
-        noResolve: true,
-        noLib: true,
-        types: [],
-      },
-      files: [basename(fileName)],
-    }),
-  );
-  writeFile(sourcePath, source);
-  const snapshot = await api.updateSnapshot({ openProjects: [configPath] });
+  const config = JSON.stringify({
+    compilerOptions: {
+      target: "esnext",
+      module: "esnext",
+      noResolve: true,
+      noLib: true,
+      types: [],
+    },
+    files: [basename(fileName)],
+  });
+  const snapshot = await api.createSnapshot({
+    fileSystem: createFileSystem([
+      [configPath, config],
+      [sourcePath, source],
+    ]),
+    openProjects: [configPath],
+  });
   try {
-    const project = snapshot.getProject(configPath);
+    const project = snapshot.getConfiguredProject(configPath);
     const sourceFile = await project?.program.getSourceFile(sourcePath);
     if (project === undefined || sourceFile === undefined) {
       throw new Error(`TypeScript did not load ${fileName} into a program`);
@@ -388,9 +372,6 @@ async function buildSingleFileProgram(
       },
     };
   } finally {
-    await api.updateSnapshot({ closeProjects: [configPath] });
     await snapshot.dispose();
-    removeFile(sourcePath);
-    removeFile(configPath);
   }
 }

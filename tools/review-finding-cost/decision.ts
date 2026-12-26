@@ -9,9 +9,7 @@ import type { AdvisoryReplayResult, ReplayFindingOutcome } from "./replay.ts";
 import type { TracedChange } from "./trace.ts";
 
 export type TrialOutcome =
-  | "justify-wider-trial"
-  | "leave-unchanged"
-  | "withhold";
+  "justify-wider-trial" | "leave-unchanged" | "withhold";
 
 export interface CriterionCheck {
   name: string;

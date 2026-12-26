@@ -3,9 +3,7 @@ import type { SourceSubject } from "./subjects.ts";
 
 /** How an unmanaged source was proven unmanaged (`OP-ID-11`). */
 export type UnmanagedProof =
-  | "explicit-record"
-  | "namespace-never-enrolled"
-  | "verified-absence";
+  "explicit-record" | "namespace-never-enrolled" | "verified-absence";
 
 interface BindingFacts {
   subject: SourceSubject;

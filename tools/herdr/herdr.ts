@@ -160,8 +160,7 @@ export function agentExists(ctx: Context, name: string): boolean {
 }
 
 export type SessionProbe =
-  | { ok: true; sessionId: string | null }
-  | { ok: false; message: string };
+  { ok: true; sessionId: string | null } | { ok: false; message: string };
 
 /**
  * The agent's current session id, keeping "could not ask" apart from "asked,

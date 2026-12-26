@@ -330,9 +330,7 @@ export async function migrateRelations(
   }
 
   type LinkResult =
-    | { ok: true }
-    | { ok: false; why: string }
-    | { stopped: true };
+    { ok: true } | { ok: false; why: string } | { stopped: true };
 
   /** Make sure the pair has a native link; reports when it is there or why it cannot be. */
   async function link(

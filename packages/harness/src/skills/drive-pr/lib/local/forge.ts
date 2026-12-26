@@ -49,13 +49,11 @@ export interface PrView {
 }
 
 export type ForgeRead =
-  | { ok: true; view: PrView }
-  | { ok: false; reason: string };
+  { ok: true; view: PrView } | { ok: false; reason: string };
 export type ForgeWrite = { ok: true } | { ok: false; reason: string };
 
 export type LedgerGeneration =
-  | { ok: true; generation: number }
-  | { ok: false; reason: string };
+  { ok: true; generation: number } | { ok: false; reason: string };
 
 export interface ForgeReader {
   read(pr: number): Promise<ForgeRead>;

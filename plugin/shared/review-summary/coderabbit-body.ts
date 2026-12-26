@@ -5,10 +5,7 @@
  */
 /** The body sections that carry findings. */
 export type ReviewBodySection =
-  | "outside-diff"
-  | "nitpick"
-  | "duplicate"
-  | "follow-up";
+  "outside-diff" | "nitpick" | "duplicate" | "follow-up";
 
 /** One finding in a review body. */
 export interface ReviewBodyEntry {

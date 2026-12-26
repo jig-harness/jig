@@ -323,8 +323,7 @@ function credentialOperations(mutate: RecoveryMutation, clock: () => number) {
 }
 
 type RevocationTarget =
-  | { readonly hostId: string }
-  | { readonly credentialId: string };
+  { readonly hostId: string } | { readonly credentialId: string };
 
 /** The enrollment a revocation names: the host's current one, or the one that
  * a credential belonged to. */

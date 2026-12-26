@@ -5,9 +5,7 @@ import { authorityUnverified, type Refusal } from "./refusals.ts";
 import { branchProblem, idProblem, type SourceSubject } from "./subjects.ts";
 
 export type RegistryProvenance =
-  | "forge-convention"
-  | "forge-property"
-  | "operator-config";
+  "forge-convention" | "forge-property" | "operator-config";
 
 export interface RegistryLocation {
   forgeId: string;

@@ -35,9 +35,7 @@ import { parseMs } from "../time.ts";
 
 /** The classes a provider's refusal of an account is read as. */
 export type ProviderRefusalClass =
-  | "rate-limited"
-  | "too-costly"
-  | "unauthorized";
+  "rate-limited" | "too-costly" | "unauthorized";
 
 /** A provider's refusal, read. */
 export interface ProviderRefusal {

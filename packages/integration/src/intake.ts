@@ -17,12 +17,9 @@ import type {
 import { type PollClock, systemPollClock } from "./clock.ts";
 
 export type ObservationRequest =
-  | CiObservedRequest
-  | ForgeObservedRequest
-  | TrackerObservedRequest;
+  CiObservedRequest | ForgeObservedRequest | TrackerObservedRequest;
 export type InventoryRequest =
-  | IntakeInventoryStartRequest
-  | IntakeInventorySubmitRequest;
+  IntakeInventoryStartRequest | IntakeInventorySubmitRequest;
 export type IntakeRequest = ObservationRequest | InventoryRequest;
 export type InventoryBoundary = IntakeInventoryBoundaryReply["payload"];
 export type InventoryPayload = IntakeInventorySubmitRequest["payload"];

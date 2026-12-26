@@ -82,11 +82,7 @@ export interface Job {
 }
 
 export type RunStatus =
-  | "success"
-  | "failure"
-  | "running"
-  | "cancelled"
-  | "skipped";
+  "success" | "failure" | "running" | "cancelled" | "skipped";
 
 export interface Run {
   job: string;

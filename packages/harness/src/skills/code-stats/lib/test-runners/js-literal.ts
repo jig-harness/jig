@@ -37,13 +37,7 @@ export class LiteralObject {
   open = false;
 }
 export type Literal =
-  | string
-  | number
-  | boolean
-  | null
-  | Literal[]
-  | LiteralObject
-  | Computed;
+  string | number | boolean | null | Literal[] | LiteralObject | Computed;
 
 export const isLiteralObject = (
   value: Literal | undefined,

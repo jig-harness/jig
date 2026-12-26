@@ -8,8 +8,7 @@
 
 /** A word with its span in the command text, or a separator between commands. */
 type Token =
-  | { word: string; start: number; end: number }
-  | { separator: string };
+  { word: string; start: number; end: number } | { separator: string };
 
 /**
  * One piece of a command line: blanks, a separator (`&&`, `||`, `;`, `|`), a

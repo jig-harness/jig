@@ -101,12 +101,7 @@ import {
 type Env = Record<string, string | undefined>;
 
 export type TagState =
-  | "ready"
-  | "pending"
-  | "rerun"
-  | "failed"
-  | "imported"
-  | "manual";
+  "ready" | "pending" | "rerun" | "failed" | "imported" | "manual";
 
 /** What one required check says on the releasing commit. */
 export interface CheckVerdict {

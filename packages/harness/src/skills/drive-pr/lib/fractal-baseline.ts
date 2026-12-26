@@ -53,12 +53,7 @@ export interface MetricSpec {
 }
 
 export type Verdict =
-  | "improved"
-  | "flat"
-  | "worse"
-  | "context"
-  | "no-baseline"
-  | "not-measured";
+  "improved" | "flat" | "worse" | "context" | "no-baseline" | "not-measured";
 
 export const METRICS: readonly MetricSpec[] = [
   // ── PR side — measured over merged PRs in the window ────────────────────

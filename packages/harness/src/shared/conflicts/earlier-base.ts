@@ -218,11 +218,7 @@ export async function readLanding(
 
 /** Why the earlier base does not set the merge base, in words for the record. */
 export type NotApplicable =
-  | "tip-missing"
-  | "not-landed"
-  | "merged-whole"
-  | "unrelated"
-  | "no-gain";
+  "tip-missing" | "not-landed" | "merged-whole" | "unrelated" | "no-gain";
 
 /** Whether `ancestor` is an ancestor of `of` (or the same commit). */
 function isAncestor(root: string, ancestor: string, of: string): boolean {

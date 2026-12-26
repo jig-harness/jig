@@ -58,8 +58,7 @@ type PagePosition = Pick<LinearChanges, "cursor" | "authorityGeneration">;
 
 type PageStop = { readonly stop: "retry" | "restart" };
 type PageResult =
-  | { readonly page: LinearListedIssues; readonly since: number }
-  | PageStop;
+  { readonly page: LinearListedIssues; readonly since: number } | PageStop;
 type ChangeWindow = Pick<LinearChanges, "sinceMs" | "throughMs">;
 
 export function createLinearIssueLister(

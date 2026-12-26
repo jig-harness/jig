@@ -61,8 +61,7 @@ const GRANT_ENDS_MS = 10_000_000;
 const QUARANTINE_MS = 360_000;
 
 export type Result =
-  | { ok: true; value?: unknown }
-  | { ok: false; code: string };
+  { ok: true; value?: unknown } | { ok: false; code: string };
 
 /** What the peer and the recovery log had done when a step began. */
 export interface StepStart {

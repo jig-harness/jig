@@ -15,9 +15,7 @@ export type FactName = (typeof FACT_NAMES)[number];
 
 /** How a rule's value is compared with one of the item's values for a fact. */
 export type Comparison =
-  | "equal-ignoring-case"
-  | "contained-ignoring-case"
-  | "glob";
+  "equal-ignoring-case" | "contained-ignoring-case" | "glob";
 
 /** One fact a rule may test. */
 export interface FactSpec {

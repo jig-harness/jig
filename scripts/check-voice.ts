@@ -310,9 +310,7 @@ export function checkVoice(root = "."): number {
 const USAGE = "usage: check-voice.ts [--json | --list [document…]]";
 
 type Mode =
-  | { kind: "report" }
-  | { kind: "json" }
-  | { kind: "list"; only: string[] };
+  { kind: "report" } | { kind: "json" } | { kind: "list"; only: string[] };
 
 /** What the arguments ask for, or why they cannot be run. */
 function mode(args: string[]): Mode | string {

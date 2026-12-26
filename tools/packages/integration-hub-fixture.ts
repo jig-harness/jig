@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { appendFileSync } from "node:fs";
 
-const entry = "./installed/main.js";
+const entry = new URL("installed/main.js", import.meta.url).href;
 const {
   createHubTransport,
   poll,

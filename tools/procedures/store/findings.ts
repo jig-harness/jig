@@ -16,11 +16,7 @@ import { readRecheck } from "./outcomes.ts";
 import type { DispositionRecord, StudyCase } from "./records.ts";
 
 export type Status =
-  | "outstanding"
-  | "rejected"
-  | "awaiting-recheck"
-  | "resolved"
-  | "reopened";
+  "outstanding" | "rejected" | "awaiting-recheck" | "resolved" | "reopened";
 export type Novelty = "new" | "changed" | "recurring" | "carried";
 
 export interface Observation {

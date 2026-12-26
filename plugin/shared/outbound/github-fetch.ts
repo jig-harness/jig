@@ -156,8 +156,7 @@ export interface GitHubAnswer {
 
 /** A call's outcome: its value, or the closed-class failure it met; an `Outcome` whose failure is an `OutboundFailure`. */
 export type Called<T> =
-  | { ok: true; value: T }
-  | { ok: false; failure: OutboundFailure };
+  { ok: true; value: T } | { ok: false; failure: OutboundFailure };
 
 /** Read the selected connection's continuation. A missing cursor cannot end a listing. */
 function nextGraphQLCursor(

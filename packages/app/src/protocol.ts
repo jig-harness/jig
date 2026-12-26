@@ -151,9 +151,7 @@ export type ViewerDataRoute =
   | "receipt.get"
   | "thread.get";
 export type ViewerStatusRoute =
-  | "rollout.status"
-  | "priorities.status"
-  | "inbox.list";
+  "rollout.status" | "priorities.status" | "inbox.list";
 export type ViewerSessionRoute =
   | ViewerDataRoute
   | "viewer.snapshot"

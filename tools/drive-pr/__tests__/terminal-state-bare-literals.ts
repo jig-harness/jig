@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
-import * as ts from "typescript/unstable/ast";
+import * as ts from "typescript/ast";
 
 /** Absolute path of the module whose `fail` export lease modules call. */
 export const FAIL_MODULE_PATH = resolve(

@@ -40,9 +40,7 @@ import { OMITTED_LINE_TEXT, TRUNCATED_LINE } from "./sink-markers.ts";
 
 /** How resolving a credential fails. */
 export type CredentialCode =
-  | "credential-command"
-  | "credential-rate-limited"
-  | "unreachable";
+  "credential-command" | "credential-rate-limited" | "unreachable";
 
 /** The longest value a credential command may print. */
 const LONGEST_VALUE = 4096;

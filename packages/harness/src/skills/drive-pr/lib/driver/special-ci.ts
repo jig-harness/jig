@@ -54,9 +54,7 @@ type Repair = (
   failing: FailingChecks,
 ) => Promise<number | "continue">;
 type Disposition =
-  | number
-  | "continue"
-  | { finalVerdict: string; failing: FailingChecks };
+  number | "continue" | { finalVerdict: string; failing: FailingChecks };
 /** Apply the person's disposition or keep only the failures the repair can act on. */
 async function advisoryDisposition(
   finalVerdict: string,

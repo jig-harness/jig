@@ -148,8 +148,7 @@ const saidOf = (error: unknown): string =>
 
 /** A mise file's text, `undefined` when absent, or why it cannot be read. */
 export type MiseFileRead =
-  | { readonly text?: string }
-  | { readonly reason: string };
+  { readonly text?: string } | { readonly reason: string };
 
 /** The text of the mise file `name` at `dir`. */
 function readMiseFile(dir: string, name: string): MiseFileRead {
@@ -381,7 +380,7 @@ function programDirs(installDir: string): string[] | undefined {
   usual.push(installDir);
   if (usual.some(provides)) return usual;
   const unpacked = directoriesIn(installDir)
-    .sort()
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
     .flatMap((name) => [join(installDir, name, "bin"), join(installDir, name)])
     .filter((dir) => within(dir) && provides(dir));
   return unpacked.length === 0 ? undefined : unpacked;

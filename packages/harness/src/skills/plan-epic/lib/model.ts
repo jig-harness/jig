@@ -99,10 +99,7 @@ export interface Snapshot {
 
 export type EdgeKind = "dependency" | "conflict";
 export type ConflictSurfaceKind =
-  | "repository-files"
-  | "operator-state"
-  | "shared-data"
-  | "external-system";
+  "repository-files" | "operator-state" | "shared-data" | "external-system";
 
 /** The pattern of one issue key of any tracker, anchored. */
 export const ISSUE_IDENTIFIER_PATTERN = new RegExp(`^${ANY_KEY_SOURCE}$`);

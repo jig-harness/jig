@@ -285,8 +285,7 @@ export function markerOverride(override: BlockerOverride | null): {
 }
 
 export type BlockerGate =
-  | { refusal: ClaimResult }
-  | { override: BlockerOverride | null };
+  { refusal: ClaimResult } | { override: BlockerOverride | null };
 
 export interface GateInput {
   /** The claim reads blockers at all: a plain claim, not a work-batch member's. */

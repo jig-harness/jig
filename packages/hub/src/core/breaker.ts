@@ -175,9 +175,7 @@ export interface ProbeClaim {
 }
 
 export type GrantRefusal =
-  | "probe-not-open"
-  | "probe-not-due"
-  | "probe-generation-exhausted";
+  "probe-not-open" | "probe-not-due" | "probe-generation-exhausted";
 
 export type ProbeGrant =
   | { granted: true; record: BreakerRecord; claim: ProbeClaim }

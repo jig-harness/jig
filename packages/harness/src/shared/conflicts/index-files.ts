@@ -97,10 +97,7 @@ function readThrough(
 
 /** How a walk ends: the file reached, why it cannot be, or nothing there. */
 type Walked =
-  | { file: string }
-  | { problem: string }
-  | { unmerged: string }
-  | null;
+  { file: string } | { problem: string } | { unmerged: string } | null;
 
 /** A walk under way: the components still to take and those taken. */
 interface Walk {

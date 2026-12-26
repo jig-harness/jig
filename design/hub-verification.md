@@ -219,7 +219,7 @@ appended. Expect a violation and inspect the resulting sequence of states.
 
 ```sh
 bunx --package @informalsystems/quint@0.35.0 quint verify hubRevocation.qnt \
-  --backend=apalache --apalache-version=0.62.4 --max-steps=8 \
+  --backend=apalache --apalache-version=0.63.0 --max-steps=8 \
   --invariant=noStaleLaunch
 ```
 

@@ -6,13 +6,7 @@
 
 /** A client the contract generates a separate binding for. */
 export type BindingName =
-  | "browser"
-  | "host"
-  | "integration"
-  | "cli"
-  | "mcp"
-  | "worker"
-  | "admin";
+  "browser" | "host" | "integration" | "cli" | "mcp" | "worker" | "admin";
 
 /** Which registry routes one binding may use. */
 export interface BindingDeclaration {

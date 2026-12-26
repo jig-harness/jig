@@ -54,8 +54,7 @@ export interface Evidence {
 
 /** The evidence, or the name of the first file of it that has another form. */
 export type Read =
-  | { evidence: Evidence; unfit: null }
-  | { evidence: null; unfit: string };
+  { evidence: Evidence; unfit: null } | { evidence: null; unfit: string };
 
 const OWNERS = [
   "own-tests",

@@ -215,8 +215,7 @@ export interface PluginCheckOptions {
 }
 
 type SpawnClaudeResult =
-  | { missing: true }
-  | { missing: false; code: number | null; output: string };
+  { missing: true } | { missing: false; code: number | null; output: string };
 
 function claudeOutput(stdout: Drained, stderr: Drained): string {
   const truncated = [
