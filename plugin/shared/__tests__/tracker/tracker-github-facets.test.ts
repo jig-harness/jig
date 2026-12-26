@@ -747,3 +747,21 @@ it("preserves unmapped nonempty GitHub stores for migration refusal", async () =
     "type",
   ]);
 });
+
+it("refuses exact facet labels when the facet has no label store", async () => {
+  const { t } = gitHub(() => oneIssue(issueNode({ number: 9 })), NAMED);
+  const cases: Array<Partial<Record<"priority" | "type", string[]>>> = [
+    { priority: ["priority: low"] },
+    { type: ["bug"] },
+  ];
+  for (const facetLabels of cases) {
+    const err = await t
+      .updateIssue("#9", { facetLabels })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(TrackerRequestError);
+    expect((err as TrackerRequestError).code).toBe("refused");
+    expect((err as TrackerRequestError).message).toBe(
+      "exact facet labels require a label store",
+    );
+  }
+});
