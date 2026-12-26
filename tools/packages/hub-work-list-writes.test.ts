@@ -198,9 +198,11 @@ test("each page of work.list is one state of the sources while they change 20 ti
     writing = false;
   });
 
-  /** Read one page and find the state it shows, among those that held while
-   * the Hub answered. */
-  async function read(sort: Sort, last: Item | undefined, cursor?: string) {
+  /** Read one page, and which states held while the Hub answered. Which of
+   * them it shows is looked up once the writes have ended: a reader that
+   * waited for each write here would take turns with a slow disk, and no
+   * write would then fall inside a page. */
+  async function read(sort: Sort, cursor?: string) {
     const earliest = states.length - 1;
     const answer = await ask(
       hub,
@@ -217,7 +219,6 @@ test("each page of work.list is one state of the sources while they change 20 ti
     // that begins later can't be in this answer.
     const latest = begun;
     expect(answer.status).toBe(200);
-    while (states.length <= latest && writing) await Bun.sleep(1);
     const page = answer.payload as unknown as Page;
     const got = {
       items: page.items.map(
@@ -231,63 +232,69 @@ test("each page of work.list is one state of the sources while they change 20 ti
       hasMore: page.page.hasMore,
       totalEstimate: page.page.totalEstimate,
     };
-    const held = states.slice(earliest, latest + 1);
-    const match = held.find((one) =>
-      Bun.deepEquals(pageOf(one, sort, last), got),
-    );
-    if (!match) expect(got).toEqual(pageOf(held[0] ?? state, sort, last));
-    assert(match);
-    return {
-      page: page.page,
-      ids: got.items.map((item) => item.workId),
-      match,
-      /** The writes that had begun when the Hub's answer arrived. */
-      latest,
-    };
+    return { page: page.page, got, earliest, latest };
+  }
+  type Read = Awaited<ReturnType<typeof read>>;
+
+  /** Each page is the one after the last item of the page before, in one of
+   * the states that held while it was answered. */
+  function shownStates(sort: Sort, pages: readonly Read[]) {
+    let last: Item | undefined;
+    for (const { got, earliest, latest } of pages) {
+      const held = states.slice(earliest, latest + 1);
+      const match = held.find((one) =>
+        Bun.deepEquals(pageOf(one, sort, last), got),
+      );
+      if (!match) expect(got).toEqual(pageOf(held[0] ?? state, sort, last));
+      assert(match);
+      last = match.get(got.items.at(-1)?.workId ?? "");
+    }
   }
 
-  let walks = 0;
+  const walks: { sort: Sort; start: number; end: number; pages: Read[] }[] = [];
   let changesDuringPages = 0;
   let rate = 0;
   try {
     while (writing) {
-      const sort = SORTS[walks % SORTS.length] ?? [];
+      const sort = SORTS[walks.length % SORTS.length] ?? [];
       const start = states.length - 1;
-      const seen: string[] = [];
+      const pages: Read[] = [];
       const watermarks = new Set<number>();
-      let last: Item | undefined;
       let cursor: string | undefined;
       do {
         const from = begun;
-        const { page, ids, match, latest } = await read(sort, last, cursor);
-        changesDuringPages += latest - from;
-        seen.push(...ids);
-        watermarks.add(page.watermarkRevision);
-        last = match.get(ids.at(-1) ?? "");
-        cursor = page.nextCursor ?? undefined;
+        const one = await read(sort, cursor);
+        changesDuringPages += one.latest - from;
+        pages.push(one);
+        watermarks.add(one.page.watermarkRevision);
+        cursor = one.page.nextCursor ?? undefined;
       } while (cursor);
-      // What nobody wrote during the walk came exactly once.
-      const [first, end] = [states[start], states.at(-1)];
-      assert(first && end);
-      for (const item of first.values()) {
-        const count = seen.filter((id) => id === item.workId).length;
-        if (end.get(item.workId) === item)
-          expect([item.workId, count]).toEqual([
-            item.workId,
-            item.open && item.visible ? 1 : 0,
-          ]);
-        if (!item.visible) expect(count).toBe(0);
-      }
       expect(watermarks.size).toBe(1);
-      walks += 1;
+      walks.push({ sort, start, end: begun, pages });
     }
   } finally {
     writing = false;
     rate = await writer;
     console.log(
-      `${rate.toFixed(1)} changes a second, ${walks} walks, ${changesDuringPages} changes during a page`,
+      `${rate.toFixed(1)} changes a second, ${walks.length} walks, ${changesDuringPages} changes during a page`,
     );
   }
-  expect(walks).toBeGreaterThanOrEqual(SORTS.length);
+  for (const { sort, start, end, pages } of walks) {
+    shownStates(sort, pages);
+    // What nobody wrote during the walk came exactly once.
+    const seen = pages.flatMap(({ got }) => got.items.map((one) => one.workId));
+    const [first, after] = [states[start], states[end]];
+    assert(first && after);
+    for (const item of first.values()) {
+      const count = seen.filter((id) => id === item.workId).length;
+      if (after.get(item.workId) === item)
+        expect([item.workId, count]).toEqual([
+          item.workId,
+          item.open && item.visible ? 1 : 0,
+        ]);
+      if (!item.visible) expect(count).toBe(0);
+    }
+  }
+  expect(walks.length).toBeGreaterThanOrEqual(SORTS.length);
   expect(changesDuringPages).toBeGreaterThanOrEqual(LEAST_CHANGES_DURING_PAGES);
 }, 120_000);
