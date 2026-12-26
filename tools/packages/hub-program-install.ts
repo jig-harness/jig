@@ -2,7 +2,16 @@ import { expect } from "bun:test";
 import { SQL } from "bun";
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -189,11 +198,71 @@ export async function openHostForwarder() {
   };
 }
 
-export async function withProgram(check: (hub: Program) => Promise<void>) {
+type CheckProgram = (hub: Program) => Promise<void>;
+
+async function buildPrograms(cwd: string) {
+  await prepareProtocol();
+  const [relay, hub, dispatcher] = await Promise.all([
+    buildPackage(root, "packages/app", join(cwd, "relay")),
+    buildPackage(root, "packages/hub", join(cwd, "hub")),
+    buildPackage(root, "packages/dispatcher", join(cwd, "dispatcher")),
+  ]);
+  return { relay, hub, dispatcher };
+}
+
+async function snapshotPrograms() {
+  const cwd = mkdtempSync(join(tmpdir(), "jig-hub-program-build-"));
+  try {
+    const builds = await buildPrograms(cwd);
+    const files = Object.entries(builds).map(([directory, build]) => ({
+      directory,
+      files: build.files.map((file) => {
+        const path = join(cwd, directory, file);
+        return {
+          file,
+          bytes: readFileSync(path),
+          mode: statSync(path).mode & 0o777,
+        };
+      }),
+    }));
+    return { builds, files };
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+let sharedSnapshot: ReturnType<typeof snapshotPrograms> | undefined;
+
+/** Reuse the built bytes across cases in this test process. Each case still
+ * installs its own copies with original modes so it can mutate its program or
+ * relay without affecting any other test. Databases, signing keys, clocks,
+ * listeners and subprocesses are created afresh by withProgram. */
+async function installSharedPrograms(cwd: string) {
+  sharedSnapshot ??= snapshotPrograms().catch((error) => {
+    sharedSnapshot = undefined;
+    throw error;
+  });
+  const { builds, files } = await sharedSnapshot;
+  for (const { directory, files: artifacts } of files) {
+    const destination = join(cwd, directory);
+    mkdirSync(destination);
+    for (const { file, bytes, mode } of artifacts) {
+      const path = join(destination, file);
+      writeFileSync(path, bytes);
+      chmodSync(path, mode);
+    }
+  }
+  return builds;
+}
+
+export async function withProgram(
+  check: CheckProgram,
+  prepare = installSharedPrograms,
+) {
   const cwd = mkdtempSync(join(tmpdir(), "jig-hub-program-"));
   try {
     await using forwarder = await openHostForwarder();
-    await check(await install(cwd, forwarder));
+    await check(await install(cwd, forwarder, await prepare(cwd)));
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -237,17 +306,9 @@ export type Program = Awaited<ReturnType<typeof install>>;
 async function install(
   cwd: string,
   forwarder: Awaited<ReturnType<typeof openHostForwarder>>,
+  { relay, hub, dispatcher }: Awaited<ReturnType<typeof buildPrograms>>,
 ) {
-  await prepareProtocol();
   const relayPath = join(cwd, "relay");
-  const installed = join(cwd, "hub");
-  const relay = await buildPackage(root, "packages/app", relayPath);
-  const hub = await buildPackage(root, "packages/hub", installed);
-  const dispatcher = await buildPackage(
-    root,
-    "packages/dispatcher",
-    join(cwd, "dispatcher"),
-  );
   const config = {
     instanceId: "hub",
     generation: 1,

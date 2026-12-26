@@ -2,7 +2,14 @@
 // that was cut off still holds the lock on the decisions: one start waits and
 // then serves, and it never takes the store from a Hub that serves.
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { SQL } from "bun";
@@ -193,6 +200,120 @@ function saying({ cwd }: Program) {
   return { preload, env: { SAID: join(cwd, "said") } };
 }
 
+function moduleRange(lines: readonly string[], header: string) {
+  const start = lines.findIndex((line) => line.trim() === header);
+  if (start < 0) throw new Error(`missing bundled module: ${header}`);
+  let end = start + 1;
+  while (
+    end < lines.length &&
+    !/^\/\/ (?:packages|node_modules|lib)\//.test(lines[end] ?? "")
+  )
+    end += 1;
+  return { start: start + 1, end };
+}
+
+function uniqueCallLine(
+  lines: readonly string[],
+  { start, end }: { start: number; end: number },
+  needle: string,
+) {
+  const matches: number[] = [];
+  for (let line = start; line <= end; line += 1)
+    if ((lines[line - 1] ?? "").includes(needle)) matches.push(line);
+  const [found] = matches;
+  if (found === undefined || matches.length !== 1)
+    throw new Error(
+      `expected one ${needle} in lines ${start}-${end}, found ${matches.length}`,
+    );
+  return found;
+}
+
+/** Observe only serverWait's own clock.sleep() backoff after the refusal has
+ * been announced. Unrelated timers (driver, recovery deadline, or synthetic)
+ * cannot satisfy it. The program clock can then finish the armed wait after
+ * the test moves the fault. */
+function watchBackoff(program: Program) {
+  const { cwd, clock } = program;
+  const { env } = saying(program);
+  const bundle = realpathSync(join(cwd, "hub", "main.js"));
+  const lines = readFileSync(bundle, "utf8").split("\n");
+  const clockRange = moduleRange(
+    lines,
+    "// packages/hub/src/adapters/system-clock.ts",
+  );
+  const waitRange = moduleRange(
+    lines,
+    "// packages/hub/src/program/server-wait.ts",
+  );
+  const clockLine = uniqueCallLine(lines, clockRange, "setTimeout(");
+  const waitLine = uniqueCallLine(lines, waitRange, "clock.sleep(");
+  const backoffs = join(cwd, "startup-backoffs");
+  writeFileSync(backoffs, "");
+  const preload = join(cwd, "startup-backoff.js");
+  writeFileSync(
+    preload,
+    `${SAYS}
+const { existsSync, realpathSync } = require("node:fs");
+const bundle = ${JSON.stringify(bundle)};
+const clockStart = ${clockRange.start};
+const clockEnd = ${clockRange.end};
+const clockLine = ${clockLine};
+const waitLine = ${waitLine};
+const selfFiles = new Set([__filename]);
+try { selfFiles.add(realpathSync(__filename)); } catch {}
+const isBundle = (file) => {
+  if (file === bundle) return true;
+  try { return realpathSync(file) === bundle; } catch { return false; }
+};
+const frameLocation = (frame) => {
+  const match = /\\(?([^()]+):(\\d+):\\d+\\)?$/.exec(frame.trim());
+  return match ? { file: match[1], line: Number(match[2]) } : null;
+};
+const isServerWaitSleep = () => {
+  const frames = (new Error().stack || "")
+    .split("\\n")
+    .slice(1)
+    .map(frameLocation)
+    .filter((frame) => frame && !selfFiles.has(frame.file));
+  let index = 0;
+  if (!frames[index] || !isBundle(frames[index].file) || frames[index].line !== clockLine)
+    return false;
+  while (
+    index < frames.length &&
+    (frames[index].file === "native" ||
+      (isBundle(frames[index].file) &&
+        frames[index].line >= clockStart &&
+        frames[index].line <= clockEnd))
+  )
+    index += 1;
+  const caller = frames[index];
+  return Boolean(caller && isBundle(caller.file) && caller.line === waitLine);
+};
+const schedule = globalThis.setTimeout;
+globalThis.setTimeout = Object.assign((run, ms, ...args) => {
+  const observed = isServerWaitSleep();
+  const timer = schedule(run, ms, ...args);
+  if (observed && existsSync(process.env.SAID))
+    appendFileSync(process.env.BACKOFFS, ms + "\\n");
+  return timer;
+}, schedule);
+`,
+  );
+  clock.movesTimers();
+  const recorded = () =>
+    readFileSync(backoffs, "utf8")
+      .split("\n")
+      .filter((line) => line !== "")
+      .map(Number);
+  return {
+    preload,
+    env: { ...env, BACKOFFS: backoffs },
+    recorded,
+    wait: (ms: number) =>
+      until(`a startup backoff of ${ms} ms`, () => recorded().includes(ms)),
+  };
+}
+
 test.skipIf(!address).each([
   ["database", { database: true, log: false }],
   ["log", { database: false, log: true }],
@@ -203,25 +324,24 @@ test.skipIf(!address).each([
     await withProgram(async (program) => {
       await using store = await postgresStore(program, where);
       const { overrides } = store;
-      const { serve } = program;
+      const { serve, clock } = program;
       await provision(program, overrides);
       await serve(async ({ feed }) => expect(await readiness(feed)).toBe(200), {
         overrides,
       });
       store.shut();
-      const says = saying(program);
-      // Said with the first failure, long before the server is back.
-      const back = until("the start says so", () =>
-        existsSync(says.env.SAID),
-      ).then(async () => {
-        await Bun.sleep(2_000);
-        store.open();
-      });
-      const lines = await serve(
+      const says = watchBackoff(program);
+      const start = serve(
         async ({ feed }) => expect(await readiness(feed)).toBe(200),
         { overrides, ...says, startMs: 60_000 },
       );
-      await back;
+      const back = says.wait(5_000).then(() => {
+        // Both the first attempt and its first retry met the outage.
+        store.open();
+        clock.set(5_000);
+      });
+      const [lines] = await Promise.all([start, back]);
+      expect(says.recorded().slice(0, 2)).toEqual([1_000, 5_000]);
       expect(pausesOf(lines)).toEqual([
         expect.objectContaining({ needs: "nothing" }),
       ]);
@@ -242,10 +362,10 @@ test.skipIf(!address)(
         log: false,
       });
       const { overrides, direct } = store;
-      const { serve } = program;
+      const { serve, clock } = program;
       await provision(program, overrides);
       await serve(async () => undefined, { overrides });
-      const says = saying(program);
+      const says = watchBackoff(program);
       const { held, letGo, session, close } = holdLock(direct);
       try {
         await Promise.race([held, session]);
@@ -257,21 +377,21 @@ test.skipIf(!address)(
           },
           { overrides, ...says, startMs: 60_000 },
         );
-        await Promise.race([
-          start,
-          until("the start says so", () => existsSync(says.env.SAID)),
-        ]);
-        await Bun.sleep(3_000);
+        await Promise.race([start, says.wait(5_000)]);
         expect(served).toBe(false);
         letGo();
         expect(await session).toBe(1);
-        // The lock is free, and the session is still there.
-        await Bun.sleep(6_000);
+        // Make the next check while the lock is free and the session is still
+        // open. It must schedule another wait for that same session.
+        clock.set(5_000);
+        await Promise.race([start, says.wait(15_000)]);
         expect(served).toBe(false);
         await close();
+        clock.set(20_000);
         expect(pausesOf(await start)).toEqual([
           expect.objectContaining({ needs: "nothing", problem: "55P03" }),
         ]);
+        expect(says.recorded().slice(0, 3)).toEqual([1_000, 5_000, 15_000]);
         expect(served).toBe(true);
       } finally {
         letGo();
@@ -561,7 +681,7 @@ test.skipIf(!address)(
         preload,
         `${SAYS}setInterval(() => {
   if (require("node:fs").existsSync(process.env.SAID)) process.kill(process.pid, "SIGTERM");
-}, 500);`,
+}, 50);`,
       );
       const began = performance.now();
       const { exitCode } = await runBeside("start", {
