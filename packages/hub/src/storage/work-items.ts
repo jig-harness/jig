@@ -561,7 +561,10 @@ export function workItemOperations(
         managed,
         sharedOpenings,
         judgment,
-        newest?.grantedAtMs,
+        {
+          grantedAtMs: newest?.grantedAtMs,
+          remaining: ordered?.order.remaining,
+        },
       ),
       ...(repair ? { repair } : {}),
       ...(ordered ? { order: ordered.order } : {}),

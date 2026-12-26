@@ -131,6 +131,11 @@ function countingEnd(
   return { counted, latestAtMs };
 }
 
+interface LatestAttempt {
+  readonly grantedAtMs: number | undefined;
+  readonly remaining: number | undefined;
+}
+
 /** Whether the Hub has an attempt ready or would take a person's request for
  * the rest of this issue, following the same publication and adoption rules as
  * retry and offer admission. */
@@ -138,23 +143,26 @@ function restState(
   db: Queries,
   workId: string,
   nowMs: number,
-  hasAttempt: boolean,
+  attempt: LatestAttempt | undefined,
   counted: EndedPull,
 ): Pick<SettledPull, "granted" | "restWanted" | "restOpen"> {
   if (!workId.startsWith("issue:")) return {};
   const standing = publicationStanding(db, workId, nowMs);
   if (standing.obstacle || linkedPullOpen(db, workId)) return {};
+  const hasAttempt = attempt?.grantedAtMs !== undefined;
   if (hasAttempt && hasRetrySlot(db, workId)) return { granted: true };
-  if (hasAttempt && !standing.published) {
-    if (!adoptedRestMayStart(db, workId, nowMs)) return {};
-    return restIsWanted(db, workId) ? { restWanted: true } : { restOpen: true };
-  }
   if (standing.mergedPart) return { restOpen: true };
-  return counted.settlement.outcome === "merged" &&
-    !standing.published &&
-    adoptedRestMayStart(db, workId, nowMs)
-    ? { restOpen: true }
-    : {};
+  if (standing.published) return {};
+
+  const merged = counted.settlement.outcome === "merged";
+  // A spent attempt can be retried while a listed author's follow-up is due.
+  if (hasAttempt && attempt.remaining === 0 && merged)
+    return { restOpen: true };
+  if ((!hasAttempt && !merged) || !adoptedRestMayStart(db, workId, nowMs))
+    return {};
+  return hasAttempt && restIsWanted(db, workId)
+    ? { restWanted: true }
+    : { restOpen: true };
 }
 
 function settledPull(
@@ -163,7 +171,7 @@ function settledPull(
   nowMs: number,
   managed?: Parameters<typeof countingEnd>[1],
   sharedOpenings?: SharedPullOpenings,
-  grantedAtMs?: number,
+  attempt?: LatestAttempt,
 ): SettledPull | undefined {
   const found = countingEnd(
     db,
@@ -174,6 +182,7 @@ function settledPull(
   if (!found) return undefined;
   const { counted, latestAtMs } = found;
   const { pull, prNumber, settlement, followup } = counted;
+  const grantedAtMs = attempt?.grantedAtMs;
   const earlier =
     ref.item !== pull.item &&
     grantedAtMs !== undefined &&
@@ -183,7 +192,7 @@ function settledPull(
     prNumber,
     settlement,
     ...(earlier ? { earlier } : {}),
-    ...restState(db, workId, nowMs, grantedAtMs !== undefined, counted),
+    ...restState(db, workId, nowMs, attempt, counted),
     ...(followup ? { followup: followup.kind } : {}),
     ...(followup?.kind === "waiting"
       ? { followupUntilMs: followup.untilMs }
@@ -242,11 +251,11 @@ export function publicationFields(
   managed: PublicationLinks | undefined,
   sharedOpenings?: SharedPullOpenings,
   judgment?: Pick<PullJudgment, "headBranch">,
-  grantedAtMs?: number,
+  attempt?: LatestAttempt,
 ): PullState & { readonly settled?: SettledPull } {
   const links = managed ? (managed.get(workId) ?? []) : undefined;
   const settled = (links ? links.length > 0 : published)
-    ? settledPull(db, item, nowMs, links, sharedOpenings, grantedAtMs)
+    ? settledPull(db, item, nowMs, links, sharedOpenings, attempt)
     : undefined;
   return {
     ...(item.kind === "pull"

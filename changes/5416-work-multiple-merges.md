@@ -1,7 +1,3 @@
----
-release: patch
----
-
 ### Fixed
 
 - Work now orders multiple merges for one issue by settlement time and numeric

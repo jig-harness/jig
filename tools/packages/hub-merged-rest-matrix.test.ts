@@ -54,7 +54,9 @@ const pullWork = (pr: number) => PULL_WORK.replace(/:7$/, `:${pr}`);
 const pullTarget = (pr: number) => ({ ...PULL, target: `["pull",${pr}]` });
 const refusal = (code: string) => expect.objectContaining({ code });
 
-async function openIssueWithUnusedAttempt(): Promise<On> {
+async function openIssueAfterAttempt(
+  terminal: "host-shutdown" | "failed" = "host-shutdown",
+): Promise<On> {
   const on = await openAdoption(AUTHORS);
   await on.seedIssue();
   await on.hub.admin.allowViewer({
@@ -67,7 +69,7 @@ async function openIssueWithUnusedAttempt(): Promise<On> {
   await on.dispatch();
   const lease = await on.claim(ISSUE_WORK);
   assert(typeof lease === "object", String(lease));
-  expect(await on.end(lease, "host-shutdown")).toMatchObject({ ok: true });
+  expect(await on.end(lease, terminal)).toMatchObject({ ok: true });
   return on;
 }
 
@@ -201,7 +203,7 @@ for (const c of CASES) {
   const [first, second] = c.order;
   const name = `#${first}(${c.kind1},${c.follow1}) then #${second}(${c.kind2},${c.follow2}), pressBefore=${c.pressedBefore ? "yes" : "no"}`;
   test(`Work matches Hub: ${name}`, async () => {
-    await using on = await openIssueWithUnusedAttempt();
+    await using on = await openIssueAfterAttempt();
     const headers = await browser(on.hub);
 
     await mergePull(on, first, c.kind1);
@@ -303,3 +305,18 @@ for (const c of CASES) {
     }
   });
 }
+
+test("Work offers a retry for a spent issue while a listed author's follow-up is due", async () => {
+  await using on = await openIssueAfterAttempt("failed");
+  await mergePull(on, 7, "taken");
+  await followedUp(on, 7);
+  await mergePull(on, 100, "taken");
+
+  const before = (await rowOf(on)).reason;
+  expect(before).toContain("Pull request #100 was merged as");
+  expect(before).toContain(FOLLOWUP_NEXT);
+  const headers = await browser(on.hub);
+  expect((await retry(on, headers, "after-both")).status).toBe(200);
+  expect(before).toContain(RESUME);
+  expect((await rowOf(on)).reason).toContain(GRANTED);
+});
