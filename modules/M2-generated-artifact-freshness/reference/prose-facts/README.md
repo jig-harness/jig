@@ -64,25 +64,18 @@ could not decide: a usage error, an unreadable input, a registry that does
 not parse, a fact whose source cannot be derived. An empty prose file is
 undecided (2) for the registry check and the lint;
 `check-stated-counts.ts` reads it as stating no count and exits 0. For
-`check-registered-facts.ts` and `lint-derivable-counts.ts`, all Markdown
-files in one run share a 60-second reading and search limit (any registry
-`command:` entries finish first, under their own limit). When that limit
-passes, or reading fails, the script names the file it was reading once
-reading has begun (or reports a startup failure without a file name), prints
-no partial findings and exits 2; pass fewer files per run when a large set
-needs more time. Findings from `check-registered-facts.ts` and
-`lint-derivable-counts.ts` print as `file:line: [rule] problem` and
-`fix: remedy` lines, and under GitHub Actions also as annotations
+`check-registered-facts.ts` and `lint-derivable-counts.ts`, reading and
+searching all Markdown files in a run shares a 60-second limit (registry
+`command:` entries finish first under their own limit); when it passes or
+reading fails, the check names the file, prints no partial findings, and
+exits 2. Findings print as `file:line: [rule] problem` and `fix: remedy`
+lines, and under GitHub Actions also as annotations
 ([`lib/findings.ts`](../../../../lib/findings.ts)).
 
-Run these scripts from a pinned Jig checkout. When vendoring them without
-`node_modules`, keep `lib/` (including `bounded-markdown.ts`, `cli.ts`,
-`files.ts`, `findings.ts` and `record.ts`) together with
-`plugin/shared/guards.ts` and `plugin/shared/outcome.ts` (re-exported by
-`lib/record.ts`) at their repository-relative paths, and keep
-`check-registered-facts.ts` beside `lint-derivable-counts.ts` (which imports
-it); see also the toolchain note in
-[M1's mappings](../../../M1-gates-enforcement-ladder/mappings.md).
+Run these scripts from a pinned Jig checkout or vendor `lib/` (including
+`bounded-markdown.ts`, `cli.ts`, `files.ts`, `findings.ts`, `record.ts`)
+together with `plugin/shared/guards.ts` and `plugin/shared/outcome.ts`, as
+[M1's mappings](../../../M1-gates-enforcement-ladder/mappings.md) describes.
 
 ## The registry
 

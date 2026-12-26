@@ -243,7 +243,7 @@ export const CHECKS: Stage[] = [
   // First, as in CI, where it runs before the install: a change that lets
   // a package run install scripts is judged before any script can run.
   check("check-supply-chain-lockstep.ts", checkSupplyChainLockstep),
-  check("check-md-links.ts", (r) => checkLinks(r)),
+  check("check-md-links.ts", checkLinks),
   check("check-website-sync-record.ts", checkWebsiteSyncRecord),
   check("check-instruction-paths.ts", checkInstructionPaths),
   check("check-skill-fallbacks.ts", checkSkillFallbacks),

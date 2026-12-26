@@ -42,19 +42,13 @@
 // source cannot be derived (a `files` glob that matches nothing is a wrong
 // path, not an empty set; a command that fails, times out or prints no
 // integer, or one past 2^53), a prose file cannot be read or is empty, or
-// reading and searching the Markdown files exceeds the 60-second limit (in
-// which case the current file is named once reading has begun, or a startup
-// failure is reported without a file name, and no partial findings are printed).
+// reading and searching the Markdown files exceeds the 60-second limit.
 //
 // Usage: check-registered-facts.ts [--root <dir>] <registry.yaml> <prose-file>...
-import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { isMainThread } from "node:worker_threads";
 import {
-  type BoundedMarkdownOptions,
-  formatBoundedMarkdownFailure,
-  runBoundedMarkdown,
-  runMarkdownWorker,
+  type BoundOptions,
+  boundedMarkdown,
 } from "../../../../lib/bounded-markdown.ts";
 import { runShell } from "../../../../lib/bounded-shell.ts";
 import { cli } from "../../../../lib/cli.ts";
@@ -66,9 +60,8 @@ import {
 import {
   couldNotCheck,
   type Finding,
-  isFindingList,
   repoPath,
-  finishFindings,
+  reportFindings,
 } from "../../../../lib/findings.ts";
 import { isRecord } from "../../../../lib/record.ts";
 import { load as loadYaml } from "../../../../lib/vendor/js-yaml.mjs";
@@ -356,108 +349,29 @@ async function deriveAll(
   return derived;
 }
 
-export interface ProseFileEntry {
-  path: string;
-  shown: string;
-  repo: string;
+interface ScanIn {
+  root: string;
+  derived: Map<Fact, number>;
+  proseFiles: string[];
 }
-
-function hasParentTraversal(path: string): boolean {
-  return path.split(/[\\/]/).includes("..");
-}
-
-function resolveWorkerRepoPath(
-  realRoot: string | undefined,
-  entry: ProseFileEntry,
-): string {
-  if (realRoot === undefined) return entry.repo;
-  try {
-    return repoPath(realRoot, realpathSync.native(entry.path));
-  } catch {
-    return entry.repo;
-  }
-}
-
-export function proseEntries(
-  root: string,
-  files: readonly string[],
-  resolveReadPath = true,
-): ProseFileEntry[] {
-  return files.map((shown) => {
-    if (resolveReadPath) {
-      const path = resolve(root, shown);
-      return { path, shown, repo: repoPath(root, path) };
-    }
-    const repo = hasParentTraversal(shown)
-      ? shown.replaceAll("\\", "/")
-      : repoPath(root, resolve(root, shown));
-    return { path: shown, shown, repo };
-  });
-}
-
-export function forEachProseFile(
-  files: readonly ProseFileEntry[],
-  onFile: (index: number) => void,
-  visit: (content: string, repo: string) => void,
-  realRootSource?: string,
-): string | undefined {
-  let realRootResolved = false;
-  let realRoot: string | undefined;
-  for (let i = 0; i < files.length; i++) {
-    onFile(i);
-    const entry = files[i];
-    if (!entry) continue;
-    if (realRootSource !== undefined && !realRootResolved) {
-      realRootResolved = true;
-      try {
-        realRoot = realpathSync.native(realRootSource);
-      } catch {
-        realRoot = undefined;
-      }
-    }
-    const content = readProse(entry.path, entry.shown);
-    if (content instanceof Error) return content.message;
-    visit(content, resolveWorkerRepoPath(realRoot, entry));
-  }
-  return undefined;
-}
-
-interface ScanWorkInput {
-  facts: Array<[Fact, number]>;
-  files: ProseFileEntry[];
-}
-
-interface ScanWorkOutput {
-  stated: number;
-  findings: Finding[];
-}
-
-function isScanWorkOutput(value: unknown): value is ScanWorkOutput {
-  if (!isRecord(value)) return false;
-  return (
-    typeof value.stated === "number" &&
-    Number.isSafeInteger(value.stated) &&
-    value.stated >= 0 &&
-    isFindingList(value.findings)
-  );
-}
-
-runMarkdownWorker<ScanWorkInput, ScanWorkOutput>(RULE, (input, onFile) => {
-  const derived = new Map<Fact, number>(input.facts);
+const scanAll = boundedMarkdown(import.meta.url, (d: ScanIn, onFile) => {
   const findings: Finding[] = [];
   let stated = 0;
-  const inputError = forEachProseFile(input.files, onFile, (content, repo) => {
-    const result = scanProse(content, derived, repo);
-    stated += result.stated;
-    for (const finding of result.findings) findings.push(finding);
-  });
-  if (inputError !== undefined) return { kind: "input", message: inputError };
-  return { kind: "ok", value: { stated, findings } };
+  for (const [i, prose] of d.proseFiles.entries()) {
+    onFile(i);
+    const path = resolve(d.root, prose);
+    const content = readProse(path, prose);
+    if (content instanceof Error) return content.message;
+    const res = scanProse(content, d.derived, repoPath(d.root, path));
+    stated += res.stated;
+    for (const f of res.findings) findings.push(f);
+  }
+  return { stated, findings };
 });
 
 export async function checkRegisteredFacts(
   args: string[],
-  options?: BoundedMarkdownOptions,
+  options?: BoundOptions,
 ): Promise<number> {
   const { root, registryPath, proseFiles } = parseArgs(args);
   let facts: Fact[];
@@ -468,27 +382,24 @@ export async function checkRegisteredFacts(
   }
   const derived = await deriveAll(facts, root);
   if (derived instanceof Error) return couldNotCheck(RULE, derived.message);
-  const entries = proseEntries(root, proseFiles);
-  const outcome = await runBoundedMarkdown<ScanWorkInput, ScanWorkOutput>(
-    new URL(import.meta.url),
-    RULE,
-    { facts: [...derived.entries()], files: entries },
-    entries.map((entry) => entry.repo),
-    isScanWorkOutput,
-    options,
-  );
-  if (!outcome.ok)
-    return couldNotCheck(RULE, formatBoundedMarkdownFailure(outcome));
+  const files = proseFiles.map((p) => repoPath(root, resolve(root, p)));
+  const outcome = await scanAll({ root, derived, proseFiles }, files, options);
+  if (!outcome.ok) return couldNotCheck(RULE, outcome.reason);
+  if (typeof outcome.value === "string")
+    return couldNotCheck(RULE, outcome.value);
   const { stated, findings } = outcome.value;
   for (const [fact, value] of derived)
     console.log(
       `${RULE}: ${fact.id} derives to ${value} from ${describe(fact)}`,
     );
-  return finishFindings(
-    findings,
+  if (findings.length) {
+    reportFindings(findings);
+    return 1;
+  }
+  console.log(
     `${RULE}: OK — ${stated} stated cop${stated === 1 ? "y" : "ies"} of ${derived.size} fact(s) in ${proseFiles.length} file(s); none disagrees`,
   );
+  return 0;
 }
 
-if (isMainThread && import.meta.main)
-  cli(() => checkRegisteredFacts(process.argv.slice(2)));
+if (import.meta.main) cli(() => checkRegisteredFacts(process.argv.slice(2)));

@@ -31,26 +31,26 @@
 //
 // Exit codes: 0 no finding; 1 a finding; 2 a prose file cannot be read or is
 // empty, the nouns file or the registry cannot be read or holds nothing, or
-// reading and searching the Markdown files exceeds the 60-second limit (in
-// which case the current file is named once reading has begun, or a startup
-// failure is reported without a file name, and no partial findings are printed).
+// reading and searching the Markdown files exceeds the 60-second limit.
 //
 // Usage: lint-derivable-counts.ts [--nouns <file>] [--registry <facts.yaml>] <prose-file>...
-import { isMainThread } from "node:worker_threads";
+import { resolve } from "node:path";
 import {
-  type BoundedMarkdownOptions,
-  runBoundedFindings,
-  runMarkdownWorker,
+  type BoundOptions,
+  boundedMarkdown,
 } from "../../../../lib/bounded-markdown.ts";
 import { cli } from "../../../../lib/cli.ts";
 import { blankCode, readRegularFile } from "../../../../lib/files.ts";
-import { couldNotCheck, type Finding } from "../../../../lib/findings.ts";
 import {
-  forEachProseFile,
-  type ProseFileEntry,
+  couldNotCheck,
+  type Finding,
+  repoPath,
+  reportFindings,
+} from "../../../../lib/findings.ts";
+import {
   parseRegistry,
   phrasingPattern,
-  proseEntries,
+  readProse,
 } from "./check-registered-facts.ts";
 
 /** An argument this lint was given that it cannot use. */
@@ -311,65 +311,66 @@ function loadNouns(path: string | undefined): Set<string> | Error {
   return nouns.size ? nouns : new Error(`${path} names no noun`);
 }
 
-/** Every registered phrasing, validated, none without a registry, or why not. */
-function loadRegisteredPhrasings(path: string | undefined): string[] | Error {
+/** The patterns of every registered phrasing, none without a registry, or why not. */
+function loadRegistered(path: string | undefined): RegExp[] | Error {
   if (!path) return [];
   try {
-    const phrasings = parseRegistry(readRegularFile(path)).flatMap(
-      (fact) => fact.phrasings,
+    return parseRegistry(readRegularFile(path)).flatMap((fact) =>
+      fact.phrasings.map(phrasingPattern),
     );
-    for (const phrasing of phrasings) phrasingPattern(phrasing);
-    return phrasings;
   } catch (error) {
     return new Error(`${path}: ${reason(error)}`);
   }
 }
 
-interface LintWorkInput {
+interface LintIn {
   root: string;
-  nouns: string[];
-  registeredPhrasings: string[];
-  files: ProseFileEntry[];
+  nouns: Set<string>;
+  registered: RegExp[];
+  files: string[];
 }
-
-runMarkdownWorker<LintWorkInput, Finding[]>(RULE, (input, onFile) => {
-  const nouns = new Set(input.nouns);
-  const registered = input.registeredPhrasings.map(phrasingPattern);
+const lintAll = boundedMarkdown(import.meta.url, (d: LintIn, onFile) => {
   const findings: Finding[] = [];
-  const inputError = forEachProseFile(
-    input.files,
-    onFile,
-    (content, repo) => {
-      for (const finding of lintProse(content, repo, nouns, registered))
-        findings.push(finding);
-    },
-    input.root,
-  );
-  if (inputError !== undefined) return { kind: "input", message: inputError };
-  return { kind: "ok", value: findings };
+  for (const [i, file] of d.files.entries()) {
+    onFile(i);
+    const content = readProse(file);
+    if (content instanceof Error) return content.message;
+    const repo = repoPath(d.root, resolve(file));
+    for (const f of lintProse(content, repo, d.nouns, d.registered))
+      findings.push(f);
+  }
+  return findings;
 });
 
 export async function lintDerivableCounts(
   args: string[],
-  options?: BoundedMarkdownOptions,
+  options?: BoundOptions,
 ): Promise<number> {
   const { nounsPath, registryPath, files } = parseArgs(args);
   const nouns = loadNouns(nounsPath);
   if (nouns instanceof Error) return couldNotCheck(RULE, nouns.message);
-  const registeredPhrasings = loadRegisteredPhrasings(registryPath);
-  if (registeredPhrasings instanceof Error)
-    return couldNotCheck(RULE, registeredPhrasings.message);
+  const registered = loadRegistered(registryPath);
+  if (registered instanceof Error)
+    return couldNotCheck(RULE, registered.message);
   const root = process.cwd();
-  const entries = proseEntries(root, files, false);
-  return await runBoundedFindings<LintWorkInput>(
-    new URL(import.meta.url),
-    RULE,
-    { root, nouns: [...nouns], registeredPhrasings, files: entries },
-    entries.map((entry) => entry.repo),
-    `${RULE}: OK — no unchecked tally in ${files.length} file(s) (a judgement by shape: a false negative is possible)`,
+  const names = files.map((file) => repoPath(root, resolve(file)));
+  const outcome = await lintAll(
+    { root, nouns, registered, files },
+    names,
     options,
   );
+  if (!outcome.ok) return couldNotCheck(RULE, outcome.reason);
+  if (typeof outcome.value === "string")
+    return couldNotCheck(RULE, outcome.value);
+  const findings = outcome.value;
+  if (findings.length) {
+    reportFindings(findings);
+    return 1;
+  }
+  console.log(
+    `${RULE}: OK — no unchecked tally in ${files.length} file(s) (a judgement by shape: a false negative is possible)`,
+  );
+  return 0;
 }
 
-if (isMainThread && import.meta.main)
-  cli(() => lintDerivableCounts(process.argv.slice(2)));
+if (import.meta.main) cli(() => lintDerivableCounts(process.argv.slice(2)));
