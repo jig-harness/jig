@@ -27,29 +27,38 @@ const PATH_LISTS = new Set([
   "JIG_MERGE_PRIVATE_PATHS",
   "JIG_QUOTA_PRIVATE_PATHS",
 ]);
-/** A line of an environment file: its name, and then its value. */
-const VARIABLE = /^([A-Z][A-Z0-9_]*)=(.*)$/;
+/** A line of an environment file: its name, and then its value. A line whose
+ * value is empty or begins with `=` may be a key that ends in its padding, as
+ * the harness reads a key file, and stays whole. */
+const VARIABLE = /^([A-Z][A-Z0-9_]*)=([^=].*)$/;
 /** A part of an address made of words alone, such as `anthropic-proxy`. */
 const WORDS = /^[a-z]+(?:[-_.][a-z]+)*$/;
 
+/** A part of an address as written, and decoded. */
+function decodedOf(part: string): string[] {
+  try {
+    return [part, decodeURIComponent(part)];
+  } catch {
+    return [part];
+  }
+}
+
 /** What of a proxy's address could be a key: its login, query and fragment,
- * and each part of its path but words and the shortest. Its host is none. */
+ * each value of its query, and each part of its path but words and the
+ * shortest. Its host is none. */
 function addressParts(value: string): string[] {
   if (!URL.canParse(value)) return [value];
   const url = new URL(value);
-  const path = url.pathname
-    .split("/")
-    .flatMap((part) => {
-      try {
-        return [part, decodeURIComponent(part)];
-      } catch {
-        return [part];
-      }
-    })
-    .filter((part) => !WORDS.test(part));
-  return [url.username, url.password, url.search, url.hash, ...path].map(
-    (part) => part.replace(/^[?#]/, ""),
+  const { username, password, search, hash } = url;
+  const query = [...new URLSearchParams(search)].flatMap(([name, given]) =>
+    WORDS.test(name) ? [given] : [name, given],
   );
+  const path = url.pathname.split("/").flatMap(decodedOf);
+  return [
+    ...[username, password, search.slice(1), hash.slice(1)].flatMap(decodedOf),
+    ...query,
+    ...path.filter((part) => !WORDS.test(part)),
+  ];
 }
 
 /** The secret of a variable: its value, without its name. */

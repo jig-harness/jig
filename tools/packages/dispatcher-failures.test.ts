@@ -704,6 +704,37 @@ describe("what counts as a credential", () => {
     expect(cleanerFor(given ?? [])(keyed) ?? "").not.toContain(key);
   });
 
+  test.each([
+    ["with its padding", "ABCDEFGH12345678=="],
+    ["with one sign of padding", "ABCDEFGH1234567="],
+  ])("a key file's key %s is masked whole", (_what, key) => {
+    using host = scratchHost();
+    const signIn = join(host.directory, "key");
+    writeFileSync(signIn, `${key}\n`);
+    const credentials = credentialsOf(
+      { ...runner, kind: "opencode", signIn } as Parameters<
+        typeof credentialsOf
+      >[0],
+      {},
+    );
+    expect(cleanerFor(credentials ?? [])(`key ${key} refused`)).toBe(
+      "key *** refused",
+    );
+  });
+
+  test("each value in a proxy's query is masked, also as written there", () => {
+    const opaque = "Q7m2+X9p4L8z3";
+    const given = credentialsOf(runner as Parameters<typeof credentialsOf>[0], {
+      CLAUDE_CODE_OAUTH_TOKEN: token,
+      ANTHROPIC_BASE_URL: `https://proxy.example.com/?auth=${encodeURIComponent(opaque)}&mode=fast`,
+    });
+    const clean = cleanerFor(given ?? []);
+    expect(clean(`refused ${opaque} for fast mode`) ?? "").not.toContain(
+      "X9p4L8z3",
+    );
+    expect(clean("refused: mode=fast")).toBe("refused: mode=fast");
+  });
+
   test("a cause that names the variable keeps its words", async () => {
     using host = scratchHost();
     const signIn = join(host.directory, "claude.env");

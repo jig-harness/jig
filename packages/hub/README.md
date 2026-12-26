@@ -2875,8 +2875,8 @@ failure and leaves nothing. Neither does one whose dispatcher was killed.
   variables): its host stays in a kept text. Each part of its path that could
   be a key counts as a credential and is masked, and a text that may still hold
   one is dropped: every part of 8 signs or more but lower-case words joined by
-  `-`, `_` or `.` (such as `anthropic-proxy`). So does a login, a query or a
-  fragment, which the host refuses in an address anyway. A key that is made of
+  `-`, `_` or `.` (such as `anthropic-proxy`). So do a login, a query and each
+  of its values, and a fragment, which the host refuses in an address anyway. A key that is made of
   lower-case words alone is not recognized: give a proxy its key in the
   sign-in's token, not in the address.
 
