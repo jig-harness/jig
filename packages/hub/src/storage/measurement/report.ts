@@ -231,11 +231,16 @@ function runFact(accepted: AcceptedResult) {
 }
 
 /** Keep the report of a run once. The contract has no revision for a corrected
- * run, so a report that says something else leaves the run disputed. */
-function keepRun(tx: Queries, accepted: AcceptedResult) {
+ * run, so a report that says something else leaves the run disputed. Answers
+ * what changed below a new report. `keepClaims` settles the claims among it
+ * together with its own, so that a report counts an old day again once. */
+function keepRun(
+  tx: Queries,
+  accepted: AcceptedResult,
+): ChangesBelow | undefined {
   const { result, receivedAtMs } = accepted;
   const named = runFact(accepted);
-  if (isErased(tx, { ...named, revision: 1 })) return;
+  if (isErased(tx, { ...named, revision: 1 })) return undefined;
   const trimmed = trimmedFacts(tx, named);
   const stored = storedFacts(tx, named);
   const known = [
@@ -248,7 +253,7 @@ function keepRun(tx: Queries, accepted: AcceptedResult) {
     ...trimmed.map((row) => ({ ...row, runId: named.runId })),
   ];
   const digest = contentDigest(named);
-  if (known.some((report) => report.digest === digest)) return;
+  if (known.some((report) => report.digest === digest)) return undefined;
   const other = known.find(({ runId }) => runId === named.runId);
   const fact: Fact = {
     ...named,
@@ -280,8 +285,8 @@ function keepRun(tx: Queries, accepted: AcceptedResult) {
     ],
     receivedAtMs,
   );
-  evidenceChanged(tx, "work", ["claim"], below.claims, receivedAtMs);
   otherReportChanged(tx, boundaries, named, result);
+  return below;
 }
 
 function keepReceipts(
@@ -317,6 +322,7 @@ function keepClaims(
   tx: Queries,
   accepted: AcceptedResult,
   { runId, stage, charges = [] }: RunEvidence,
+  belowNewReport: ChangesBelow | undefined,
 ) {
   const { workId, attempt, completedAtMs } = accepted.result;
   const boundaries = boundaryReader(tx);
@@ -351,9 +357,11 @@ function keepClaims(
         ...trimmedClaimsOf(tx, { ...charge }),
       );
   }
-  if (changes.length === 0) return;
-  const below = changesBelow(tx, boundaries, runId);
-  changes.push(...below.reports, ...below.claims);
+  if (changes.length > 0) {
+    // The claims that this report stored are in the list already.
+    const below = belowNewReport ?? changesBelow(tx, boundaries, runId);
+    changes.push(...below.reports, ...below.claims);
+  } else changes.push(...(belowNewReport?.claims ?? []));
   evidenceChanged(tx, "work", ["claim"], changes, accepted.receivedAtMs);
 }
 
@@ -367,8 +375,9 @@ export function foldWorkResult(tx: Queries, accepted: AcceptedResult) {
     )
   )
     throw new HubStorageError("invalid-input", "a token line ends too early");
-  keepRun(tx, accepted);
+  const below = keepRun(tx, accepted);
+  // Without this part the report names no run, and so no claims below it.
   if (!runEvidence) return;
   keepReceipts(tx, accepted, runEvidence);
-  keepClaims(tx, accepted, runEvidence);
+  keepClaims(tx, accepted, runEvidence, below);
 }

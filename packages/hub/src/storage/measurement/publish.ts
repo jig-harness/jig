@@ -27,6 +27,7 @@ import {
   monthOf,
   type Resolution,
 } from "./periods.ts";
+import { relativesOf } from "./samples.ts";
 import { EMPTY, encodeStats, exact, type Stats } from "./stats.ts";
 import {
   dayTotals,
@@ -290,6 +291,8 @@ export function evidenceChanged(
   const days = Map.groupBy(changes, ({ atMs }) => dayOf(atMs));
   const months = new Map<number, Concern>();
   const concerned = new Set(kinds);
+  // Settling writes totals and no evidence, so all the days can share it.
+  const relatives = relativesOf(tx);
   for (const [day, changed] of days) {
     if (day >= dayMs || day < dailyMs) continue;
     const boundaries = new Set(changed.map(({ boundary }) => boundary));
@@ -299,7 +302,8 @@ export function evidenceChanged(
       day,
       nowMs,
       { kinds: concerned, boundaries },
-      totalsAfter(tx, partition, day, concerned, changed, nowMs),
+      totalsAfter(tx, partition, day, concerned, changed, nowMs) ??
+        dayTotals(tx, partition, day, concerned, relatives),
     );
     const month = monthOf(day);
     const held = months.get(month)?.boundaries ?? [];

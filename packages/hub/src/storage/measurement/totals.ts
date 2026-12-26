@@ -24,6 +24,7 @@ import {
   chargeSample,
   type Openings,
   openingsOf,
+  relativesOf,
   type Sample,
   samplesOf,
 } from "./samples.ts";
@@ -124,6 +125,21 @@ function checksOf(tx: Queries, partition: string, { where, from }: Place) {
   );
 }
 
+/** How the events of a run and of a claim begin. */
+const EVENTS: Partial<Record<MeasuredKind, string>> = {
+  run: '["result",',
+  claim: '["charge",',
+};
+
+/** Leaves the rows of other kinds unread, where only runs or claims are asked
+ * for: a day of work has as many receipts, and each kind is counted alone. */
+function onlyEvents(kinds: ReadonlySet<MeasuredKind> | undefined) {
+  const events = [...(kinds ?? [])].map((kind) => EVENTS[kind]);
+  return events.length === 0 || events.includes(undefined)
+    ? sql.empty()
+    : sql`AND substr(o.event_id,1,10) IN (SELECT value FROM json_each(${JSON.stringify(events)}))`;
+}
+
 /** The evidence of one day or of a part of it. A day has far more checks than anything else, so
  * they are read only for a kind that needs them. */
 function evidenceOf(
@@ -138,7 +154,7 @@ function evidenceOf(
     ...(others
       ? readEvidence(
           tx,
-          sql`o.p=${partition} AND ${DAY} AND ${place.where} AND ${newestSql}`,
+          sql`o.p=${partition} AND ${DAY} AND ${place.where} AND ${newestSql} ${onlyEvents(kinds)}`,
           place.from,
         )
       : []),
@@ -179,19 +195,20 @@ const ended = (total: Total, purgedMs: number): Total => ({
   withdrawnAtMs: purgedMs,
 });
 
-/** What a fact adds to the day that starts then. The purges are read once for
- * all the facts that one decision asks for. */
+/** What a fact adds to the day that starts then. The purges and the relatives
+ * are read once for all the facts that one decision asks for. */
 function evidenceTotals(
   tx: Queries,
   openings: Openings,
   boundaries = boundaryReader(tx),
+  relatives = relativesOf(tx),
 ) {
   const purgeAt = purgeReader(tx);
   return (row: Evidence, startMs: number): Total[] => {
     const { kind } = row;
     if (kind === "report") return [];
     const rowOwn = boundaries.of(row);
-    return samplesOf(tx, row, openings).flatMap((sample) => {
+    return samplesOf(tx, row, openings, relatives).flatMap((sample) => {
       const own = sample.extraBoundary
         ? union([rowOwn, sample.extraBoundary])
         : rowOwn;
@@ -286,16 +303,20 @@ export function dayTotals(
   partition: string,
   startMs: number,
   kinds?: ReadonlySet<MeasuredKind>,
+  relatives = relativesOf(tx),
 ): Map<string, Total> {
   const boundaries = boundaryReader(tx);
-  const totalsOf = evidenceTotals(tx, openingsOf(tx), boundaries);
+  const totalsOf = evidenceTotals(tx, openingsOf(tx), boundaries, relatives);
+  const rows = evidenceOf(
+    tx,
+    partition,
+    { where: within(countedSql, startMs, startMs + DAY_MS) },
+    kinds,
+    // The others would ask for their relatives one by one, for nothing.
+  ).filter(({ kind }) => kind !== "report" && (kinds?.has(kind) ?? true));
+  relatives.readAhead(rows.filter(({ kind }) => kind === "claim"));
   return sumTotals([
-    ...evidenceOf(
-      tx,
-      partition,
-      { where: within(countedSql, startMs, startMs + DAY_MS) },
-      kinds,
-    ).flatMap((row) => totalsOf(row, startMs)),
+    ...rows.flatMap((row) => totalsOf(row, startMs)),
     ...chargeTotals(tx, partition, startMs, boundaries),
   ]);
 }
