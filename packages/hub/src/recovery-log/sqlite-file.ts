@@ -288,13 +288,16 @@ function isUnusable(path: string): boolean {
 }
 
 /** Why the copy of a log that opened was refused. An error of SQLite while the
- * two are compared does not say which of them it met. This reads both files
- * once more, as each start does that compares them. */
+ * two are compared does not say which of them it met. A fault that names the log
+ * does, and stands. This reads the copy once more, and the log only if the copy
+ * is unusable. */
 function faultBesideLog(
+  error: unknown,
   fault: RecoveryLogFault,
   path: string,
   copyPath: string,
 ): RecoveryLogFault {
+  if (error instanceof RecoveryLogFault && error.path === path) return fault;
   if (fault.code !== "log-invalid" && fault.code !== "log-replaced")
     return fault;
   try {
@@ -322,7 +325,7 @@ function connectBoth(given: string, copyGiven: string | undefined) {
     };
   };
   let at = given;
-  let besideLog = (fault: RecoveryLogFault) => fault;
+  let explain = (error: unknown, at: string) => faultOf(error, at);
   try {
     const path = locate(given);
     at = path;
@@ -332,7 +335,8 @@ function connectBoth(given: string, copyGiven: string | undefined) {
     const copyPath = locate(copyGiven);
     at = copyPath;
     if (copyPath === path) throw new RecoveryLogFault("log-replaced", copyPath);
-    besideLog = (fault) => faultBesideLog(fault, path, copyPath);
+    explain = (error, at) =>
+      faultBesideLog(error, faultOf(error, at), path, copyPath);
     const copy = open(copyPath);
     at = path;
     const { needsFold } = reconcileCopyOnOpen(log.db, copy.db, path, copyPath, {
@@ -342,7 +346,7 @@ function connectBoth(given: string, copyGiven: string | undefined) {
     return { log, copy, needsFold };
   } catch (error) {
     closeAll(closes);
-    throw besideLog(faultOf(error, at));
+    throw explain(error, at);
   }
 }
 

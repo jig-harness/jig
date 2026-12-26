@@ -190,8 +190,8 @@ the Hub. A start refuses a log that is behind its copy, because the database and
 log may have been rolled back together. A copy that misses only the last entries
 is brought up to date by the start. A copy that is damaged, empty or no log at
 all beside a whole log refuses the start as `log-invalid`, and the line names
-the copy. Finding that out reads both files once more, like the comparison at
-every start. If `recoveryCopyPath` is right, stop the Hub, move the copy and its
+the copy. Finding that out reads the copy once more, and the log too if the copy
+is unusable. If `recoveryCopyPath` is right, stop the Hub, move the copy and its
 `-wal`, `-shm` and `-note` files away and run `provision`, which makes a new
 copy from the log. Do this only if neither the database nor the log was put back
 from a backup or a snapshot. The Hub warns with `hub.recovery-copy` when the
