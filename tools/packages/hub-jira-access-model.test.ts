@@ -168,7 +168,10 @@ async function follow(seed: number) {
     steps.push(`${kind} to ${path} of ${begunAt}`);
     now += 1;
     const isSiteRead = SITE_READS.includes(path);
-    if (kind.startsWith("401") || (isSiteRead && /^40[34]/.test(kind)))
+    if (
+      kind.startsWith("401") ||
+      (isSiteRead && /^40[34]/.test(kind) && kind !== "403 for a quota")
+    )
       history.push({ kind: "refusal", at: now });
     const isUsable = kind === "good" || (kind === "ids" && isInventory);
     if (isSiteRead && isUsable && !isProbe)
