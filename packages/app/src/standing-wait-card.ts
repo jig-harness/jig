@@ -1,7 +1,7 @@
 // Scope: the words of an Inbox card about a wait that no repair round can end:
 // a check that is red on the base branch, a check that fails for a reason
 // outside the change, and a commit or base that a machine found moved.
-import type { ViewerInboxItem } from "@jig/protocol/contract";
+import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
 import { oneMoreRoundOf, STOP_NEXT } from "./round-card.ts";
 
 interface WaitWords {
@@ -95,8 +95,24 @@ function refusedComparison(item: ViewerInboxItem): WaitWords {
 /** The words of such a wait, or undefined for any other item. */
 export function standingWaitOf(item: ViewerInboxItem): WaitWords | undefined {
   if (item.category !== "budget-exhausted") return undefined;
-  if (item.inboxId.startsWith("base-red:")) return redBase(item);
+  if (isSharedWait(item)) return redBase(item);
   if (!item.inboxId.startsWith("round:")) return undefined;
   if (item.summary.startsWith(UNRELATED)) return unrelatedCheck(item);
   return item.summary.startsWith(REFUSED) ? refusedComparison(item) : undefined;
 }
+
+/** Whether one card speaks for every pull request that waits for the check. */
+export const isSharedWait = ({ category, inboxId }: ViewerInboxItem): boolean =>
+  category === "budget-exhausted" && inboxId.startsWith("base-red:");
+
+const WAITS_FOR_BASE =
+  /^The failed check also fails on the base branch and did not pass there in time, so a person takes over\./;
+/** The Hub says these right after the sentence above, or leaves out both.
+ * Without fresh facts it does not know whether a person has to do more. */
+const WAITS_FOR_PERSON =
+  /\bWaiting for (?:a person’s decision|requested changes|fresh facts from GitHub)\./;
+
+/** Whether the Hub's reason in Work says that the pull request waits for a
+ * check of its base branch, and names nothing else that a person has to do. */
+export const waitsOnlyForBase = ({ reason = "" }: ViewerRowUpdate): boolean =>
+  WAITS_FOR_BASE.test(reason) && !WAITS_FOR_PERSON.test(reason);
