@@ -955,7 +955,11 @@ enforces its rules then, so the
 - Only provisioning creates a log. A start without one is refused. So is
   provisioning beside the files that a lost log left.
 - Provisioning makes the database and the log each as a draft, and links it into
-  place when it is whole. A new database keeps a write-ahead log from then on, so
+  place when it is whole. So is the synchronous copy made, and a log that is
+  rebuilt from it. SQLite moves the write-ahead log into the main file when a
+  draft closes and does not report a full disk there, so that is done, and
+  checked, before the link. The note of a draft that already holds changes is
+  written before the link too, because without it the file is refused. A new database keeps a write-ahead log from then on, so
   neither making it nor its first start leaves a rollback journal. Provisioning
   that finishes an empty file, or a schema without its instance row, works in
   place and can leave one. No command

@@ -97,8 +97,9 @@ advances the stored one, and the recovery log keeps it. Startup requires an exis
 whose provisioning stopped before its instance row, is refused as unprovisioned;
 run `provision` again to finish it.
 
-`provision` makes a new database beside its path and puts it in place when it is
-whole. If a kill or a power failure ends it earlier, run it again. A file with
+`provision` makes a new database, recovery log and copy of that log beside their
+paths, and puts each in place when it is whole. If a kill, a power failure or a
+full disk ends it earlier, make room and run it again. A file with
 `-draft-` in its name is then left over, and you can delete it. A Hub of an
 earlier release could leave a half-made database and a `-journal` file instead.
 `start` and `provision` then refuse with `unfinished-first-start`, name both
