@@ -1,0 +1,9 @@
+### Fixed
+
+- **An error while a Hub opens its recovery log no longer leaves a log that is
+  refused for good (jig#5386).** When one lookup of the log's file failed at the
+  end of the opening, the Hub left its connections open. The end of the process
+  then changed the log unannounced, and every later start refused it as
+  `log-replaced` although every decision was there. An opening that fails now
+  leaves the log and its synchronous copy as they were.
+  **Consumer action:** none.
