@@ -203,26 +203,34 @@ function writeAgent(dir: string): string {
   return program;
 }
 
+let cachedHarness: Uint8Array | undefined;
+let cachedAgent: Uint8Array | undefined;
+
 /** The same agent as one program, for an isolation in which neither this repository nor its runtime is there. */
 function compileAgent(dir: string): string {
   const program = join(dir, "isolated-agent");
-  const built = Bun.spawnSync(
-    [
-      process.execPath,
-      "build",
-      "--compile",
-      "--no-compile-autoload-dotenv",
-      "--no-compile-autoload-bunfig",
-      AGENT_PROGRAM,
-      "--outfile",
-      program,
-    ],
-    { cwd: dir, stdout: "pipe", stderr: "pipe" },
-  );
-  if (built.exitCode !== 0)
-    throw new ReleaseError(
-      `the agent did not compile: ${built.stderr.toString()}`,
+  if (cachedAgent !== undefined) {
+    writeFileSync(program, cachedAgent, { mode: 0o755 });
+  } else {
+    const built = Bun.spawnSync(
+      [
+        process.execPath,
+        "build",
+        "--compile",
+        "--no-compile-autoload-dotenv",
+        "--no-compile-autoload-bunfig",
+        AGENT_PROGRAM,
+        "--outfile",
+        program,
+      ],
+      { cwd: dir, stdout: "pipe", stderr: "pipe" },
     );
+    if (built.exitCode !== 0)
+      throw new ReleaseError(
+        `the agent did not compile: ${built.stderr.toString()}`,
+      );
+    cachedAgent = readFileSync(program);
+  }
   // Codex is installed with these beside it, and refused without them.
   for (const name of ["codex-code-mode-host", "codex-exec-server"])
     writeFileSync(join(dir, name), "", { mode: 0o755 });
@@ -323,11 +331,14 @@ export async function startSuite({
     key,
     sequence: 3,
     ...(editHarness && { edit: editHarness }),
+    ...(!editHarness && cachedHarness && { prebuilt: cachedHarness }),
     tools: [
       lockedTool("claude-code", claudePluginRoot ?? pluginRoot),
       lockedTool("codex", pluginRoot),
     ],
   });
+  if (!editHarness && cachedHarness === undefined)
+    cachedHarness = readFileSync(join(release, buildName()));
   const buildMs = performance.now() - started;
   const agentDir = at("agent");
   const agent = writeAgent(agentDir);

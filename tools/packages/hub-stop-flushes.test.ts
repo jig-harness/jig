@@ -13,13 +13,12 @@ import { basename, join } from "node:path";
 import {
   type Program,
   provisionAnchor,
-  shareProgramBuilds,
+  withProgram,
 } from "./hub-program-install.ts";
 import { FLUSH_PRELOAD } from "./hub-flush-preload.ts";
 import { within } from "./hub-server-inbox.ts";
 
 const address = process.env.JIG_HUB_POSTGRES_TEST_URL;
-const withProgram = shareProgramBuilds();
 
 type Env = Record<
   "FLUSH_FROM" | "FLUSH_MS" | "FLUSH_KILL" | "FLUSH_FOLD",

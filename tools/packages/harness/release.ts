@@ -163,6 +163,8 @@ export interface ReleaseRequest {
   readonly tools: readonly LockedTool[];
   /** Changes the bundled program before it is compiled: how a test makes a successor whose program differs. */
   readonly edit?: (bundle: string) => string;
+  /** Already-compiled harness bytes reused across suites in one test process. */
+  readonly prebuilt?: Uint8Array;
 }
 
 /** Refuses an output folder that holds anything, so a release never replaces or removes a file. */
@@ -200,9 +202,13 @@ export async function makeRelease(
   freshFolder(out);
   const staged = mkdtempSync(join(dirname(out), ".jig-release-"));
   try {
-    generateProtocol(root);
     const program = join(staged, buildName());
-    await compileInto(root, program, request.edit);
+    if (request.prebuilt !== undefined && request.edit === undefined) {
+      writeFileSync(program, request.prebuilt);
+    } else {
+      generateProtocol(root);
+      await compileInto(root, program, request.edit);
+    }
     const manifest: ReleaseManifest = {
       sequence,
       protocolVersion: PROTOCOL,

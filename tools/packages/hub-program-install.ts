@@ -202,13 +202,11 @@ type CheckProgram = (hub: Program) => Promise<void>;
 
 async function buildPrograms(cwd: string) {
   await prepareProtocol();
-  const relay = await buildPackage(root, "packages/app", join(cwd, "relay"));
-  const hub = await buildPackage(root, "packages/hub", join(cwd, "hub"));
-  const dispatcher = await buildPackage(
-    root,
-    "packages/dispatcher",
-    join(cwd, "dispatcher"),
-  );
+  const [relay, hub, dispatcher] = await Promise.all([
+    buildPackage(root, "packages/app", join(cwd, "relay")),
+    buildPackage(root, "packages/hub", join(cwd, "hub")),
+    buildPackage(root, "packages/dispatcher", join(cwd, "dispatcher")),
+  ]);
   return { relay, hub, dispatcher };
 }
 
@@ -233,32 +231,33 @@ async function snapshotPrograms() {
   }
 }
 
-/** Reuse the built bytes within one test file. Each case still installs its
- * own files so it can mutate its program or relay without affecting any other
- * test. The databases, signing keys, clocks, listeners and subprocesses are
- * created afresh by withProgram. */
-export function shareProgramBuilds() {
-  let snapshot: ReturnType<typeof snapshotPrograms> | undefined;
-  return (check: CheckProgram) =>
-    withProgram(check, async (cwd) => {
-      snapshot ??= snapshotPrograms();
-      const { builds, files } = await snapshot;
-      for (const { directory, files: artifacts } of files) {
-        const destination = join(cwd, directory);
-        mkdirSync(destination);
-        for (const { file, bytes, mode } of artifacts) {
-          const path = join(destination, file);
-          writeFileSync(path, bytes);
-          chmodSync(path, mode);
-        }
-      }
-      return builds;
-    });
+let sharedSnapshot: ReturnType<typeof snapshotPrograms> | undefined;
+
+/** Reuse the built bytes across cases in this test process. Each case still
+ * installs its own copies with original modes so it can mutate its program or
+ * relay without affecting any other test. Databases, signing keys, clocks,
+ * listeners and subprocesses are created afresh by withProgram. */
+async function installSharedPrograms(cwd: string) {
+  sharedSnapshot ??= snapshotPrograms().catch((error) => {
+    sharedSnapshot = undefined;
+    throw error;
+  });
+  const { builds, files } = await sharedSnapshot;
+  for (const { directory, files: artifacts } of files) {
+    const destination = join(cwd, directory);
+    mkdirSync(destination);
+    for (const { file, bytes, mode } of artifacts) {
+      const path = join(destination, file);
+      writeFileSync(path, bytes);
+      chmodSync(path, mode);
+    }
+  }
+  return builds;
 }
 
 export async function withProgram(
   check: CheckProgram,
-  prepare = buildPrograms,
+  prepare = installSharedPrograms,
 ) {
   const cwd = mkdtempSync(join(tmpdir(), "jig-hub-program-"));
   try {

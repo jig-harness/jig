@@ -17,7 +17,7 @@ import { signedBy } from "./hub-enrollment-fixture.ts";
 import {
   type Program,
   provisionAnchor,
-  shareProgramBuilds,
+  withProgram,
 } from "./hub-program-install.ts";
 import { within } from "./hub-server-inbox.ts";
 import { sendRequest } from "./hub-server-wire.ts";
@@ -25,7 +25,6 @@ import { cutProxy } from "./postgres-cut-proxy.ts";
 import { disposableDatabase } from "./postgres-test-database.ts";
 
 const address = process.env.JIG_HUB_POSTGRES_TEST_URL;
-const withProgram = shareProgramBuilds();
 
 /** While the file `full` is there, the write that it names fails, and then
  * every later one: a commit, a flush, and the proof that there is room. The
