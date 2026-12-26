@@ -2465,8 +2465,8 @@ The Inbox then shows a card that says why the rounds stopped and links to the
 pull request. So it does when a wait expired, or when machines keep finding the
 pull request held or closed. Where GitHub answered for an hour without the
 evidence a round needs, the card says that Jig could not read enough of the pull
-request and since when. A person whose grant allows `work.operate` on the
-repository has two answers there, and a service has none:
+request and since when. A person whose grant allows `work.read` and
+`work.operate` on the repository has two answers there, and a service has none:
 
 - **One more round** makes exactly one more round due at the head the card
   shows. The Hub first reads the pull request again, and offers the round only
@@ -2876,6 +2876,14 @@ bun --no-env-file --no-install main.js allow hub.json \
 bun --no-env-file --no-install main.js token hub.json \
   front:alice@example.com --class human-cli
 ```
+
+Retry, hold, release and stop ask for `work.read` and `work.operate` in the
+repository of the work, on the page, with a token, from an agent and from a
+chat. So do starting work, publishing and answering a question. With
+`work.operate` alone each of the four is refused, in the same words for work
+that exists and for work that does not. The repeat of a recorded request takes
+both rights again before it gets its receipt, from a chat too. The page offers
+the four only on work of a repository where the person has both.
 
 A name starts with `front:` for someone the front verified, and the rest is
 the identity as the front reports it. A service is `service:` and a name of
