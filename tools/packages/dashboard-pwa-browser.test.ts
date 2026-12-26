@@ -16,15 +16,18 @@ import {
   openRelayStack,
   openServeProxy,
 } from "./dashboard-pwa-fixture.ts";
+import {
+  storedViewExists,
+  storedWorkChoices,
+  untilStored,
+} from "./dashboard-pwa-stored.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 import { terms } from "./hub-viewer-requests.ts";
 import {
   FORGE,
-  HIDDEN,
   ISSUE,
   keepIssue,
-  SECRETS,
   storeRunningAttempts,
 } from "./hub-work-fixture.ts";
 
@@ -32,24 +35,6 @@ import {
 declare const document: BrowserWindow["document"];
 declare const window: BrowserWindow;
 declare const getComputedStyle: BrowserWindow["getComputedStyle"];
-interface ViewRead {
-  onsuccess: () => void;
-  readonly result: unknown;
-}
-declare const indexedDB: {
-  open(name: string): {
-    onsuccess: () => void;
-    onupgradeneeded: () => void;
-    onerror: () => void;
-    readonly transaction: { abort(): void } | null;
-    readonly result: {
-      close(): void;
-      transaction(name: string): {
-        objectStore(name: string): { get(key: string): ViewRead };
-      };
-    };
-  };
-};
 declare const caches: {
   keys(): Promise<string[]>;
   open(name: string): Promise<{
@@ -59,61 +44,13 @@ declare const caches: {
 };
 
 const ROOT = join(import.meta.dirname, "../..");
-
-function storedViewExists(): Promise<boolean> {
-  return new Promise((resolve) => {
-    const open = indexedDB.open("jig-relay-view");
-    open.onupgradeneeded = () => open.transaction?.abort();
-    open.onerror = () => resolve(false);
-    open.onsuccess = () => {
-      const db = open.result;
-      const read = db.transaction("head").objectStore("head").get("view");
-      read.onsuccess = () => {
-        db.close();
-        resolve(read.result !== undefined);
-      };
-    };
-  });
-}
-
-function storedWorkChoices(): Promise<boolean> {
-  return new Promise((resolve) => {
-    const open = indexedDB.open("jig-relay-view");
-    open.onupgradeneeded = () => open.transaction?.abort();
-    open.onerror = () => resolve(false);
-    open.onsuccess = () => {
-      const db = open.result;
-      const read = db.transaction("head").objectStore("head").get("view");
-      read.onsuccess = () => {
-        db.close();
-        const head = read.result as
-          | {
-              work?: { pages: { group: string; scope: string }[] };
-            }
-          | undefined;
-        const pages = head?.work?.pages ?? [];
-        resolve(
-          ["mine", "everyone"].every((scope) =>
-            pages.some(
-              (page) => page.group === "active" && page.scope === scope,
-            ),
-          ),
-        );
-      };
-    };
-  });
-}
-
-/** `waitForFunction` takes the promise of such a read for a yes, so ask here.
- * The page writes what it keeps at most every 10 seconds. */
-async function untilStored(
-  page: Page,
-  stored: () => Promise<boolean>,
-): Promise<void> {
-  const by = Date.now() + 15_000;
-  while (Date.now() < by && !(await page.evaluate(stored))) await Bun.sleep(50);
-  expect(await page.evaluate(stored)).toBe(true);
-}
+/** How long a page may take to follow a Hub restart. It needs about three of
+ * the new Hub's feed answers in a row first: with each answer held 3 s, the
+ * kept page below took its release after 9.95 s, and a slow hosted runner ran
+ * past the 10 s this wait had. */
+const AFTER_RESTART_MS = 30_000;
+/** How long the proxy holds the shell files while a release installs. */
+const SLOW_SHELL_MS = 6_400;
 
 async function phonePictures(page: Page) {
   const dir = process.env.JIG_PWA_SCREENSHOTS;
@@ -157,7 +94,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
           )
             return 0;
           slowShellFiles.add(path);
-          return 6_400;
+          return SLOW_SHELL_MS;
         },
       },
     );
@@ -478,9 +415,9 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       await page.waitForFunction(
         () => document.body.getAttribute("data-relay-version") === "updated",
         undefined,
-        { timeout: 28_000 },
+        { timeout: 2 * SLOW_SHELL_MS + AFTER_RESTART_MS },
       );
-      expect(Date.now() - openedAt).toBeGreaterThanOrEqual(12_800);
+      expect(Date.now() - openedAt).toBeGreaterThanOrEqual(2 * SLOW_SHELL_MS);
       delayInstall = false;
       expect([...slowShellFiles].sort()).toEqual(["/relay.html", "/relay.js"]);
       const scriptSrc = await page.locator("script[src]").getAttribute("src");
@@ -519,13 +456,15 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       await kept.waitForFunction(
         () => document.body.getAttribute("data-relay-version") === "resumed",
         undefined,
-        { timeout: 10_000 },
+        { timeout: AFTER_RESTART_MS },
       );
       await kept.close();
 
       await page.goto("about:blank");
       await replace(broken, changedRelay(relay, "const = ;"));
-      const scriptError = page.waitForEvent("pageerror", { timeout: 10_000 });
+      const scriptError = page.waitForEvent("pageerror", {
+        timeout: AFTER_RESTART_MS,
+      });
       await page.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
       expect((await scriptError).message).toContain("Unexpected token");
       expect(await page.locator("#relay").textContent()).toBe("");
@@ -548,7 +487,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         stack = await serve(scratch2, relay, false);
         await first
           .getByRole("heading", { name: "All work", exact: true })
-          .waitFor({ timeout: 10_000 });
+          .waitFor({ timeout: AFTER_RESTART_MS });
       } finally {
         await firstBrowser.close();
       }
@@ -556,10 +495,10 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       await page.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
       await page
         .getByRole("heading", { name: "All work", exact: true })
-        .waitFor({ timeout: 10_000 });
+        .waitFor({ timeout: AFTER_RESTART_MS });
       await page
         .getByText("Live", { exact: true })
-        .waitFor({ timeout: 10_000 });
+        .waitFor({ timeout: AFTER_RESTART_MS });
       let state = { regs: -1, caches: -1 };
       for (let i = 0; i < 40; i++) {
         state = await page.evaluate(async () => ({
@@ -585,144 +524,6 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       await context.close();
       stack.close();
       await stack.stopHub();
-      proxy.close();
-    }
-  },
-  90_000,
-);
-
-test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
-  "Chromium waits for the gateway viewer before showing saved Work",
-  async () => {
-    await prepareProtocol();
-    using scratch = enrollmentScratch({ realTime: true });
-    const dir = join(scratch.directory, "relay");
-    const { digest } = await buildPackage(ROOT, "packages/app", dir);
-    let assetsSocket = "";
-    let feedSocket = "";
-    let gatewayViewer = "alice@example.com";
-    const proxy = await openServeProxy(
-      () => assetsSocket,
-      () => feedSocket,
-      () => true,
-      undefined,
-      {
-        gatewayViewer: () => gatewayViewer,
-        responseDelay: (path, headers) =>
-          path === "/feed/hello" &&
-          headers["tailscale-user-login"] === "bob@example.com"
-            ? 4_000
-            : 0,
-      },
-    );
-    try {
-      const stack = await openRelayStack(
-        scratch,
-        proxy.origin,
-        loadRelay(dir, digest),
-        false,
-      );
-      try {
-        assetsSocket = stack.assets.socketPath;
-        feedSocket = stack.feed.socketPath;
-        await stack.hub.admin.allowViewer({
-          ...terms,
-          workIdentities: [{ source: FORGE, id: "person-1" }],
-        });
-        await stack.hub.admin.allowViewer({
-          ...terms,
-          viewer: "front:bob@example.com",
-          repositories: [SECRETS.repoId],
-        });
-        const now = scratch.clock.now();
-        await keepIssue(stack.hub, ISSUE, now, {
-          title: "Fix the widget",
-          assignee: "person-1",
-          workflowState: "in-progress",
-        });
-        await keepIssue(stack.hub, `issue:${FORGE}:1001:99`, now + 1, {
-          title: "Teammate newest task",
-          assignee: "other",
-          workflowState: "in-progress",
-        });
-        await keepIssue(stack.hub, HIDDEN, now + 2, {
-          title: "Bob’s work",
-          assignee: "person-2",
-          workflowState: "in-progress",
-        });
-        storeRunningAttempts(
-          stack.hub,
-          [ISSUE, `issue:${FORGE}:1001:99`, HIDDEN],
-          now,
-        );
-
-        await using browser = await chromium.launch(browserLaunchOptions());
-        const context = await browser.newContext({
-          viewport: { width: 390, height: 844 },
-          serviceWorkers: "block",
-        });
-        const page = await context.newPage();
-        const address = `${proxy.origin}/#work`;
-        const priorTitles = ["Fix the widget", "Teammate newest task"];
-        const priorRows = page.getByText(/Fix the widget|Teammate newest task/);
-
-        await page.goto(address);
-        await page.getByText("Fix the widget", { exact: true }).waitFor();
-        const whose = page.getByRole("combobox", { name: "Whose work" });
-        await whose.selectOption("Everyone");
-        await page.getByText("Teammate newest task", { exact: true }).waitFor();
-        await whose.selectOption("Mine");
-        await untilStored(page, storedViewExists);
-        await untilStored(page, storedWorkChoices);
-        await page.goto("about:blank");
-
-        gatewayViewer = "bob@example.com";
-        await page.addInitScript((titles) => {
-          // The records also hold what came and went before this callback.
-          new window.MutationObserver((records) => {
-            const texts = records.flatMap((record) => [
-              record.oldValue,
-              record.target.nodeValue,
-              ...[...record.addedNodes, ...record.removedNodes].map(
-                (node) => node.textContent,
-              ),
-            ]);
-            if (titles.some((title) => texts.some((t) => t?.includes(title))))
-              document.documentElement.dataset.priorWorkShown = "yes";
-          }).observe(document, {
-            subtree: true,
-            childList: true,
-            characterData: true,
-            characterDataOldValue: true,
-          });
-        }, priorTitles);
-        const priorShown = () =>
-          page.locator("html").getAttribute("data-prior-work-shown");
-        const isHello = (request: { url(): string }) =>
-          new URL(request.url()).pathname === "/feed/hello";
-        let bobAnswered = false;
-        page.on("response", (response) => {
-          bobAnswered ||= isHello(response);
-        });
-        const hello = page.waitForRequest(isHello);
-        await page.goto(address, { waitUntil: "domcontentloaded" });
-        await hello;
-        await page.getByText(/^Connecting(?: · as of .+)?$/).waitFor();
-        expect(await priorRows.count()).toBe(0);
-        await page.getByText("Waiting for Jig.", { exact: true }).waitFor();
-        // Alice's list is still there to be shown, and never was.
-        expect(await page.evaluate(storedWorkChoices)).toBe(true);
-        expect(await priorShown()).toBeNull();
-        expect(bobAnswered).toBe(false);
-        await page.getByText("Live", { exact: true }).waitFor();
-        await page.getByText("Bob’s work", { exact: true }).first().waitFor();
-        expect(await priorRows.count()).toBe(0);
-        expect(await priorShown()).toBeNull();
-      } finally {
-        stack.close();
-        await stack.stopHub();
-      }
-    } finally {
       proxy.close();
     }
   },

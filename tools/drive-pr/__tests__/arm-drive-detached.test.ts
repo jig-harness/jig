@@ -62,6 +62,15 @@ import { lockNames, lockRow } from "./state-rows.ts";
 
 useDrivePrSuite();
 
+/**
+ * The end of a shell command that sends its output to `path` whole: written
+ * beside it and renamed. The test reads the file as soon as it exists, and a
+ * plain `>` makes it exist empty first (red on a hosted runner: '' for 'run').
+ */
+function publishedTo(path: string): string {
+  return `> ${shellQuote(`${path}.tmp`)} && mv ${shellQuote(`${path}.tmp`)} ${shellQuote(path)}`;
+}
+
 function signalIfAlive(pid: number, signal: NodeJS.Signals): void {
   try {
     process.kill(pid, signal);
@@ -248,8 +257,8 @@ function localLaunch(
   if (options.agentProgram !== undefined && options.agentProgram !== "claude")
     writeFakeProgram(
       join(bin, "claude"),
-      '#!/bin/sh\nprintf "wrong agent\\n" > ' +
-        shellQuote(join(dir, "agent-argv")) +
+      '#!/bin/sh\nprintf "wrong agent\\n" ' +
+        publishedTo(join(dir, "agent-argv")) +
         "\n" +
         blockedPassScript(
           join(dir, "agent-started"),
@@ -640,8 +649,8 @@ it.each(["codex", "opencode"] as const)(
         },
         agentProgram: program,
         agent: (dir) =>
-          '#!/bin/sh\nprintf "%s\\n" "$@" > ' +
-          shellQuote(join(dir, "agent-argv")) +
+          '#!/bin/sh\nprintf "%s\\n" "$@" ' +
+          publishedTo(join(dir, "agent-argv")) +
           "\n" +
           blockedPassScript(
             join(dir, "agent-started"),
