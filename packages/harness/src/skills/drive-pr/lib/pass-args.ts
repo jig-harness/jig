@@ -365,19 +365,69 @@ function codexPass(
   );
 }
 
-function sandboxValue(argv: readonly string[], i: number): string | undefined {
-  const word = argv[i] as string;
-  if (word === "--sandbox" || word === "-s") return argv[i + 1];
-  if (word.startsWith("--sandbox=")) return word.slice("--sandbox=".length);
-  if (word.startsWith("-s"))
-    return word.slice(2).replace(/^=/, "") || undefined;
-  return undefined;
+function parseTomlString(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (!trimmed.includes("\n") && !trimmed.includes("\r")) {
+    try {
+      const parsed = Bun.TOML.parse(`v = ${trimmed}`) as { v?: unknown };
+      return typeof parsed.v === "string" ? parsed.v || undefined : undefined;
+    } catch {
+      // Codex parses -c values as TOML, falling back to a literal string.
+    }
+  }
+  return trimmed;
+}
+
+function configSandboxValue(assignment: string): string | undefined {
+  const match = /^sandbox_mode\s*=\s*(.+)$/.exec(assignment);
+  if (match === null) return undefined;
+  return parseTomlString(match[1] as string);
+}
+
+/** Value of a `--long`/`-s` flag at `words[i]` (separate, `=`, or attached short form) and extra words consumed. */
+function optionValue(
+  words: readonly string[],
+  i: number,
+  long: string,
+  short: string,
+): readonly [value: string | undefined, step: number] {
+  const word = words[i] as string;
+  if (word === long || word === short) return [words[i + 1], 1];
+  if (word.startsWith(`${long}=`)) return [word.slice(long.length + 1), 0];
+  if (word.startsWith(short))
+    return [word.slice(short.length).replace(/^=/, ""), 0];
+  return [undefined, 0];
+}
+
+function lastSandboxOptions(words: readonly string[]): {
+  flag: string | undefined;
+  config: string | undefined;
+} {
+  let flag: string | undefined;
+  let config: string | undefined;
+  for (let i = 1; i < words.length; i++) {
+    const [sandbox, sStep] = optionValue(words, i, "--sandbox", "-s");
+    if (sandbox !== undefined) {
+      if (sandbox) flag = sandbox;
+      i += sStep;
+      continue;
+    }
+    const [cfg, cStep] = optionValue(words, i, "--config", "-c");
+    if (cfg !== undefined) {
+      const value = configSandboxValue(cfg);
+      if (value) config = value;
+      i += cStep;
+    }
+  }
+  return { flag, config };
 }
 
 /**
  * How a `codex` pass command runs its commands: without a sandbox or
- * approvals (a host that set `drive.codex_bypass`), in the sandbox
- * `--sandbox` names, or as Codex's own configuration decides.
+ * approvals (a host that set `drive.codex_bypass`), in the sandbox the last
+ * `--sandbox` or `-c sandbox_mode=…` names (with `--sandbox` taking precedence
+ * over `-c`), or as Codex's own configuration decides.
  */
 export function codexPermission(argv: readonly string[]): PermissionMode {
   const end = argv.indexOf("--");
@@ -387,14 +437,14 @@ export function codexPermission(argv: readonly string[]): PermissionMode {
       mode: "no sandbox, no approvals",
       source: `the pass command's ${CODEX_BYPASS}`,
     };
-  for (let i = 1; i < words.length; i++) {
-    const value = sandboxValue(words, i);
-    if (value)
-      return {
-        mode: `sandbox ${value}`,
-        source: "the pass command's --sandbox",
-      };
-  }
+  const { flag, config } = lastSandboxOptions(words);
+  if (flag !== undefined)
+    return { mode: `sandbox ${flag}`, source: "the pass command's --sandbox" };
+  if (config !== undefined)
+    return {
+      mode: `sandbox ${config}`,
+      source: "the pass command's -c sandbox_mode",
+    };
   return {
     mode: "inherited",
     source: "the pass command sets no --sandbox; Codex's configuration decides",

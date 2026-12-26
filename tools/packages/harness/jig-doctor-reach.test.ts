@@ -290,13 +290,58 @@ console.log(JSON.stringify(await passReachChecks(${JSON.stringify(record)}, ${JS
         homeWith("bypassed", "drive: { codex_bypass: true }\n"),
         { tools },
       );
+      const configFull = await reach(
+        homeWith(
+          "config-full",
+          `drive: { codex_pass_args: ["-c", 'sandbox_mode="danger-full-access"'] }\n`,
+        ),
+        { tools },
+      );
+      const escapedFull = await reach(
+        homeWith(
+          "escaped-full",
+          `drive: { codex_pass_args: ["-c", 'sandbox_mode="danger\\u002dfull\\u002daccess"'] }\n`,
+        ),
+        { tools },
+      );
+      const repeatedFull = await reach(
+        homeWith(
+          "repeated-full",
+          'drive: { codex_pass_args: ["--sandbox", "workspace-write", "--sandbox", "danger-full-access"] }\n',
+        ),
+        { tools },
+      );
+      const argSandbox = await reach(
+        homeWith(
+          "arg-sandbox",
+          'drive: { codex_pass_args: ["--sandbox", "read-only"] }\n',
+        ),
+        { tools },
+      );
+      const configSandbox = await reach(
+        homeWith(
+          "config-sandbox",
+          'drive: { codex_pass_args: ["--config=sandbox_mode=workspace-write"] }\n',
+        ),
+        { tools },
+      );
       for (const id of ids) {
         for (const of of [kept, unread]) {
           expect(of(id)?.status).toBe("skip");
           expect(of(id)?.detail).toStartWith("could not be tested: ");
           expect(of(id)?.detail).not.toContain("denied");
         }
-        expect(bypassed(id)?.status).toBe("warn");
+        expect(kept(id)?.detail).toContain("Codex's own configuration decides");
+        for (const of of [argSandbox, configSandbox]) {
+          expect(of(id)?.status).toBe("skip");
+          expect(of(id)?.detail).toStartWith("could not be tested: ");
+          expect(of(id)?.detail).toContain("drive.codex_pass_args");
+          expect(of(id)?.detail).not.toContain(
+            "Codex's own configuration decides",
+          );
+        }
+        for (const of of [bypassed, configFull, escapedFull, repeatedFull])
+          expect(of(id)?.status).toBe("warn");
       }
     });
 
@@ -445,5 +490,7 @@ describe.skipIf(
     );
     expect(help.stdout).toContain("opens one connection to 1.1.1.1:443");
     expect(help.stdout).toContain("--offline");
+    expect(help.stdout).toContain("ask Claude Code not to");
+    expect(help.stdout).not.toContain("ask the tools it starts not to");
   }, 240_000);
 });

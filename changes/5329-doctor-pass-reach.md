@@ -11,6 +11,6 @@ release: minor
   denied. It prints names and never a value, and it only warns: no exit code
   changes and no drive stops. It opens one connection to `1.1.1.1:443` and
   sends nothing; with `jig doctor --offline`, Jig opens no connection of its own
-  and asks the tools it starts not to
+  and asks Claude Code not to
   ([CONFIGURATION.md](../plugin/CONFIGURATION.md#what-a-pass-can-reach-from-this-host)).
   **Consumer action:** none.
