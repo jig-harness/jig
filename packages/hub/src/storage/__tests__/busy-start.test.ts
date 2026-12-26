@@ -24,8 +24,11 @@ function inFolder(work: (path: string) => void | Promise<void>) {
   };
 }
 
-/** Lock the whole file, as the last connection does while it closes. */
+/** Lock the whole file, as the last connection does while it closes. With a
+ * write-ahead log that needs every other connection gone, and one that was
+ * closed stays until its statements are collected. */
 function hold(path: string): Disposable {
+  Bun.gc(true);
   const db = new Database(path, { readwrite: true });
   db.run("PRAGMA locking_mode=EXCLUSIVE");
   db.run("BEGIN EXCLUSIVE");
@@ -79,10 +82,6 @@ test(
     const config = configOf(databasePath);
     const database = databaseOf(config);
     await database.provision();
-    {
-      using db = new Database(databasePath, { readwrite: true });
-      db.run("PRAGMA journal_mode=WAL");
-    }
     {
       using _held = hold(databasePath);
       for (const read of [

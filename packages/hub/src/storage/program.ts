@@ -1,5 +1,7 @@
 import { Database } from "bun:sqlite";
-import { statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { linkSync, lstatSync, rmSync, statSync } from "node:fs";
+import { syncDirectory } from "../recovery-log/sqlite-place.ts";
 import {
   ForeignInstance,
   type ListenerStorageConfig,
@@ -7,6 +9,7 @@ import {
 } from "./connection.ts";
 import { inspectDatabase, openToRead } from "./origin.ts";
 import { migrateHub } from "./schema.ts";
+import { endStatements } from "./statements.ts";
 import { HUB_SCHEMA_VERSION } from "./version.ts";
 
 /** Whether provisioning ran to its end: the file holds the instance row. An
@@ -45,17 +48,8 @@ function schemaVersion(databasePath: string): number {
 }
 
 /** Keep migration and identity checks in one transaction so even a schema
- * upgrade rolls back on a foreign database. A file that an earlier run left
- * empty, or migrated without its instance row, is finished here. A complete
- * one is only read, so a Hub that serves it is not disturbed. */
-export function provision(config: ListenerStorageConfig) {
-  const { databasePath, instance } = config;
-  if (
-    isProvisioned(databasePath) &&
-    schemaVersion(databasePath) === HUB_SCHEMA_VERSION
-  )
-    return verifyStored(config);
-  using db = new Database(databasePath, { create: true, readwrite: true });
+ * upgrade rolls back on a foreign database. */
+function complete(db: Database, instance: ListenerStorageConfig["instance"]) {
   db.exec("PRAGMA foreign_keys=ON");
   db.transaction(() => {
     migrateHub(db);
@@ -79,6 +73,52 @@ export function provision(config: ListenerStorageConfig) {
       throw new ForeignInstance();
     }
   }).immediate();
+}
+
+const isThere = (path: string) =>
+  lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+
+/** Make a new database beside its path and link it into place when it is whole.
+ * It keeps a write-ahead log from the start, so the first start has no journal
+ * to roll back either: a reader cannot do that, and would refuse the file. A
+ * kill leaves at most a draft, which nothing opens. Of several processes that
+ * do this one wins. */
+function create({ databasePath, instance }: ListenerStorageConfig) {
+  const draft = `${databasePath}-draft-${randomUUID()}`;
+  try {
+    {
+      using db = new Database(draft, { create: true, readwrite: true });
+      endStatements(db);
+      complete(db, instance);
+      // The rows are in the main file by now. This changes only its header.
+      db.run("PRAGMA journal_mode=WAL");
+    }
+    // Unlike a rename, a link never replaces a file that exists.
+    linkSync(draft, databasePath);
+  } catch (error) {
+    if (!isThere(databasePath)) throw error;
+  } finally {
+    for (const suffix of ["", "-journal", "-wal", "-shm"])
+      rmSync(draft + suffix, { force: true });
+  }
+  syncDirectory(databasePath);
+}
+
+/** Make a new database, or finish one that an earlier run left empty or
+ * migrated without its instance row. A complete one is only read, so a Hub that
+ * serves it is not disturbed. */
+export function provision(config: ListenerStorageConfig) {
+  const { databasePath, instance } = config;
+  // SQLite itself clears what a lost database left when it makes a new one.
+  if (["", "-journal", "-wal"].every((name) => !isThere(databasePath + name)))
+    create(config);
+  if (
+    isProvisioned(databasePath) &&
+    schemaVersion(databasePath) === HUB_SCHEMA_VERSION
+  )
+    return verifyStored(config);
+  using db = new Database(databasePath, { create: true, readwrite: true });
+  complete(db, instance);
 }
 
 function rootState(db: Database) {
