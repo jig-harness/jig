@@ -64,6 +64,18 @@ function readCalls(root: string): unknown[] {
     .map((line) => JSON.parse(line));
 }
 
+/** The stand-in's answer to `show`: `[ActiveState, Job]`, an unknown unit as gone. */
+function answerShow(units: Record<string, readonly [string, string]> = {}) {
+  return `
+    if (!["--all", "Id", "ActiveState", "Job"].every((arg) => process.argv.includes(arg))) process.exit(6);
+    const known = ${JSON.stringify(units)};
+    for (const unit of process.argv.slice(process.argv.indexOf("--") + 1)) {
+      const [active, job] = known[unit] ?? ["inactive", ""];
+      console.log("Id=" + unit + "\\nActiveState=" + active + "\\nJob=" + job + "\\n");
+    }
+  `;
+}
+
 function requireRealSystemctl(root: string): string | undefined {
   const realSystemctl = Bun.which("systemctl");
   expect(realSystemctl).toBeTruthy();
@@ -133,7 +145,7 @@ function cleanupRealUnits(realSystemctl: string, units: readonly string[]) {
 
 function startRealSleepUnit(
   unit: string,
-  options: { after?: string; noBlock?: boolean } = {},
+  options: { after?: string; noBlock?: boolean; marker?: string } = {},
 ) {
   const args = [
     "systemd-run",
@@ -144,11 +156,28 @@ function startRealSleepUnit(
     `--unit=${unit}`,
     ...(options.after ? ["-p", `After=${options.after}`] : []),
     ...fixtureUnitLimits.flatMap((property) => ["-p", property]),
-    "/bin/sleep",
-    "60",
+    ...(options.marker
+      ? ["/bin/sh", "-c", ': > "$1"; exec sleep 60', "_", options.marker]
+      : ["/bin/sleep", "60"]),
   ];
   const started = Bun.spawnSync(args, { timeout: 10_000 });
   expectSpawnExit(started, 0, `start real unit ${unit}`);
+}
+
+function startRealFailedUnit(unit: string) {
+  const started = Bun.spawnSync(
+    [
+      "systemd-run",
+      "--user",
+      "--quiet",
+      "--service-type=oneshot",
+      `--unit=${unit}`,
+      ...fixtureUnitLimits.flatMap((property) => ["-p", property]),
+      "/bin/false",
+    ],
+    { timeout: 10_000 },
+  );
+  expectSpawnExitNot(started, 0, "start real failing oneshot unit");
 }
 
 function startHeldBarrier(
@@ -257,6 +286,7 @@ test.skipIf(process.platform === "win32")(
         console.error("reset refused");
         process.exit(1);
       } else if (args.includes("stop")) writeFileSync("stopped", args.slice(args.indexOf("--") + 1).join(" "));
+      else if (args.includes("show")) { ${answerShow({ [failed]: ["failed", ""] })} }
       else process.exit(4);
     `,
     );
@@ -266,7 +296,7 @@ test.skipIf(process.platform === "win32")(
     );
     expectSpawnExit(done, 1, "cleanup with a refused reset");
     expect(done.stderr).toContain(
-      `Could not clear package test services ${failed}: reset refused`,
+      `Could not clear package test services ${failed}; systemctl said: reset refused`,
     );
     expect(existsSync(join(root, "stopped"))).toBe(true);
     expect(readFileSync(join(root, "stopped"), "utf8")).toBe(running);
@@ -325,16 +355,14 @@ test.skipIf(process.platform === "win32")(
     writeFakeSystemctl(
       root,
       `
-      import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+      import { appendFileSync } from "node:fs";
       const args = process.argv.slice(2);
       const targets = args.slice(args.indexOf("--") + 1);
       if (args.includes("list-units")) {
         appendFileSync("calls.ndjson", JSON.stringify(["list-units", targets]) + "\\n");
-        if (!existsSync("stop-called"))
-          console.log(${JSON.stringify(running)} + " loaded active running");
+        console.log(${JSON.stringify(running)} + " loaded active running");
       } else if (args.includes("stop")) {
         appendFileSync("calls.ndjson", JSON.stringify(["stop", targets]) + "\\n");
-        writeFileSync("stop-called", targets.join(" "));
         console.error(
           "Failed to stop " +
             ${JSON.stringify(running)} +
@@ -343,6 +371,9 @@ test.skipIf(process.platform === "win32")(
             " not loaded.",
         );
         process.exit(5);
+      } else if (args.includes("show")) {
+        appendFileSync("calls.ndjson", JSON.stringify(["show", targets]) + "\\n");
+        ${answerShow()}
       } else process.exit(4);
     `,
     );
@@ -354,7 +385,7 @@ test.skipIf(process.platform === "win32")(
     expect(readCalls(root)).toEqual([
       ["list-units", [running]],
       ["stop", [running]],
-      ["list-units", [running]],
+      ["show", [running]],
     ]);
   },
 );
@@ -368,16 +399,14 @@ test.skipIf(process.platform === "win32")(
     writeFakeSystemctl(
       root,
       `
-      import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+      import { appendFileSync } from "node:fs";
       const args = process.argv.slice(2);
       const targets = args.slice(args.indexOf("--") + 1);
       if (args.includes("list-units")) {
         appendFileSync("calls.ndjson", JSON.stringify(["list-units", targets]) + "\\n");
-        if (!existsSync("reset-called"))
-          console.log(${JSON.stringify(failed)} + " loaded failed failed");
+        console.log(${JSON.stringify(failed)} + " loaded failed failed");
       } else if (args.includes("reset-failed")) {
         appendFileSync("calls.ndjson", JSON.stringify(["reset-failed", targets]) + "\\n");
-        writeFileSync("reset-called", targets.join(" "));
         console.error(
           "Failed to reset failed state of unit " +
             ${JSON.stringify(failed)} +
@@ -386,6 +415,9 @@ test.skipIf(process.platform === "win32")(
             " not loaded.",
         );
         process.exit(1);
+      } else if (args.includes("show")) {
+        appendFileSync("calls.ndjson", JSON.stringify(["show", targets]) + "\\n");
+        ${answerShow()}
       } else process.exit(4);
     `,
     );
@@ -397,7 +429,7 @@ test.skipIf(process.platform === "win32")(
     expect(readCalls(root)).toEqual([
       ["list-units", [failed]],
       ["reset-failed", [failed]],
-      ["list-units", [failed]],
+      ["show", [failed]],
     ]);
   },
 );
@@ -419,23 +451,25 @@ test.skipIf(process.platform === "win32")(
       const action = kind === "stop" ? "stop" : "reset-failed";
       const row =
         kind === "stop" ? " loaded active running" : " loaded failed failed";
-      const refused = kind === "stop" ? "stop refused" : "reset refused";
+      const refused = `Unit ${gone} not loaded.\nUnit ${left} refused.`;
+      const state = kind === "stop" ? "active" : "failed";
       writeFileSync(join(root, "units"), `${gone}\n${left}\n`);
       writeFakeSystemctl(
         root,
         `
-        import { existsSync, writeFileSync } from "node:fs";
+        import { writeFileSync } from "node:fs";
         const args = process.argv.slice(2);
         const targets = args.slice(args.indexOf("--") + 1);
         if (args.includes("list-units")) {
-          if (!existsSync("acted"))
-            console.log(${JSON.stringify(gone)} + ${JSON.stringify(row)});
+          console.log(${JSON.stringify(gone)} + ${JSON.stringify(row)});
           console.log(${JSON.stringify(left)} + ${JSON.stringify(row)});
           console.log(${JSON.stringify(unrelated)} + ${JSON.stringify(row)});
         } else if (args.includes(${JSON.stringify(action)})) {
           writeFileSync("acted", targets.join(" "));
           console.error(${JSON.stringify(refused)});
           process.exit(1);
+        } else if (args.includes("show")) {
+          ${answerShow({ [left]: [state, ""] })}
         } else process.exit(4);
       `,
       );
@@ -445,9 +479,10 @@ test.skipIf(process.platform === "win32")(
       );
       expectSpawnExit(done, 1, `one ${kind} unit still stands`);
       expect(done.stderr).toContain(
-        `Could not ${kind} package test services ${left}: ${refused}`,
+        `Could not ${kind} package test services ${left}; systemctl said: ${refused}`,
       );
-      expect(done.stderr).not.toContain(gone);
+      // systemctl's own words name the gone unit; the summary does not.
+      expect(done.stderr.split("systemctl said:")[0]).not.toContain(gone);
       expect(done.stderr).not.toContain(unrelated);
       expect(readFileSync(join(root, "acted"), "utf8")).toBe(`${gone} ${left}`);
     }
@@ -455,7 +490,7 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
-  "a failing second listing after a failed stop still fails cleanup",
+  "a failing look after a failed stop still fails cleanup",
   () => {
     const stopRoot = mkdtempSync(join(scratch, "relist-stop-fail-"));
     const running = `jig-first-run-${id(7)}.service`;
@@ -463,18 +498,15 @@ test.skipIf(process.platform === "win32")(
     writeFakeSystemctl(
       stopRoot,
       `
-      import { existsSync, writeFileSync } from "node:fs";
       const args = process.argv.slice(2);
       if (args.includes("list-units")) {
-        if (existsSync("stop-called")) {
-          console.error("bus unavailable");
-          process.exit(1);
-        }
         console.log(${JSON.stringify(running)} + " loaded active running");
       } else if (args.includes("stop")) {
-        writeFileSync("stop-called", "");
         console.error("Failed to stop " + ${JSON.stringify(running)} + ": Unit " + ${JSON.stringify(running)} + " not loaded.");
         process.exit(5);
+      } else if (args.includes("show")) {
+        console.error("bus unavailable");
+        process.exit(1);
       } else process.exit(4);
     `,
     );
@@ -482,15 +514,15 @@ test.skipIf(process.platform === "win32")(
       stopRoot,
       `await stopPackageTestUnits("units", process.cwd());`,
     );
-    expectSpawnExit(stopDone, 1, "second listing fails after stop");
+    expectSpawnExit(stopDone, 1, "the look fails after stop");
     expect(stopDone.stderr).toContain(
-      "Could not list package test services: bus unavailable",
+      "Could not inspect package test services: bus unavailable",
     );
   },
 );
 
 test.skipIf(process.platform === "win32")(
-  "a failing second listing after a failed clear still fails cleanup and stops remaining units",
+  "a failing look after a failed clear still fails cleanup and stops remaining units",
   () => {
     const clearRoot = mkdtempSync(join(scratch, "relist-clear-fail-"));
     const failed = `jig-unit-test-${id(7)}.service`;
@@ -499,21 +531,19 @@ test.skipIf(process.platform === "win32")(
     writeFakeSystemctl(
       clearRoot,
       `
-      import { existsSync, writeFileSync } from "node:fs";
+      import { writeFileSync } from "node:fs";
       const args = process.argv.slice(2);
       if (args.includes("list-units")) {
-        if (existsSync("reset-called")) {
-          console.error("bus unavailable");
-          process.exit(1);
-        }
         console.log(${JSON.stringify(failed)} + " loaded failed failed");
         console.log(${JSON.stringify(otherRunning)} + " loaded active running");
       } else if (args.includes("reset-failed")) {
-        writeFileSync("reset-called", "");
         console.error("Failed to reset failed state of unit " + ${JSON.stringify(failed)} + ": Unit " + ${JSON.stringify(failed)} + " not loaded.");
         process.exit(1);
       } else if (args.includes("stop")) {
         writeFileSync("stopped", args.slice(args.indexOf("--") + 1).join(" "));
+      } else if (args.includes("show")) {
+        console.error("bus unavailable");
+        process.exit(1);
       } else process.exit(4);
     `,
     );
@@ -521,9 +551,9 @@ test.skipIf(process.platform === "win32")(
       clearRoot,
       `await stopPackageTestUnits("units", process.cwd());`,
     );
-    expectSpawnExit(clearDone, 1, "second listing fails after clear");
+    expectSpawnExit(clearDone, 1, "the look fails after clear");
     expect(clearDone.stderr).toContain(
-      "Could not list package test services: bus unavailable",
+      "Could not inspect package test services: bus unavailable",
     );
     expect(readFileSync(join(clearRoot, "stopped"), "utf8")).toBe(otherRunning);
   },
@@ -561,6 +591,43 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
+test.skipIf(process.platform === "win32")(
+  "after a failed clear, a queued start is stopped before anything is looked at",
+  () => {
+    const root = mkdtempSync(join(scratch, "clear-then-stop-"));
+    const failed = `jig-unit-test-${id(1)}.service`;
+    const queued = `jig-host-test-${id(2)}.service`;
+    writeFileSync(join(root, "units"), `${failed}\n${queued}\n`);
+    writeFakeSystemctl(
+      root,
+      `
+      import { appendFileSync } from "node:fs";
+      const args = process.argv.slice(2);
+      appendFileSync("calls.ndjson", JSON.stringify([args[1], args.slice(args.indexOf("--") + 1)]) + "\\n");
+      if (args[1] === "list-units") {
+        console.log(${JSON.stringify(failed)} + " loaded failed failed");
+        console.log(${JSON.stringify(queued)} + " loaded inactive dead start");
+      } else if (args[1] === "reset-failed") {
+        console.error("Unit " + ${JSON.stringify(failed)} + " not loaded.");
+        process.exit(1);
+      } else if (args[1] === "show") { ${answerShow()} }
+      else if (args[1] !== "stop") process.exit(4);
+    `,
+    );
+    const done = inChild(
+      root,
+      `await stopPackageTestUnits("units", process.cwd());`,
+    );
+    expectSpawnExit(done, 0, "failed clear beside a queued start");
+    expect(readCalls(root)).toEqual([
+      ["list-units", [failed, queued]],
+      ["reset-failed", [failed]],
+      ["stop", [queued]],
+      ["show", [failed]],
+    ]);
+  },
+);
+
 test.skipIf(process.platform === "win32").each([
   ["unloads after stop", false],
   ["stays loaded inactive without a job", true],
@@ -581,15 +648,10 @@ test.skipIf(process.platform === "win32").each([
       const targets = args.slice(args.indexOf("--") + 1);
       if (args.includes("list-units")) {
         appendFileSync("calls.ndjson", JSON.stringify(["list-units", targets]) + "\\n");
-        if (!existsSync("stop-called")) {
-          console.log(${JSON.stringify(gone)} + " loaded active running");
-          console.log(${JSON.stringify(queued)} + " loaded inactive dead start");
-        } else if (${JSON.stringify(staysLoaded)}) {
-          console.log(${JSON.stringify(queued)} + " loaded inactive dead");
-        }
+        console.log(${JSON.stringify(gone)} + " loaded active running");
+        console.log(${JSON.stringify(queued)} + " loaded inactive dead start");
       } else if (args.includes("stop")) {
         appendFileSync("calls.ndjson", JSON.stringify(["stop", targets]) + "\\n");
-        writeFileSync("stop-called", targets.join(" "));
         if (targets.includes(${JSON.stringify(queued)})) writeFileSync("queued-cancelled", "");
         console.error("Failed to stop " + ${JSON.stringify(gone)} + ": Unit " + ${JSON.stringify(gone)} + " not loaded.");
         process.exit(5);
@@ -598,7 +660,7 @@ test.skipIf(process.platform === "win32").each([
           process.exit(6);
         appendFileSync("calls.ndjson", JSON.stringify(["show", targets]) + "\\n");
         for (const unit of targets) {
-          console.log("Id=" + unit);
+          console.log("Id=" + unit + "\\nLoadState=" + (${JSON.stringify(staysLoaded)} ? "loaded" : "not-found"));
           console.log("ActiveState=inactive");
           console.log("Job=" + (existsSync("queued-cancelled") ? "" : "42"));
           console.log("");
@@ -615,8 +677,7 @@ test.skipIf(process.platform === "win32").each([
     expect(readCalls(root)).toEqual([
       ["list-units", [gone, queued]],
       ["stop", [gone, queued]],
-      ["list-units", [gone, queued]],
-      ...(staysLoaded ? [["show", [queued]]] : []),
+      ["show", [gone, queued]],
     ]);
   },
 );
@@ -632,21 +693,16 @@ test.skipIf(process.platform === "win32")(
     writeFakeSystemctl(
       root,
       `
-      import { existsSync, writeFileSync } from "node:fs";
       const args = process.argv.slice(2);
       if (args.includes("list-units")) {
-        if (!existsSync("stop-called"))
-          console.log(${JSON.stringify(gone)} + " loaded active running");
+        console.log(${JSON.stringify(gone)} + " loaded active running");
         console.log(${JSON.stringify(queued)} + " loaded inactive dead start");
         console.log(${JSON.stringify(unrelated)} + " loaded active running");
       } else if (args.includes("stop")) {
-        writeFileSync("stop-called", "");
         console.error("stop refused");
         process.exit(1);
       } else if (args.includes("show")) {
-        console.log("Id=" + ${JSON.stringify(queued)});
-        console.log("ActiveState=inactive");
-        console.log("Job=42");
+        ${answerShow({ [queued]: ["inactive", "42"] })}
       } else process.exit(4);
     `,
     );
@@ -656,7 +712,7 @@ test.skipIf(process.platform === "win32")(
     );
     expectSpawnExit(done, 1, "queued job still pending after failed stop");
     expect(done.stderr).toContain(
-      `Could not stop package test services ${queued}: stop refused`,
+      `Could not stop package test services ${queued}; systemctl said: stop refused`,
     );
     expect(done.stderr).not.toContain(gone);
     expect(done.stderr).not.toContain(unrelated);
@@ -673,20 +729,15 @@ test.skipIf(process.platform === "win32")(
     writeFakeSystemctl(
       root,
       `
-      import { existsSync, writeFileSync } from "node:fs";
       const args = process.argv.slice(2);
       if (args.includes("list-units")) {
-        if (!existsSync("stop-called"))
-          console.log(${JSON.stringify(gone)} + " loaded active running");
+        console.log(${JSON.stringify(gone)} + " loaded active running");
         console.log(${JSON.stringify(idle)} + " loaded inactive dead");
       } else if (args.includes("stop")) {
-        writeFileSync("stop-called", "");
         console.error("Failed to stop " + ${JSON.stringify(gone)} + ": Unit " + ${JSON.stringify(gone)} + " not loaded.");
         process.exit(5);
       } else if (args.includes("show")) {
-        console.log("Id=" + ${JSON.stringify(idle)});
-        console.log("ActiveState=inactive");
-        console.log("Job=");
+        ${answerShow()}
       } else process.exit(4);
     `,
     );
@@ -711,12 +762,12 @@ test.skipIf(process.platform === "win32")(
       [
         "show-incomplete",
         `console.log("Id=" + ${JSON.stringify(idle)}); console.log("ActiveState=inactive");`,
-        `Could not stop package test services ${idle}: stop refused`,
+        `Could not stop package test services ${idle}; systemctl said: stop refused`,
       ],
       [
         "show-became-active",
         `console.log("Id=" + ${JSON.stringify(idle)}); console.log("ActiveState=active"); console.log("Job=");`,
-        `Could not stop package test services ${idle}: stop refused`,
+        `Could not stop package test services ${idle}; systemctl said: stop refused`,
       ],
     ] as const) {
       const root = mkdtempSync(join(scratch, `inactive-${label}-`));
@@ -777,19 +828,7 @@ test.skipIf(!hasUserManager)(
     if (!realSystemctl) return;
     const unit = `jig-unit-test-${crypto.randomUUID()}.service`;
     try {
-      const started = Bun.spawnSync(
-        [
-          "systemd-run",
-          "--user",
-          "--quiet",
-          "--service-type=oneshot",
-          `--unit=${unit}`,
-          ...fixtureUnitLimits.flatMap((property) => ["-p", property]),
-          "/bin/false",
-        ],
-        { timeout: 10_000 },
-      );
-      expectSpawnExitNot(started, 0, "start real failing oneshot unit");
+      startRealFailedUnit(unit);
       writeFileSync(join(root, "units"), `${unit}\n`);
       writeRealRaceWrapper(root, realSystemctl, "reset-failed", unit);
       const done = inChild(
@@ -892,6 +931,69 @@ test.skipIf(!hasUserManager)(
     } finally {
       writeFileSync(releaseFile, "");
       cleanupRealUnits(realSystemctl, [barrier, gone, queued]);
+    }
+  },
+  15_000,
+);
+
+test.skipIf(!hasUserManager)(
+  "a real queued start beside a failed clear never runs, even when the look afterwards is slow",
+  () => {
+    const root = mkdtempSync(join(scratch, "real-queued-beside-clear-"));
+    const realSystemctl = requireRealSystemctl(root);
+    if (!realSystemctl) return;
+    const barrier = `jig-package-units-barrier-${crypto.randomUUID()}.service`;
+    const failed = `jig-unit-test-${crypto.randomUUID()}.service`;
+    const queued = `jig-host-test-${crypto.randomUUID()}.service`;
+    const releaseFile = join(root, "release");
+    const marker = join(root, "queued-ran");
+    try {
+      startRealFailedUnit(failed);
+      startHeldBarrier(realSystemctl, barrier, releaseFile);
+      startRealSleepUnit(queued, { after: barrier, noBlock: true, marker });
+      expect(showRealUnit(realSystemctl, queued).job).not.toBe("");
+      writeFileSync(join(root, "units"), `${failed}\n${queued}\n`);
+      // Clear the failed unit just before the batch does; the first question
+      // after that releases the barrier and gets its answer late.
+      writeFakeSystemctl(
+        root,
+        `
+        import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+        const real = ${JSON.stringify(realSystemctl)};
+        const args = process.argv.slice(2);
+        const run = (list) => Bun.spawnSync([real, ...list], { timeout: 10_000 });
+        appendFileSync("calls.ndjson", JSON.stringify(args[1]) + "\\n");
+        if (args[1] === "reset-failed" && run(args).exitCode !== 0) process.exit(99);
+        if (["list-units", "show"].includes(args[1]) && existsSync("real-code")) {
+          writeFileSync(${JSON.stringify(releaseFile)}, "");
+          await Bun.sleep(1_000);
+        }
+        const ran = run(args);
+        if (args[1] === "reset-failed") writeFileSync("real-code", String(ran.exitCode));
+        process.stdout.write(ran.stdout);
+        process.stderr.write(ran.stderr);
+        process.exit(ran.exitCode);
+      `,
+      );
+      const done = inChild(
+        root,
+        `await stopPackageTestUnits("units", process.cwd());`,
+      );
+      expectSpawnExit(done, 0, "real failed clear beside a queued start");
+      expect(Number(readFileSync(join(root, "real-code"), "utf8"))).not.toBe(0);
+      waitForBarrierSettled(realSystemctl, barrier);
+      expect(existsSync(marker)).toBe(false);
+      expect(readCalls(root)).toEqual([
+        "list-units",
+        "reset-failed",
+        "stop",
+        "show",
+      ]);
+      expect(listRealUnit(realSystemctl, failed)).toBe("");
+      expect(listRealUnit(realSystemctl, queued)).toBe("");
+    } finally {
+      writeFileSync(releaseFile, "");
+      cleanupRealUnits(realSystemctl, [barrier, failed, queued]);
     }
   },
   15_000,
