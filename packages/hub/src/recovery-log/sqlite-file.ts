@@ -286,14 +286,18 @@ function connectBoth(given: string, copyGiven: string | undefined) {
       wal: walFlusher(path),
     };
   };
-  let path = given;
+  let at = given;
   try {
-    path = locate(given);
+    const path = locate(given);
+    at = path;
     const log = open(path);
     if (copyGiven === undefined) return { log, needsFold: false };
+    at = copyGiven;
     const copyPath = locate(copyGiven);
+    at = copyPath;
     if (copyPath === path) throw new RecoveryLogFault("log-replaced", copyPath);
     const copy = open(copyPath);
+    at = path;
     const { needsFold } = reconcileCopyOnOpen(log.db, copy.db, path, copyPath, {
       countChanges,
       settledChanges,
@@ -301,7 +305,7 @@ function connectBoth(given: string, copyGiven: string | undefined) {
     return { log, copy, needsFold };
   } catch (error) {
     closeAll(closes);
-    throw faultOf(error, path);
+    throw faultOf(error, at);
   }
 }
 

@@ -16,11 +16,16 @@ export interface Outcome {
 let failing = 0;
 let steps: string[] | undefined;
 let injected: Error | undefined;
+/** The file that the failing step was about, while each is opened by itself. */
+let about: string | undefined;
 
-function step(name: string) {
+function step(name: string, file?: unknown) {
   if (!steps) return;
   steps.push(name);
   if (steps.length !== failing) return;
+  // A step on their directory is about neither.
+  if (!steps.includes("BEGIN") && `${file}`.includes(".sqlite"))
+    about = `${file}`;
   injected = Object.assign(new Error(`EMFILE: ${name}`), { code: "EMFILE" });
   throw injected;
 }
@@ -34,7 +39,7 @@ for (const [name, call] of Object.entries(fs)) {
   if (!name.endsWith("Sync") || /^(close|exists)Sync$/.test(name)) continue;
   const real = call as (...args: unknown[]) => unknown;
   const stepped = (...args: unknown[]) => {
-    step(name);
+    step(name, args[0]);
     return real(...args);
   };
   Object.assign(fs, { [name]: Object.assign(stepped, real) });
@@ -43,17 +48,17 @@ for (const [name, call] of Object.entries(fs)) {
 const open = new Set<sqlite.Database>();
 class SteppedDatabase extends sqlite.Database {
   constructor(...args: ConstructorParameters<typeof sqlite.Database>) {
-    step("new Database");
+    step("new Database", args[0]);
     super(...args);
     open.add(this);
   }
   override run(...args: Parameters<sqlite.Database["run"]>) {
     // The end of a refused transaction, not a step of the opening.
-    if (args[0] !== "ROLLBACK") step(args[0]);
+    if (args[0] !== "ROLLBACK") step(args[0], this.filename);
     return super.run(...args);
   }
   override query(...args: Parameters<sqlite.Database["query"]>) {
-    step(args[0]);
+    step(args[0], this.filename);
     return super.query(...args) as never;
   }
   override close(throwOnError?: boolean) {
@@ -98,11 +103,16 @@ function refusalOf(path: string, copyPath: string): unknown {
   }
 }
 
+/** Whether the fault names the log or the copy that this file belongs to. */
+const namesFile = (fault: unknown, file: string) =>
+  fault instanceof RecoveryLogFault && file.includes(fault.path);
+
 /** Open both files with step `at` failing, and close what stays open. Gives the
  * steps that were taken, and what is wrong. */
 function openFailing(at: number, path: string, copyPath: string) {
   failing = at;
   injected = undefined;
+  about = undefined;
   const taken: string[] = [];
   steps = taken;
   const refusal = refusalOf(path, copyPath);
@@ -112,6 +122,8 @@ function openFailing(at: number, path: string, copyPath: string) {
   const wrong: string[] = [];
   if (reported !== injected || (injected && reported === refusal))
     wrong.push(`${refusal} for ${injected}`);
+  if (about && !namesFile(refusal, about))
+    wrong.push(`${refusal} for a step on ${about}`);
   if (open.size > 0) wrong.push(`${open.size} connections stay open`);
   for (const left of [...open]) left.close();
   return { taken, wrong };
