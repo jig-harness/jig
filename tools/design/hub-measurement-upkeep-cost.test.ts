@@ -1,3 +1,4 @@
+import { strict as assert } from "node:assert";
 import type { SQLQueryBindings } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
@@ -285,6 +286,7 @@ test("a page of checks takes few statements, and a day counted again as few page
   const finish = () => {
     const pages: number[] = [];
     for (let isDone = false; !isDone; ) {
+      assert(pages.length < 100, "the day did not end");
       statements = 0;
       isDone = dayInPages(counted, partition, DAY_ONE) !== undefined;
       pages.push(statements);

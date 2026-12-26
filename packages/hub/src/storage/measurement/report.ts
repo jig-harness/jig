@@ -20,6 +20,7 @@ import {
 } from "./facts.ts";
 import { trimmedClaimsOf, trimmedRelativesOf } from "./lineage.ts";
 import { contentDigest, digestOf, type Fields, fields } from "./model.ts";
+import { dayOf } from "./periods.ts";
 import { type Change, changeOf, evidenceChanged } from "./publish.ts";
 import { claimsOf, otherReport } from "./samples.ts";
 
@@ -136,6 +137,12 @@ function insertSignals(
         ${signal.targetRef},${signal.summaryDigest})`);
 }
 
+interface ChangesBelow {
+  readonly reports: readonly Change[];
+  /** Only claims changed here. The runs of these places count as before. */
+  readonly claims: readonly Change[];
+}
+
 /** Where everything that was reported of a run, and of the runs below it, is
  * counted. A parent that includes its children changes what they add, and with it
  * which of the other claims of their charges stands, on whatever day. The line
@@ -144,8 +151,8 @@ function changesBelow(
   tx: Queries,
   boundaries: BoundaryReader,
   runId: string | null,
-): Change[] {
-  if (runId === null) return [];
+): ChangesBelow {
+  if (runId === null) return { reports: [], claims: [] };
   const below = tx.all<{
     at: bigint;
     work_id: string | null;
@@ -173,15 +180,18 @@ function changesBelow(
       return [[canonicalJson(named), named] as const];
     }),
   );
-  return [
-    ...below.map(({ at, work_id, boundary }) => ({
-      atMs: storedInteger(at, "counted time"),
-      boundary: boundary ?? boundaryKey(boundaries.ofInputs(work_id)),
-    })),
-    ...[...charges.values()].flatMap((charge) =>
-      claimsOf(tx, charge).map((claim) => changeOf(boundaries, claim)),
-    ),
-  ];
+  const reports = below.map(({ at, work_id, boundary }) => ({
+    atMs: storedInteger(at, "counted time"),
+    boundary: boundary ?? boundaryKey(boundaries.ofInputs(work_id)),
+  }));
+  const placeOf = ({ atMs, boundary }: Change) =>
+    canonicalJson([dayOf(atMs), boundary]);
+  const known = new Set(reports.map(placeOf));
+  const claims = [...charges.values()]
+    .flatMap((charge) => claimsOf(tx, charge))
+    .map((claim) => changeOf(boundaries, claim))
+    .filter((change) => !known.has(placeOf(change)));
+  return { reports, claims };
 }
 
 /** The other report on this attempt can have counted a part that this one
@@ -249,6 +259,7 @@ function keepRun(tx: Queries, accepted: AcceptedResult) {
   for (const insert of [insertLines, insertBundles, insertSignals])
     insert(tx, fact, result);
   const boundaries = boundaryReader(tx);
+  const below = changesBelow(tx, boundaries, named.runId);
   evidenceChanged(
     tx,
     "work",
@@ -257,7 +268,7 @@ function keepRun(tx: Queries, accepted: AcceptedResult) {
       changeOf(boundaries, { ...fact, workId: result.workId }),
       ...stored.map((row) => changeOf(boundaries, row)),
       ...trimmed.map(({ countedAtMs: atMs, boundary }) => ({ atMs, boundary })),
-      ...changesBelow(tx, boundaries, named.runId),
+      ...below.reports,
       ...trimmedRelativesOf(
         tx,
         named,
@@ -266,6 +277,7 @@ function keepRun(tx: Queries, accepted: AcceptedResult) {
     ],
     receivedAtMs,
   );
+  evidenceChanged(tx, "work", ["claim"], below.claims, receivedAtMs);
   otherReportChanged(tx, boundaries, named, result);
 }
 
@@ -337,7 +349,8 @@ function keepClaims(
       );
   }
   if (changes.length === 0) return;
-  changes.push(...changesBelow(tx, boundaries, runId));
+  const below = changesBelow(tx, boundaries, runId);
+  changes.push(...below.reports, ...below.claims);
   evidenceChanged(tx, "work", ["claim"], changes, accepted.receivedAtMs);
 }
 

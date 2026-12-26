@@ -132,6 +132,45 @@ test("a claim of a charge whose other claim was trimmed takes that day back", as
   ]);
 });
 
+test("a claim that stands again takes no figures of runs from its old day", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const reader = await m.grantReader(BOTH);
+  await m.report(BETA, {
+    usage: usageOf(lineOf()),
+    runEvidence: runOf("other", { charges: [claimOf("shared")] }),
+  });
+  // A later claim of the same charge keeps the first one, but not its run.
+  const later = DAY_ONE + 10 * DAY;
+  await m.report(ALPHA, {
+    ...({ resultKind: "proposal" } as object),
+    completedAtMs: later,
+    runEvidence: runOf("child", {
+      parentRunId: "parent",
+      charges: [claimOf("shared", { occurredAtMs: later })],
+    }),
+  });
+  m.clock.ms = DAY_ONE + 30 * DAY;
+  await m.settle();
+  const spent = () => figures(m, reader, "reported-spend");
+  expect(spent()).not.toContainEqual({ ...SPEND, total: DOLLAR, count: 1 });
+  await m.report(ALPHA, {
+    completedAtMs: later,
+    runEvidence: runOf("parent", {
+      includesChildren: true,
+      charges: [claimOf("own", { occurredAtMs: later })],
+    }),
+  });
+  expect(spent()).toEqual([{ ...SPEND, total: DOLLAR, count: 1 }]);
+  expect(figures(m, reader, "input-tokens")).toEqual([
+    { ...LINE, total: 100, count: 1 },
+  ]);
+  expect(figures(m, reader, "reports")).toEqual([
+    { outcome: "completed", total: 1, count: 1 },
+  ]);
+});
+
 test("a child's claim after its parent's claim was trimmed takes the parent's day back", async () => {
   using f = recoveryFixture();
   const m = await startedHub(f);
