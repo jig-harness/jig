@@ -107,7 +107,15 @@ describe("unshimmedGit", () => {
 
   it("is how every tracked test file finds git", () => {
     const listed = Bun.spawnSync(
-      ["git", "ls-files", "--", "*.test.ts", "*/__tests__/*.ts"],
+      [
+        "git",
+        "ls-files",
+        "--",
+        "*.test.ts",
+        "*/__tests__/*.ts",
+        // Fixtures here often have neither name.
+        "tools/packages/*.ts",
+      ],
       { cwd: ROOT },
     );
     expectSpawnExit(listed, 0, "git ls-files");
