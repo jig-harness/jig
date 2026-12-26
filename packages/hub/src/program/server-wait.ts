@@ -85,7 +85,7 @@ export function serverWait({
       throw new Refusal(
         "recovery-unsafe",
         undefined,
-        "another Hub used this store while this start waited for PostgreSQL",
+        "another Hub used this store during this start",
       );
     return run;
   }

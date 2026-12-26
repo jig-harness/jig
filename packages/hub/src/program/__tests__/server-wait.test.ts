@@ -182,5 +182,7 @@ test("a start that has not waited takes the store over only from a Hub that serv
   run = "3 8";
   wait.requireNoOther();
   run = "4 0";
-  expect(() => wait.requireNoOther()).toThrow(OTHER);
+  expect(() => wait.requireNoOther()).toThrow(
+    "another Hub used this store during this start",
+  );
 });

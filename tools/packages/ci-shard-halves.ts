@@ -126,19 +126,25 @@ function splitBatch(
 
 // Whole-file medians from eleven hosted runs of 2026-12-23 and 2026-12-24.
 // Unknown files start at 30 seconds. The storage tests' parts have the times of
-// one run, of 2026-12-25.
+// one run, of 2026-12-25. Program's larger changes use the main runs of
+// 2026-12-26, with the startup wait measured on #5405 (124 seconds).
 const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/first-run-owners.test.ts": 27,
   "tools/packages/host-outage.test.ts": 150,
-  "tools/packages/hub-program.test.ts": 32,
-  "tools/packages/hub-sources-program.test.ts": 141,
+  "tools/packages/hub-program.test.ts": 57,
+  "tools/packages/hub-first-start.test.ts": 46,
+  "tools/packages/hub-pause-program.test.ts": 117,
+  "tools/packages/hub-start-wait.test.ts": 124,
+  "tools/packages/hub-stop-flushes.test.ts": 79,
+  "tools/packages/hub-viewer-rows.test.ts": 3,
+  "tools/packages/hub-sources-program.test.ts": 110,
   "tools/packages/hub-connector-program.test.ts": 27,
   "tools/packages/hub-dispatch-program.test.ts": 10,
   "tools/packages/hub-shipped-routes.test.ts": 3,
   "tools/packages/hub-restore-bindings.test.ts": 3,
-  "tools/packages/hub-takeover-program.test.ts": 111,
+  "tools/packages/hub-takeover-program.test.ts": 114,
   "tools/packages/hub-merge-readiness.test.ts": 13,
-  "tools/packages/hub-retry.test.ts": 10,
+  "tools/packages/hub-retry.test.ts": 22,
   "tools/packages/hub-postgres-store.test.ts": 69,
   "tools/packages/hub-postgres-schema.test.ts": 26,
   "tools/packages/hub-postgres-storage-1.test.ts": 75,
@@ -152,7 +158,7 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/hub-postgres-redo.test.ts": 5,
   "tools/packages/postgres-own-databases.test.ts": 1,
   "tools/packages/agent-question.test.ts": 26,
-  "tools/packages/recovery-log/hub-start.test.ts": 67,
+  "tools/packages/recovery-log/hub-start.test.ts": 80,
   "tools/packages/recovery-log/postgres-checkpoint.test.ts": 6,
 };
 
