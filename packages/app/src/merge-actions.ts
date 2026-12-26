@@ -683,7 +683,7 @@ export class MergeActions {
       return [
         this.#cancelWish(workId, wish.requestId, wish.mode === "when-ready"),
       ];
-    const releases = mayOperate(this.#state)
+    const releases = mayOperate(this.#state, item.repoId)
       ? (item.releases ?? []).flatMap((release) => this.#releases(release))
       : [];
     return releases.length ? releases : this.#offer(item);
@@ -839,7 +839,7 @@ export class MergeActions {
       !!this.#retry,
       this.#allowed,
       this.#canCancel,
-      mayOperate(this.#state),
+      !!this.#target && mayOperate(this.#state, this.#target.repoId),
       this.#target?.url,
       this.#target?.unanswered,
     ]);

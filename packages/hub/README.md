@@ -2820,7 +2820,9 @@ Retry, hold, release and stop ask for `work.read` and `work.operate` in the
 repository of the work, on the page, with a token, from an agent and from a
 chat. So do starting work, publishing and answering a question. With
 `work.operate` alone each of the four is refused, in the same words for work
-that exists and for work that does not.
+that exists and for work that does not. The repeat of a recorded request takes
+both rights again before it gets its receipt, from a chat too. The page offers
+the four only on work of a repository where the person has both.
 
 A name starts with `front:` for someone the front verified, and the rest is
 the identity as the front reports it. A service is `service:` and a name of

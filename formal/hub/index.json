@@ -2402,10 +2402,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "3541457d059858654beda5d187e8582175784389fc96277ea66b968c531b43b8",
+      "specSha256": "b5707bc9ffe151b4402c46a9ab4df2377b3c6e5fb59b086c4576e0733852c3fb",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "The greeting names the optional work.list filters a reader of the whole fleet may ask for. It reads the same grant and adds no transition."
+      "unchangedReason": "The hello may also name, to a page that asks, the repositories where its person both reads and operates. It is read from the grant and changes nothing; the modelled transitions and guards do not name viewer rights and stay as they are"
     },
     {
       "id": "OP-VIEW-02",

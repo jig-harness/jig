@@ -667,12 +667,12 @@ test("who may act and not read is offered no retry, hold, release or stop", asyn
     unavailable: "held",
     releases: [{ workId: pull.workId, evidenceRevision: 1, holds: [bobs] }],
   } as unknown as MergeControl;
-  const may = async (capabilities: readonly string[]) => {
+  const may = async (capabilities: readonly string[], rights = {}) => {
+    const authority = { ...hello, capabilities, ...rights } as never;
     const card = await inbox([...capabilities], held, heldRow);
+    card.set([held], heldRow, { authority });
     const fixture = await writesFixture();
-    const state = fixture.set({
-      authority: { ...hello, capabilities } as never,
-    });
+    const state = fixture.set({ authority });
     const work = new HubActions(fixture.viewer);
     work.update(state, heldRow);
     let asks = 0;
@@ -705,7 +705,13 @@ test("who may act and not read is offered no retry, hold, release or stop", asyn
     false,
     false,
   ]);
-  expect(await may([...OPERATE, "work.merge"])).toEqual([true, true, true]);
+  const all = [...OPERATE, "work.merge"];
+  expect(await may(all)).toEqual([true, true, true]);
+  // Reads this repository and acts only in another, or in this one too.
+  const elsewhere = { repositories: [pull.repoId], operateRepositories: [] };
+  expect(await may(all, elsewhere)).toEqual([false, false, false]);
+  const here = { ...elsewhere, operateRepositories: [pull.repoId] };
+  expect(await may(all, here)).toEqual([true, true, true]);
 });
 
 test("a refused publication of a pull request keeps its number and title", () => {

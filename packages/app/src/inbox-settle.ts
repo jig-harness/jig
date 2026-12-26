@@ -48,12 +48,19 @@ export function pressOf(item: ViewerInboxItem | undefined): Press | undefined {
   }
 }
 
-export function mayPress(state: LiveState, press: Press): boolean {
+export function mayPress(
+  state: LiveState,
+  press: Press,
+  repoId: string,
+): boolean {
   const { authority } = state;
   if (!authority) return false;
   const { capabilities, principalKind } = authority;
   if (press === "Merge") return capabilities.includes("work.merge");
-  return mayOperate(state) && (press === "Retry" || principalKind === "human");
+  return (
+    mayOperate(state, repoId) &&
+    (press === "Retry" || principalKind === "human")
+  );
 }
 
 /** The request that settles the item, bound to what the item stands for. */
@@ -194,7 +201,7 @@ export class InboxSettlement {
     const { view, phase, scopeEpoch } = state;
     const row = item && view?.rows.get(item.workId);
     const key =
-      item && !row && phase === "live" && mayPress(state, "Retry")
+      item && !row && phase === "live" && mayPress(state, "Retry", item.repoId)
         ? JSON.stringify([scopeEpoch, item.inboxId, item.createdAtMs])
         : undefined;
     if (this.#rowRead?.key === key) return row ?? this.#rowRead?.row;

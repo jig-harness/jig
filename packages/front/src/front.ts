@@ -88,6 +88,7 @@ const PASSED = [
   "x-jig-hub-questions",
   "x-jig-inbox-replaced",
   "x-jig-instance-id",
+  "x-jig-operate-repositories",
   "x-jig-token-renewals",
   "x-jig-webhook-refusals",
   "x-jig-reviewer-health",

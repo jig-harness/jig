@@ -8,7 +8,7 @@ import { type HubClock, startDeadline } from "../clock.ts";
 import { type Outcome, failed, ok } from "../outcome.ts";
 import { sha256 } from "../viewer/authority.ts";
 import type { LiveViewerGrant } from "../viewer/ports.ts";
-import type { WorkRequests } from "../viewer/work-requests.ts";
+import { rightsRefusal, type WorkRequests } from "../viewer/work-requests.ts";
 import {
   CHAT_INTERACTION_RETENTION,
   type AdmittedInteraction,
@@ -450,11 +450,26 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
       readonly refusalCode?: BridgeFailureCode;
       readonly refusalReason?: string;
     },
-    principalId: string,
+    { link, grant }: { link: ChatIdentityLink; grant: LiveViewerGrant },
     signal: AbortSignal,
   ): Promise<BridgeActionOutcome | null> {
+    const { action } = envelope;
+    // A settled answer tells of the work, so it takes today's rights again.
+    if (record.status !== "pending" && action.kind !== "decision.answer") {
+      const access = toViewerAccess(config.instanceId, grant, action.repoId);
+      const refused = rightsRefusal(access, action.kind, action.repoId);
+      if (refused !== undefined)
+        return refuseAndReply(
+          envelope,
+          responder,
+          mapViewerFailure(refused.code),
+          refused.reason,
+          true,
+          signal,
+        );
+    }
     if (record.status === "done" && record.receipt !== undefined) {
-      if (record.receipt.attribution.principalId !== principalId) {
+      if (record.receipt.attribution.principalId !== link.principalId) {
         return refuseAndReply(
           envelope,
           responder,
@@ -534,7 +549,7 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
         envelope,
         responder,
         admitted.record,
-        authorized.link.principalId,
+        authorized,
         signal,
       );
       if (replayed !== null) return replayed;

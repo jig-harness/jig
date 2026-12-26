@@ -432,6 +432,61 @@ test("a press takes both rights in the repository, and groups never add them up"
   }
 });
 
+test("the repeat of a settled press takes both rights, and says no more than for absent work", async () => {
+  const { fx, grants, press } = await openBridge();
+  try {
+    const grant = grants.get("alice");
+    if (grant === undefined) throw new Error("Missing grant.");
+    const recorded = await press("alice", "recorded", hold);
+    expect(recorded.code).toBe("recorded");
+    // Held work is not tried again, which only a reader of the work is told.
+    const turnedDown = await press("alice", "turned-down", retry);
+    expect(turnedDown.code).toBe("work-stopped");
+    const part = (
+      repository: string,
+      capabilities: LiveViewerGrant["capabilities"],
+    ) => ({
+      repositories: [repository],
+      capabilities,
+      fleetScope: "none" as const,
+      visibleHostIds: [],
+      expiresAtMs: grant.expiresAtMs,
+    });
+    const cases: [string, LiveViewerGrant, string][] = [
+      ["acts", { ...grant, capabilities: ["work.operate"] }, "outside-scope"],
+      [
+        "reads-elsewhere",
+        {
+          ...grant,
+          repositories: ["sample/widgets", "sample/other"],
+          parts: [
+            part("sample/widgets", ["work.operate"]),
+            part("sample/other", ["work.read"]),
+          ],
+        },
+        "not-found",
+      ],
+    ];
+    for (const [name, changed, code] of cases) {
+      grants.set("alice", changed);
+      const absent = await press("alice", `${name}-absent`, {
+        ...hold,
+        workId: "work-order",
+      });
+      expect(absent.code).toBe(code);
+      expect(await press("alice", "recorded", hold)).toEqual(absent);
+      expect(await press("alice", "turned-down", retry)).toEqual(absent);
+    }
+    // The receipt is kept, and comes again with the rights.
+    grants.set("alice", grant);
+    expect(await press("alice", "recorded", hold)).toEqual(recorded);
+    expect(await press("alice", "turned-down", retry)).toEqual(turnedDown);
+    expect(workRequestLogCount(fx.entries)).toBe(1);
+  } finally {
+    fx.close();
+  }
+});
+
 test("a grant that ends before or during the press records nothing", async () => {
   const { fx, grants, press, onDecision } = await openBridge();
   try {

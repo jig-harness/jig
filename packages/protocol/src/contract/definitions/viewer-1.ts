@@ -738,6 +738,11 @@ export const viewerPart1 = {
               maxItems: 500,
             }),
           ),
+          operateRepositories: Type.Optional(
+            Type.Array(Type.Ref("common.schema.json#/$defs/repoSlug"), {
+              maxItems: 500,
+            }),
+          ),
           githubPickupLabel: Type.Optional(
             Type.String({ minLength: 1, maxLength: 64 }),
           ),
