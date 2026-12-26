@@ -21,8 +21,9 @@ import {
 import { trimmedClaimsOf, trimmedRelativesOf } from "./lineage.ts";
 import { contentDigest, digestOf, type Fields, fields } from "./model.ts";
 import { dayOf } from "./periods.ts";
+import { otherReport } from "./other-report.ts";
 import { type Change, changeOf, evidenceChanged } from "./publish.ts";
-import { claimsOf, otherReport } from "./samples.ts";
+import { claimsOf } from "./samples.ts";
 
 export type WorkResult = WorkResultRequest["payload"];
 type RunEvidence = NonNullable<WorkResult["runEvidence"]>;

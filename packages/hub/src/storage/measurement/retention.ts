@@ -4,7 +4,7 @@
 // reads are compared with it or later facts rest on it.
 import { type SQL, sql } from "drizzle-orm/sql";
 import type { Queries } from "../connection.ts";
-
+import { canonicalJson } from "../records.ts";
 import {
   type BoundaryReader,
   boundaryKey,
@@ -24,6 +24,7 @@ import {
   readEvidence,
 } from "./model.ts";
 import { lineageOf } from "./lineage.ts";
+import { countedFor } from "./other-report.ts";
 import { horizons } from "./periods.ts";
 import { progressOf } from "./publish.ts";
 import { checkDigest, isDisputed } from "./samples.ts";
@@ -42,7 +43,8 @@ interface Remains {
   readonly digest: string;
   readonly countedAtMs: number;
   readonly disputed: boolean;
-  /** The run it was about and the run above it, as `lineageOf` writes them. */
+  /** The run it was about, the run above it and what it counted for the other
+   * report of its attempt, as `lineageOf` writes them. */
   readonly lineage: string;
 }
 
@@ -131,6 +133,9 @@ interface Cut {
   readonly dailyMs: number;
 }
 
+const factKey = ({ source, eventId, revision }: Evidence) =>
+  canonicalJson([source, eventId, revision]);
+
 function trimFacts(
   tx: Queries,
   { partition, beforeMs, dailyMs }: Cut,
@@ -145,6 +150,8 @@ function trimFacts(
     sql`o.p=${partition} AND o.source NOT IN ('tracker','forge','ci') AND ${countedSql}<${beforeMs}
       AND ${newestSql} AND NOT ${kept} ${countedOrder} LIMIT ${BATCH}`,
   );
+  const going = new Set(old.map(factKey));
+  const stays = (fact: Evidence) => !going.has(factKey(fact));
   for (const fact of old) {
     const countedAtMs = countedAt(fact);
     // A day whose total has expired has nothing left to count twice.
@@ -156,7 +163,7 @@ function trimFacts(
         digest: contentDigest(fact),
         countedAtMs,
         disputed: isDisputed(fact),
-        lineage: lineageOf(fact),
+        lineage: lineageOf(fact, countedFor(tx, fact, stays)),
       });
     removeFact(tx, fact);
   }
