@@ -185,13 +185,20 @@ relies on it. A disk that fails again there refuses the start.
 
 With `recoveryCopyPath`, a second SQLite file on another disk keeps a
 synchronous copy of the log. Every append, erasure and fence move is synced in
-the copy before the Hub acknowledges it, and a copy that cannot be written
-stops the Hub. A start refuses a log that is behind its copy, because the
-database and log may have been rolled back together. A copy that misses only
-the last entries is brought up to date by the start. The Hub warns with
-`hub.recovery-copy` when the copy and the log share a file system. The copy
-covers a lost first disk, and `rebuild-log` makes the log again from it under
-a new recovery epoch.
+the copy before the Hub acknowledges it, and a copy that cannot be written stops
+the Hub. A start refuses a log that is behind its copy, because the database and
+log may have been rolled back together. A copy that misses only the last entries
+is brought up to date by the start. When the copy is damaged, empty or no log at
+all and no damage was found in the log itself, the start refuses with
+`log-invalid` and names the copy. The Hub checks the log's format and SQLite
+structure, entries, payloads and evidence after the copy fails its own check.
+If `recoveryCopyPath` is right, stop the Hub and move the copy and its
+`-wal`, `-shm` and `-note` files away. If `recoveryCopyPath` is a symbolic
+link, move the link away too. Run `provision` to make a new copy from the log.
+Do this only if neither the database nor the log was put back from a backup
+or a snapshot. The Hub warns with `hub.recovery-copy` when the copy and the log
+share a file system. The copy covers a lost first disk, and
+`rebuild-log` makes the log again from it under a new recovery epoch.
 
 Keep these rules, because no database server enforces them:
 
@@ -204,11 +211,16 @@ Keep these rules, because no database server enforces them:
 - **Run agents where they cannot open the log**, under another account or in
   an isolation without its directory. Whoever can write the log can rewrite
   what the Hub decided.
-- **Leave the file alone.** The Hub refuses it for good after it was copied
-  back or renamed, after its mode or owner changed, and after another program
-  wrote to it. Changing it back does not help. The
-  files beside it whose names begin with its name belong to it. Open it
-  only read-only, for example with `sqlite3 -readonly`.
+- **Leave the file alone.** Never write a backup over the recovery log in place.
+  If a move of the write-ahead log (`-wal`) into the main file is interrupted,
+  a backup taken since the last completed move can pass the checks on the
+  main file until another move finishes. Without a synchronous copy, the log
+  can then lose acknowledged changes without reporting the loss
+  ([#5395](https://github.com/jig-harness/jig/issues/5395)). The Hub normally
+  refuses a log that was copied back, renamed, written to by another program,
+  or had its mode or owner changed. The files beside it whose names begin with
+  its name belong to it. Open it only read-only, for example with
+  `sqlite3 -readonly`.
 - **Keep it on a local disk**, with more free space than the file that ends in
   `-wal` takes. The Hub moves that file into the log from time to time.
 
@@ -226,7 +238,7 @@ start.
 | `log-missing` | There is no log, or the database was used with another one. |
 | `log-leftovers` | A log that is gone left files at this path. If a kill or a power failure just ended the command that was making the log or its copy, and the file ending in `-note` is the only one there, move it away and run the command again. |
 | `log-exists` | Another `provision` was faster. |
-| `log-invalid` | The file is not a recovery log, or it is damaged. |
+| `log-invalid` | The file is not a recovery log, or it is damaged. The line names the synchronous copy when it fails its check and the log passes its own. |
 | `log-moved` | The log was made at another path. |
 | `log-replaced` | The file is not as the Hub left it. |
 | `log-older` | The log misses runs of this database. `restore` refuses it too. |
@@ -445,7 +457,9 @@ read, and refuses a file that exists. First it rehearses the restore of that
 file, which reads every entry of the recovery log: a log that lost or changed
 an entry is found now, not when you need the backup. If the Hub is too busy
 writing or restarts during the backup, `backup` refuses as `hub-busy` without
-writing the file; try again. Encrypt the file and
+writing the file; try again. It also checks the whole copy with SQLite's
+`integrity_check`, which takes some seconds for each gigabyte, and writes no file when the
+database [is damaged](#after-the-database-is-damaged). Encrypt the file and
 store it away from the Hub machine.
 The backup does not contain the recovery log, and cannot be restored without it.
 
@@ -628,6 +642,72 @@ the new generation, settles any effects it had already started, and claims new
 work once the quarantine ends; no dispatcher restart is needed. The restore
 does not write to a registry, so the generation in a source's own record stays
 as its owner left it.
+
+### After the database is damaged
+
+When the disk reports a write error at a commit, the Hub pauses with
+`storage-error`. The next start writes the database's write-ahead log to the
+disk again before it moves that log into the database, and so do `restore` and
+an upgrade by `provision`. While the disk still refuses, they refuse too and
+leave the database as it is.
+
+Releases before this one did not do that. A power failure during the start after
+such an error could leave a database whose pages or indexes do not fit each
+other. No start looks for that, since the check reads the whole file: a Hub can
+serve from a damaged index. `backup` refuses when the damage is in the data or
+its indexes. It checks its copy, which leaves unused pages out, so damage in
+those shows only in step 2.
+
+After a write error the log can hold a commit that is on no disk. Any program
+that opens the database to write, such as `sqlite3` without `-readonly`, moves
+that commit into the database when it closes, and a power failure then damages
+it. So do these steps in this order, as the service account. They need the
+`sqlite3` program (on Debian and Ubuntu the package `sqlite3`); if you can't
+install it, do step 1 and then step 6, which needs none:
+
+1. Stop the Hub, keep it from starting again by itself, and keep a copy of the
+   database with its `-wal` and `-run` files.
+2. Look at the whole file without changing it:
+
+   ```sh
+   sqlite3 -readonly /var/lib/hub/hub.sqlite 'PRAGMA integrity_check;'
+   ```
+
+   If the answer is `ok`, there is nothing to repair: start the Hub.
+3. Put a copy of the log that is on the disk in its place. Without a `-wal`
+   file, go on with step 4. Only if the last line is `done` is the copy on the
+   disk. Otherwise the disk still refuses: repair or replace it, mount its file
+   system again if it became read-only, and begin this step again.
+
+   ```sh
+   cd /var/lib/hub &&
+     cp -p hub.sqlite-wal hub.sqlite-wal.new &&
+     dd if=hub.sqlite-wal of=hub.sqlite-wal.new bs=1M conv=notrunc,fsync &&
+     mv hub.sqlite-wal.new hub.sqlite-wal &&
+     dd if=/dev/null of=hub.sqlite-wal conv=notrunc,fsync &&
+     echo done
+   ```
+
+   The second `dd` writes nothing into the log. It makes the disk take the new
+   name, and reports an error. This was tried on ext4; other file systems may
+   not promise it. Don't use `sync` instead: on some systems, such as Ubuntu
+   26.04, `sync` with a file name reports no error, and `sync -f` can report an
+   old one from before the disk was repaired.
+
+4. Make every index again and check the result:
+
+   ```sh
+   sqlite3 /var/lib/hub/hub.sqlite 'REINDEX; PRAGMA integrity_check;'
+   ```
+
+5. If the answer is `ok`, start the Hub and take a new backup.
+6. With any other answer or an error, put back a backup made before the damage,
+   or delete the database with its `-wal` and `-shm` files and `provision` a new
+   one. Then run `restore`, which replays from the recovery log what is missing,
+   as [Back up and restore](#back-up-and-restore) says.
+
+A backup that an earlier release made after the damage can carry it. Check one
+with `PRAGMA integrity_check` before you rely on it.
 
 ### Go back to a release with schema 12
 
@@ -1283,7 +1363,12 @@ exec /usr/bin/gh "$@"
 ```
 
 A wrapper with admission rules of its own is not checked by the host: keep it
-in step with `gh-calls.ts` by hand.
+in step with `gh-calls.ts` by hand, and update it together with the dispatcher.
+Two requests are easy to miss, because a release can change them without a new
+call: the text of the review-thread query, and the page size with which a
+follow-up reads an issue's comments (`issues/<n>/comments?per_page=50`). A
+wrapper that admits only the earlier form refuses repair rounds with review
+threads, or every follow-up of a GitHub issue.
 
 The dispatcher and everything it starts run in one systemd user unit:
 
@@ -2723,7 +2808,10 @@ Hub before its hosts: an older one gets the lease back without the time.
 
 Every comment and filed issue carries a hidden mark of its merge, so another
 attempt does not write it again. The marks need `publisher/mark-secret` in the
-dispatcher's directory. Keep that file when you move the host. The publication
+dispatcher's directory. Keep that file when you move the host. A filed issue
+counts only if the publisher's own account wrote it, so somebody who copies a
+mark into an issue changes nothing. If you give the publisher another account,
+issues that the earlier one filed no longer count. The publication
 record and terminal result show which writes landed and link to them. To undo
 a close, reopen the issue in its tracker. The Hub records the close against
 the merge and will leave the reopened issue open for that merge.
@@ -2864,11 +2952,22 @@ failure and leaves nothing. Neither does one whose dispatcher was killed.
 - **Size:** one input takes at most 64 KiB. What was shortened says `cut`.
 - **What is removed:** every value of the runner's sign-in, tokens and keys of
   known shapes, values named as a password or a token, and email addresses.
-  The text is then searched once more for any part of the sign-in, also broken
-  over lines or encoded. A text that may still hold one is dropped whole, and
+  Names stay: the name of a variable in a sign-in file, and the places of the
+  host's private files that it passes on to an agent. The text is then searched
+  once more for any part of the sign-in, also broken over lines, cut into
+  pieces or encoded. A text that may still hold one is dropped whole, and
   `dropped` says so. When the sign-in cannot be read, no text is kept. A secret
   of an unknown shape that the runner was not given, such as one that a
   repository's own test prints, is not recognized.
+- **A proxy's address** (`ANTHROPIC_BASE_URL` and the other `…_BASE_URL`
+  variables): its host stays in a kept text. Each part of its path that could
+  be a key counts as a credential and is masked, and a text that may still hold
+  one is dropped: every part of 8 signs or more but lower-case words of at most
+  15 letters joined by `-`, `_` or `.` (such as `anthropic-proxy`). So do a
+  login, a query and each of its values, and a fragment, which the host refuses
+  in an address anyway. A key in the host's name, one made of such words alone
+  and one in parts under 8 signs are not recognized: give a proxy its key in
+  the sign-in's token, not in the address.
 
 ### What a marked issue can wait for
 
@@ -3574,7 +3673,9 @@ Jira Cloud site.
 ### Reading issues from Jira Cloud
 
 Add `jira` to `sources` to read the issues of one Jira Cloud site. The Hub only
-reads Jira: it writes no label, comment or status there.
+reads Jira: it writes no label, comment or status there. Jira stays off until
+[#5412](https://github.com/jig-harness/jig/issues/5412) is closed: do not set
+`sources.jira` before then.
 
 ```json
 "jira": {

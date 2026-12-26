@@ -22,7 +22,6 @@ import {
   synchronousValue,
   validDigest,
 } from "../recovery-log/integrity.ts";
-import type { RecoveryResult } from "../recovery-log/port.ts";
 import { advanceBurnTip, verifyJournalExtension } from "./burn.ts";
 import {
   changed,
@@ -56,10 +55,10 @@ import {
 import {
   checkWorkReplay,
   conflict,
-  type grantStale,
   type KeyedRequest,
   replayIdentity,
   saveReplay,
+  type Signed,
   workAdmissionRefusal,
 } from "./replay.ts";
 import { spentEffectReceipt } from "./spent-effect-receipt.ts";
@@ -577,7 +576,7 @@ function newEffectRefusal(
 type SignUnderFence = <T>(
   emit: () => T,
   host?: Omit<CheckedHost, "nowMs">,
-) => Promise<RecoveryResult<T> | typeof grantStale>;
+) => Promise<Signed<T>>;
 
 export function effectOperations(
   mutate: RecoveryMutation,

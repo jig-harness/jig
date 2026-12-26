@@ -39,6 +39,7 @@ import { connectProvider, SIGN_IN_LOG_EVENTS } from "./provider-sign-in.ts";
 import { providerRefusalFor } from "./provider-policy.ts";
 import {
   ADOPTION_LOG_EVENTS,
+  adoptionTrackers,
   logAdoption,
   startAdoptions,
 } from "./adoptions.ts";
@@ -383,6 +384,7 @@ async function serve(
     releases,
     forge,
   } = intake ?? {};
+  const trackers = adoptionTrackers(issueSource);
   const rollout = rolloutOptions(config, hubDigest);
   let pushDelivery: PushDeliveryHandle | undefined;
   const getPushDelivery = () => pushDelivery;
@@ -435,7 +437,7 @@ async function serve(
       const views = {
         hub: authority,
         viewers: identity.viewers,
-        repositories: nativeRepositories,
+        repositories: trackers.repositories(nativeRepositories),
         now: clock.wallMs,
         positions: viewPositions({
           hub: authority,
@@ -465,7 +467,7 @@ async function serve(
       const viewReads = {
         ...workReadHandlers({
           ...views,
-          repositories: workRepositories,
+          repositories: trackers.repositories(workRepositories),
           roundRepositories: nativeRepositories,
           pickupLabels,
         }),
@@ -671,7 +673,7 @@ async function serve(
       startAdoptions({
         storage: authority,
         clock,
-        source: issueSource,
+        ...trackers.options,
         takeOver,
         onAnswer: logAdoption(logger),
         onDefect: () =>

@@ -110,7 +110,6 @@ export interface DispatchContext
   readonly lanes: ReturnType<typeof createLanes>;
   readonly challengeQuota: ReturnType<typeof createChallengeQuota>;
   readonly serviceWorker: boolean;
-  readonly accepting: () => boolean;
 }
 
 async function authenticate(
@@ -390,6 +389,9 @@ async function dispatchMessage(
     request.message,
   );
   if (!context.accepting()) throw new RequestRefusal("recovery-paused");
+  correlation.once =
+    route.audience !== "native" &&
+    route.contract.idempotencyClass === "at-most-once-no-retry";
   const answer =
     local ?? (await replyForRoute(context, request, route.name, correlation));
   return measureLoopWork(() => {

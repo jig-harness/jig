@@ -77,6 +77,7 @@ import {
 } from "./opencode.ts";
 import { openOpencodeGateway } from "./opencode-gateway.ts";
 import type { Prepared } from "./prepare.ts";
+import { PRIVATE_IN_HOME } from "./private-places.ts";
 import type { InstallationRecord, InstalledTool } from "./record.ts";
 import {
   errorName,
@@ -104,26 +105,6 @@ const SYSTEM_FILES = [
 ];
 const SYSTEM_TOPS = ["/bin", "/lib", "/lib32", "/lib64", "/sbin"];
 
-const PRIVATE_IN_HOME = [
-  ".aws",
-  ".claude",
-  ".claude.json",
-  ".codex",
-  ".config/gh",
-  ".config/git",
-  ".config/opencode",
-  ".docker",
-  ".git-credentials",
-  ".gitconfig",
-  ".gnupg",
-  ".jig/dispatcher",
-  ".jig/harness/installation.json",
-  ".kube",
-  ".local/share/opencode",
-  ".netrc",
-  ".npmrc",
-  ".ssh",
-];
 const PRIVATE_ON_HOST = [
   "/run/containerd",
   "/run/dbus",

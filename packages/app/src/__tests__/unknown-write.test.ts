@@ -126,6 +126,14 @@ test("the card says that a text is not known, and only of a write that has one",
   }
 });
 
+test("the card does not say a text is unknown when the write never began", async () => {
+  const { view, ready, text } = await card({ sentAtMs: null, text: null });
+  await ready();
+  expect(text()).toContain("Jig never let the machine begin it.");
+  expect(text()).not.toContain("Jig does not know the text");
+  view.dispose();
+});
+
 test("the card shows what was sent and what GitHub shows, and records that it arrived", async () => {
   const { view, ready, text, button, settled, leave } = await card();
   await ready();

@@ -37,75 +37,79 @@ type AwaitingMerge = ReturnType<
   RecoveredHubStorage["mergesAwaitingIssue"]
 >[number];
 
+const namespacesOf = (
+  source: IssueSource,
+  repositoryId: string,
+): readonly TrackerNamespace[] =>
+  trackerSources(source).flatMap((tracker) =>
+    tracker.issueNumbered
+      ? tracker.teams
+          .filter((team) =>
+            teamRepositories(team).some(
+              (repository) => repository.repositoryId === repositoryId,
+            ),
+          )
+          .map(({ teamId, key }) => ({
+            tracker,
+            teamId,
+            configuredKey: key?.toUpperCase(),
+            storageKey: `${tracker.organizationId}\0${teamId}`,
+          }))
+      : [],
+  );
+
+function configuredPartitions(
+  source: IssueSource,
+  repositoryId: string,
+): readonly string[] {
+  const partitions = [trackerPartition(source.forgeId)];
+  for (const tracker of trackerSources(source)) {
+    const mapped = tracker.teams.some((team) =>
+      teamRepositories(team).some(
+        (repository) => repository.repositoryId === repositoryId,
+      ),
+    );
+    if (mapped) partitions.push(trackerPartition(tracker.organizationId));
+  }
+  return [...new Set(partitions)];
+}
+
+/** What the trackers that can place issues in this repository have said so far. */
+export function trackerKeysFor(
+  source: IssueSource | undefined,
+  repositoryId: string,
+  byTeam: ReadonlyMap<string, TrackerKeys>,
+): TrackerKeys {
+  if (!source) return { prefixes: [], saidAtMs: Infinity };
+  const known = namespacesOf(source, repositoryId).map(
+    ({ storageKey, configuredKey }) => ({
+      said: byTeam.get(storageKey),
+      configuredKey,
+    }),
+  );
+  return {
+    prefixes: [
+      ...new Set(
+        known.flatMap(({ said, configuredKey }) => [
+          ...(configuredKey === undefined ? [] : [configuredKey]),
+          ...(said?.prefixes ?? []),
+        ]),
+      ),
+    ],
+    saidAtMs: Math.min(...known.map(({ said }) => said?.saidAtMs ?? -Infinity)),
+    partitions: configuredPartitions(source, repositoryId),
+  };
+}
+
 export function createAwaitedIssues(
   storage: Pick<RecoveredHubStorage, "mergesAwaitingIssue">,
   nowMs: () => number,
   onWaiting: (workId: string, refused: RefusedCommand) => void,
+  teamKeys: Map<string, TrackerKeys>,
 ) {
-  /** What the keys of each tracker namespace begin with, or did earlier, and
-   * when the Hub last asked. */
-  const teamKeys = new Map<string, TrackerKeys>();
   const asked = new Map<string, Asked>();
-
-  const namespacesOf = (
-    source: IssueSource,
-    repositoryId: string,
-  ): readonly TrackerNamespace[] =>
-    trackerSources(source).flatMap((tracker) =>
-      tracker.issueNumbered
-        ? tracker.teams
-            .filter((team) =>
-              teamRepositories(team).some(
-                (repository) => repository.repositoryId === repositoryId,
-              ),
-            )
-            .map(({ teamId, key }) => ({
-              tracker,
-              teamId,
-              configuredKey: key?.toUpperCase(),
-              storageKey: `${tracker.organizationId}\0${teamId}`,
-            }))
-        : [],
-    );
-
-  function configuredPartitions(
-    source: IssueSource,
-    repositoryId: string,
-  ): readonly string[] {
-    const partitions = [trackerPartition(source.forgeId)];
-    for (const tracker of trackerSources(source)) {
-      const mapped = tracker.teams.some((team) =>
-        teamRepositories(team).some(
-          (repository) => repository.repositoryId === repositoryId,
-        ),
-      );
-      if (mapped) partitions.push(trackerPartition(tracker.organizationId));
-    }
-    return [...new Set(partitions)];
-  }
-
-  function trackerKeys(source: IssueSource, repositoryId: string): TrackerKeys {
-    const known = namespacesOf(source, repositoryId).map(
-      ({ storageKey, configuredKey }) => ({
-        said: teamKeys.get(storageKey),
-        configuredKey,
-      }),
-    );
-    return {
-      prefixes: [
-        ...new Set(
-          known.flatMap(({ said, configuredKey }) => [
-            ...(configuredKey === undefined ? [] : [configuredKey]),
-            ...(said?.prefixes ?? []),
-          ]),
-        ),
-      ],
-      saidAtMs: Math.min(
-        ...known.map(({ said }) => said?.saidAtMs ?? -Infinity),
-      ),
-      partitions: configuredPartitions(source, repositoryId),
-    };
-  }
+  const trackerKeys = (source: IssueSource, repositoryId: string) =>
+    trackerKeysFor(source, repositoryId, teamKeys);
 
   /** Ask one tracker namespace for the issue with this key and read it. */
   async function readFrom(

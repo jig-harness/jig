@@ -114,8 +114,9 @@ export function openTrace(stateDir: string) {
     /** Tell the report at each of these times, until disposed. Two of them show
      * whether the test still moved. */
     tellAt(...timesMs: readonly number[]): Disposable {
+      // A report that is not due yet keeps no test process running.
       const timers = timesMs.map((ms) =>
-        setTimeout(() => console.error(report()), ms),
+        setTimeout(() => console.error(report()), ms).unref(),
       );
       return {
         [Symbol.dispose]() {

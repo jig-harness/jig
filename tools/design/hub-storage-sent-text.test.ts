@@ -162,3 +162,15 @@ test("the words of an owner's decision are never taken for a text", async () => 
     value: expect.any(Uint8Array),
   });
 });
+
+test("an unconsumed escalated reservation has no sent text", async () => {
+  using f = recoveryFixture();
+  const hub = await open(f);
+  using _hub = hub;
+  await reserveLaunch(hub);
+  f.db.run(
+    "UPDATE effect SET effect_kind='forge.write',target_body=?,status='escalated' WHERE reservation=?",
+    [reply, reservationId],
+  );
+  expect(await hub.readSentText(reservationId)).toBeUndefined();
+});

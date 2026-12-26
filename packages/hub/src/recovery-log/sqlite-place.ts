@@ -46,6 +46,14 @@ export class RecoveryLogFault extends Error {
   }
 }
 
+/** The synchronous copy is damaged or no log. No damage was found in the log itself. */
+export class UnusableCopy extends RecoveryLogFault {
+  constructor(copyPath: string, cause: unknown) {
+    super("log-invalid", copyPath, cause);
+    this.name = "UnusableCopy";
+  }
+}
+
 /** The fault behind an error of SQLite or of the file system. */
 export function faultOf(error: unknown, path: string): RecoveryLogFault {
   if (error instanceof RecoveryLogFault) return error;

@@ -1,6 +1,10 @@
 import type { Failure, HubStartupFailureCode } from "../server.ts";
 import type { LogFaultCode, RecoveryLogFault } from "../recovery-log/sqlite.ts";
-import { ForeignInstance } from "../storage/connection.ts";
+import { UnusableCopy } from "../recovery-log/sqlite-place.ts";
+import {
+  type DamagedDatabase,
+  ForeignInstance,
+} from "../storage/connection.ts";
 
 export type Code =
   | HubStartupFailureCode
@@ -47,7 +51,7 @@ const logHints: Readonly<Record<LogFaultCode, string>> = {
   "log-exists":
     "another command made this recovery log just now. Run again: main.js provision <configuration>",
   "log-leftovers":
-    "this file is left from a recovery log that is gone. If the log was only moved, put its directory back. Otherwise move this file away, and run again: main.js provision <configuration>",
+    "this file is left from a recovery log that is gone. If the log was only moved, put its directory back. Otherwise move this file away, and run the command again",
   "log-invalid": `this is not a recovery log, or it is damaged. Correct recoveryLogPath or recoveryCopyPath. If this is the Hub's log, stop. ${newHub}`,
   "log-moved":
     "this recovery log was made at another path and only works there. Name the original in recoveryLogPath, or move its whole directory back",
@@ -64,6 +68,9 @@ const logHints: Readonly<Record<LogFaultCode, string>> = {
   "log-unavailable":
     "the recovery log or its synchronous copy cannot be read or written. Check the disk, the directory and their permissions, and run this again",
 };
+
+const unusableCopyHint =
+  "this synchronous copy of the recovery log is damaged or no recovery log, and no damage was found in the log itself. If recoveryCopyPath names the wrong file, correct it. Otherwise do the following, but only if neither the database nor the log was put back from a backup or a snapshot, because only the copy could show what they miss then. Stop the Hub. Move this file and its -wal, -shm and -note files away and keep them. If recoveryCopyPath is a symbolic link, move the link away too. Run main.js provision <configuration> to make a new copy from the log, then start again";
 
 // Keep the original error for diagnosis. Only closed codes and the server's
 // fixed bind description may cross the command boundary.
@@ -85,9 +92,18 @@ export class Refusal extends Error {
   static busy(cause?: unknown, detail = busyHint) {
     return new Refusal("hub-busy", cause, detail);
   }
+  static damaged(path: string, cause: DamagedDatabase) {
+    return new Refusal(
+      "storage-unavailable",
+      cause,
+      `${path}: this database is damaged, so no backup was written. Keep the backups you have, stop the Hub, and follow the README's section "After the database is damaged"`,
+    );
+  }
   static log(fault: RecoveryLogFault, cause: unknown = fault) {
     const { code, path } = fault;
-    return new Refusal(code, cause, `${path}: ${logHints[code]}`);
+    const hint =
+      fault instanceof UnusableCopy ? unusableCopyHint : logHints[code];
+    return new Refusal(code, cause, `${path}: ${hint}`);
   }
   /** The Hub ends itself with this, so that its service manager starts it. */
   static pauseOver() {

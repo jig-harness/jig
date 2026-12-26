@@ -141,6 +141,7 @@ await follow(config, (hub, { now }) => {
   };
   return {
     ledger,
+    ownIssues: async () => new Set(),
     async measure({ workId, attempt }: Grant, measured: Measured) {
       note("measure", { workId, attempt, measured });
       // While this file exists, the Hub fails on every such report.

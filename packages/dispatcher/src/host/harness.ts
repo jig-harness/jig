@@ -396,7 +396,11 @@ export async function startHarness(
     }
   }
 
-  type OptionalFeature = "questions" | "followupQuestions" | "testPostgres";
+  type OptionalFeature =
+    | "questions"
+    | "followupQuestions"
+    | "testPostgres"
+    | "authorTrust";
   async function greet(
     more: { readonly managedMode: boolean } & Partial<
       Record<OptionalFeature, true>
