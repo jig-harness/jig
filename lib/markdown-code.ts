@@ -16,88 +16,61 @@
 // backtick pair in the source. Code spans inside verified link reference
 // definition labels and full reference link labels are also blanked when Bun
 // consumes their probe markers without leaking them into rendered output.
+//
+// Limit: a 999-byte hidden label (definition or full-reference key) with fewer
+// than 3 trimmable bytes outside backticks, brackets, escapes, and single
+// interior spaces cannot fit a 3-byte probe marker and stays unblanked.
 
-import {
-  applyInsertionsAndTrims,
-  keepOutline,
-  type LabelInsertion,
-  type MarkerCodec,
-  markAlphabet,
-  markerCodec,
-} from "./markdown-marks.ts";
 import {
   addDefinition,
   applyBlanks,
-  collectLinkRefs,
-  CONTAINERS,
-  FENCE_LINE,
+  applyInsertionsAndTrims,
+  bodyLinesOf,
+  closingFenceLineOf,
+  type CodeBlock,
+  type CodeRender,
+  EOL,
+  EOL_ALL,
+  exitsContainer,
   findLineIndex,
-  flattenLabel,
   isClosingFenceLine,
+  keepOutline,
+  type LabelInsertion,
   leadingBackslashes,
-  type LinkDef,
-  type LinkRefs,
+  fallbackIndentedReq,
+  lineBlankRange,
+  reqToStacks,
   MARKDOWN_OPTIONS,
   MAX_LABEL_LEN,
+  type MarkerCodec,
+  markAlphabet,
+  markerCodec,
+  mergeRanges,
+  opensFence,
+  overlapsMerged,
+  parseContainerPrefix,
+  parseFenceLine,
   planLabelTrims,
   prependDefinitions,
-  QUOTE_MARKERS,
-  type RefLabel,
+  RENDER_KINDS,
+  renderCodePass,
+  renderStructure,
   type SourceLine,
+  sourceLinesOf,
   type TrimRange,
   utf8Bytes,
+} from "./markdown-marks.ts";
+import {
+  collectLinkRefs,
+  flattenLabel,
+  type LinkDef,
+  type LinkRefs,
+  type RefLabel,
 } from "./markdown-refs.ts";
 
-// A line ending, by CommonMark: LF, CRLF or a lone CR. A CR is lone only when
-// no LF follows it, so backtracking can never split one CRLF into two endings.
-export const EOL = String.raw`(?:\r\n|\r(?!\n)|\n)`;
-const LINE_SPLIT = new RegExp(`(${EOL})`);
-const EOL_ALL = new RegExp(EOL, "g");
+export { EOL, MARKDOWN_OPTIONS, RENDER_KINDS };
 
-export { MARKDOWN_OPTIONS };
-
-/** Every node kind a `Bun.markdown.render` callback table handles besides `text`. */
-export const RENDER_KINDS = [
-  "heading",
-  "paragraph",
-  "blockquote",
-  "code",
-  "list",
-  "listItem",
-  "hr",
-  "table",
-  "thead",
-  "tbody",
-  "tr",
-  "th",
-  "td",
-  "html",
-  "strong",
-  "emphasis",
-  "link",
-  "image",
-  "codespan",
-  "strikethrough",
-] as const;
-
-const RAW_REF = /\0(\d+)\0/g;
 const CONTAINER_PREFIX = /^[ \t]*(?:>[ \t]*|(?:[-+*]|\d{1,9}[.)])[ \t]+)(.*)$/;
-const FENCE_OPEN_INFO = new RegExp(
-  String.raw`^${CONTAINERS}(?:\`{3,}|~{3,})[ \t]*(\S.*)$`,
-);
-const LINE_PREFIX_BEFORE_FENCE = new RegExp(`^${CONTAINERS}$`);
-
-interface CodeBlock {
-  text: string;
-  language: string;
-}
-
-interface CodeRender {
-  outline: string;
-  codes: CodeBlock[];
-  spans: string[];
-  seenIds: Set<number>;
-}
 
 interface BacktickRun {
   start: number;
@@ -116,118 +89,6 @@ const SITE_ORDER: Record<MarkSite["kind"], number> = {
   span: 1,
   "code-line": 2,
 };
-
-function formatMeta(
-  meta: Record<string, unknown> | undefined,
-  strip: (text: string) => string,
-): string {
-  const kept: [string, unknown][] = [];
-  for (const [name, value] of Object.entries(meta ?? {})) {
-    const shown = typeof value === "string" ? strip(value) : value;
-    if (shown !== undefined && shown !== "") kept.push([name, shown]);
-  }
-  return JSON.stringify(kept);
-}
-
-function renderCodePass(
-  markdown: string,
-  strip: (text: string) => string,
-  readIds?: (text: string) => number[],
-): CodeRender {
-  const codes: CodeBlock[] = [];
-  const spans: string[] = [];
-  const seenIds = new Set<number>();
-  const noteIds = (value: string): void => {
-    if (!readIds) return;
-    for (const id of readIds(value)) seenIds.add(id);
-  };
-  // CommonMark replaces U+0000 with U+FFFD before invoking callbacks, so
-  // `\0<id>\0` uniquely identifies raw `text` chunks inside `codespan`/`code`.
-  const raws: string[] = [];
-  const resolveRaw = (rendered: string): string =>
-    rendered.replace(RAW_REF, (_, id: string) => raws[Number(id)] ?? "");
-  const resolveStripped = (rendered: string): string =>
-    rendered.replace(RAW_REF, (_, id: string) => strip(raws[Number(id)] ?? ""));
-  const callbacks: Record<
-    string,
-    (children: string | undefined, meta?: Record<string, unknown>) => string
-  > = {
-    text: (children) => {
-      const value = children ?? "";
-      noteIds(value);
-      return `\0${raws.push(value) - 1}\0`;
-    },
-  };
-  for (const kind of RENDER_KINDS) {
-    callbacks[kind] = (children, meta) => {
-      if (readIds && meta)
-        for (const value of Object.values(meta))
-          if (typeof value === "string") noteIds(value);
-      return `<${kind} ${formatMeta(meta, strip)}>${resolveStripped(children ?? "")}</${kind}>`;
-    };
-  }
-  callbacks.html = (children) => {
-    const raw = resolveRaw(children ?? "");
-    noteIds(raw);
-    return `<html []>${strip(raw)}</html>`;
-  };
-  callbacks.codespan = (children) => {
-    const raw = resolveRaw(children ?? "");
-    noteIds(raw);
-    spans.push(raw);
-    return `<codespan>${JSON.stringify(strip(raw).trim())}</codespan>`;
-  };
-  callbacks.code = (children, meta) => {
-    const raw = resolveRaw(children ?? "");
-    noteIds(raw);
-    const language = typeof meta?.language === "string" ? meta.language : "";
-    noteIds(language);
-    codes.push({ text: raw, language });
-    return `<code ${JSON.stringify(strip(language))}>${JSON.stringify(strip(raw))}</code>`;
-  };
-  const outline = resolveStripped(
-    Bun.markdown.render(
-      markdown,
-      callbacks as Parameters<typeof Bun.markdown.render>[1],
-      MARKDOWN_OPTIONS,
-    ),
-  );
-  return { outline, codes, spans, seenIds };
-}
-
-function renderStructure(markdown: string): string {
-  const callbacks: Record<
-    string,
-    (children: string | undefined, meta?: Record<string, unknown>) => string
-  > = {
-    text: () => "",
-  };
-  for (const kind of RENDER_KINDS) {
-    callbacks[kind] = (children, meta) =>
-      `<${kind} ${formatMeta(meta, (t) => t)}>${children ?? ""}</${kind}>`;
-  }
-  callbacks.codespan = () => "<codespan/>";
-  callbacks.code = (_children, meta) =>
-    `<code ${JSON.stringify(typeof meta?.language === "string" ? meta.language : "")}/>`;
-  return Bun.markdown.render(
-    markdown,
-    callbacks as Parameters<typeof Bun.markdown.render>[1],
-    MARKDOWN_OPTIONS,
-  );
-}
-
-function sourceLinesOf(content: string): SourceLine[] {
-  const parts = content.split(LINE_SPLIT);
-  const lines: SourceLine[] = [];
-  let offset = 0;
-  for (let i = 0; i < parts.length; i += 2) {
-    const text = parts[i] ?? "";
-    const ending = parts[i + 1] ?? "";
-    lines.push({ start: offset, end: offset + text.length, text });
-    offset += text.length + ending.length;
-  }
-  return lines;
-}
 
 function matchesCodeLine(text: string, needed: Set<string>): boolean {
   let rest = text;
@@ -449,13 +310,23 @@ function unmarkedSpanRanges(
   taken: [number, number][],
 ): [number, number][] {
   const left = unmarkedSpanTexts(rendered, sites, codec);
+  const mergedTaken = mergeRanges(taken);
   const ranges: [number, number][] = [];
+  let maxAddedEnd = -1;
   for (let i = 0; i < runs.length && left.size > 0; i++) {
     if (rendered.seenIds.has(i)) continue;
-    const range = freeSpanRange(content, runs, i, [...taken, ...ranges]);
-    if (range === undefined) continue;
+    const range = spanRange(content, runs, i);
+    if (
+      range === undefined ||
+      range[0] < maxAddedEnd ||
+      overlapsMerged(range[0], range[1], mergedTaken)
+    )
+      continue;
     const text = spanContent(content, range, runs[i] as BacktickRun);
-    if (takeOne(left, text)) ranges.push(range);
+    if (takeOne(left, text)) {
+      ranges.push(range);
+      if (range[1] > maxAddedEnd) maxAddedEnd = range[1];
+    }
   }
   return ranges;
 }
@@ -482,19 +353,6 @@ function takeOne(counts: Map<string, number>, key: string): boolean {
   if (count > 1) counts.set(key, count - 1);
   else counts.delete(key);
   return true;
-}
-
-/** The span the run at `index` opens, unless it overlaps a range in `taken`. */
-function freeSpanRange(
-  content: string,
-  runs: BacktickRun[],
-  index: number,
-  taken: [number, number][],
-): [number, number] | undefined {
-  const range = spanRange(content, runs, index);
-  if (range === undefined) return undefined;
-  const [a, b] = range;
-  return taken.some(([start, end]) => a < end && b > start) ? undefined : range;
 }
 
 function collectDefSpanRanges(
@@ -536,7 +394,7 @@ function collectSpanSites(
     const after = content.slice(run.end, line.end);
     const fenceShaped =
       run.end - run.start >= 3 &&
-      LINE_PREFIX_BEFORE_FENCE.test(before) &&
+      parseContainerPrefix(before).end === before.length &&
       (after.trim() === "" || !after.includes("`"));
     sites.push({ at: run.end, kind: "span", index: i, fallback: fenceShaped });
   }
@@ -556,22 +414,20 @@ function fenceInfoSite(
   index: number,
   bodyless: boolean,
 ): MarkSite | undefined {
-  const info = FENCE_OPEN_INFO.exec(line.text);
-  if (info?.[1] !== undefined)
+  const fence = parseFenceLine(line.text);
+  if (fence === undefined) return undefined;
+  let pos = 0;
+  while (fence.info[pos] === " " || fence.info[pos] === "\t") pos += 1;
+  if (pos < fence.info.length)
     return {
-      at: line.end - info[1].length,
+      at: line.start + fence.markStart + fence.mark.length + pos,
       kind: "fence-info",
       index,
       fallback: false,
     };
-  if (bodyless && FENCE_LINE.exec(line.text)?.[2]?.trim() === "")
-    return {
-      at: line.end,
-      kind: "fence-info",
-      index,
-      fallback: false,
-    };
-  return undefined;
+  return bodyless
+    ? { at: line.end, kind: "fence-info", index, fallback: true }
+    : undefined;
 }
 
 function collectCodeSites(
@@ -580,9 +436,11 @@ function collectCodeSites(
 ): MarkSite[] {
   if (blocks.length === 0) return [];
   const needed = neededCodeLines(blocks);
-  // A block with no nonblank body line has no code line to mark, so its
-  // bare opening fence is marked as an info string instead.
-  const bodyless = blocks.some((block) => block.text.trim() === "");
+  // A bare block with no nonblank body line has neither an info string nor a
+  // code line to mark, so bare fences are tried as fallback info-string sites.
+  const bodyless = blocks.some(
+    (block) => block.text.trim() === "" && block.language.trim() === "",
+  );
   const sites: MarkSite[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] as SourceLine;
@@ -630,10 +488,6 @@ function hasUnmarkedSpan(
   );
 }
 
-function insideAny(at: number, ranges: [number, number][]): boolean {
-  return ranges.some(([start, end]) => at > start && at <= end);
-}
-
 /**
  * The marked render that keeps the most sites. A marker in a definition's
  * label, or in the label of a full reference, stops the two matching, and
@@ -642,12 +496,160 @@ function insideAny(at: number, ranges: [number, number][]): boolean {
  * beside the sites already kept: tried first they would spend the bounded
  * number of renders on markers that cannot stay.
  */
+function blockStatus(
+  lines: SourceLine[],
+  sites: MarkSite[],
+  codec: MarkerCodec,
+  plain: CodeRender,
+  rendered: CodeRender | undefined,
+  openFenceReqs: Map<number, number[]>,
+): { hasUnmarked: boolean; claimed: Set<number> } {
+  const claimed = new Set<number>();
+  if (plain.codes.length === 0) return { hasUnmarked: false, claimed };
+  if (rendered === undefined) return { hasUnmarked: true, claimed };
+  let hasUnmarked = false;
+  const closedFenceLines = new Set<number>();
+  for (const block of rendered.codes) {
+    const bodyLines = bodyLinesOf(block.text);
+    const firstBodyLine = markBodyLines(sites, codec, bodyLines);
+    const openFenceLine = openFenceLineOf(
+      lines,
+      sites,
+      codec,
+      block.language,
+      firstBodyLine,
+      closedFenceLines,
+      openFenceReqs,
+    );
+    if (openFenceLine === undefined && firstBodyLine === undefined) {
+      hasUnmarked = true;
+      continue;
+    }
+    if (openFenceLine === undefined) continue;
+    claimed.add(openFenceLine);
+    for (let j = 0; j < bodyLines.length; j++)
+      claimed.add(openFenceLine + 1 + j);
+    const closeLine = closingFenceLineOf(
+      lines,
+      openFenceLine,
+      bodyLines.length,
+      openFenceReqs,
+    );
+    if (closeLine !== undefined) {
+      claimed.add(closeLine);
+      closedFenceLines.add(closeLine);
+    }
+  }
+  return { hasUnmarked, claimed };
+}
+
+function splitSiteIds(
+  sites: MarkSite[],
+  unrendered: [number, number][],
+): { primaryIds: number[]; spanLaterIds: number[]; bareFenceIds: number[] } {
+  const primaryIds: number[] = [];
+  const spanLaterIds: number[] = [];
+  const bareFenceIds: number[] = [];
+  const hidden = mergeRanges(unrendered);
+  for (let id = 0; id < sites.length; id++) {
+    const site = sites[id] as MarkSite;
+    if (site.kind === "fence-info" && site.fallback) bareFenceIds.push(id);
+    else if (site.fallback || overlapsMerged(site.at - 1, site.at, hidden))
+      spanLaterIds.push(id);
+    else primaryIds.push(id);
+  }
+  return { primaryIds, spanLaterIds, bareFenceIds };
+}
+
+function stepBareFenceParity(
+  text: string,
+  open: { mark: string; req: number[] } | undefined,
+  reqOfLine: number[] | undefined,
+): { closed: boolean; next: { mark: string; req: number[] } | undefined } {
+  const fence = parseFenceLine(text);
+  if (fence === undefined) return { closed: false, next: open };
+  const active =
+    open !== undefined && !exitsContainer(text, fence.prefix, open.req)
+      ? open
+      : undefined;
+  if (active !== undefined && isClosingFenceLine(text, active.mark, active.req))
+    return { closed: true, next: undefined };
+  if (active !== undefined) return { closed: false, next: active };
+  const req = reqOfLine ?? fence.prefix.listStacks.map((s) => s.at(-1) ?? 0);
+  return { closed: false, next: { mark: fence.mark, req } };
+}
+
+function partitionBareFenceIds(
+  lines: SourceLine[],
+  sites: MarkSite[],
+  bareIds: number[],
+  claimed: Set<number>,
+  openFenceReqs: Map<number, number[]>,
+): { openers: number[]; closers: number[] } {
+  const openers: number[] = [];
+  const closers: number[] = [];
+  let open: { mark: string; req: number[] } | undefined;
+  for (const id of bareIds) {
+    const lineIndex = (sites[id] as MarkSite).index;
+    if (claimed.has(lineIndex)) continue;
+    const step = stepBareFenceParity(
+      lines[lineIndex]?.text ?? "",
+      open,
+      openFenceReqs.get(lineIndex),
+    );
+    open = step.next;
+    (step.closed ? closers : openers).push(id);
+  }
+  return { openers, closers };
+}
+
+function tryBareFences(
+  ctx: {
+    lines: SourceLine[];
+    sites: MarkSite[];
+    codec: MarkerCodec;
+    plain: CodeRender;
+    openFenceReqs: Map<number, number[]>;
+  },
+  bareFenceIds: number[],
+  getBest: () => CodeRender | undefined,
+  extend: (ids: number[]) => void,
+): void {
+  if (bareFenceIds.length === 0) return;
+  const { lines, sites, codec, plain, openFenceReqs } = ctx;
+  const status = blockStatus(
+    lines,
+    sites,
+    codec,
+    plain,
+    getBest(),
+    openFenceReqs,
+  );
+  if (!status.hasUnmarked) return;
+  const { openers, closers } = partitionBareFenceIds(
+    lines,
+    sites,
+    bareFenceIds,
+    status.claimed,
+    openFenceReqs,
+  );
+  if (openers.length > 0) extend(openers);
+  if (
+    closers.length > 0 &&
+    blockStatus(lines, sites, codec, plain, getBest(), openFenceReqs)
+      .hasUnmarked
+  )
+    extend(closers);
+}
+
 function renderWithMarks(
   content: string,
   plain: CodeRender,
+  lines: SourceLine[],
   sites: MarkSite[],
   codec: MarkerCodec,
   refs: LinkRefs,
+  confirmed: [number, number][],
 ): CodeRender | undefined {
   let baseStructure: string | undefined;
   const structure = (): string => {
@@ -664,25 +666,23 @@ function renderWithMarks(
     kept = ids;
     return rendered;
   };
-  const unrendered: [number, number][] = [
-    ...refs.defLabels,
-    ...refs.fullRefLabels.map((l): [number, number] => [
-      l.labelStart,
-      l.labelEnd,
-    ]),
-  ];
-  const primaryIds: number[] = [];
-  const laterIds: number[] = [];
-  for (let id = 0; id < sites.length; id++) {
-    const site = sites[id] as MarkSite;
-    const later = site.fallback || insideAny(site.at, unrendered);
-    (later ? laterIds : primaryIds).push(id);
-  }
-  keepOutline(primaryIds, tryIds);
-  if (laterIds.length > 0 && hasUnmarkedSpan(plain, best, sites, codec)) {
+  const extend = (ids: number[]): void => {
     const base = kept;
-    keepOutline(laterIds, (ids) => tryIds([...base, ...ids]));
-  }
+    keepOutline(ids, (more) => tryIds([...base, ...more]));
+  };
+  const { primaryIds, spanLaterIds, bareFenceIds } = splitSiteIds(sites, [
+    ...refs.defLabels,
+    ...confirmed,
+  ]);
+  keepOutline(primaryIds, tryIds);
+  if (spanLaterIds.length > 0 && hasUnmarkedSpan(plain, best, sites, codec))
+    extend(spanLaterIds);
+  tryBareFences(
+    { lines, sites, codec, plain, openFenceReqs: refs.openFenceReqs },
+    bareFenceIds,
+    () => best,
+    extend,
+  );
   return best;
 }
 
@@ -723,19 +723,18 @@ function collectSpanRanges(
   return ranges;
 }
 
-function lineBlankRange(
+function matchesTrackedOpener(
   lines: SourceLine[],
-  lineIndex: number,
-): [number, number] | undefined {
-  const line = lines[lineIndex];
-  if (line === undefined) return undefined;
-  const start = line.start + (QUOTE_MARKERS.exec(line.text)?.[0].length ?? 0);
-  return line.end > start ? [start, line.end] : undefined;
-}
-
-function bodyLinesOf(text: string): string[] {
-  if (text.endsWith("\n")) return text.slice(0, -1).split("\n");
-  return text ? text.split("\n") : [];
+  firstBodyLine: number,
+  info: string,
+  openFenceReqs: Map<number, number[]>,
+): boolean {
+  const req = openFenceReqs.get(firstBodyLine - 1);
+  if (req === undefined) return false;
+  const body = lines[firstBodyLine]?.text ?? "";
+  if (exitsContainer(body, parseContainerPrefix(body, reqToStacks(req)), req))
+    return false;
+  return opensFence(lines[firstBodyLine - 1]?.text ?? "", info);
 }
 
 function openFenceLineOf(
@@ -745,6 +744,7 @@ function openFenceLineOf(
   language: string,
   firstBodyLine: number | undefined,
   closedFenceLines: Set<number>,
+  openFenceReqs: Map<number, number[]>,
 ): number | undefined {
   const langId = codec.readStart(language);
   const langSite = langId === undefined ? undefined : sites[langId];
@@ -755,52 +755,31 @@ function openFenceLineOf(
     closedFenceLines.has(firstBodyLine - 1)
   )
     return undefined;
-  const above = lines[firstBodyLine - 1]?.text ?? "";
-  return opensFence(above, codec.strip(language))
+  return matchesTrackedOpener(
+    lines,
+    firstBodyLine,
+    codec.strip(language),
+    openFenceReqs,
+  )
     ? firstBodyLine - 1
     : undefined;
-}
-
-/**
- * Whether `text` can be the opening fence of a block in `language`: a fence's
- * language is its info string's first word, so a fence-shaped line whose first
- * word differs (prose above an indented block) opens none.
- */
-function opensFence(text: string, language: string): boolean {
-  const fence = FENCE_LINE.exec(text);
-  return (
-    fence !== null && (fence[2] ?? "").trim().split(/[ \t]/)[0] === language
-  );
 }
 
 function markBodyLines(
   sites: MarkSite[],
   codec: MarkerCodec,
   bodyLines: string[],
-  pushLine: (lineIndex: number) => void,
+  pushLine?: (lineIndex: number) => void,
 ): number | undefined {
   let firstBodyLine: number | undefined;
   for (let j = 0; j < bodyLines.length; j++) {
     const id = codec.readEnd(bodyLines[j] ?? "");
     const site = id === undefined ? undefined : sites[id];
     if (site?.kind !== "code-line") continue;
-    pushLine(site.index);
+    pushLine?.(site.index);
     if (firstBodyLine === undefined) firstBodyLine = site.index - j;
   }
   return firstBodyLine;
-}
-
-function closingFenceLineOf(
-  lines: SourceLine[],
-  openFenceLine: number,
-  bodyLength: number,
-): number | undefined {
-  const openMark = FENCE_LINE.exec(lines[openFenceLine]?.text ?? "")?.[1];
-  const candidate = openFenceLine + 1 + bodyLength;
-  if (openMark === undefined || candidate >= lines.length) return undefined;
-  return isClosingFenceLine(lines[candidate]?.text ?? "", openMark)
-    ? candidate
-    : undefined;
 }
 
 function collectBlockRanges(
@@ -808,16 +787,17 @@ function collectBlockRanges(
   sites: MarkSite[],
   codec: MarkerCodec,
   blocks: CodeBlock[],
+  refs: LinkRefs,
 ): [number, number][] {
   const ranges: [number, number][] = [];
-  const pushLine = (lineIndex: number): void => {
-    const range = lineBlankRange(lines, lineIndex);
+  const pushLine = (lineIndex: number, req: readonly number[]): void => {
+    const range = lineBlankRange(lines, lineIndex, req);
     if (range !== undefined) ranges.push(range);
   };
   const closedFenceLines = new Set<number>();
   for (const block of blocks) {
     const bodyLines = bodyLinesOf(block.text);
-    const firstBodyLine = markBodyLines(sites, codec, bodyLines, pushLine);
+    const firstBodyLine = markBodyLines(sites, codec, bodyLines);
     const openFenceLine = openFenceLineOf(
       lines,
       sites,
@@ -825,16 +805,33 @@ function collectBlockRanges(
       block.language,
       firstBodyLine,
       closedFenceLines,
+      refs.openFenceReqs,
     );
-    if (openFenceLine === undefined) continue;
-    pushLine(openFenceLine);
+    if (openFenceLine === undefined) {
+      markBodyLines(sites, codec, bodyLines, (lineIndex) =>
+        pushLine(
+          lineIndex,
+          refs.indentedCodeReqs.get(lineIndex) ??
+            fallbackIndentedReq(lines[lineIndex]?.text ?? ""),
+        ),
+      );
+      continue;
+    }
+    const req = refs.openFenceReqs.get(openFenceLine) ??
+      parseFenceLine(lines[openFenceLine]?.text ?? "")?.prefix.listStacks.map(
+        (stack) => stack.at(-1) ?? 0,
+      ) ?? [0];
+    pushLine(openFenceLine, req);
+    for (let j = 0; j < bodyLines.length; j++)
+      pushLine(openFenceLine + 1 + j, req);
     const closeLine = closingFenceLineOf(
       lines,
       openFenceLine,
       bodyLines.length,
+      refs.openFenceReqs,
     );
     if (closeLine !== undefined) {
-      pushLine(closeLine);
+      pushLine(closeLine, req);
       closedFenceLines.add(closeLine);
     }
   }
@@ -960,7 +957,9 @@ export function blankCode(content: string): string {
   const refs = collectLinkRefs(content, lines);
   if (!hasVisibleCode && refs.defLabels.length === 0) return content;
 
-  const ranges: [number, number][] = [];
+  const confirmed =
+    refs.defLabels.length > 0 ? verifyHiddenLabels(content, plain, refs) : [];
+  const ranges: [number, number][] = collectDefSpanRanges(content, confirmed);
   if (hasVisibleCode) {
     const runs = plain.spans.length > 0 ? backtickRuns(content) : [];
     const sites = [
@@ -973,21 +972,28 @@ export function blankCode(content: string): string {
         sites.length,
         "blankCode: the file holds every Private Use Area character, so code offsets cannot be marked",
       );
-      const rendered = renderWithMarks(content, plain, sites, codec, refs);
+      const rendered = renderWithMarks(
+        content,
+        plain,
+        lines,
+        sites,
+        codec,
+        refs,
+        confirmed,
+      );
       if (rendered !== undefined) {
         ranges.push(
           ...collectSpanRanges(content, runs, sites, codec, rendered.spans),
-          ...collectBlockRanges(lines, sites, codec, rendered.codes),
+          ...collectBlockRanges(lines, sites, codec, rendered.codes, refs),
         );
         ranges.push(
-          ...unmarkedSpanRanges(content, runs, rendered, sites, codec, ranges),
+          ...unmarkedSpanRanges(content, runs, rendered, sites, codec, [
+            ...ranges,
+            ...confirmed,
+          ]),
         );
       }
     }
-  }
-  if (refs.defLabels.length > 0) {
-    const confirmed = verifyHiddenLabels(content, plain, refs);
-    ranges.push(...collectDefSpanRanges(content, confirmed));
   }
   return applyBlanks(content, ranges);
 }

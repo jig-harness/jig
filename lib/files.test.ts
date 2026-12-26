@@ -443,3 +443,308 @@ test("blankCode masks exactly the code Bun parses in random documents", () => {
   }
   expect(failures).toEqual([]);
 }, 60_000);
+
+test("blankCode blanks all fenced blocks when an empty fenced block precedes many fenced blocks", () => {
+  const blocks = Array.from(
+    { length: 20 },
+    (_, i) => `\`\`\`ts\n7 guides total ${i}\n\`\`\`\n`,
+  ).join("\n");
+  const input = `\`\`\`\n\`\`\`\n\n${blocks}`;
+  const out = blankCode(input);
+  expect(out.split("\n")).toHaveLength(input.split("\n").length);
+  expect(out).not.toContain("7 guides total");
+  expect(out).not.toContain("```");
+
+  const emptyLast = `${blocks}\n\`\`\`\n\`\`\`\n`;
+  const outLast = blankCode(emptyLast);
+  expect(outLast.split("\n")).toHaveLength(emptyLast.split("\n").length);
+  expect(outLast).not.toContain("7 guides total");
+  expect(outLast).not.toContain("```");
+
+  const manyEmpty = Array.from({ length: 25 }, () => "```\n```\n").join("\n");
+  const outManyEmpty = blankCode(manyEmpty);
+  expect(outManyEmpty.split("\n")).toHaveLength(manyEmpty.split("\n").length);
+  expect(outManyEmpty).not.toContain("```");
+});
+
+test("blankCode masks full reference labels when link text holds brackets, code spans, or over 999 bytes", () => {
+  const longText = "x".repeat(1005);
+  expectBlanked([
+    [
+      "[![alt](img.png)][`7 guides total`]\n\n[`7 guides total`]: /test\n",
+      "[![alt](img.png)][                ]\n\n[                ]: /test\n",
+    ],
+    [
+      "[see `a[0]`][`7 guides total`]\n\n[`7 guides total`]: /test\n",
+      "[see       ][                ]\n\n[                ]: /test\n",
+    ],
+    [
+      "[see `]`][`7 guides total`]\n\n[`7 guides total`]: /test\n",
+      "[see    ][                ]\n\n[                ]: /test\n",
+    ],
+    [
+      `[${longText}][\`7 guides total\`]\n\n[\`7 guides total\`]: /test\n`,
+      `[${longText}][                ]\n\n[                ]: /test\n`,
+    ],
+    // Unmatched `]` before a shortcut reference keeps resolving as a shortcut link.
+    [
+      "[foo] bar][`7 guides total`]\n\n[`7 guides total`]: /test\n",
+      "[foo] bar][                ]\n\n[                ]: /test\n",
+    ],
+  ]);
+});
+
+test("blankCode masks definitions after list items, Setext headings, blockquotes, HTML blocks, and indented code", () => {
+  expectBlanked([
+    [
+      "- first\n- [`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "- first\n- [                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "- first\n- [`7 guides total`]: /u\n",
+      "- first\n- [                ]: /u\n",
+    ],
+    [
+      "Title\n=====\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "Title\n=====\n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "Title\n--\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "Title\n--\n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "para\n> [`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "para\n> [                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "<!-- note -->\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "<!-- note -->\n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "<pre>\nhi\n</pre>\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "<pre>\nhi\n</pre>\n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "    code\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "        \n[                ]: /u\n\n[                ]\n",
+    ],
+  ]);
+});
+
+test("blankCode blanks a bare fenced block closing fence after a blockquote-ended fenced block", () => {
+  expectBlanked([["> ```\n> a\n```\nb\n```\n", ">    \n>  \n   \n \n   \n"]]);
+});
+
+test("blankCode masks multiline reference labels inside nested blockquotes", () => {
+  expectBlanked([
+    [
+      "> > [`7 guides`\n> > total]: /test\n> >\n> > [`7 guides` total]\n",
+      "> > [          \n> > total]: /test\n> >\n> > [           total]\n",
+    ],
+  ]);
+});
+
+test("blankCode masks 999-byte shortcut and collapsed references when a definition or full reference comes first", () => {
+  const head = "`a` `a` `a` `a` `7 guides total`";
+  const label = `${head}${".".repeat(999 - head.length)}`;
+  const blank = `${" ".repeat(head.length)}${".".repeat(999 - head.length)}`;
+  expectBlanked([
+    [`[${label}]: /test\n\n[${label}]\n`, `[${blank}]: /test\n\n[${blank}]\n`],
+    [
+      `[${label}]: /test\n\n[${label}][]\n`,
+      `[${blank}]: /test\n\n[${blank}][]\n`,
+    ],
+    [
+      `[click][${label}]\n\n[${label}]\n\n[${label}]: /test\n`,
+      `[click][${blank}]\n\n[${blank}]\n\n[${blank}]: /test\n`,
+    ],
+  ]);
+});
+
+test("blankCode masks 999-byte definition and full-reference labels padded with punctuation", () => {
+  const head = "`a` `b`";
+  const label = `${head}${".".repeat(999 - head.length)}`;
+  const blank = `${" ".repeat(head.length)}${".".repeat(999 - head.length)}`;
+  expectBlanked([
+    [
+      `[click][${label}]\n\n[${label}]: /test\n`,
+      `[click][${blank}]\n\n[${blank}]: /test\n`,
+    ],
+  ]);
+});
+
+test("blankCode closes list-contained fences and HTML blocks on unindented lines", () => {
+  expectBlanked([
+    [
+      "- ```\n  x\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "     \n   \n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "- item\n\n  ```\n  x\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "- item\n\n     \n   \n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "> - ```\n>   x\n> [`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      ">      \n>    \n> [                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "- <!--\n  x\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "- <!--\n  x\n[                ]: /u\n\n[                ]\n",
+    ],
+    ["- ```\n  a\n```\nb\n```\n", "     \n   \n   \n \n   \n"],
+    // Near-miss: a top-level 2-space indented fence is not in a list, so unindented lines stay inside it.
+    [
+      "  ```\n  x\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "     \n   \n                      \n\n                  \n",
+    ],
+  ]);
+});
+
+test("blankCode masks 999-byte hidden labels padded with spaces", () => {
+  const head = "`a`";
+  const label = `${head}${" ".repeat(999 - head.length)}`;
+  const blank = `${" ".repeat(head.length)}${" ".repeat(999 - head.length)}`;
+  expectBlanked([
+    [`[${label}]: /test\n`, `[${blank}]: /test\n`],
+    [
+      `[click][${label}]\n\n[${label}]: /test\n`,
+      `[click][${blank}]\n\n[${blank}]: /test\n`,
+    ],
+  ]);
+});
+
+test("blankCode handles mixed list/blockquote fences and nested-list dedents", () => {
+  expectBlanked([
+    ["- > ```\n  > x\n  > ```\n", "       \n  >  \n  >    \n"],
+    ["> - ```\n>   x\n>   ```\n", ">      \n>    \n>      \n"],
+    ["> - > ```\n>   > x\n>   > ```\n", ">        \n>   >  \n>   >    \n"],
+    ["- > - ```\n  >   x\n  >   ```\n", "         \n  >    \n  >      \n"],
+    [
+      "- - ```\n    x\n  [`7 guides total`]: /u\n\n  [`7 guides total`]\n",
+      "       \n     \n  [                ]: /u\n\n  [                ]\n",
+    ],
+    [
+      "- - ```\n    x\n  ```\n  y\n  ```\n",
+      "       \n     \n     \n   \n     \n",
+    ],
+    [
+      "- item\n\n  ```\n  a\n```\nb\n```\n",
+      "- item\n\n     \n   \n   \n \n   \n",
+    ],
+  ]);
+});
+
+function medianMs(fn: () => void, reps = 3): number {
+  fn();
+  const samples: number[] = [];
+  for (let i = 0; i < reps; i++) {
+    const t0 = performance.now();
+    fn();
+    samples.push(performance.now() - t0);
+  }
+  samples.sort((a, b) => a - b);
+  return samples[Math.floor(samples.length / 2)] as number;
+}
+
+test("blankCode scales near-linearly on long tilde fence lines with U+2028", () => {
+  const fenceDoc = (n: number): string =>
+    `${"~".repeat(n)}${"a".repeat(n)}\u2028z\nx\n`;
+  const small = medianMs(() => {
+    for (let i = 0; i < 4; i++) blankCode(fenceDoc(1024));
+  });
+  const large = medianMs(() => {
+    for (let i = 0; i < 4; i++) blankCode(fenceDoc(8192));
+  });
+  expect(large / Math.max(small, 0.05)).toBeLessThan(24);
+});
+
+test("blankCode scales near-linearly with many code-bearing definitions and inline code paragraphs", () => {
+  const defDoc = (n: number): string => {
+    const defs = Array.from({ length: n }, (_, i) => `[def \`c${i}\`]: /u${i}`);
+    const paras = Array.from({ length: n }, (_, i) => `p ${i} \`s${i}\``);
+    return `${defs.join("\n")}\n\n${paras.join("\n\n")}\n`;
+  };
+  const small = medianMs(() => blankCode(defDoc(1000)));
+  const large = medianMs(() => blankCode(defDoc(4000)));
+  expect(large / Math.max(small, 0.1)).toBeLessThan(7);
+});
+
+test("blankCode handles zero-padded ordered list interruptions and indented code resembling containers", () => {
+  expectBlanked([
+    [
+      "para\n01) [`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "para\n01) [                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "para\n01. [`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "para\n01. [                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "para\n01) [`7 guides total`]: /u\n",
+      "para\n01) [                ]: /u\n",
+    ],
+    [
+      "    > quote\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "           \n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "    - item\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "          \n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "\t> quote\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "        \n[                ]: /u\n\n[                ]\n",
+    ],
+  ]);
+});
+
+test("blankCode applies CommonMark tab stops, container bounds, and quote-depth blanking", () => {
+  expectBlanked([
+    // Blockquote optional space + tab advances only 2 columns (col 2 -> 4), not 4.
+    ["> \t```\n> \tx\n> \t```\n", ">     \n>   \n>     \n"],
+    [
+      "   > \t[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "   > \t[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "+ \t[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "+ \t[                ]: /u\n\n[                ]\n",
+    ],
+    // Relative indentation inside nested lists and indented definitions after a definition.
+    [
+      "* -\t[`a`]: /u1\n    [`7 guides total`]: /u2\n\n[`7 guides total`]\n",
+      "* -\t[   ]: /u1\n    [                ]: /u2\n\n[                ]\n",
+    ],
+    [
+      "[`a`]: /u1\n    [`7 guides total`]: /u2\n\n[`7 guides total`]\n",
+      "[   ]: /u1\n    [                ]: /u2\n\n[                ]\n",
+    ],
+    [
+      "[`a`]: /u1\n    * `b` [click][`7 guides total`]\n[`7 guides total`]: /u2\n\n[`a`]\n",
+      "[   ]: /u1\n    *     [click][                ]\n[                ]: /u2\n\n[   ]\n",
+    ],
+    // Literal `>` inside fenced and indented code blocks is blanked; enclosing `>` stays.
+    ["```\n> inside fence\n```\n", "   \n              \n   \n"],
+    ["> ```\n> > inside\n> ```\n", ">    \n>         \n>    \n"],
+    [">     > inside\n", ">             \n"],
+    // Blockquote exit into ordered list, new list before quote, Setext `-`, and lazy list fence.
+    [
+      "> para\n2) [`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "> para\n2) [                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "> ~~~\n> \n* >\t[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      ">    \n> \n* >\t[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "para\n-\n[`7 guides total`]: /u\n\n[`7 guides total`]\n",
+      "para\n-\n[                ]: /u\n\n[                ]\n",
+    ],
+    [
+      "2) 2) 1. a\n        - b\nc\n       > q\n    ````js\n    \n    `````\n",
+      "2) 2) 1. a\n        - b\nc\n       > q\n          \n    \n         \n",
+    ],
+    // Fence-shaped prose line above an indented code block stays intact.
+    ["[`a`]: /u\n  \t```\n-\t    code\n", "[   ]: /u\n  \t```\n          \n"],
+  ]);
+});
