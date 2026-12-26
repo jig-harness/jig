@@ -612,3 +612,59 @@ test("blankCode masks 999-byte hidden labels padded with spaces", () => {
     ],
   ]);
 });
+
+test("blankCode handles mixed list/blockquote fences and nested-list dedents", () => {
+  expectBlanked([
+    ["- > ```\n  > x\n  > ```\n", "       \n  >  \n  >    \n"],
+    ["> - ```\n>   x\n>   ```\n", ">      \n>    \n>      \n"],
+    ["> - > ```\n>   > x\n>   > ```\n", ">        \n>   >  \n>   >    \n"],
+    ["- > - ```\n  >   x\n  >   ```\n", "         \n  >    \n  >      \n"],
+    [
+      "- - ```\n    x\n  [`7 guides total`]: /u\n\n  [`7 guides total`]\n",
+      "       \n     \n  [                ]: /u\n\n  [                ]\n",
+    ],
+    [
+      "- - ```\n    x\n  ```\n  y\n  ```\n",
+      "       \n     \n     \n   \n     \n",
+    ],
+    [
+      "- item\n\n  ```\n  a\n```\nb\n```\n",
+      "- item\n\n     \n   \n   \n \n   \n",
+    ],
+  ]);
+});
+
+function medianMs(fn: () => void, reps = 3): number {
+  fn();
+  const samples: number[] = [];
+  for (let i = 0; i < reps; i++) {
+    const t0 = performance.now();
+    fn();
+    samples.push(performance.now() - t0);
+  }
+  samples.sort((a, b) => a - b);
+  return samples[Math.floor(samples.length / 2)] as number;
+}
+
+test("blankCode scales near-linearly on long tilde fence lines with U+2028", () => {
+  const fenceDoc = (n: number): string =>
+    `${"~".repeat(n)}${"a".repeat(n)}\u2028z\nx\n`;
+  const small = medianMs(() => {
+    for (let i = 0; i < 4; i++) blankCode(fenceDoc(1024));
+  });
+  const large = medianMs(() => {
+    for (let i = 0; i < 4; i++) blankCode(fenceDoc(8192));
+  });
+  expect(large / Math.max(small, 0.05)).toBeLessThan(24);
+});
+
+test("blankCode scales near-linearly with many code-bearing definitions and inline code paragraphs", () => {
+  const defDoc = (n: number): string => {
+    const defs = Array.from({ length: n }, (_, i) => `[def \`c${i}\`]: /u${i}`);
+    const paras = Array.from({ length: n }, (_, i) => `p ${i} \`s${i}\``);
+    return `${defs.join("\n")}\n\n${paras.join("\n\n")}\n`;
+  };
+  const small = medianMs(() => blankCode(defDoc(1000)));
+  const large = medianMs(() => blankCode(defDoc(4000)));
+  expect(large / Math.max(small, 0.1)).toBeLessThan(7);
+});

@@ -1,19 +1,9 @@
 // Scope: Private Use Area markers and outline-preserving binary halving shared
 // by Markdown readers that recover source offsets from `Bun.markdown.render`.
 
-// Blockquote and list-item markers before a fence. Each whitespace run belongs
-// to exactly one `[ \t]*` (a list marker only looks ahead at its space), so a
-// failing suffix backtracks through one split of the prefix, not exponentially
-// many.
-export const CONTAINERS = String.raw`(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t])))*[ \t]*`;
-export const FENCE_LINE = new RegExp(
-  String.raw`^${CONTAINERS}(\`{3,}|~{3,})(.*)$`,
-);
 // The blockquote markers at a line's start, which blanking keeps so a blanked
 // quoted block still separates the prose around it.
 export const QUOTE_MARKERS = /^(?:[ \t]*>)*/;
-export const QUOTE_PREFIX_STRIP = /^(?:[ \t]*>[ \t]?)+/;
-const LIST_INDENT_PREFIX = /^([ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]+)/;
 export const MAX_LABEL_LEN = 999;
 /** The CommonMark+GFM options every shared Markdown reader parses with. */
 export const MARKDOWN_OPTIONS: Bun.markdown.Options = {
@@ -50,73 +40,197 @@ export function leadingBackslashes(content: string, index: number): number {
   return count;
 }
 
-export function countQuotes(text: string, end = text.length): number {
-  let depth = 0;
-  for (let i = 0; i < end; i++) if (text[i] === ">") depth += 1;
-  return depth;
+export interface ContainerPrefix {
+  end: number;
+  markerEnd: number;
+  endCol: number;
+  quoteDepth: number;
+  indentCols: number[];
+  listStacks: number[][];
+  hasList: boolean;
+  interruptsWithList: boolean;
 }
 
-function columnWidth(text: string): number {
-  let col = 0;
-  for (const ch of text) col += ch === "\t" ? 4 - (col % 4) : 1;
-  return col;
+export interface ParsedFence {
+  mark: string;
+  markStart: number;
+  info: string;
+  prefix: ContainerPrefix;
 }
 
-export function leadingColumn(text: string): number {
-  let col = 0;
-  for (const ch of text) {
+const LIST_MARKER_Y = /[-+*]|\d{1,9}[.)]/y;
+
+function advanceHoriz(text: string, i: number, col: number): [number, number] {
+  for (; i < text.length; i++) {
+    const ch = text[i];
     if (ch === " ") col += 1;
     else if (ch === "\t") col += 4 - (col % 4);
     else break;
   }
-  return col;
+  return [i, col];
 }
 
-export function listIndentAfterQuotes(text: string): number {
-  const afterQuotes = text.replace(QUOTE_PREFIX_STRIP, "");
-  const m = LIST_INDENT_PREFIX.exec(afterQuotes);
-  return m?.[1] === undefined ? 0 : columnWidth(m[1]);
+function stepQuoteMarker(
+  text: string,
+  i: number,
+  col: number,
+): [number, number] {
+  const next = text[i + 1];
+  if (next === " ") return [i + 2, 0];
+  if (next === "\t") return [i + 2, 3 - ((col + 1) % 4)];
+  return [i + 1, 0];
 }
 
-export function fenceQuoteDepth(text: string): number {
-  const match = FENCE_LINE.exec(text);
-  if (!match?.[1]) return 0;
-  return countQuotes(text, text.indexOf(match[1]));
+function matchListMarker(text: string, i: number): string | undefined {
+  LIST_MARKER_Y.lastIndex = i;
+  const hit = LIST_MARKER_Y.exec(text)?.[0];
+  if (hit === undefined) return undefined;
+  const next = text[i + hit.length];
+  return next === " " || next === "\t" ? hit : undefined;
 }
 
-export function fenceListIndent(text: string): number {
-  const match = FENCE_LINE.exec(text);
-  if (!match?.[1]) return 0;
-  return listIndentAfterQuotes(text.slice(0, text.indexOf(match[1])));
+export function parseContainerPrefix(text: string): ContainerPrefix {
+  let i = 0;
+  let col = 0;
+  let markerEnd = 0;
+  let hasList = false;
+  let interruptsWithList = false;
+  let seenAtLevel = false;
+  const indentCols = [0];
+  const listStacks: number[][] = [[]];
+  while (i < text.length) {
+    [i, col] = advanceHoriz(text, i, col);
+    const depth = indentCols.length - 1;
+    if (!seenAtLevel) indentCols[depth] = col;
+    if (text[i] === ">") {
+      [i, col] = stepQuoteMarker(text, i, col);
+      markerEnd = i;
+      hasList = false;
+      interruptsWithList = false;
+      seenAtLevel = false;
+      indentCols.push(col);
+      listStacks.push([]);
+      continue;
+    }
+    const hit = matchListMarker(text, i);
+    if (hit === undefined) break;
+    const afterCol = col + hit.length;
+    markerEnd = i + hit.length + 1;
+    [i, col] = advanceHoriz(text, i + hit.length, afterCol);
+    (listStacks[depth] as number[]).push(
+      i === text.length || col - afterCol >= 5 ? afterCol + 1 : col,
+    );
+    hasList = true;
+    interruptsWithList = hit.length === 1 || hit === "1." || hit === "1)";
+    seenAtLevel = true;
+  }
+  return {
+    end: i,
+    markerEnd,
+    endCol: col,
+    quoteDepth: indentCols.length - 1,
+    indentCols,
+    listStacks,
+    hasList,
+    interruptsWithList,
+  };
+}
+
+export function parseFenceLine(text: string): ParsedFence | undefined {
+  const prefix = parseContainerPrefix(text);
+  const start = prefix.end;
+  const ch = text[start];
+  if (ch !== "`" && ch !== "~") return undefined;
+  let end = start + 1;
+  while (text[end] === ch) end += 1;
+  if (end - start < 3) return undefined;
+  return {
+    mark: text.slice(start, end),
+    markStart: start,
+    info: text.slice(end),
+    prefix,
+  };
+}
+
+export function exitsContainer(
+  text: string,
+  p: ContainerPrefix,
+  req: readonly number[],
+): boolean {
+  if (p.quoteDepth < req.length - 1) return true;
+  const blank = text.slice(p.end).trim() === "";
+  for (let d = 0; d < req.length; d++) {
+    if ((req[d] ?? 0) === 0 || (blank && d === p.quoteDepth)) continue;
+    if ((p.indentCols[d] ?? 0) < (req[d] ?? 0)) return true;
+  }
+  return false;
 }
 
 export function isClosingFenceLine(
   text: string,
   openMark: string,
-  openQuoteDepth?: number,
-  openListIndent = 0,
+  openReq?: readonly number[],
 ): boolean {
-  const match = FENCE_LINE.exec(text);
-  if (!match) return false;
-  const [, mark = "", rest = ""] = match;
-  if (openQuoteDepth !== undefined && fenceQuoteDepth(text) !== openQuoteDepth)
-    return false;
+  const fence = parseFenceLine(text);
   if (
-    openListIndent > 0 &&
-    leadingColumn(text.replace(QUOTE_PREFIX_STRIP, "")) < openListIndent
+    fence === undefined ||
+    fence.mark[0] !== openMark[0] ||
+    fence.mark.length < openMark.length
   )
     return false;
-  return (
-    mark[0] === openMark[0] &&
-    mark.length >= openMark.length &&
-    rest.trim() === ""
-  );
+  for (let i = 0; i < fence.info.length; i++)
+    if (fence.info[i] !== " " && fence.info[i] !== "\t") return false;
+  if (openReq === undefined) return true;
+  const { prefix } = fence;
+  if (
+    prefix.quoteDepth !== openReq.length - 1 ||
+    prefix.listStacks.some((s) => s.length > 0)
+  )
+    return false;
+  for (let d = 0; d < openReq.length; d++)
+    if ((prefix.indentCols[d] ?? 0) < (openReq[d] ?? 0)) return false;
+  return prefix.endCol - (openReq[prefix.quoteDepth] ?? 0) <= 3;
+}
+
+export function closingFenceLineOf(
+  lines: SourceLine[],
+  openFenceLine: number,
+  bodyLength: number,
+  reqs: Map<number, number[]>,
+): number | undefined {
+  const openFence = parseFenceLine(lines[openFenceLine]?.text ?? "");
+  const candidate = openFenceLine + 1 + bodyLength;
+  if (openFence === undefined || candidate >= lines.length) return undefined;
+  const req =
+    reqs.get(openFenceLine) ??
+    openFence.prefix.listStacks.map((s) => s.at(-1) ?? 0);
+  return isClosingFenceLine(lines[candidate]?.text ?? "", openFence.mark, req)
+    ? candidate
+    : undefined;
+}
+
+export function overlapsMerged(
+  a: number,
+  b: number,
+  merged: [number, number][],
+): boolean {
+  let lo = 0;
+  let hi = merged.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const [start, end] = merged[mid] as [number, number];
+    if (b <= start) hi = mid - 1;
+    else if (a >= end) lo = mid + 1;
+    else return true;
+  }
+  return false;
 }
 
 export function mergeRanges(ranges: [number, number][]): [number, number][] {
   if (ranges.length === 0) return [];
   const sorted = [...ranges].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const merged: [number, number][] = [sorted[0] as [number, number]];
+  const first = sorted[0] as [number, number];
+  const merged: [number, number][] = [[first[0], first[1]]];
   for (let i = 1; i < sorted.length; i++) {
     const [start, end] = sorted[i] as [number, number];
     const prev = merged[merged.length - 1] as [number, number];
