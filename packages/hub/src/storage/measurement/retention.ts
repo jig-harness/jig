@@ -347,9 +347,15 @@ export function expireTotals(tx: Queries, partition: string, nowMs: number) {
 const storedAs = (event: SQL) => sql`EXISTS (SELECT 1 FROM observation AS o
   WHERE o.p=t.p AND o.source=t.source AND o.event_id IN (${event}))`;
 const OWN = storedAs(sql`t.event_id`);
-/** For any event but a report this is the event itself. */
-const OTHER = storedAs(sql`replace(t.event_id,',"proposal"]',',"terminal"]'),
-  replace(t.event_id,',"terminal"]',',"proposal"]')`);
+/** The other report of an attempt. Only a report has one: the event of a claim
+ * may end in a run named "proposal", and is then only itself. */
+const swapped = (from: string, to: string) =>
+  sql.raw(
+    `CASE WHEN t.kind='run' THEN replace(t.event_id,',"${from}"]',',"${to}"]') ELSE t.event_id END`,
+  );
+const OTHER = storedAs(
+  sql`${swapped("proposal", "terminal")},${swapped("terminal", "proposal")}`,
+);
 
 /** End what is left of the evidence of expired days. While the other report of
  * its attempt is stored, a report leaves what that one still asks for. */

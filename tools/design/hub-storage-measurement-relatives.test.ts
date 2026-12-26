@@ -241,3 +241,34 @@ test("the reports of one run give the same totals in either stored order", async
   }
   expect(totals[1]).toEqual(totals[0]);
 });
+
+test("what is left of a claim of a run named like a report goes with its day", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const charge = (run: string) =>
+    JSON.stringify(["charge", "engine", "bill", "shared", run]);
+  const source = '["host","claims"]';
+  f.db
+    .query(
+      `INSERT INTO trimmed_evidence(p,source,event_id,revision,kind,boundary,digest,counted_ms,disputed,lineage)
+      VALUES ('work',?,?,1,'claim','[]','d',?,0,'{"run":"proposal"}')`,
+    )
+    .run(source, charge("proposal"), DAY_ONE + HOUR);
+  m.clock.ms = DAY_ONE + 402 * DAY;
+  // A claim of the same charge by a run named "terminal", stored now.
+  f.db
+    .query(
+      `INSERT INTO observation(p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,run_id,details)
+      VALUES ('work',?,?,1,'claims',NULL,?,'complete','terminal','{"version":1}')`,
+    )
+    .run(source, charge("terminal"), m.clock.ms);
+  await m.settle();
+  expect(
+    f.db
+      .query<{ n: number }, [string]>(
+        "SELECT count(*) AS n FROM trimmed_evidence WHERE event_id=?",
+      )
+      .get(charge("proposal"))?.n,
+  ).toBe(0);
+});
