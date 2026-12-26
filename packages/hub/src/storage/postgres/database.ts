@@ -22,6 +22,7 @@ import {
 import { ONE_MOMENT, READ_ONLY } from "./reading-session.ts";
 import {
   ALONE,
+  decidingBackend,
   patience,
   RECOVERY_PATIENCE,
   recoverPostgresStorage,
@@ -126,6 +127,15 @@ export function postgresDatabase(
     lastFence: async () => read(progress).fence,
     isLastRuns: async (recorded) =>
       isLastRun(databasePath, recorded, () => read(progress)),
+    decider: async (known) => readAny((db) => decidingBackend(db, known)),
+    async requireUndecided() {
+      const deciding = writing();
+      try {
+        deciding.begin(ALONE);
+      } finally {
+        deciding.close();
+      }
+    },
     read: async (run) => read(run),
     fill(write) {
       const deciding = writing();
