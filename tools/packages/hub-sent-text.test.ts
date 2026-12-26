@@ -142,6 +142,7 @@ async function lostPull({
     /** Why the host could not hand its text over. */
     lost,
     reservationId,
+    invocationId,
     look,
     text: async () =>
       ((await look()).payload as unknown as { text?: SentText | null }).text,
@@ -529,9 +530,10 @@ test("the protocol catalog names the codes effect.sent-text answers, not lease-l
   expect(codesLine).toContain("`grant-stale`");
   expect(codesLine).not.toContain("`lease-lost`");
 
-  // The settled and unknown reservations are covered above.
   await using on = await lostPull();
+  const firstDigit = on.invocationId[0] === "f" ? "0" : "f";
+  const differentInvocation = firstDigit + on.invocationId.slice(1);
   await expect(
-    on.tell(excerptOf(TITLE, BODY), "f".repeat(32)),
+    on.tell(excerptOf(TITLE, BODY), differentInvocation),
   ).rejects.toMatchObject({ code: "reconciliation-proof-invalid" });
 });

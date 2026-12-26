@@ -152,12 +152,13 @@ function restState(
   const hasAttempt = attempt?.grantedAtMs !== undefined;
   if (hasAttempt && hasRetrySlot(db, workId)) return { granted: true };
   if (standing.mergedPart) return { restOpen: true };
+  const merged = counted.settlement.outcome === "merged";
+  // A past publication with no obstacle, or a spent attempt, takes a retry
+  // without waiting for the follow-up of a listed author's merge.
+  if (hasAttempt && merged && (standing.published || attempt.remaining === 0))
+    return { restOpen: true };
   if (standing.published) return {};
 
-  const merged = counted.settlement.outcome === "merged";
-  // A spent attempt can be retried while a listed author's follow-up is due.
-  if (hasAttempt && attempt.remaining === 0 && merged)
-    return { restOpen: true };
   if ((!hasAttempt && !merged) || !adoptedRestMayStart(db, workId, nowMs))
     return {};
   return hasAttempt && restIsWanted(db, workId)
