@@ -664,24 +664,34 @@ test("a file whose format number is damaged still tells of what the other one la
   expectNeither(refusalOfBoth().says);
 });
 
-test("a log that lost its heads still tells by its entries what the copy lacks", async () => {
-  await fillBoth();
-  harm(
-    copyPath,
+test.each([
+  ["cannot be read", "DROP TABLE anchor_head"],
+  ["is gone", "DELETE FROM anchor_head"],
+  [
+    "was set back",
     "UPDATE anchor_head SET seq=1,digest=(SELECT entry_digest FROM recovery_entry WHERE seq=1)",
-    "DELETE FROM recovery_entry WHERE seq=2",
-    "DELETE FROM recovery_evidence WHERE object_id='second'",
-  );
-  harm(path, "DELETE FROM recovery_evidence WHERE object_id='second'");
-  {
-    using db = new Database(path);
-    db.run("PRAGMA foreign_keys=OFF");
-    db.run("DROP TABLE anchor_head");
-    db.run("PRAGMA wal_checkpoint(TRUNCATE)");
-  }
-  noteChanged(path);
-  expectNeither(refusalOfBoth().says);
-});
+  ],
+])(
+  "a log whose head %s still tells by its entries what the copy lacks",
+  async (_, change) => {
+    await fillBoth();
+    for (const file of [path, copyPath])
+      harm(file, "DELETE FROM recovery_evidence WHERE object_id='second'");
+    harm(
+      copyPath,
+      "UPDATE anchor_head SET seq=1,digest=(SELECT entry_digest FROM recovery_entry WHERE seq=1)",
+      "DELETE FROM recovery_entry WHERE seq=2",
+    );
+    {
+      using db = new Database(path);
+      db.run("PRAGMA foreign_keys=OFF");
+      db.run(change);
+      db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+    }
+    noteChanged(path);
+    expectNeither(refusalOfBoth().says);
+  },
+);
 
 test("a copy whose index misses an entry never becomes a log", async () => {
   await fillBoth();
@@ -708,4 +718,30 @@ test("a copy whose index misses an entry never becomes a log", async () => {
   expect(readdirSync(directory).some((name) => name.startsWith("log."))).toBe(
     false,
   );
+});
+
+test("a head that names an entry which neither file holds any more still counts", async () => {
+  await fillBoth();
+  harm(copyPath, "DELETE FROM recovery_evidence WHERE object_id='second'");
+  harm(
+    copyPath,
+    "UPDATE anchor_head SET seq=1,digest=(SELECT entry_digest FROM recovery_entry WHERE seq=1)",
+    "DELETE FROM recovery_entry WHERE seq=2",
+  );
+  harm(
+    path,
+    "DELETE FROM recovery_evidence WHERE object_id='second'",
+    "DELETE FROM recovery_entry WHERE seq=2",
+  );
+  expectNeither(refusalOfBoth().says);
+});
+
+test("an entry that lost its digest tells of nothing, so the copy is made again", async () => {
+  await fillBoth();
+  damageRow(
+    copyPath,
+    `UPDATE recovery_entry SET entry_digest='sha256:${"0".repeat(64)}' WHERE op_id=?`,
+    "first",
+  );
+  remakeCopy(refusalOfBoth().says);
 });

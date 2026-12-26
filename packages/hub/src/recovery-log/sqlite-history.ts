@@ -1,6 +1,7 @@
 // Scope: whether one of a recovery log and its copy holds what the other one,
 // which may be damaged, still tells of.
 import type { Database } from "bun:sqlite";
+import { entryDigest, type EntryRow } from "./integrity.ts";
 import { fenceIsPrefix, runRowFits, type RunTableRow } from "./sqlite-copy.ts";
 import { faultOf } from "./sqlite-place.ts";
 import { readSingleCoordinator } from "./sqlite-whole.ts";
@@ -15,6 +16,22 @@ function every<Row>(
   for (const row of rows.iterate()) if (!holds(row)) return false;
   return true;
 }
+
+/** Whether an entry is as the Hub wrote it. Damage makes no such row. */
+const fitsItsDigest = (row: EntryRow & { instance_id: string; p: string }) =>
+  entryDigest({
+    instanceId: row.instance_id,
+    partition: row.p,
+    coordinatorFenceToken: Number(row.coordinator_fence_token),
+    seq: Number(row.seq),
+    expectedPrevSeq: Number(row.prev_seq),
+    expectedPrevDigest: row.prev_digest,
+    version: row.version as 1,
+    opId: row.op_id,
+    retryKey: row.retry_key,
+    payloadDigest: row.payload_digest,
+    decidedTransition: row.decided_transition,
+  }) === row.entry_digest;
 
 /** Whether `other` has every partition, authority advance and piece of evidence
  * of `one`, and went through every checkpoint, fence, purge and run that `one`
@@ -55,30 +72,29 @@ export function holdsHistoryOf(
   const evidence = other.query<unknown, [string, string, number, string]>(
     "SELECT 1 FROM recovery_evidence WHERE instance_id=? AND object_id=? AND revision=? AND digest=?",
   );
-  const wentThrough = (checkpoints: string) =>
-    every<{ p: string; seq: number; digest: string }>(
-      one,
-      checkpoints,
-      ({ p, seq, digest }) =>
-        Boolean(
-          partition.get(instanceId, p) &&
-            (seq === 0 || entry.get(instanceId, p, seq, digest)),
-        ),
-    );
   const answers = [
     () =>
       fenceIsPrefix(readSingleCoordinator(one, onePath).fence, fence, false),
-    () => {
-      try {
-        return wentThrough("SELECT p,seq,digest FROM anchor_head");
-      } catch (error) {
-        if (faultOf(error, onePath).code !== "log-invalid") throw error;
-        // Without its heads, the last entry of each partition still tells.
-        return wentThrough(
-          "SELECT p,max(seq) AS seq,entry_digest AS digest FROM recovery_entry GROUP BY p",
-        );
-      }
-    },
+    () =>
+      every<{ p: string; seq: number; digest: string }>(
+        one,
+        "SELECT p,seq,digest FROM anchor_head",
+        ({ p, seq, digest }) =>
+          Boolean(
+            partition.get(instanceId, p) &&
+              (seq === 0 || entry.get(instanceId, p, seq, digest)),
+          ),
+      ),
+    // A head that was lost or set back hides no entry that is still there.
+    () =>
+      every<EntryRow & { instance_id: string; p: string }>(
+        one,
+        "SELECT * FROM recovery_entry",
+        (row) =>
+          Boolean(
+            entry.get(instanceId, row.p, Number(row.seq), row.entry_digest),
+          ) || !fitsItsDigest(row),
+      ),
     () =>
       every<{ object_id: string; through_rev: number }>(
         one,
