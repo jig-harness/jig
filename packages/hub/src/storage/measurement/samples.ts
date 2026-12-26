@@ -55,10 +55,18 @@ const counted = (row: Evidence, measure: Measure, dimensions?: Dimensions) =>
 const RESULTS = sql.raw(`substr(o.event_id,1,10)='["result",'`);
 const CHARGES = sql.raw(`substr(o.event_id,1,10)='["charge",'`);
 
+/** The reports of one run in a complete order: the first of them decides the
+ * run above, so it must not depend on how the rows are stored. Each event of
+ * one source has one newest row for a run. The reads name their index: for the
+ * order alone SQLite would go through all work. */
+const RUN_ORDER = sql.raw("ORDER BY o.source,o.event_id");
+const BY_RUN = sql.raw("observation AS o INDEXED BY observation_run");
+
 export const reportsOf = (tx: Queries, runId: string) =>
   readEvidence(
     tx,
-    sql`o.p='work' AND o.run_id=${runId} AND ${RESULTS} AND ${newestSql}`,
+    sql`o.p='work' AND o.run_id=${runId} AND ${RESULTS} AND ${newestSql} ${RUN_ORDER}`,
+    BY_RUN,
   );
 
 /** What the facts of one count ask about the runs above them and about the
@@ -148,7 +156,8 @@ export function relativesOf(tx: Queries): Relatives {
         if (runs.size === 0) return;
         below = readEvidence(
           tx,
-          sql`o.p='work' AND o.run_id IN ${listed(runs)} AND ${RESULTS} AND ${newestSql}`,
+          sql`o.p='work' AND o.run_id IN ${listed(runs)} AND ${RESULTS} AND ${newestSql} ${RUN_ORDER}`,
+          BY_RUN,
         );
         const byRun = Map.groupBy(below, ({ runId }) => runId);
         const claiming = new Set(
@@ -168,13 +177,16 @@ export function relativesOf(tx: Queries): Relatives {
   };
 }
 
-/** The run above one whose reports were all trimmed, from what is left of them. */
+/** The run above one whose reports were all trimmed, from what is left of them.
+ * What is left of a claim names a run above as well, that of its own report,
+ * which need not be the first. */
 const trimmedParentOf = (tx: Queries, runId: string) =>
   first<{ parent: string }>(
     tx,
-    sql`SELECT json_extract(lineage,'$.parent') AS parent FROM trimmed_evidence
-      WHERE p='work' AND json_extract(lineage,'$.run')=${runId}
-        AND json_extract(lineage,'$.parent') IS NOT NULL LIMIT 1`,
+    sql`SELECT json_extract(lineage,'$.parent') AS parent FROM trimmed_evidence INDEXED BY trimmed_run
+      WHERE p='work' AND kind='run' AND json_extract(lineage,'$.run')=${runId}
+        AND json_extract(lineage,'$.parent') IS NOT NULL
+      ORDER BY source,event_id,revision DESC LIMIT 1`,
   )?.parent ?? null;
 
 /** The report of a run above this one, whose figures include its children, if it
@@ -195,7 +207,12 @@ function inParent(
         fields(parent.details.run)?.includesChildren === true && states(parent),
     );
     if (holds) return holds;
-    above = parents[0] ? parents[0].parentRunId : trimmedParentOf(tx, above);
+    // The first report that names a run above: one report of a run may name
+    // none while the other names it, in either order.
+    above = parents[0]
+      ? (parents.find(({ parentRunId }) => parentRunId !== null)?.parentRunId ??
+        null)
+      : trimmedParentOf(tx, above);
   }
   return undefined;
 }
