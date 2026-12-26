@@ -11,7 +11,7 @@ import {
   writeSync,
 } from "node:fs";
 import { dirname } from "node:path";
-import { rewriteFlushed } from "../storage/disk-flush.ts";
+import { rewriteFlushed, settleFlushed } from "../storage/disk-flush.ts";
 
 // SQLite proves that its pages are whole, never that they are the newest ones.
 // So the log says which file it is, and a note beside it says how this file
@@ -155,6 +155,15 @@ export function syncDirectory(of: string) {
 export function rewriteWal(path: string) {
   try {
     rewriteFlushed(`${path}-wal`);
+  } catch (error) {
+    throw faultOf(error, path);
+  }
+}
+
+/** The same for a log that a Hub may serve from. */
+export function settleWal(path: string) {
+  try {
+    settleFlushed(`${path}-wal`);
   } catch (error) {
     throw faultOf(error, path);
   }

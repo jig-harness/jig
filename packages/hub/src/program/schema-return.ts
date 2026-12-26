@@ -20,11 +20,33 @@ const ways: ReadonlyMap<string, (db: Database) => string | undefined> = new Map(
   ],
 );
 
+/** Refuse while any other connection has the database open, before anything is
+ * written. SQLite gives this lock only to the one connection that is left, and
+ * lets go of it here. */
+function requireAlone(db: Database, databasePath: string) {
+  try {
+    db.query("SELECT 1 FROM main.sqlite_schema").get();
+    db.run("PRAGMA locking_mode=EXCLUSIVE");
+    db.run("BEGIN EXCLUSIVE");
+    db.run("PRAGMA locking_mode=NORMAL");
+    db.run("ROLLBACK");
+  } catch (error) {
+    // The other one may close meanwhile. This one closes last then, and cannot
+    // write, so the log stays as it is.
+    using keeper = new Database(databasePath, { readonly: true });
+    using look = keeper.prepare("SELECT 1 FROM main.sqlite_schema");
+    look.get();
+    db.close();
+    throw error;
+  }
+}
+
 function returnTo(
   databasePath: string,
   takeAway: (db: Database) => string | undefined,
 ) {
   using db = new Database(databasePath, { readwrite: true, strict: true });
+  requireAlone(db, databasePath);
   settleLog(db, databasePath);
   // A Hub that has the database open keeps this lock from being taken.
   db.run("PRAGMA locking_mode=EXCLUSIVE");

@@ -2,11 +2,14 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import {
+  chmodSync,
   closeSync,
   copyFileSync,
   existsSync,
+  mkdirSync,
   openSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -261,6 +264,72 @@ test("backup refuses a database with a damaged index until the documented repair
     expect(integrity(backup)).toBe("ok");
   });
 }, 60_000);
+
+/** The way back to an earlier schema. */
+const schemaBack = ["--schema", "12"];
+
+test("provision --schema leaves the database of a Hub that serves alone", async () => {
+  await withProgram(async (program) => {
+    const { run, serve, enrollment, clock } = program;
+    const { database, log } = paths(program);
+    const overrides = logAt(log);
+    run("provision", overrides);
+    clock.set(-360_000);
+    await serve(
+      async ({ host, feed }) => {
+        clock.set(0);
+        await enrollment(host).join();
+        const files = [database, `${database}-wal`];
+        const before = stamps(...files);
+        expect(statSync(`${database}-wal`).size).toBeGreaterThan(0);
+        run("provision", overrides, "storage-unavailable", schemaBack);
+        expect(stamps(...files)).toEqual(before);
+        expect(await readiness(feed)).toBe(200);
+      },
+      { overrides },
+    );
+  });
+}, 60_000);
+
+// Root reads every directory.
+test.skipIf(process.getuid?.() === 0)(
+  "provision --schema changes nothing while the database's log cannot be made durable",
+  async () => {
+    await withProgram(async (program) => {
+      const { run, serve, enrollment, clock } = program;
+      const { log, in: at } = paths(program);
+      const folder = at("database");
+      mkdirSync(folder, { mode: 0o700 });
+      const database = join(folder, "hub.sqlite");
+      const overrides = { ...logAt(log), databasePath: database };
+      run("provision", overrides);
+      clock.set(-360_000);
+      await serve(
+        async ({ host }) => {
+          clock.set(0);
+          await enrollment(host).join();
+        },
+        { overrides, crash: true },
+      );
+      const files = [database, `${database}-wal`];
+      const bytes = () => files.map((file) => Bun.hash(readFileSync(file)));
+      const before = bytes();
+      expect(statSync(`${database}-wal`).size).toBeGreaterThan(0);
+      // SQLite works here, but nobody can flush the name of the log.
+      chmodSync(folder, 0o300);
+      try {
+        run("provision", overrides, "storage-unavailable", schemaBack);
+      } finally {
+        chmodSync(folder, 0o700);
+      }
+      expect(bytes()).toEqual(before);
+      run("provision", overrides, undefined, schemaBack);
+      using db = new Database(database, { readonly: true });
+      expect(db.query("PRAGMA user_version").values()).toEqual([[12]]);
+    });
+  },
+  60_000,
+);
 
 test("provision, start, decide, kill, start, back up and restore with the log in a file", async () => {
   await withProgram(async (program) => {
