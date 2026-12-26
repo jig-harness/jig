@@ -155,7 +155,12 @@ export function effectEvidenceOperations(
       if (!serving()) return undefined;
       const digest = readQuery(() => {
         const effect = storedEffect(db, id);
-        if (!effect || !isOpen(effect) || !reservedText(effect))
+        if (
+          !effect ||
+          !isOpen(effect) ||
+          effect.invocation === null ||
+          !reservedText(effect)
+        )
           return undefined;
         const kept = first<{ digest: string }>(
           db,

@@ -19,6 +19,7 @@ import {
 import { HubRefusal } from "../../packages/protocol/src/enrollment-failure.ts";
 import { digestBytes } from "../../packages/hub/src/recovery-log/integrity.ts";
 import { ARRIVES_WITHIN_MS } from "../../packages/hub/src/effects/unknown-writes.ts";
+import { visibleSentText } from "../../packages/hub/src/viewer/write-actions.ts";
 import {
   type LedgerParts,
   openLedger,
@@ -146,8 +147,12 @@ async function lostPull({
     text: async () =>
       ((await look()).payload as unknown as { text?: SentText | null }).text,
     /** Send a text again, as the host of the write. */
-    tell: (again: SentText) =>
-      ledger.hub.sentText({ reservationId, invocationId, sent: again }),
+    tell: (again: SentText, asInvocation = invocationId) =>
+      ledger.hub.sentText({
+        reservationId,
+        invocationId: asInvocation,
+        sent: again,
+      }),
     async settle() {
       scratch.advance(ARRIVES_WITHIN_MS);
       const { evidence } = (await look()).payload as unknown as {
@@ -240,6 +245,15 @@ test("the text goes once the write is settled, and the words of the decision sta
   expect(await on.text()).toBeDefined();
   await on.settle();
   expect(await on.text()).toBeUndefined();
+  // Before the purge runs, a settled write or another attempt gets reconciliation-proof-invalid.
+  await expect(on.tell(excerptOf(TITLE, BODY))).rejects.toMatchObject({
+    code: "reconciliation-proof-invalid",
+  });
+  await expect(
+    on.tell(excerptOf(TITLE, BODY), "f".repeat(32)),
+  ).rejects.toMatchObject({
+    code: "reconciliation-proof-invalid",
+  });
   const kept = (revision: number) =>
     on.hub.hub.readEffectEvidence(on.reservationId, revision);
   expect(await kept(1)).toMatchObject({
@@ -345,4 +359,183 @@ test("the answer with a text is one that the page takes, and an odd one is not",
   expect(check(reply({ text: { title: TITLE } }))).toBe(false);
   expect(isSentTextReply({ kind: "effect.sent-text" })).toBe(false);
   expect(SENT_TEXT_PATH).toStartWith("/v1/effect/");
+});
+
+test("lone surrogates in a sent text are refused as invalid-request, not internal-defect", async () => {
+  await using on = await lostPull();
+  for (const bad of [
+    { title: TITLE, text: "a\ud800b", cut: false },
+    { title: "a\ud800b", text: "ok", cut: false },
+    { title: TITLE, text: "\udc00", cut: false },
+  ])
+    await expect(on.tell(bad)).rejects.toMatchObject({
+      code: "invalid-request",
+    });
+  // A short text ending in a lone high surrogate is not silently cut.
+  expect(excerptOf(null, "ok\ud800")).toEqual({
+    title: null,
+    text: "ok\ud800",
+    cut: false,
+  });
+});
+
+async function reservedUnconsumed() {
+  const scratch = enrollmentScratch();
+  const hub = await openWork(scratch, {
+    forge: { rest: async () => ({ ok: true, value: { body: "[]" } }) },
+  });
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: [...terms.capabilities, "fleet.read"],
+    fleetScope: "all",
+  });
+  const enrolled = await enrollHost(hub, scratch);
+  const leaseId = "2".repeat(32);
+  const { attempt } = await claimItem(
+    hub,
+    scratch,
+    enrolled,
+    ISSUE,
+    "offer-unconsumed",
+    leaseId,
+    1,
+    BRANCH,
+  );
+  await enrolled.report({
+    idempotencyKey: "proposal-unconsumed",
+    workId: ISSUE,
+    attempt,
+    leaseId,
+    resultKind: "proposal",
+    outcome: "proposed",
+    evidenceRevision: 1,
+    completedAtMs: scratch.clock.now(),
+    patchDigest: PATCH,
+  });
+  let reservedId = "";
+  const ledger = openLedger(
+    join(scratch.directory, "host"),
+    "hub",
+    scratch.clock.now,
+    {
+      wrap: (inner) => ({
+        ...inner,
+        reserve: async (payload, signal) => {
+          const reply = await inner.reserve(payload, signal);
+          if (payload.effectKind === "forge.write")
+            reservedId = reply.reservationId;
+          return reply;
+        },
+        consume: async (payload) => {
+          if (payload.reservationId === reservedId)
+            throw new Error("stopped before consume");
+          return inner.consume(payload);
+        },
+        abandon: async () => undefined,
+      }),
+    },
+  );
+  const lease = {
+    workId: ISSUE,
+    attempt,
+    leaseId,
+    grantRevision: 1,
+    evidenceRevision: 1,
+  };
+  await ledger.perform(
+    lease,
+    {
+      ...push,
+      target: { ...push.target, repo: WIDGETS.repoId, branch: BRANCH },
+    },
+    async () => ({ applied: pushed }),
+  );
+  await ledger
+    .perform(
+      lease,
+      {
+        ...pullRequest,
+        target: {
+          ...pullRequest.target,
+          repo: WIDGETS.repoId,
+          headBranch: BRANCH,
+          titleDigest: digestOf(TITLE),
+          bodyDigest: digestOf(BODY),
+        },
+      },
+      async () => {
+        throw new Error("should not reach write");
+      },
+    )
+    .catch(() => undefined);
+  assert(reservedId);
+  return {
+    hub,
+    hostId: enrolled.hostId,
+    reservedId,
+    async [Symbol.asyncDispose]() {
+      ledger[Symbol.dispose]();
+      await hub[Symbol.asyncDispose]();
+      scratch[Symbol.dispose]();
+    },
+  };
+}
+
+test("an unconsumed reservation of a revoked host sends no text field", async () => {
+  await using on = await reservedUnconsumed();
+  await on.hub.admin.revokeHost({ hostId: on.hostId, actor: "owner" });
+  expect(on.hub.hub.effectStatus(on.reservedId)?.state).toBe("escalated");
+  expect(await on.hub.hub.readSentText(on.reservedId)).toBeUndefined();
+  const reply = await ask(
+    on.hub,
+    "feed",
+    "/feed/write/check",
+    { ...(await browser(on.hub)), ...ASKS },
+    frame("write.check", { inboxId: `effect:${on.reservedId}` }),
+  );
+  expect(reply.status).toBe(200);
+  expect(reply.payload).toMatchObject({ state: "waiting", sentAtMs: null });
+  expect(reply.payload).not.toHaveProperty("text");
+});
+test("literal unclosed or code-quoted HTML comments stay in the shown text", async () => {
+  for (const [body, expected] of [
+    [
+      "Handle `<!--` tokens.\n\nAll tests pass.",
+      "Handle `<!--` tokens.\n\nAll tests pass.",
+    ],
+    [
+      "Use <!-- to start.\n\nAll tests pass.",
+      "Use <!-- to start.\n\nAll tests pass.",
+    ],
+    [
+      "```html\n<!-- kept -->\n```\n<!-- gone -->\nAfter.",
+      "```html\n<!-- kept -->\n```\n\nAfter.",
+    ],
+  ] as const) {
+    await using on = await lostPull({ body });
+    expect(await on.text()).toEqual({
+      title: TITLE,
+      text: expected,
+      cut: false,
+    });
+  }
+});
+
+test("a reply cut only inside its hidden reply mark is shown as complete", () => {
+  const visible = "r".repeat(1_970);
+  const full = `${visible}\n\n<!-- jig:reply ${"a".repeat(32)} -->`;
+  const cut = excerptOf(null, full);
+  expect(cut.cut).toBe(true);
+  expect(visibleSentText(cut)).toEqual({
+    title: null,
+    text: visible,
+    cut: false,
+  });
+  // A reply whose visible body itself exceeds the limit stays marked as cut.
+  const longer = `${"r".repeat(2_010)}\n\n<!-- jig:reply ${"a".repeat(32)} -->`;
+  expect(visibleSentText(excerptOf(null, longer))).toEqual({
+    title: null,
+    text: "r".repeat(2_000),
+    cut: true,
+  });
 });

@@ -1692,10 +1692,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "ce05dace0051c7851a0a1245d491c356452087e6c96a676d69c56d9e6397947e",
+      "specSha256": "b102327e78dbc8fb8027c144238eca26b794ce94b2f27970bb6db7dc592e8ce7",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "The new message carries only a text for a person. It changes no state, owner or lock of an effect, and an escalation goes on without it."
+      "unchangedReason": "Clarifies effect.sent-text coded failure mode wording to match the HTTP handler (reconciliation-proof-invalid, not lease-lost); OP-EFF-09 behavior and models are unchanged."
     },
     {
       "id": "OP-EFF-10",

@@ -269,8 +269,10 @@ describe("a local drive's round on every platform", () => {
     const repo = conflictingRepo(root);
     let mark: string | undefined;
     let bound: unknown;
+    let prompt = "";
     await localDrive(root, repo, {
-      runner: async (_argv, options) => {
+      runner: async (argv, options) => {
+        prompt = argv.at(-1) ?? "";
         mark = options?.env?.[MARK];
         bound = JSON.parse(
           read(options?.env?.[SHIMS] ?? "no shim directory", "config.json"),
@@ -293,5 +295,8 @@ describe("a local drive's round on every platform", () => {
       drivenPr: "42",
       drivenWorktree: realpathSync(repo.dir),
     });
+    expect(prompt).toContain("guarded-push.ts");
+    expect(prompt).toContain("base-sync.ts");
+    expect(prompt).toContain("resolve-thread.ts");
   });
 });
