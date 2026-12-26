@@ -126,6 +126,7 @@ export function createSourceReads({
   nowMs,
 }: SourceReadsOptions) {
   const groups = groupsOf(config, sources);
+  const hasJira = groups.some(({ kind }) => kind === "jira");
   /** The last scans that storage knows, with the time each one ended. Asked for
    * once, so an age that rests on them stands still. */
   const earlier = new Map<ConfiguredSource, number | null>();
@@ -170,17 +171,21 @@ export function createSourceReads({
     if (state === "refused")
       return kind === "github" ? REFUSED_TOKEN_REASON : refusedKeyReason(kind);
     if (state === "failing") return FAILING;
-    return unreadable > 0 ? unreadableReason(unreadable) : null;
+    return kind === "jira" && state === "ok" && unreadable > 0
+      ? unreadableReason(unreadable)
+      : null;
   }
 
   function unreadByGroup(): readonly number[] {
+    if (!hasJira) return [];
     let counts: ReadonlyMap<string, number> = new Map();
     try {
       counts = storage.unreadIssues?.() ?? counts;
     } catch (error) {
       if (!(error instanceof HubStorageError)) throw error;
     }
-    return groups.map(({ sources: read }) => {
+    return groups.map(({ kind, sources: read }) => {
+      if (kind !== "jira") return 0;
       let total = 0;
       for (const key of new Set(read.map(issueScopeKey)))
         total += counts.get(key) ?? 0;

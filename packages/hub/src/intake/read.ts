@@ -361,6 +361,31 @@ export function startRead<Page = PageRequest>(
     return { outcome, thrown, sentAtMs };
   }
 
+  async function finishPage(
+    served: number,
+    priority: boolean | undefined,
+    { outcome, thrown, sentAtMs }: Awaited<ReturnType<typeof sendPage>>,
+  ): Promise<ReadOutcome<SourcePage>> {
+    if (outcome.ok) {
+      // Keep the answer only if the source is still served at the same
+      // authority generation now that it has arrived, on any page.
+      const still = await verified(priority);
+      if (!still.ok)
+        return { ...still, failure: { ...still.failure, sent: true } };
+      if (deadline.aborted()) return unread("cancelled", null, undefined, true);
+      if (deadline.expired())
+        return unread("deadline-passed", null, undefined, true);
+      return ok({ ...outcome.value, ...provedBy(served) });
+    }
+    const { code, held, waitMs, requests } = outcome.failure;
+    return unread(
+      held ? "breaker-open" : code,
+      waitMs === null ? null : clock.wallMs() + waitMs,
+      thrown,
+      sentAtMs !== null && requests === 1,
+    );
+  }
+
   return {
     startedAtMs: origin?.startedAtMs ?? clock.wallMs(),
     deadline,
@@ -371,42 +396,23 @@ export function startRead<Page = PageRequest>(
       return generation;
     },
     async page(request, lane, isolated) {
-      const priority = lane === "background" ? false : source.priority;
-      const budgetKey =
-        lane === "background" ? source.backgroundBudgetKey : source.budgetKey;
+      const isBackground = lane === "background";
+      const priority = isBackground ? false : source.priority;
+      const budgetKey = isBackground
+        ? source.backgroundBudgetKey
+        : source.budgetKey;
       const served = await verified(priority);
       if (!served.ok) return served;
       const reset = source.quotaResetAtMs?.();
       if (reset !== undefined)
         return unread("quota-wait", reset, undefined, false);
-      const { outcome, thrown, sentAtMs } = await sendPage(
+      const sent = await sendPage(
         request,
         budgetKey,
         priority,
         isolated ?? source.isolated,
       );
-      if (outcome.ok) {
-        // Keep the answer only if the source is still served at the same
-        // authority generation now that it has arrived, on any page.
-        const still = await verified(priority);
-        if (!still.ok)
-          return {
-            ...still,
-            failure: { ...still.failure, sent: true },
-          };
-        if (deadline.aborted())
-          return unread("cancelled", null, undefined, true);
-        if (deadline.expired())
-          return unread("deadline-passed", null, undefined, true);
-        return ok({ ...outcome.value, ...provedBy(served.value) });
-      }
-      const { code, held, waitMs, requests } = outcome.failure;
-      return unread(
-        held ? "breaker-open" : code,
-        waitMs === null ? null : clock.wallMs() + waitMs,
-        thrown,
-        sentAtMs !== null && requests === 1,
-      );
+      return await finishPage(served.value, priority, sent);
     },
   };
 }

@@ -34,6 +34,7 @@ function open(sources: readonly ConfiguredSource[] = [WIDGETS, TEAM]) {
     read: new Map<ConfiguredSource, number>(),
     scanned: undefined as number | undefined,
     asked: 0,
+    unreadAsked: 0,
     took: undefined as DeliveryTimes | undefined,
     unread: new Map<string, number>(),
   };
@@ -55,7 +56,10 @@ function open(sources: readonly ConfiguredSource[] = [WIDGETS, TEAM]) {
         hub.asked += 1;
         return hub.scanned;
       },
-      unreadIssues: () => hub.unread,
+      unreadIssues: () => {
+        hub.unreadAsked += 1;
+        return hub.unread;
+      },
     },
     refusals,
     short: () => hub.short,
@@ -175,39 +179,90 @@ test("deliveries are counted only for a viewer who sees every repository they go
   expect(JSON.stringify(of("101", "102"))).not.toContain("private-team");
 });
 
-test("names how many issues could not be read while the listing works, and hides cross-repo counts", () => {
-  const JIRA = tracker("jira.site-1", "10001", "101");
-  const SHARED = tracker("workspace-1", "team-1", "101", "102");
-  const { hub, of } = open([JIRA, SHARED]);
-  hub.read.set(JIRA, NOW).set(SHARED, NOW);
-  const jiraKey = canonicalJson([trackerPartition("jira.site-1"), "10001"]);
-  const sharedKey = canonicalJson([trackerPartition("workspace-1"), "team-1"]);
+test("without Jira configured, Linear Health gets no unread-issue reason and unreadIssues is not queried", () => {
+  const { hub, of } = open([WIDGETS, TEAM]);
+  hub.read.set(WIDGETS, NOW).set(TEAM, NOW);
+  const linearKey = canonicalJson([trackerPartition("workspace-1"), "team-1"]);
+  hub.unread.set(linearKey, 2);
+  expect(of("101")).toEqual([
+    {
+      source: "github",
+      name: "sample/widgets",
+      state: "ok",
+      readAtMs: NOW,
+      reason: null,
+    },
+    {
+      source: "linear",
+      name: "sample/widgets",
+      state: "ok",
+      readAtMs: NOW,
+      reason: null,
+    },
+  ]);
+  expect(hub.unreadAsked).toBe(0);
+});
 
-  hub.unread.set(jiraKey, 1).set(sharedKey, 3);
-  const [jiraOne, sharedHidden] = of("101");
-  expect(jiraOne).toMatchObject({
+test("names how many Jira issues could not be read while the listing works, hides cross-repo counts, and leaves Linear unchanged", () => {
+  const JIRA = tracker("jira.site-1", "10001", "101");
+  const SHARED_JIRA = tracker("jira.site-1", "10002", "101", "102");
+  const { hub, of } = open([JIRA, SHARED_JIRA, TEAM]);
+  hub.read.set(JIRA, NOW).set(SHARED_JIRA, NOW).set(TEAM, NOW);
+  const jiraKey = canonicalJson([trackerPartition("jira.site-1"), "10001"]);
+  const sharedJiraKey = canonicalJson([
+    trackerPartition("jira.site-1"),
+    "10002",
+  ]);
+  const linearKey = canonicalJson([trackerPartition("workspace-1"), "team-1"]);
+
+  hub.unread.set(jiraKey, 1).set(sharedJiraKey, 3).set(linearKey, 2);
+  // Both Jira projects feed sample/widgets (1+3 = 4), hidden from a viewer who
+  // does not see every repository the shared project feeds.
+  expect(
+    of("101").find(
+      ({ source, name }) => source === "jira" && name === "sample/widgets",
+    ),
+  ).toMatchObject({
     source: "jira",
-    state: "ok",
-    reason: "1 issue could not be read. The Hub tries again by itself.",
-  });
-  // A viewer who does not see every repository of a shared team does not see its count.
-  expect(sharedHidden).toMatchObject({
-    source: "linear",
     state: "ok",
     reason: null,
   });
   expect(
-    of("101", "102").find(({ source }) => source === "linear"),
+    of("101", "102").find(
+      ({ source, name }) => source === "jira" && name === "sample/widgets",
+    ),
   ).toMatchObject({
+    source: "jira",
+    state: "ok",
+    reason: "4 issues could not be read. The Hub tries again by itself.",
+  });
+  expect(
+    of("101", "102").find(
+      ({ source, name }) => source === "jira" && name === "sample/gadgets",
+    ),
+  ).toMatchObject({
+    source: "jira",
     state: "ok",
     reason: "3 issues could not be read. The Hub tries again by itself.",
   });
+  // Linear Health never gains an unread-issue reason even when Jira is configured.
+  expect(of("101").find(({ source }) => source === "linear")).toMatchObject({
+    source: "linear",
+    state: "ok",
+    reason: null,
+  });
 
-  // Changing the count updates immediately without waiting for the next minute.
-  hub.unread.set(jiraKey, 10);
-  expect(of("101")[0]?.reason).toBe(
+  // Single-repository Jira project updates immediately without waiting for the next minute.
+  const single = open([JIRA]);
+  single.hub.read.set(JIRA, NOW);
+  single.hub.unread.set(jiraKey, 1);
+  expect(single.of("101")[0]?.reason).toBe(
+    "1 issue could not be read. The Hub tries again by itself.",
+  );
+  single.hub.unread.set(jiraKey, 10);
+  expect(single.of("101")[0]?.reason).toBe(
     "10 issues could not be read. The Hub tries again by itself.",
   );
-  hub.unread.delete(jiraKey);
-  expect(of("101")[0]?.reason).toBeNull();
+  single.hub.unread.delete(jiraKey);
+  expect(single.of("101")[0]?.reason).toBeNull();
 });

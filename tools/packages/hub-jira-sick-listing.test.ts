@@ -22,7 +22,14 @@ import {
   SECOND,
   together,
 } from "./hub-jira-offers.ts";
-import { REPO_ID } from "./hub-linear-fixture.ts";
+import { issueTarget } from "../../packages/hub/src/intake/index.ts";
+import {
+  LINEAR_PARTITION,
+  makeIssue,
+  openLinearHub,
+  REPO_ID,
+  TEAM,
+} from "./hub-linear-fixture.ts";
 
 setDefaultTimeout(180_000);
 
@@ -403,4 +410,43 @@ test("a whole-site outage on the last reconciliation read opens the breaker and 
   expect(
     jira.requests.slice(beforeStart).filter(({ item }) => item === "20001"),
   ).toHaveLength(0);
+});
+
+test("with Jira off, an open Linear issue coverage gap leaves Linear Health unchanged", async () => {
+  const env = await openLinearHub();
+  try {
+    const issue = makeIssue("issue-1");
+    env.linearServer.issues.set(issue.id, issue);
+    await using _running = env.intake.start();
+    await env.pass(
+      () =>
+        env.hub.hub.sourceItem(LINEAR_PARTITION, issueTarget(TEAM, issue.id))
+          ?.repositoryId === REPO_ID,
+      7 * MINUTE,
+    );
+    expect(
+      await env.hub.hub.recordCoverageGap({
+        partition: LINEAR_PARTITION,
+        target: issueTarget(TEAM, "issue-unread"),
+        reason: "server-fault",
+        holdUntilAtMs: env.clock.wallMs() + 5 * MINUTE,
+        observedAtMs: env.clock.wallMs(),
+        sent: true,
+      }),
+    ).toMatchObject({ ok: true });
+    const health = env.intake.sourceHealth([REPO_ID]);
+    const linear = health.sourceReads?.find(
+      ({ source }) => source === "linear",
+    );
+    expect(linear).toMatchObject({
+      source: "linear",
+      state: "ok",
+      reason: null,
+    });
+    expect(
+      (health.sourceReads ?? []).filter(({ source }) => source === "jira"),
+    ).toEqual([]);
+  } finally {
+    await env.close();
+  }
 });
