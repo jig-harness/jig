@@ -620,8 +620,10 @@ below). A `claude -p` run whose prompt is passed as text
 rather than with `--input-format stream-json` uses 10 minutes instead of 30.
 From Claude Code 2.1.288, a local terminal session, the desktop app and the
 editor extensions have no such limit; from 2.1.285 to 2.1.287 the limit
-applies in every session. A drive runs as many rounds as its round budget
-allows (`drive.max_rounds`, 10 by default), each up to 90 minutes, so
+applies in every session. A drive runs up to the smaller of its round budget
+(`drive.max_rounds`, 10 by default) and the pull request's round ceiling
+(`drive.max_total_rounds`, 8 by default; [below](#the-round-ceiling-and-the-divergence-stop)),
+each round up to 90 minutes, so
 an agent that starts it without a `timeout` sees it stopped at the default
 limit, partway through a round, with no exit state of its own.
 
@@ -842,7 +844,7 @@ Running `mark-ready.ts` by hand releases the session leases it acquired after a
 confirmed successful transition, so you can start a drive in the same tree
 immediately. Calls from a running drive keep its leases.
 
-`--bots-only` keeps it off human-authored threads (recommended for unattended runs). `--keep-draft` stops it marking the PR Ready (`pull_requests.mark_ready: never` does the same for every drive). `--max-rounds N` bounds the loop (default `drive.max_rounds`, else 10). `--dry-run` reports what each round would do and never invokes the pass. `--take-over` and `--window-reopened` pick a stopped drive up ([below](#picking-up-a-stopped-drive)). Starting it twice **in the same clone** is safe — see [the lock or lease refusal](../../protocol/drive-exits.md). The lock lives in the drive's database, keyed by this clone, so it covers this clone and its linked worktrees and nothing further. Another clone — another machine, a CI checkout — is held off by the [drive ledger](#where-its-state-lives) instead: while the ledger names a running driver in another clone, an arm is refused with [`DRIVE_HELD_BY_OTHER_WORKTREE`](../../protocol/drive-exits.md).
+`--bots-only` keeps it off human-authored threads (recommended for unattended runs). `--keep-draft` stops it marking the PR Ready (`pull_requests.mark_ready: never` does the same for every drive). `--max-rounds N` bounds the loop (default `drive.max_rounds`, else 10), within the pull request's round ceiling (`drive.max_total_rounds`, else 8; [below](#the-round-ceiling-and-the-divergence-stop)). `--dry-run` reports what each round would do and never invokes the pass. `--take-over` and `--window-reopened` pick a stopped drive up ([below](#picking-up-a-stopped-drive)). Starting it twice **in the same clone** is safe — see [the lock or lease refusal](../../protocol/drive-exits.md). The lock lives in the drive's database, keyed by this clone, so it covers this clone and its linked worktrees and nothing further. Another clone — another machine, a CI checkout — is held off by the [drive ledger](#where-its-state-lives) instead: while the ledger names a running driver in another clone, an arm is refused with [`DRIVE_HELD_BY_OTHER_WORKTREE`](../../protocol/drive-exits.md).
 
 `--settle-worktree` asks for a pass to settle a [`WORKTREE_UNCLEAN`](../../protocol/drive-exits.md) stop in the tree
 that holds its leftovers, even if review has already converged. The pass
