@@ -581,9 +581,10 @@ describe.skipIf(
       expect(problems(name, listens)).not.toContain("imports node:net");
     for (const name of ["@jig/probe", "@jig/front"])
       expect(problems(name, listens)).toContain("imports node:net");
-    // In these two, the one file that is that way.
+    // In these two, the one file that is that way, and the doctor's probe,
+    // which opens a connection and sends nothing.
     for (const [name, only, module] of [
-      ["harness", ["model-gateway.ts"], "net"],
+      ["harness", ["connection-probe.ts", "model-gateway.ts"], "net"],
       ["harness", ["codex-gateway.ts", "held-hosts.ts"], "https?"],
       ["harness", ["held-hosts.ts"], "http2"],
       ["dispatcher", ["host/registry-gateway.ts"], "net"],

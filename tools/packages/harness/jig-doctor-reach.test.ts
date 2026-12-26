@@ -4,6 +4,7 @@
 // the exit code.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -77,10 +78,17 @@ describe.skipIf(skipsOnWindows("file-system", "the probe is POSIX's"))(
         port = listener.port,
         platform = process.platform as string,
         env = {} as Record<string, string>,
+        probe = undefined as string[] | undefined,
+        timeoutSec = undefined as number | undefined,
       } = {},
     ) {
       const record = { tools: tools.map((id) => ({ id })) };
-      const options = { outside: { host: "127.0.0.1", port }, platform };
+      const options = {
+        outside: { host: "127.0.0.1", port },
+        platform,
+        probe,
+        timeoutSec,
+      };
       const script = `import { passReachChecks } from ${JSON.stringify(MODULE)};
 console.log(JSON.stringify(await passReachChecks(${JSON.stringify(record)}, ${JSON.stringify(options)})));`;
       const child = Bun.spawn(
@@ -118,6 +126,51 @@ console.log(JSON.stringify(await passReachChecks(${JSON.stringify(record)}, ${JS
       });
       expect(received).toEqual([]);
     });
+
+    test("the tool's own folder, which holds its sign-in, is reported too", async () => {
+      const home = homeWith("own-folder", "drive: { codex_bypass: true }\n");
+      mkdirSync(join(home, ".codex"));
+      const of = await reach(home, { tools: ["codex"] });
+      expect(of("pass:codex:places")?.detail).toContain("~/.codex");
+      expect(of("pass:codex:places")?.status).toBe("warn");
+    });
+
+    test("a place that never answers is ended in time, and the ones that did answer are kept", async () => {
+      const started = performance.now();
+      const of = await reach(homeWith("hanging"), {
+        probe: ["/bin/sh", "-c", "printf '.ssh\\tdenied\\t\\n'; sleep 60"],
+        timeoutSec: 1,
+      });
+      expect(performance.now() - started).toBeLessThan(30_000);
+      const places = of("pass:claude-code:places");
+      expect(places?.status).toBe("skip");
+      expect(places?.detail).toStartWith(
+        "denied: ~/.ssh; could not be tested: ",
+      );
+      expect(places?.detail).toContain("~/.netrc (no answer in 1 s)");
+      const none = await reach(homeWith("no-probe"), { probe: ["/nowhere"] });
+      expect(none("pass:claude-code:places")?.detail).not.toContain("denied");
+      expect(none("pass:claude-code:places")?.detail).toContain(
+        "~/.ssh (the probe did not run)",
+      );
+    });
+
+    test.skipIf(process.getuid?.() === 0)(
+      "a folder that only refuses to be listed is not called denied",
+      async () => {
+        const home = homeWith("unlisted");
+        chmodSync(join(home, ".ssh"), 0o111);
+        chmodSync(join(home, ".aws"), 0o000);
+        const of = await reach(home);
+        chmodSync(join(home, ".ssh"), 0o700);
+        chmodSync(join(home, ".aws"), 0o700);
+        const detail = of("pass:claude-code:places")?.detail;
+        expect(detail).toContain("denied: ~/.aws;");
+        expect(detail).toContain(
+          "could not be tested: ~/.ssh (it cannot be listed, but a file in it may open by name)",
+        );
+      },
+    );
 
     test("a credential in the environment is named and its value is in no output", async () => {
       const of = await reach(homeWith("planted"), {
@@ -246,6 +299,8 @@ describe.skipIf(
       "doctor over a pass without a sandbox",
     );
     expect(ran.stdout + ran.stderr).not.toContain(PLANTED);
+    const shown = await runAs(suite, m, programOf(m), ["doctor"], {}, m.work);
+    expect(shown.stdout).not.toContain("Every check passes.");
     const { ok, checks } = JSON.parse(ran.stdout) as {
       ok: boolean;
       checks: Check[];

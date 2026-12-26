@@ -32,6 +32,14 @@ const skip = (id: string, detail: string): DoctorCheck => ({
   detail,
 });
 
+/** The last line when nothing failed: a warning is not a pass, so each is named. */
+function passedLine(checks: readonly DoctorCheck[]): string {
+  const warned = checks.filter((check) => check.status === "warn");
+  return warned.length === 0
+    ? "Every check passes."
+    : `No check fails; warnings: ${warned.map((check) => check.id).join(", ")}.`;
+}
+
 /** Whether a failed check means the installed set is not the tested one. */
 const concernsInstalledSet = (check: DoctorCheck): boolean =>
   check.status === "fail" &&
@@ -140,7 +148,7 @@ export async function doctorMain(
     for (const check of checks) console.log(formatCheck(check));
     console.log(
       failed.length === 0
-        ? "Every check passes."
+        ? passedLine(checks)
         : `Failing: ${failed.map((check) => check.id).join(", ")}.`,
     );
   }

@@ -907,13 +907,14 @@ pass for. Three checks per tool, `pass:<tool>:places`, `:network` and
 `:environment`, say what is:
 
 - **reachable** (a warning): a private place in the home directory opens for
-  reading, a connection to an address outside opens, or a variable named like
+  reading (the tool's own folder, with its sign-in, among them), a connection to an address outside opens, or a variable named like
   a credential is set;
 - **denied**: the probe itself was refused, or the pass has no network
   interface but loopback;
-- **could not be tested**: the probe had no answer, or the tool puts a
-  sandbox of its own around a pass's commands (Codex without
-  `drive.codex_bypass`), which the doctor cannot look into.
+- **could not be tested**: the probe had no answer, a folder cannot be listed
+  but may still give a file by name, or the tool's own configuration can put a
+  sandbox around a pass's commands (Codex without `drive.codex_bypass`), which
+  the doctor cannot look into.
 
 A place that does not exist is listed as not there. The doctor opens a place
 and closes it unread, sends nothing over the connection (to `1.1.1.1`, port
