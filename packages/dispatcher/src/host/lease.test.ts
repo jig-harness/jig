@@ -1,5 +1,8 @@
 import { expect, mock, test } from "bun:test";
-import { EnrollmentFailure } from "@jig/protocol/enrollment-failure";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "@jig/protocol/enrollment-failure";
 import { ReservationWaitEnded, untilHubRead, untilRead } from "./lease.ts";
 import { ProgramFailed } from "./process.ts";
 
@@ -56,6 +59,28 @@ test("a failed evidence read propagates unexpected errors unchanged", async () =
     error,
   );
   expect(read).toHaveBeenCalledTimes(1);
+});
+
+test("evidence that the Hub refuses is not asked for again", async () => {
+  const refusal = new HubRefusal("stale-revision", "No");
+  const read = mock(async () => {
+    throw refusal;
+  });
+  await expect(untilHubRead(read, new AbortController().signal)).rejects.toBe(
+    refusal,
+  );
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+test("a refusal of evidence for a lease that has ended leaves its end as it is", async () => {
+  const cutoff = new AbortController();
+  const read = mock(async () => {
+    cutoff.abort("work-stopped");
+    throw new HubRefusal("stale-revision", "No");
+  });
+  await expect(untilHubRead(read, cutoff.signal)).rejects.toMatchObject({
+    releaseReason: "stopped",
+  });
 });
 
 test("a reserved pickup launch uses cutoff cleanup when its lease expires", async () => {

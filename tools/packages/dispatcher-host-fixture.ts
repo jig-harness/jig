@@ -217,14 +217,7 @@ interface FleetFixture {
   readonly hub: TestHub;
   readonly feeds: Map<string, HubHandler>;
   readonly offerWork: Awaited<ReturnType<typeof workOffers>>;
-  readonly rememberTarget: (
-    offerId: string,
-    target: {
-      targetKind: "pickup";
-      itemId: string;
-      baseSha: string;
-    },
-  ) => void;
+  readonly rememberTarget: (offerId: string, target: Offer["target"]) => void;
 }
 
 /** `files` are in the repository beside its README. `rollout` is what the Hub
@@ -244,9 +237,19 @@ export async function openExecutionHost(
     liveRepo?: string;
     repositories?: NonNullable<Parameters<typeof openHub>[2]>["repositories"];
     spendCaps?: NonNullable<Parameters<typeof openHub>[2]>["spendCaps"];
+    watched?: NonNullable<Parameters<typeof openHub>[2]>["watched"];
+    recovery?: NonNullable<Parameters<typeof openHub>[2]>["recovery"];
   } = {},
 ) {
-  const { fleet, totalSlots, liveRepo, repositories, spendCaps } = options;
+  const {
+    fleet,
+    totalSlots,
+    liveRepo,
+    repositories,
+    spendCaps,
+    watched,
+    recovery,
+  } = options;
   const repo = liveRepo ?? REPO;
   // The Hub and the dispatcher flush each commit to disk, and on a busy disk
   // that alone passes the deadlines between them. Nothing here loses power, so
@@ -267,7 +270,7 @@ export async function openExecutionHost(
     itemId: String(item),
     baseSha,
   });
-  const targets = new Map<string, ReturnType<typeof targetOf>>();
+  const targets = new Map<string, Offer["target"]>();
   const feed = scriptedFeed();
   const hostPackage = measureProgram(program);
   const feeds = fleet?.feeds ?? new Map<string, HubHandler>();
@@ -282,6 +285,8 @@ export async function openExecutionHost(
       hostPackage,
       ...(repositories ? { repositories } : {}),
       ...(spendCaps ? { spendCaps } : {}),
+      ...(watched ? { watched } : {}),
+      ...(recovery ? { recovery } : {}),
       ...(liveRepo
         ? {}
         : {
@@ -542,12 +547,14 @@ export async function openExecutionHost(
         remaining?: number;
         labels?: readonly string[];
         evidence?: number;
+        /** What is asked for, unless it is the pickup of the item. */
+        target?: Offer["target"];
       } = {},
     ) {
-      const { evidence = 1, ...stored } = edit;
+      const { evidence = 1, target: named, ...stored } = edit;
       await offerWork(host, stored);
       const { item = ITEM, offerId = OFFER, evaluation = 1 } = edit;
-      const target = targetOf(item);
+      const target = named ?? targetOf(item);
       rememberTarget(offerId, target);
       const labels = edit.labels?.map((name) => ({ name }));
       if (item !== ITEM) setIssue(labels && { labels }, item);
@@ -555,7 +562,8 @@ export async function openExecutionHost(
         offerId,
         workId: workIdOf(item),
         repo,
-        actionKind: "pickup",
+        actionKind:
+          target.targetKind === "followup" ? "followup.execute" : "pickup",
         target,
         evidenceRevision: evidence,
         evaluationGeneration: evaluation,

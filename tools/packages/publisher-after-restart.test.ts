@@ -291,6 +291,28 @@ const leaseOf = ({ signal, obstacle, recheck }: PublishRequest) => ({
   proposed: () => undefined,
 });
 
+test.each(["internal-defect", "stale-recovery-epoch", "signature-expired"])(
+  "a result that the Hub answers with %s is told again",
+  async (code) => {
+    await using host = publisherScratch();
+    const { request } = followupRequest(host, { policy: protecting("") });
+    let refusals = 1;
+    const started = host.start({
+      report: async (result) => {
+        if (refusals-- > 0) throw new HubRefusal(code, "Not now");
+        host.reports.push(result);
+      },
+    });
+    expect(await started.publish(request)).toMatchObject({
+      state: "published",
+    });
+    expect(host.reports.map(({ resultKind }) => resultKind)).toEqual([
+      "proposal",
+      "terminal",
+    ]);
+  },
+);
+
 test("a kept result that the Hub refuses ends its lease and not its host", async () => {
   await using host = publisherScratch();
   const { request } = followupRequest(host, { policy: protecting("") });

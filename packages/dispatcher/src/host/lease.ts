@@ -9,9 +9,9 @@ import { type CancelReason, CLEANUP_MS } from "./harness.ts";
 import {
   type Grant,
   type HostHub,
-  hubUnreachable,
   isDisowned,
   mayAnswerLater,
+  refusesWork,
   type Renewal,
   signatureRetries,
 } from "./hub.ts";
@@ -101,21 +101,27 @@ export function onLapse(lease: AbortSignal, lapsed: () => void): Disposable {
   };
 }
 
-/** Read the evidence for launch again with a fresh request deadline, bounded
- * by both the evidence read's own deadline and the attempt's lease cutoff. */
+/** Read the evidence for launch again with a fresh request deadline while the
+ * Hub may still answer, bounded by both the evidence read's own deadline and
+ * the attempt's lease cutoff. */
 export async function untilHubRead<T>(
   read: (signal: AbortSignal) => Promise<T>,
   lease: AbortSignal,
   deadline = AbortSignal.timeout(HUB_READ_MS),
 ): Promise<T> {
   const signal = AbortSignal.any([lease, deadline]);
+  const signatures = signatureRetries();
   while (!signal.aborted) {
     try {
       const evidence = await read(signal);
       if (!signal.aborted) return evidence;
     } catch (error) {
-      if (signal.aborted && error instanceof ProgramFailed) break;
-      if (!hubUnreachable(error)) throw error;
+      if (
+        signal.aborted &&
+        (error instanceof ProgramFailed || refusesWork(error))
+      )
+        break;
+      if (!mayAnswerLater(error) && !signatures.allows(error)) throw error;
       await pause(RETRY_MS, signal);
     }
   }

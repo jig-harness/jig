@@ -118,6 +118,10 @@ const ENDED = [
 export const isDisowned = (error: unknown): boolean =>
   error instanceof HubRefusal && ENDED.includes(error.code);
 
+/** The Hub's answer about one piece of work, and not about this host. */
+export const refusesWork = (error: unknown): error is HubRefusal =>
+  error instanceof HubRefusal && !isDisowned(error);
+
 /** The forms of a status to try in turn, each with whether it reports room:
  * as sampled, then with the account windows and capacity older Hubs know. */
 function statusForms(

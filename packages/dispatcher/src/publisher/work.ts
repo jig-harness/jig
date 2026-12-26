@@ -45,6 +45,13 @@ const PASSING = new Set([
   // The host renews the lease of a proposal after any outage, or stops it.
   "lease-expired",
 ]);
+/** What a request that changed nothing also waits out. */
+const UNDECIDED = new Set([
+  ...PASSING,
+  "internal-defect",
+  "stale-recovery-epoch",
+  "signature-expired",
+]);
 /** The ledger's own words for a try that the hub never admitted. */
 const UNHEARD = new Set([
   "never-reserved",
@@ -85,7 +92,7 @@ function causeOf(error: unknown): Cause | undefined {
   if (error instanceof Unanswered || error instanceof SettingsProblem)
     return { for: "forge", reason: error.message };
   const code = codeOf(error);
-  return PASSING.has(code) ? { for: "hub", reason: code } : undefined;
+  return UNDECIDED.has(code) ? { for: "hub", reason: code } : undefined;
 }
 
 const HELD: Record<"hold" | "hub", Cause> = {
