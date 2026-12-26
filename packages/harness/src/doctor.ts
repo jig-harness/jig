@@ -17,6 +17,7 @@ import {
   readRecord,
   toolDrift,
 } from "./installed.ts";
+import { passReachChecks } from "./pass-reach.ts";
 import { EXIT, REINSTALL } from "./refusal.ts";
 
 const label = { pass: "pass", fail: "FAIL", skip: "skip", warn: "WARN" };
@@ -76,7 +77,7 @@ const verifiedPluginRoot = (installed: Installed | undefined): string | null =>
     (tool) => toolDrift(installed.manifest, tool) === undefined,
   )?.pluginRoot ?? null;
 
-/** Every check, in order: the installed set, the command, collection, then the repository's configuration fit. */
+/** Every check, in order: the installed set, the command, what a drive's pass can reach, collection, then the repository's configuration fit. */
 async function checksOf(at: Place, home: string): Promise<DoctorCheck[]> {
   const read = readInstalled(at);
   const installed = read.ok ? read.value : undefined;
@@ -99,8 +100,8 @@ async function checksOf(at: Place, home: string): Promise<DoctorCheck[]> {
     harness,
     ...tools,
     ...(installed === undefined
-      ? ["plugin:claude:scopes", "bun", "command", "codex-hook"].map((id) =>
-          skip(id, why),
+      ? ["plugin:claude:scopes", "bun", "command", "codex-hook", "pass:*"].map(
+          (id) => skip(id, why),
         )
       : [
           claude?.status === "fail"
@@ -108,6 +109,7 @@ async function checksOf(at: Place, home: string): Promise<DoctorCheck[]> {
             : scopesCheck(installed.record),
           ...commandChecks(home, installed.record),
           hookCheck(home, installed.record),
+          ...(await passReachChecks(installed.record)),
         ]),
     ...(await gcChecks(await gcStatus(), installed?.record.harness.path)),
     await configFitCheck(verifiedPluginRoot(installed)),

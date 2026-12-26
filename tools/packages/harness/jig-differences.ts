@@ -139,7 +139,7 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     edit: {
       text: [
         "Checks Bun's version, that claude and codex resolve outside every git checkout, the plugin in each harness and the channel it follows, Claude Code's project- and local-scope installs of it (Claude Code loads the user-scope copy where both exist; one older than that copy, or whose directory is gone, fails), the jig command's launcher copy, each component's machine file, launcher copy, programs and last run, and the repository's configuration fit (offline). Each failure names the command that fixes it; exits 1 when any check fails.",
-        "Checks that the installed harness, its record and its signed manifest verify; each recorded agent tool's program, its plugin tree, and that the tool loads that very copy; Claude Code's project- and local-scope installs of the plugin; the jig command's Bun and launcher copy; each component's machine file, programs and last run; and the repository's configuration fit (offline). Each failure names what fixes it; exits 4 when the installed set is not the tested one, 1 when any other check fails.",
+        "Checks that the installed harness, its record and its signed manifest verify; each recorded agent tool's program, its plugin tree, and that the tool loads that very copy; Claude Code's project- and local-scope installs of the plugin; the jig command's Bun and launcher copy; what a drive's pass can reach from here, which only warns; each component's machine file, programs and last run; and the repository's configuration fit (offline). Each failure names what fixes it; exits 4 when the installed set is not the tested one, 1 when any other check fails.",
       ],
     },
     reason:

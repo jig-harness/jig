@@ -1,0 +1,265 @@
+// Scope: what `jig doctor` reports of a drive's pass: the private places, the
+// network and the credentials it can reach. The confinement is a real one, the
+// probe that cannot answer is a real failure, and the compiled harness gives
+// the exit code.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
+import { skipsIsolation } from "./isolated-host.ts";
+import {
+  installMachine,
+  makeMachine,
+  programOf,
+  runAs,
+} from "./jig-fixture.ts";
+import { startSuite, type Suite } from "./suite.ts";
+
+interface Check {
+  id: string;
+  status: string;
+  detail: string;
+  fix?: string;
+}
+
+const PLANTED = "planted-credential-value-5b1f";
+const MODULE = join(
+  import.meta.dir,
+  "../../../packages/harness/src/pass-reach.ts",
+);
+
+describe.skipIf(skipsOnWindows("file-system", "the probe is POSIX's"))(
+  "what a drive's pass can reach",
+  () => {
+    let scratch: string;
+    let listener: Bun.TCPSocketListener<undefined>;
+    const received: string[] = [];
+    beforeAll(() => {
+      scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-reach-")));
+      listener = Bun.listen({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: { data: (_socket, data) => void received.push(String(data)) },
+      });
+    });
+    afterAll(() => {
+      listener?.stop(true);
+      rmSync(scratch, { recursive: true, force: true });
+    });
+
+    /** A home that holds an SSH key and a cloud sign-in, and the drive settings of its host. */
+    function homeWith(name: string, drive = ""): string {
+      const home = join(scratch, name);
+      for (const place of [".ssh", ".aws", ".jig"])
+        mkdirSync(join(home, place), { recursive: true });
+      writeFileSync(join(home, ".ssh", "id_ed25519"), PLANTED);
+      writeFileSync(join(home, ".aws", "credentials"), PLANTED);
+      writeFileSync(join(home, ".netrc"), PLANTED);
+      writeFileSync(join(home, ".jig", "jig.yaml"), drive);
+      return home;
+    }
+
+    /** The checks as a process of its own finds them, started by `enter`. */
+    async function reach(
+      home: string,
+      {
+        tools = ["claude-code"],
+        enter = [] as string[],
+        port = listener.port,
+        platform = process.platform as string,
+        env = {} as Record<string, string>,
+      } = {},
+    ) {
+      const record = { tools: tools.map((id) => ({ id })) };
+      const options = { outside: { host: "127.0.0.1", port }, platform };
+      const script = `import { passReachChecks } from ${JSON.stringify(MODULE)};
+console.log(JSON.stringify(await passReachChecks(${JSON.stringify(record)}, ${JSON.stringify(options)})));`;
+      const child = Bun.spawn(
+        [...enter, realpathSync(process.execPath), "-e", script],
+        {
+          cwd: home,
+          env: { HOME: home, PATH: "/usr/bin:/bin", ...env },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      const [stdout, stderr, exitCode] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expectSpawnExit({ exitCode, stdout, stderr }, 0, "the report");
+      expect(stdout + stderr).not.toContain(PLANTED);
+      const checks = JSON.parse(stdout) as Check[];
+      return (id: string) => checks.find((check) => check.id === id);
+    }
+
+    test("without a sandbox the private places and the open network are warnings, and nothing is sent", async () => {
+      const of = await reach(homeWith("open"));
+      const places = of("pass:claude-code:places");
+      expect(places?.status).toBe("warn");
+      expect(places?.detail).toMatch(
+        /^reachable: ~\/\.aws, ~\/\.netrc, ~\/\.ssh;/,
+      );
+      expect(places?.detail).toContain("not there: ");
+      expect(places?.detail).not.toContain("denied");
+      expect(of("pass:claude-code:network")).toMatchObject({
+        status: "warn",
+        detail: expect.stringContaining("reachable: 127.0.0.1"),
+      });
+      expect(received).toEqual([]);
+    });
+
+    test("a credential in the environment is named and its value is in no output", async () => {
+      const of = await reach(homeWith("planted"), {
+        env: {
+          EXAMPLE_API_TOKEN: PLANTED,
+          MAX_OUTPUT_TOKENS: "7",
+          EMPTY_KEY: "",
+        },
+      });
+      expect(of("pass:claude-code:environment")).toMatchObject({
+        status: "warn",
+        detail: "reachable: EXAMPLE_API_TOKEN",
+      });
+      const none = await reach(homeWith("clean"));
+      expect(none("pass:claude-code:environment")?.status).toBe("pass");
+    });
+
+    test("a probe that cannot run could not be tested, and is never denied", async () => {
+      const home = homeWith("unanswered");
+      rmSync(join(home, ".ssh"), { recursive: true });
+      // A link to itself opens for nobody, whatever the confinement.
+      symlinkSync(join(home, ".ssh"), join(home, ".ssh"));
+      const closed = Bun.listen({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: { data: (socket) => void socket.end() },
+      });
+      const { port } = closed;
+      closed.stop(true);
+      const of = await reach(home, { port });
+      const places = of("pass:claude-code:places");
+      expect(places?.detail).toContain("could not be tested: ~/.ssh (ELOOP)");
+      expect(places?.detail).not.toContain("denied");
+      const network = of("pass:claude-code:network");
+      expect(network?.status).toBe("skip");
+      expect(network?.detail).toStartWith("could not be tested: 127.0.0.1");
+    });
+
+    test("Codex's own sandbox leaves what the account reaches untested, until the host turns it off", async () => {
+      const ids = ["pass:codex:places", "pass:codex:network"];
+      const tools = ["codex"];
+      const kept = await reach(homeWith("sandboxed"), { tools });
+      const unread = await reach(
+        homeWith("unread", `drive: { codex_bypass: ${PLANTED} }\n`),
+        { tools },
+      );
+      const bypassed = await reach(
+        homeWith("bypassed", "drive: { codex_bypass: true }\n"),
+        { tools },
+      );
+      for (const id of ids) {
+        for (const of of [kept, unread]) {
+          expect(of(id)?.status).toBe("skip");
+          expect(of(id)?.detail).toStartWith("could not be tested: ");
+          expect(of(id)?.detail).not.toContain("denied");
+        }
+        expect(bypassed(id)?.status).toBe("warn");
+      }
+    });
+
+    test("a platform without a probe is skipped with its reason", async () => {
+      const of = await reach(homeWith("elsewhere"), { platform: "win32" });
+      expect(of("pass:*")).toMatchObject({
+        status: "skip",
+        detail: "what a drive's pass can reach is not probed on win32",
+      });
+    });
+
+    test.skipIf(skipsIsolation("the reach of a confined pass"))(
+      "a pass confined to its checkout is denied the places and the network",
+      async () => {
+        const home = homeWith("confined");
+        const closed = [".aws", ".netrc", ".ssh"].flatMap((place) => [
+          ...["--perms", "0000"],
+          ...(place === ".netrc" ? ["--ro-bind-data", "0"] : ["--tmpfs"]),
+          join(home, place),
+        ]);
+        const of = await reach(home, {
+          enter: [
+            "/usr/bin/bwrap",
+            ...["--unshare-net", "--ro-bind", "/", "/"],
+            ...["--dev", "/dev", "--proc", "/proc"],
+            ...closed,
+            "--",
+          ],
+        });
+        expect(of("pass:claude-code:places")).toMatchObject({
+          status: "pass",
+          detail: expect.stringMatching(
+            /^denied: ~\/\.aws, ~\/\.netrc, ~\/\.ssh; not there: /,
+          ),
+        });
+        expect(of("pass:claude-code:network")).toMatchObject({
+          status: "pass",
+          detail: expect.stringMatching(/^denied: 127\.0\.0\.1/),
+        });
+      },
+    );
+  },
+);
+
+describe.skipIf(
+  skipsOnWindows("file-system", "the installed files carry POSIX modes"),
+)("the installed doctor", () => {
+  let suite: Suite;
+  beforeAll(async () => {
+    suite = await startSuite();
+  }, 600_000);
+  afterAll(() => suite?.stop());
+
+  test("names what a pass without a sandbox reaches, beside the exit code it gave before", async () => {
+    const m = makeMachine(suite, "pass-reach");
+    await installMachine(suite, m);
+    const doctor = (extra: Record<string, string> = {}) =>
+      runAs(suite, m, programOf(m), ["doctor", "--json"], extra, m.work);
+    const before = await doctor();
+    mkdirSync(join(m.home, ".ssh"));
+    writeFileSync(
+      join(m.jigHome, "jig.yaml"),
+      "drive: { codex_bypass: true }\n",
+    );
+    const ran = await doctor({ EXAMPLE_API_TOKEN: PLANTED });
+    expectSpawnExit(
+      ran,
+      before.exitCode,
+      "doctor over a pass without a sandbox",
+    );
+    expect(ran.stdout + ran.stderr).not.toContain(PLANTED);
+    const { ok, checks } = JSON.parse(ran.stdout) as {
+      ok: boolean;
+      checks: Check[];
+    };
+    expect(ok).toBe(JSON.parse(before.stdout).ok);
+    const of = (id: string) => checks.find((check) => check.id === id);
+    expect(of("pass:codex:places")).toMatchObject({
+      status: "warn",
+      detail: expect.stringContaining("~/.ssh"),
+    });
+    expect(of("pass:codex:environment")).toMatchObject({
+      status: "warn",
+      detail: "reachable: EXAMPLE_API_TOKEN",
+    });
+    expect(of("pass:codex:network")).toBeDefined();
+  }, 240_000);
+});
