@@ -354,7 +354,7 @@ test("with Linear and Jira both serving the repository, each is asked and UTF-8 
   expect(on.followups()).toEqual([PULL_WORK]);
   expect(on.issueOf()).toBe(PULL_WORK.replace("pull:", "issue:"));
   expect(on.askedLinear("JigLinearIssueNumber")).toBe(1);
-  expect(on.askedJira("/issue/PROJ-8")).toBe(1);
+  expect(on.askedJira("/issue/UTF-8")).toBe(1);
   expect(on.askedJira(`/project/${PROJECT_ID}`)).toBe(1);
 });
 
@@ -379,7 +379,7 @@ test("with Linear and Jira both serving the repository, a merge waits until Jira
   await on.look();
   expect(on.isTaken()).toBe(false);
   expect(on.askedLinear("JigLinearIssueNumber")).toBe(1);
-  expect(on.askedJira("/issue/PROJ-8")).toBe(1);
+  expect(on.askedJira("/issue/UTF-8")).toBe(1);
 
   // Jira answers again; after the 10-minute backoff, UTF-8 is adopted for the pull request.
   on.jiraState.override = undefined;
@@ -419,7 +419,7 @@ test("with Linear and Jira both serving the repository, a merge waits until Jira
   );
 });
 
-test("after a rename of the Jira project, a merge naming the old key does not go on without its issue", async () => {
+test("after a rename of the Jira project, old aliases, held issues, and post-rename keys all settle cleanly", async () => {
   await using on = await openJiraAdoption();
   await on.look();
   // Jira renamed project 10001 from PROJ (configured) to NEW; old key PROJ-42
@@ -429,23 +429,48 @@ test("after a rename of the Jira project, a merge naming the old key does not go
   await on.sees({
     more: { ...botMerge(on.at(1)), title: "Do it (PROJ-42)" },
   });
-  // Jira found and refreshed the issue, and the merge did NOT adopt for the PR.
+  // Jira found and refreshed the issue, and the merge adopted it via the alias.
   expect(
     on.store().sourceItem(JIRA_PARTITION, JIRA_TARGET.target)?.issueKey,
   ).toBe("NEW-42");
-  expect(on.isTaken()).toBe(false);
-  expect(on.followups()).toEqual([]);
-  expect(on.told).toEqual([`${PULL_WORK} issue-unread`]);
+  expect(on.issueOf()).toBe(JIRA_ISSUE);
+  expect(on.followups()).toEqual([PULL_WORK]);
+  expect(on.told).toEqual([`${PULL_WORK} taken`]);
+
+  // A held renamed issue named by its old key is adopted and held with no follow-up.
+  const heldPr = 10;
+  const heldWork = PULL_WORK.replace(/\d+$/, String(heldPr));
+  on.putJira(
+    makeJiraIssue({
+      id: "20043",
+      key: "NEW-43",
+      projectKey: "NEW",
+      labels: ["jig:hold"],
+    }),
+    "PROJ-43",
+  );
+  await on.seesPull(heldPr, {
+    ...botMerge(on.at(2)),
+    title: "Hold it (PROJ-43)",
+  });
+  expect(on.issueOf(heldWork)).toBe(
+    `issue:${JIRA_INSTANCE}:${PROJECT_ID}:20043`,
+  );
+  expect(on.followups()).toEqual([PULL_WORK]);
 
   // Text such as UTF-8 still stops no merge after the rename.
   const utfWork = PULL_WORK.replace(/\d+$/, "8");
-  await on.seesPull(8, { ...botMerge(on.at(2)), title: "Read UTF-8" });
+  await on.seesPull(8, { ...botMerge(on.at(3)), title: "Read UTF-8" });
   expect(on.issueOf(utfWork)).toBe(utfWork.replace("pull:", "issue:"));
 
-  // A merge naming the new key NEW-42 adopts for the renamed issue.
+  // An unread issue created after the rename (no PROJ-44 alias) is read under NEW-44.
   const newWork = PULL_WORK.replace(/\d+$/, "9");
-  await on.seesPull(9, { ...botMerge(on.at(3)), title: "Do it (NEW-42)" });
-  expect(on.issueOf(newWork)).toBe(JIRA_ISSUE);
+  on.putJira(makeJiraIssue({ id: "20044", key: "NEW-44", projectKey: "NEW" }));
+  await on.seesPull(9, { ...botMerge(on.at(4)), title: "Do it (NEW-44)" });
+  expect(on.issueOf(newWork)).toBe(
+    `issue:${JIRA_INSTANCE}:${PROJECT_ID}:20044`,
+  );
+  expect(on.followups()).toContain(newWork);
 });
 
 test("failed Jira answers are asked again after 10 minutes, then ever more rarely", async () => {

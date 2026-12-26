@@ -238,38 +238,86 @@ async function readIssue(
   return facts ? ok(facts) : unread("invalid-reply");
 }
 
+type KeyLookup =
+  | { readonly kind: "found"; readonly issue: NumberedIssue }
+  | { readonly kind: "other-project" | "missing" | "failed" };
+
+async function lookupByKey(
+  { pages, project }: Session,
+  prefix: string,
+  number: number,
+  requested: string | undefined,
+): Promise<KeyLookup> {
+  const found = await pages.page(issuePage(`${prefix}-${number}`, "project"));
+  if (!found.ok) {
+    return found.failure.code === "access-missing" &&
+      found.failure.sent &&
+      !found.failure.credentialRefused
+      ? { kind: "missing" }
+      : { kind: "failed" };
+  }
+  const issue = object(found.value.data);
+  const inProject = projectOf(issue);
+  if (inProject === undefined) return { kind: "failed" };
+  if (inProject !== project.projectId) return { kind: "other-project" };
+  const teamKey = text(
+    object(object(issue?.fields)?.project)?.key,
+    100,
+  )?.toUpperCase();
+  const itemId = stableId(issue?.id);
+  if (!teamKey || !itemId) return { kind: "failed" };
+  return {
+    kind: "found",
+    issue:
+      requested !== undefined && requested !== teamKey
+        ? { teamKey, itemId, matchedPrefix: requested }
+        : { teamKey, itemId },
+  };
+}
+
+async function projectLiveKey({
+  pages,
+  project,
+}: Session): Promise<string | undefined> {
+  const answer = await pages.page(projectPage(project));
+  const seen = answer.ok ? object(answer.value.data) : undefined;
+  const teamKey = text(seen?.key, 100)?.toUpperCase();
+  return teamKey && stableId(seen?.id) === project.projectId
+    ? teamKey
+    : undefined;
+}
+
 /** Jira finds an issue by its key, also by one from before a rename or a move.
  * Undefined when Jira gave no whole answer about the project. */
 async function numberedIssue(
-  { pages, project }: Session,
+  session: Session,
   number: number,
+  requestedPrefix?: string,
+  knownPrefix?: boolean,
 ): Promise<NumberedIssue | undefined> {
-  const keyOf = (of: Json | undefined) => text(of?.key, 100)?.toUpperCase();
-  const found = await pages.page(
-    issuePage(`${project.key}-${number}`, "project"),
-  );
-  if (found.ok) {
-    const issue = object(found.value.data);
-    const inProject = projectOf(issue);
-    if (inProject === undefined) return undefined;
-    if (inProject === project.projectId) {
-      const teamKey = keyOf(object(object(issue?.fields)?.project));
-      const itemId = stableId(issue?.id);
-      return teamKey && itemId ? { teamKey, itemId } : undefined;
-    }
-  } else if (
-    found.failure.code !== "access-missing" ||
-    !found.failure.sent ||
-    found.failure.credentialRefused
-  )
-    return undefined;
-  // The project has no such issue, if the token still sees the project.
-  const answer = await pages.page(projectPage(project));
-  const seen = answer.ok ? object(answer.value.data) : undefined;
-  const teamKey = keyOf(seen);
-  return teamKey && stableId(seen?.id) === project.projectId
-    ? { teamKey }
-    : undefined;
+  const configured = session.project.key.toUpperCase();
+  const requested = requestedPrefix?.toUpperCase();
+  const firstPrefix = requested ?? configured;
+  const first = await lookupByKey(session, firstPrefix, number, requested);
+  if (first.kind === "found") return first.issue;
+  if (first.kind === "failed") return undefined;
+
+  // The project has no such issue under `firstPrefix`, if the token still sees
+  // the project. Ask the project to confirm visibility and learn its live key.
+  const teamKey = await projectLiveKey(session);
+  if (!teamKey) return undefined;
+
+  const shouldFallback =
+    first.kind === "missing" &&
+    teamKey !== firstPrefix &&
+    (requested === undefined ||
+      knownPrefix === true ||
+      firstPrefix === configured);
+  if (!shouldFallback) return { teamKey };
+
+  const retry = await lookupByKey(session, teamKey, number, requested);
+  if (retry.kind === "found") return retry.issue;
+  return retry.kind === "failed" ? undefined : { teamKey };
 }
 
 export function createJiraReader(options: JiraReaderOptions): LinearReader {
@@ -384,9 +432,17 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
         ? await listFrom(background)
         : await pollFrom(listFrom);
     },
-    async issueNumbered(projectId, number, signal) {
+    async issueNumbered(projectId, number, signal, prefix, knownPrefix) {
       const project = served(projectId);
-      return project && (await numberedIssue(open(project, signal), number));
+      return (
+        project &&
+        (await numberedIssue(
+          open(project, signal),
+          number,
+          prefix,
+          knownPrefix,
+        ))
+      );
     },
     async list(of, scope, cursor, signal) {
       const project = served(scopeNamespace(scope));

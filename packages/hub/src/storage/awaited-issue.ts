@@ -7,7 +7,7 @@ import { first, type Queries } from "./connection.ts";
 import { MERGE_LOOKBACK_MS, mergeAuthors } from "./merge-author-policy.ts";
 import { completeMergeRead } from "./merge-evidence.ts";
 import { takeoverOf } from "./pull-takeover.ts";
-import type { SourceItemView } from "./source-model.ts";
+import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { workIdOf } from "./work-id.ts";
 
 /** A key number, with any word or underscore characters right before it. */
@@ -27,6 +27,11 @@ export interface TrackerKeys {
    * issues in removed tracker partitions (such as an archived Jira site) are
    * ignored. */
   readonly partitions?: readonly string[] | undefined;
+  /** Stored tracker items resolved from an earlier issue key (e.g. before a
+   * project rename) whose stored `issue_key` now carries the current prefix. */
+  readonly aliases?:
+    | Readonly<Record<string, readonly SourceItemRef[]>>
+    | undefined;
 }
 const NO_TRACKER: TrackerKeys = { prefixes: [], saidAtMs: Infinity };
 
@@ -97,15 +102,56 @@ export function issuesNamed(
   repositoryId: string,
   name: string,
   partitions?: readonly string[],
+  aliases?: Readonly<Record<string, readonly SourceItemRef[]>>,
 ): readonly string[] {
   if (partitions !== undefined && partitions.length === 0) return [];
-  return db
-    .all<{ p: string; item: string }>(
-      sql`SELECT i.p,i.item FROM partition_head AS h CROSS JOIN source_item AS i
-        WHERE ${trackerPartitionsSql(partitions)} AND i.p=h.p
-          AND i.issue_key=${name} AND i.repo=${repositoryId} ORDER BY i.p,i.item`,
+  const direct = db.all<{ p: string; item: string }>(
+    sql`SELECT i.p,i.item FROM partition_head AS h CROSS JOIN source_item AS i
+      WHERE ${trackerPartitionsSql(partitions)} AND i.p=h.p
+        AND i.issue_key=${name} AND i.repo=${repositoryId} ORDER BY i.p,i.item`,
+  );
+  const refs = aliases?.[name];
+  if (!refs?.length)
+    return direct.flatMap(
+      ({ p: partition, item }) => workIdOf({ partition, item }) ?? [],
+    );
+  const allowed = partitions ? new Set(partitions) : undefined;
+  const rows = [...direct];
+  for (const { partition, item } of refs) {
+    if (
+      allowed
+        ? !allowed.has(partition)
+        : !(partition >= "tracker:" && partition < "tracker;")
     )
-    .flatMap(({ p: partition, item }) => workIdOf({ partition, item }) ?? []);
+      continue;
+    if (
+      first(
+        db,
+        sql`SELECT 1 FROM partition_head AS h CROSS JOIN source_item AS i
+          WHERE h.p=${partition} AND i.p=h.p
+            AND i.item=${item} AND i.repo=${repositoryId} LIMIT 1`,
+      ) !== undefined
+    )
+      rows.push({ p: partition, item });
+  }
+  rows.sort((a, b) =>
+    a.p < b.p
+      ? -1
+      : a.p > b.p
+        ? 1
+        : a.item < b.item
+          ? -1
+          : a.item > b.item
+            ? 1
+            : 0,
+  );
+  return [
+    ...new Set(
+      rows.flatMap(
+        ({ p: partition, item }) => workIdOf({ partition, item }) ?? [],
+      ),
+    ),
+  ];
 }
 
 /** Whether the Hub has read another issue of the repository whose key begins
@@ -142,7 +188,7 @@ export function awaitedKey(
   { title, closedAtMs }: Pick<SourceItemView, "title" | "closedAtMs">,
   branch: string,
   repositoryId: string,
-  { prefixes, saidAtMs, partitions }: TrackerKeys = NO_TRACKER,
+  { prefixes, saidAtMs, partitions, aliases }: TrackerKeys = NO_TRACKER,
 ): string | undefined {
   const saidBefore = closedAtMs !== null && closedAtMs > saidAtMs;
   const known = (prefix: string) =>
@@ -152,7 +198,7 @@ export function awaitedKey(
     return (
       number.length <= MAX_DIGITS &&
       (saidBefore || known(prefix)) &&
-      !issuesNamed(db, repositoryId, key, partitions).length
+      !issuesNamed(db, repositoryId, key, partitions, aliases).length
     );
   });
 }

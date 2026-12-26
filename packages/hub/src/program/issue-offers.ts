@@ -94,6 +94,8 @@ export interface LinearIssueSource {
     teamId: string,
     number: number,
     signal: AbortSignal,
+    prefix?: string,
+    knownPrefix?: boolean,
   ) => Promise<NumberedIssue | undefined>;
   readonly labelIssue?: (
     teamId: string,

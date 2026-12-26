@@ -4,6 +4,7 @@
 import { issueTarget } from "../intake/index.ts";
 import {
   type RecoveredHubStorage,
+  type SourceItemRef,
   trackerPartition,
 } from "../storage/index.ts";
 import { keyParts, type TrackerKeys } from "../storage/awaited-issue.ts";
@@ -74,6 +75,29 @@ function configuredPartitions(
   return [...new Set(partitions)];
 }
 
+type KeyAliases = Readonly<Record<string, readonly SourceItemRef[]>>;
+
+function mergeAliases(
+  ...maps: readonly (KeyAliases | undefined)[]
+): KeyAliases | undefined {
+  const merged = new Map<string, Map<string, SourceItemRef>>();
+  for (const map of maps) {
+    if (!map) continue;
+    for (const [key, refs] of Object.entries(map)) {
+      let byRef = merged.get(key);
+      if (!byRef) {
+        byRef = new Map();
+        merged.set(key, byRef);
+      }
+      for (const ref of refs) byRef.set(`${ref.partition}\0${ref.item}`, ref);
+    }
+  }
+  if (!merged.size) return undefined;
+  return Object.fromEntries(
+    [...merged.entries()].map(([key, refs]) => [key, [...refs.values()]]),
+  );
+}
+
 /** What the trackers that can place issues in this repository have said so far. */
 export function trackerKeysFor(
   source: IssueSource | undefined,
@@ -87,6 +111,7 @@ export function trackerKeysFor(
       configuredKey,
     }),
   );
+  const aliases = mergeAliases(...known.map(({ said }) => said?.aliases));
   return {
     prefixes: [
       ...new Set(
@@ -98,6 +123,7 @@ export function trackerKeysFor(
     ],
     saidAtMs: Math.min(...known.map(({ said }) => said?.saidAtMs ?? -Infinity)),
     partitions: configuredPartitions(source, repositoryId),
+    ...(aliases ? { aliases } : {}),
   };
 }
 
@@ -119,26 +145,46 @@ export function createAwaitedIssues(
     signal: AbortSignal,
   ): Promise<void> {
     const { prefix, number } = keyParts(key);
+    const earlier = teamKeys.get(storageKey);
+    const knownPrefix =
+      configuredKey === prefix || (earlier?.prefixes.includes(prefix) ?? false);
     const saidAtMs = nowMs();
-    const found = await tracker.issueNumbered?.(teamId, Number(number), signal);
+    const found = await tracker.issueNumbered?.(
+      teamId,
+      Number(number),
+      signal,
+      prefix,
+      knownPrefix,
+    );
     if (!found) return;
-    const earlier = teamKeys.get(storageKey)?.prefixes ?? [];
     const prefixes = [
       ...new Set([
-        ...earlier,
+        ...(earlier?.prefixes ?? []),
         ...(configuredKey === undefined ? [] : [configuredKey]),
         found.teamKey,
+        ...(found.matchedPrefix === undefined ? [] : [found.matchedPrefix]),
       ]),
     ];
-    teamKeys.set(storageKey, { prefixes, saidAtMs });
-    if (!prefixes.includes(prefix) || found.itemId === undefined) return;
-    await refresher.refresh(
-      {
-        partition: trackerPartition(tracker.organizationId),
-        target: issueTarget(teamId, found.itemId),
-      },
-      signal,
-    );
+    const partition = trackerPartition(tracker.organizationId);
+    const target =
+      found.itemId === undefined
+        ? undefined
+        : issueTarget(teamId, found.itemId);
+    const aliases =
+      target !== undefined &&
+      prefixes.includes(prefix) &&
+      prefix !== found.teamKey
+        ? mergeAliases(earlier?.aliases, {
+            [key]: [{ partition, item: target }],
+          })
+        : earlier?.aliases;
+    teamKeys.set(storageKey, {
+      prefixes,
+      saidAtMs,
+      ...(aliases ? { aliases } : {}),
+    });
+    if (!prefixes.includes(prefix) || target === undefined) return;
+    await refresher.refresh({ partition, target }, signal);
   }
 
   /** Ask every namespace that can have the issue. One that named its keys after

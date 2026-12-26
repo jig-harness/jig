@@ -7,7 +7,10 @@ import { trackerPartition } from "../storage/records.ts";
 import type { CoverageGapReason } from "../storage/source-model.ts";
 import type { ListedIssues } from "./github-reader.ts";
 import { answerErrors, nextCursor, wholeList } from "./graphql.ts";
-import { createLinearIssueNumber } from "./linear-issue-number.ts";
+import {
+  createLinearIssueNumber,
+  type NumberedIssue,
+} from "./linear-issue-number.ts";
 import {
   type LinkedForge,
   linearBlockers,
@@ -48,7 +51,13 @@ export interface LinearReaderOptions extends TrackerLaneOptions<PageRequest> {
 
 export interface LinearReader extends SourceReader {
   /** Which issue of a team has a number, for a key that nobody has read. */
-  readonly issueNumbered: ReturnType<typeof createLinearIssueNumber>;
+  readonly issueNumbered: (
+    teamId: string,
+    number: number,
+    signal: AbortSignal,
+    prefix?: string,
+    knownPrefix?: boolean,
+  ) => Promise<NumberedIssue | undefined>;
   openIssues(
     teamId: string,
     cursor: string | null,

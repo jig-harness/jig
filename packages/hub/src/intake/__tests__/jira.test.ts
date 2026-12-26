@@ -293,3 +293,150 @@ test("a credential refusal on an issue read never queries the project or reports
     "/rest/api/3/issue/PROJ-42",
   ]);
 });
+
+test("numberedIssue queries requested prefix first, tracks matchedPrefix on alias, and falls back only for known prefixes", async () => {
+  const mkReader = (
+    answers: ReadonlyMap<
+      string,
+      | { readonly ok: object }
+      | { readonly code: "access-missing"; readonly credentialRefused?: true }
+    >,
+    asked: string[],
+  ) =>
+    createJiraReader({
+      ...CONTEXT,
+      key: TRACKER,
+      governed: createHarness(),
+      siteRead: () => () => undefined,
+      requestId: randomUUID,
+      scope: {
+        async check() {
+          return { kind: "served", authorityGeneration: 1 };
+        },
+      },
+      async transport({ path }) {
+        asked.push(path);
+        const answer = answers.get(path);
+        if (answer && "ok" in answer)
+          return { kind: "success", value: { data: answer.ok } };
+        return {
+          kind: "refused",
+          code: "access-missing",
+          ...(answer?.credentialRefused ? { credentialRefused: true } : {}),
+        };
+      },
+    });
+  const { signal } = new AbortController();
+
+  // 1. Requested current key NEW-42 hits directly (1 request) even when config is PROJ.
+  {
+    const asked: string[] = [];
+    const reader = mkReader(
+      new Map([
+        ["/rest/api/3/issue/NEW-42", { ok: inProject("10001", "NEW") }],
+      ]),
+      asked,
+    );
+    expect(
+      await reader.issueNumbered("10001", 42, signal, "NEW", false),
+    ).toEqual({ teamKey: "NEW", itemId: "20042" });
+    expect(asked).toEqual(["/rest/api/3/issue/NEW-42"]);
+  }
+
+  // 2. Working alias PROJ-42 resolves to NEW with matchedPrefix: "PROJ" (1 request).
+  {
+    const asked: string[] = [];
+    const reader = mkReader(
+      new Map([
+        ["/rest/api/3/issue/PROJ-42", { ok: inProject("10001", "NEW") }],
+      ]),
+      asked,
+    );
+    expect(
+      await reader.issueNumbered("10001", 42, signal, "PROJ", true),
+    ).toEqual({ teamKey: "NEW", itemId: "20042", matchedPrefix: "PROJ" });
+    expect(asked).toEqual(["/rest/api/3/issue/PROJ-42"]);
+  }
+
+  // 3. Broken alias PROJ-42 with knownPrefix falls back to live key NEW-42 (3 requests).
+  {
+    const asked: string[] = [];
+    const reader = mkReader(
+      new Map([
+        ["/rest/api/3/project/10001", { ok: { id: "10001", key: "NEW" } }],
+        ["/rest/api/3/issue/NEW-42", { ok: inProject("10001", "NEW") }],
+      ]),
+      asked,
+    );
+    expect(
+      await reader.issueNumbered("10001", 42, signal, "PROJ", true),
+    ).toEqual({ teamKey: "NEW", itemId: "20042", matchedPrefix: "PROJ" });
+    expect(asked).toEqual([
+      "/rest/api/3/issue/PROJ-42",
+      "/rest/api/3/project/10001",
+      "/rest/api/3/issue/NEW-42",
+    ]);
+  }
+
+  // 4. Unknown prefix UTF-8 never falls back to NEW-8 even after rename (2 requests).
+  {
+    const asked: string[] = [];
+    const reader = mkReader(
+      new Map([
+        ["/rest/api/3/project/10001", { ok: { id: "10001", key: "NEW" } }],
+        ["/rest/api/3/issue/NEW-8", { ok: inProject("10001", "NEW") }],
+      ]),
+      asked,
+    );
+    expect(
+      await reader.issueNumbered("10001", 8, signal, "UTF", false),
+    ).toEqual({ teamKey: "NEW" });
+    expect(asked).toEqual([
+      "/rest/api/3/issue/UTF-8",
+      "/rest/api/3/project/10001",
+    ]);
+  }
+
+  // 5. Key moved to another project never falls back to NEW-42 (2 requests).
+  {
+    const asked: string[] = [];
+    const reader = mkReader(
+      new Map([
+        ["/rest/api/3/issue/PROJ-42", { ok: inProject("10002", "OTHER") }],
+        ["/rest/api/3/project/10001", { ok: { id: "10001", key: "NEW" } }],
+        ["/rest/api/3/issue/NEW-42", { ok: inProject("10001", "NEW") }],
+      ]),
+      asked,
+    );
+    expect(
+      await reader.issueNumbered("10001", 42, signal, "PROJ", true),
+    ).toEqual({ teamKey: "NEW" });
+    expect(asked).toEqual([
+      "/rest/api/3/issue/PROJ-42",
+      "/rest/api/3/project/10001",
+    ]);
+  }
+
+  // 6. Credential refusal (401) on fallback NEW-42 returns undefined instead of absent.
+  {
+    const asked: string[] = [];
+    const reader = mkReader(
+      new Map([
+        ["/rest/api/3/project/10001", { ok: { id: "10001", key: "NEW" } }],
+        [
+          "/rest/api/3/issue/NEW-42",
+          { code: "access-missing", credentialRefused: true },
+        ],
+      ]),
+      asked,
+    );
+    expect(
+      await reader.issueNumbered("10001", 42, signal, "PROJ", true),
+    ).toBeUndefined();
+    expect(asked).toEqual([
+      "/rest/api/3/issue/PROJ-42",
+      "/rest/api/3/project/10001",
+      "/rest/api/3/issue/NEW-42",
+    ]);
+  }
+});

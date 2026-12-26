@@ -4,9 +4,10 @@
   (`takeOverAuthors`), as it already did for Linear. Until the issue is read,
   the merge waits instead of being followed up under the pull request itself,
   so a hold on the Jira issue counts. Both Linear and Jira are asked when both
-  serve the repository, a configured Jira project key stays a known prefix
-  after a project rename so a merge naming the old key does not go on without
-  its issue, and underscores still delimit issue keys in branch names and
+  serve the repository, renamed Jira projects resolve both merges naming the current project key
+  (including issues created after the rename) and merges naming the earlier key
+  (via Jira alias or fallback to the live project key, tracking the resolved
+  alias so the merge adopts the issue rather than stalling as unread), and underscores still delimit issue keys in branch names and
   titles unless a configured tracker uses an underscore project key. Archived
   or held issues left in storage from a disabled Jira configuration are ignored
   when resolving merges, so they never take a merge away from a configured
