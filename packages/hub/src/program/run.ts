@@ -12,11 +12,11 @@ import { LOG_FAULT_CODES } from "../recovery-log/sqlite.ts";
 import { startHub } from "../server.ts";
 import { openAdministration } from "./administration-channel.ts";
 import {
+  fenceChecks,
   proveStart,
   requirePackage,
   requireProvisioned,
   requireRelay,
-  requireStoreFree,
   serveOnceAnswered,
 } from "./installed.ts";
 import { readConfig, type Config } from "./config.ts";
@@ -276,11 +276,7 @@ async function serve(
         clock,
         logger,
         "reconcile",
-        {
-          ...checks,
-          beforeFence: () => requireStoreFree(storage, wait),
-          onFenced: wait.fenced,
-        },
+        { ...checks, ...fenceChecks(storage, wait) },
         wait.meet,
       ),
     ),

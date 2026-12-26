@@ -92,13 +92,13 @@ const waitForServer = (
 
 /** What a start asks last before it moves the fence, which stops a Hub that
  * serves. One whose session was cut off may still have a decision open. */
-export async function requireStoreFree(
-  storage: Config["storage"],
-  wait: ServerWait,
-) {
-  await databaseOf(storage).requireUndecided();
-  wait.requireNoOther();
-}
+export const fenceChecks = (storage: Config["storage"], wait: ServerWait) => ({
+  async beforeFence() {
+    await databaseOf(storage).requireUndecided();
+    wait.requireNoOther();
+  },
+  onFenced: wait.fenced,
+});
 
 /** Run `serve`, and again after each wait for PostgreSQL. It has closed
  * everything when it fails, so a stop ends a wait at once. */
