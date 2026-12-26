@@ -240,13 +240,29 @@ http.Server.prototype.emit = function(event, req) {
               id,
               payload: { cursor: null, waitMs },
             },
-          )();
-        expect(await askFeed("warmup", 0)).toMatchObject({
+          );
+        expect(await askFeed("warmup", 0)()).toMatchObject({
           status: 200,
           kind: "host.batch",
         });
-        heldFeed = askFeed("held-poll", 30_000);
+        const heldPoll = askFeed("held-poll", 30_000);
+        const held = heldPoll();
+        heldFeed = held;
         await eventually("held feed poll arrives", () => existsSync(marker));
+        // The Hub admits the poll only once its nonce is on the disk, and
+        // refuses the same signed request as reused only after that write. No
+        // read or write stands between the admission and the poll's first
+        // look, so the Hub holds the poll before it reads the stop.
+        const early = held.then(({ status, payload }) => {
+          throw new HubFixtureError(
+            `the poll was not held: ${status} ${payload.code}`,
+          );
+        });
+        early.catch(() => undefined);
+        expect(await Promise.race([heldPoll(), early])).toMatchObject({
+          status: 401,
+          payload: { code: "nonce-reused" },
+        });
         stoppedAt = performance.now();
       },
       { overrides, preload: markFeed },
