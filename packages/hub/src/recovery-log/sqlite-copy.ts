@@ -397,7 +397,7 @@ function runRowFits(
   );
 }
 
-function runIsPrefix(
+export function runIsPrefix(
   older: Database,
   newer: Database,
   instanceId: string,

@@ -24,6 +24,7 @@ import {
   noteChanged,
   UnusableCopy,
 } from "../../../packages/hub/src/recovery-log/sqlite-place.ts";
+import { EMPTY_RECOVERY_CHECKPOINT } from "../../../packages/hub/src/recovery-log/port.ts";
 import { FixtureRequestError } from "./fixture.ts";
 import { entry, evidenceOf, readHead } from "./sqlite-process.ts";
 
@@ -210,6 +211,50 @@ test("a sound copy that went another way is refused as replaced, and can become 
 test("a damaged copy that went another way, with as many changes, is never made again from the log", async () => {
   await partWays();
   damageRow(copyPath, unseenDamage[2][1], "first");
+  const { fault, says } = refusalOf(() =>
+    openSqliteRecoveryLog(path, { copyPath }),
+  );
+  expect(fault).not.toBeInstanceOf(UnusableCopy);
+  expect(says).toContain("set up a new Hub");
+  expect(says).not.toMatch(/rebuild-log|main\.js provision/);
+});
+
+test.each([
+  [
+    "a partition without entries",
+    `INSERT INTO anchor_head VALUES ('hub','other',0,'${EMPTY_RECOVERY_CHECKPOINT.digest}')`,
+  ],
+  [
+    "a run of the Hub",
+    "INSERT OR REPLACE INTO recovery_run VALUES ('hub',1000,NULL)",
+  ],
+])(
+  "a damaged copy that alone names %s is never made again from the log",
+  async (_, change) => {
+    await appendWithEvidence("first");
+    {
+      using db = new Database(copyPath);
+      db.run(change);
+    }
+    damageRow(copyPath, unseenDamage[2][1], "first");
+    const { fault, says } = refusalOf(() =>
+      openSqliteRecoveryLog(path, { copyPath }),
+    );
+    expect(fault).not.toBeInstanceOf(UnusableCopy);
+    expect(says).toContain("set up a new Hub");
+    expect(says).not.toMatch(/rebuild-log|main\.js provision/);
+  },
+);
+
+test("a damaged copy is never made again from a log that lost evidence without a purge", async () => {
+  await appendWithEvidence("first");
+  {
+    using db = new Database(path);
+    db.run("DELETE FROM recovery_evidence");
+    db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+  }
+  noteChanged(path);
+  damageRow(copyPath, unseenDamage[1][1], "first");
   const { fault, says } = refusalOf(() =>
     openSqliteRecoveryLog(path, { copyPath }),
   );
