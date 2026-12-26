@@ -115,7 +115,7 @@ payloads of 200 bytes. The runtime frees memory when it chooses, so equal starts
 differ: 490 to 620 MiB were measured there, and 440 to 680 MiB for 3.6 million.
 Each payload is read whole, so large ones need more, and the entries after the
 local checkpoint come on top. A lost or changed entry or payload on either side
-of the checkpoint refuses the start. A pause or a stopped recovery logs
+of the checkpoint refuses the start. A [pause](#when-the-hub-pauses) or a stopped recovery logs
 `hub.recovery-failure` once, with a closed code, the kind of partition and
 the entry it concerns. The event excludes messages and connection strings. For
 an entry that this release can't apply it also says
@@ -194,9 +194,7 @@ Keep these rules, because no database server enforces them:
   `-wal` takes. The Hub moves that file into the log from time to time.
 
 A refused log ends the command with one line: the cause, the file and the next
-step. A Hub that already serves stops deciding and signing instead. `/ready`
-answers 503, and its log has the cause as `kind` of the event `hub.recovery`.
-Start it again to read the whole line.
+step. A Hub that already serves [pauses](#when-the-hub-pauses) instead.
 
 An error in background work that nothing waits for does not end a serving Hub.
 Its log has `hub.stray-error` with the kind of the error and the places in the
@@ -220,6 +218,55 @@ start.
 | `log-busy` | Another process holds the log. |
 | `log-full` | The disk is full. No acknowledged decision is lost. |
 | `log-unavailable` | The file cannot be read or written. |
+
+#### When the Hub pauses
+
+A decision goes into the recovery log first and into the database after it.
+When one of these writes fails, or its answer is lost, the Hub cannot know
+whether both have the decision. It then pauses: it decides and signs nothing,
+`/ready` answers 503, and nothing that it acknowledged is lost. Its log has
+`hub.recovery-pause` with the time, a closed `code` and what ends the pause:
+
+| `needs` | What ends the pause |
+| --- | --- |
+| `nothing` | The Hub itself. It has not looked yet, or it could not read or write the log or the database and looks again. `problem` says what it met. |
+| `room` | You free space on the disk of the database, the recovery log or its copy. The Hub then goes on by itself. |
+| `repair` | You repair what kept the Hub from reading or writing the log or the database for more than an hour. `code` and `problem` name it: a disk that is read-only or gone, a missing permission, a server that is down, another program that holds the log. The Hub then goes on by itself. |
+| `restart` | A person. Another start took over, the database and the log do not fit, a file or the installed package was changed, or the look itself failed or took longer than 15 minutes. Read the log, then start the Hub again: a start that cannot go on says why. |
+
+The Hub never goes on in the same process. It checks what a start checks before
+it changes anything, with the configuration it runs with: the installed package,
+the dashboard's files, the database and the log. It tries on a copy the
+decisions that the database misses, and proves that the disks take the first
+writes of a start, all at the same time. For that it writes to new files beside
+the database and the log, whose names it removes before it writes, so they take
+no room once it ends, even after a kill. It looks at the end again whether
+another start took over. Only when all of this succeeds does it end, with exit
+code 1 and the line `pause-over`. The start after it settles the open decision
+once. So **run the Hub under a service manager that starts it again after a
+failure**, such as systemd with `Restart=on-failure`. Without one it stays down until you start it.
+
+It first looks when it has run for 20 minutes, or a second after the pause when
+it has run longer. A service manager gives up on a program that fails too often,
+and this keeps the Hub to three starts an hour. To go on earlier, restart it
+yourself. Later looks come after 5 seconds, 15 seconds, a minute, and then every
+five minutes, also while it needs `room` or `repair`.
+
+A disk can fill up again between the last look and the start after it. A start
+that meets a full disk therefore does not end at once: it logs
+`hub.recovery-pause` with `room`, waits until it has run for 20 minutes, and
+then ends for the service manager to start it again. Free space and restart it
+to go on earlier. Until then nothing listens, so only this log tells of it. A
+start that fails for any other reason ends at once.
+
+Don't start a second Hub beside a paused one: stop the paused one first. One
+that starts in the moment between the last look and the end loses the Hub to the
+service manager's start.
+
+The dashboard says the same. Health and one card in the Inbox name the time,
+the cause and what to do while the pause needs `room`, `repair` or `restart`,
+and both go when the pause ends. A paused Hub cannot sign, so a dispatcher
+trusts none of its replies. It only names the pause in its error.
 
 #### After the recovery log is lost
 

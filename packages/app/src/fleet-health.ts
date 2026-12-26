@@ -23,6 +23,7 @@ import { tokenRenewalAlerts } from "./health-token-renewals.ts";
 import { HealthUseSection } from "./health-use-section.ts";
 import { hostCard } from "./host-card.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
+import { pauseText } from "./pause-words.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
 import { PrioritiesSection } from "./priorities-section.ts";
 import { hostFilterable, hostInScope, KeysetPages } from "./query.ts";
@@ -596,8 +597,8 @@ export class FleetHealth {
   }
 
   #renderAlerts(): void {
-    const { authority, phase, view } = this.#state;
-    const alerts: string[] = [];
+    const { authority, pause, phase, view } = this.#state;
+    const alerts: string[] = pause ? [pauseText(pause)] : [];
     if (!view || !(authority || keptHealth(this.#state)))
       alerts.push("Waiting for Jig.");
     else if (!readsHealth(this.#state))

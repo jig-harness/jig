@@ -718,6 +718,7 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
 
   return {
     db,
+    isStopped: () => stopped,
     commit,
     write,
     check,

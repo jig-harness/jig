@@ -169,6 +169,7 @@ export type ViewerAnswer<N extends ViewerSessionRoute> = Exclude<
   { kind: "error" }
 >["payload"];
 
+import { type HubPause, pauseOf } from "./pause-words.ts";
 import { readPosition, type ReadPosition } from "./view-position.ts";
 
 type Route =
@@ -274,17 +275,21 @@ export class ViewerError extends Error {
   readonly code: string;
   readonly traceId: string | undefined;
   readonly retryMs: number | undefined;
+  /** What the Hub says of its pause. */
+  readonly pause: HubPause | undefined;
 
   constructor(
     code: string,
     traceId?: string,
     retryMs?: number,
     cause?: unknown,
+    pause?: HubPause,
   ) {
     super(code, { cause });
     this.code = code;
     this.traceId = traceId;
     this.retryMs = retryMs;
+    this.pause = pause;
   }
 }
 
@@ -389,6 +394,8 @@ function refusalOf(answer: ErrorEnvelope, unauthorized: boolean): ViewerError {
       : payload.code,
     meta?.traceId ?? payload.traceId,
     payload.retryMs ?? meta?.retryMs ?? undefined,
+    undefined,
+    pauseOf(payload),
   );
 }
 

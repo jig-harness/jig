@@ -339,6 +339,8 @@ export interface HubOptions {
   /** Public scheme for the signed authority when a dedicated proxy terminates TLS. */
   readonly hostScheme?: "http" | "https";
   readonly signingKey: KeyObject;
+  /** Why the Hub decides nothing, while a failure has paused it. */
+  readonly paused?: () => PauseReport | undefined;
   /** Fence host reply signing with the recovered authority for this instance. */
   readonly authority?: Pick<
     RecoveredHubStorage,
@@ -360,6 +362,17 @@ export interface HubOptions {
   readonly onWebhookRefusal?: (refusal: WebhookRefusal) => void;
   /** Receives original errors through the supervisor's private diagnostic channel. */
   readonly onDefect?: (event: HubDefect) => Awaitable<void>;
+}
+
+/** A pause of the Hub, for its operator's log and for the dashboard. */
+export interface PauseReport {
+  readonly sinceMs: number;
+  /** One closed word: what paused it, or what it meets since for `repair`. */
+  readonly cause: string;
+  /** What ends it: the Hub itself, the Hub once a disk has room again or a
+   * person has repaired a fault that lasts, or a person who looks and starts
+   * it again. */
+  readonly needs: "nothing" | "room" | "repair" | "restart";
 }
 
 export interface RunningHub {
