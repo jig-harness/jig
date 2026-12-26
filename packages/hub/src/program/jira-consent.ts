@@ -1,9 +1,9 @@
 // Scope: `consent-jira <configuration> [--account <account ID>] [--hub <the
-// Hub's configuration>]`, which an operator runs on the machine that keeps the
-// sign-in. It prints Atlassian's address, takes the address the browser was sent
-// back to, from the Hub or pasted, checks what the new token reaches, and only
-// then replaces the sign-in.
-import { randomBytes, timingSafeEqual } from "node:crypto";
+// Hub's configuration> --person <your name at the front>]`, which an operator
+// runs on the machine that keeps the sign-in. It prints Atlassian's address,
+// takes the address the browser was sent back to, from the Hub or pasted,
+// checks what the new token reaches, and only then replaces the sign-in.
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { reasonOf, RenewalProblem, takeTurn } from "./credential-files.ts";
@@ -20,6 +20,8 @@ import { STATE_MS } from "./jira-callback.ts";
 import { waitAtHub } from "./jira-callback-wait.ts";
 import { JIRA_TURN_MS } from "./jira-renewal.ts";
 import {
+  assertOnlyWriter,
+  assertOwnTokenFile,
   jiraConfig,
   type JiraSignInConfig,
   keep,
@@ -39,7 +41,23 @@ const MOST_ADDRESS = 8_192;
 const REFUSED_ADDRESS =
   "This address is not the answer to this command. Nothing was sent. Run the command again and paste the whole address";
 
-function authorizeAddress(config: JiraSignInConfig, state: string): string {
+/** The Hub that waits for the browser, and the person whose browser it is. */
+interface AtHub {
+  readonly hub: string;
+  readonly person: string;
+}
+
+/** What the browser's address carries, and what stays with this command: only
+ * whoever has the verifier can exchange the code (PKCE, RFC 7636). */
+interface Asked {
+  readonly state: string;
+  readonly verifier: string;
+}
+
+function authorizeAddress(
+  config: JiraSignInConfig,
+  { state, verifier }: Asked,
+): string {
   const url = new URL(AUTHORIZE);
   // `selectedIds` offers the configured site only on the consent screen.
   const query = {
@@ -51,6 +69,8 @@ function authorizeAddress(config: JiraSignInConfig, state: string): string {
     response_type: "code",
     prompt: "consent",
     selectedIds: config.cloudId,
+    code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+    code_challenge_method: "S256",
   };
   for (const [name, value] of Object.entries(query))
     url.searchParams.set(name, value);
@@ -154,21 +174,20 @@ function expectedAccount(
 /** Send the operator to Atlassian, and take the code they come back with. */
 async function askForCode(
   config: JiraSignInConfig,
-  hub: string | undefined,
+  atHub: AtHub | undefined,
   lines: ReturnType<typeof typedLines>,
-): Promise<string> {
+): Promise<{ readonly code: string; readonly code_verifier: string }> {
   const state = randomBytes(32).toString("base64url");
+  const verifier = randomBytes(32).toString("base64url");
   const beganMs = Temporal.Now.instant().epochMilliseconds;
   const late = "The address came later than ten minutes: run the command again";
   await using callback =
-    hub === undefined
-      ? undefined
-      : await waitAtHub(hub, state, config.callback);
+    atHub && (await waitAtHub({ ...atHub, state, callback: config.callback }));
   console.log(
     [
       "Open this address in a private window, and sign in as the account made for the Hub:",
       "",
-      authorizeAddress(config, state),
+      authorizeAddress(config, { state, verifier }),
       "",
       callback
         ? "This command goes on by itself once the browser is back. If its page does not say so, paste its whole address here."
@@ -179,7 +198,7 @@ async function askForCode(
   const code = codeOf(address, config.callback, state);
   if (Temporal.Now.instant().epochMilliseconds - beganMs >= STATE_MS)
     throw new RenewalProblem(late);
-  return code;
+  return { code, code_verifier: verifier };
 }
 
 /** Only the Hub's own account, and only when the operator says that it is. */
@@ -208,20 +227,23 @@ async function confirm(
 async function consent(
   config: JiraSignInConfig,
   named: string | undefined,
-  hub: string | undefined,
+  atHub: AtHub | undefined,
 ): Promise<void> {
   const secret = readClientSecret(config);
+  assertOnlyWriter(config);
+  assertOwnTokenFile(config);
   expectedAccount(config, named);
   using lines = typedLines();
-  const code = await askForCode(config, hub, lines);
+  const answer = await askForCode(config, atHub, lines);
   using _turn = takeTurn(signInFile(config), JIRA_TURN_MS);
   const tokens = await requestTokens(config, secret, {
     grant_type: "authorization_code",
-    code,
+    ...answer,
     redirect_uri: config.callback,
   });
   const who = await checkAccess(config, tokens);
   // Read again under the lock: another consent may have come first.
+  assertOwnTokenFile(config);
   await confirm(who, expectedAccount(config, named), lines);
   const consentedAt = Temporal.Now.instant().toString();
   recordSignInStatus(config, keep(config, { ...who, consentedAt }, tokens));
@@ -231,21 +253,35 @@ async function consent(
 function readArguments(args: readonly string[]) {
   const { values, positionals } = parseArgs({
     args: [...args],
-    options: { account: { type: "string" }, hub: { type: "string" } },
+    options: {
+      account: { type: "string" },
+      hub: { type: "string" },
+      person: { type: "string" },
+    },
     allowPositionals: true,
   });
   const [file, ...more] = positionals;
-  if (file === undefined || more.length > 0)
+  const { account, hub, person } = values;
+  if (
+    file === undefined ||
+    more.length > 0 ||
+    (hub === undefined) !== (person === undefined)
+  )
     throw new Refusal(
       "invalid-configuration",
       undefined,
-      "expected consent-jira <configuration> [--account <account ID>] [--hub <the Hub's configuration>]",
+      "expected consent-jira <configuration> [--account <account ID>] [--hub <the Hub's configuration> --person <your name at the front>]",
     );
   const value: unknown = JSON.parse(readFileSync(file, "utf8"));
   exact(value, ["jira"]);
   // What the Hub's configuration lacks is said before anything begins.
-  if (values.hub !== undefined) readConfig(values.hub, "provision");
-  return { ...values, config: jiraConfig(value.jira) };
+  if (hub !== undefined) readConfig(hub, "provision");
+  return {
+    account,
+    atHub:
+      hub !== undefined && person !== undefined ? { hub, person } : undefined,
+    config: jiraConfig(value.jira),
+  };
 }
 
 export async function consentJira(args: readonly string[]): Promise<void> {
@@ -258,7 +294,7 @@ export async function consentJira(args: readonly string[]): Promise<void> {
     return;
   }
   try {
-    await consent(given.config, given.account, given.hub);
+    await consent(given.config, given.account, given.atHub);
   } catch (error) {
     const reason =
       error instanceof ConsentEnded

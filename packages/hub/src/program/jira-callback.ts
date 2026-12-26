@@ -1,8 +1,10 @@
 // Scope: the Hub's part in a consent at Atlassian. A command registers the
 // `state` it made, the browser comes back through the front with that `state`
-// and a code, and only the command that registered it gets the code. All of it
-// is in memory. The Hub has no app's secret, so a code is of no use to it.
+// and a code, and only the command that registered it gets the code. The browser
+// has to be that of the person whom the command named. All of it is in memory.
+// The Hub has no app's secret, so a code is of no use to it.
 import { createHash, randomBytes } from "node:crypto";
+import { frontPrincipal } from "../identity/viewer-names.ts";
 import { PAGE_HEADERS } from "../identity/refusal-page.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import { JIRA_CALLBACK_PATH, JIRA_CALLBACK_ROUTE } from "../server/routes.ts";
@@ -28,6 +30,8 @@ interface Consent {
   /** What only the command that registered the `state` knows. The `state`
    * itself is in the browser's address. */
   readonly ticketDigest: string;
+  /** Whose browser may bring the answer. */
+  readonly principalId: string;
   readonly endsAtMs: number;
   answer?: Answer;
 }
@@ -52,7 +56,7 @@ const PAGES = {
   refused: [
     400,
     "Nothing waits for this answer",
-    "It was used already, took longer than 10 minutes, or the Hub was restarted. If the command in your terminal still waits, paste this page's whole address there. Otherwise run it again.",
+    "It was used already, took longer than 10 minutes, the Hub was restarted, or it was started for another person. If the command in your terminal still waits, paste this page's whole address there. Otherwise run it again.",
   ],
 } as const;
 
@@ -88,7 +92,7 @@ export function jiraConsents(
   }
 
   /** Whether this was the first answer to a `state` that a command waits for. */
-  function arrived(query: URLSearchParams): boolean {
+  function arrived(principalId: string, query: URLSearchParams): boolean {
     dropEnded();
     const names = [...query.keys()];
     if (
@@ -98,7 +102,8 @@ export function jiraConsents(
       return false;
     const consent = waiting.get(digestOf(query.get("state") ?? ""));
     const answer = answerIn(query);
-    if (!consent || consent.answer || !answer) return false;
+    if (consent?.principalId !== principalId || consent.answer || !answer)
+      return false;
     consent.answer = answer;
     return true;
   }
@@ -106,7 +111,8 @@ export function jiraConsents(
   const callback: HubHandler = ({ principal, query }) => {
     // A bearer of a viewer token did not come through the front.
     if (principal.kind !== "front") throw new RequestRefusal("outside-scope");
-    return page(arrived(new URLSearchParams(query)) ? "taken" : "refused");
+    const isTaken = arrived(principal.id, new URLSearchParams(query));
+    return page(isTaken ? "taken" : "refused");
   };
 
   function ownedBy(ticket: string) {
@@ -129,6 +135,8 @@ export function jiraConsents(
       const expected = `${dashboardOrigin}${JIRA_CALLBACK_PATH}`;
       if (text(input, "callback") !== expected)
         throw new InvalidCommand(`this Hub's callback is ${expected}`);
+      const principalId = frontPrincipal(text(input, "person"));
+      if (!principalId) throw new InvalidCommand("invalid person");
       const digest = digestOf(state);
       if (waiting.has(digest)) throw new InvalidCommand("this state is known");
       if (waiting.size >= MOST_CONSENTS)
@@ -136,6 +144,7 @@ export function jiraConsents(
       const ticket = randomBytes(32).toString("base64url");
       waiting.set(digest, {
         ticketDigest: digestOf(ticket),
+        principalId,
         endsAtMs: now() + STATE_MS,
       });
       return { ticket };

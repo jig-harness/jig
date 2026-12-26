@@ -1,6 +1,7 @@
-// Scope: `renew-tokens`, which a timer of the host starts. It trades the key
-// of a GitHub App for installation tokens that last an hour, and replaces the
-// files that the Hub and the host's publisher read them from. Each owner that
+// Scope: `renew-tokens`, which a timer of the host starts. Its configuration
+// names one Jira sign-in, which jira-renewal.ts keeps, or one GitHub App. It
+// trades the App's key for installation tokens that last an hour, and replaces
+// the files that the Hub and the host's publisher read them from. Each owner that
 // installed the App is an installation of its own, with its own files. Only this
 // program ever has the key: systemd hands it to the unit as a credential, and
 // neither the key nor a token is in anything it prints.

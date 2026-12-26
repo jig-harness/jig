@@ -18,6 +18,8 @@ import { fail } from "./fields.ts";
 
 /** Why a token was not renewed, in words that are safe to print. */
 export class RenewalProblem extends Error {}
+/** One that is expected to pass by itself. */
+export class PassingProblem extends RenewalProblem {}
 
 export function reasonOf(error: unknown): string {
   if (error instanceof RenewalProblem) return error.message;
@@ -48,7 +50,7 @@ export function takeTurn(file: string, waitMs: number): Disposable {
   } catch (error) {
     lock.close();
     if (error instanceof SQLiteError && error.code === "SQLITE_BUSY")
-      throw new RenewalProblem("Another renewal of this file does not end");
+      throw new PassingProblem("Another renewal of this file does not end");
     throw error;
   }
   return { [Symbol.dispose]: () => lock.close() };

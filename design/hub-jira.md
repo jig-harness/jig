@@ -222,8 +222,10 @@ tokens work only on the site chosen at consent:
 which it recommends over the finer ones. `read:jira-work` covers search,
 issues, their history and the account's own rights; `read:jira-user` tells who
 consented; `write:jira-work` covers assigning, transitions, comments, new
-issues and links. It would also allow deleting issues, so the account's
-project role must not. `offline_access` is what makes Atlassian give a refresh
+issues and links. It also allows deleting issues, which no classic scope
+separates; the finer scopes do, and Atlassian says to use those only where the
+classic ones do not fit. So the account's project role must not allow deleting
+or administering, and an account that may is refused. `offline_access` is what makes Atlassian give a refresh
 token. No `manage:` scope is asked for. A scope added later needs a new
 consent, so nothing widens by itself. Jira's create metadata was read in full
 with a 3LO token that also had `read:issue-meta:jira`; no issue was created with
@@ -233,7 +235,12 @@ one yet, so the live proof of step 7 files one with the scopes above alone.
 (the Hub's for the read app, the dispatcher's for the write app) starts it:
 
 1. It makes a random `state` that is used once and ends after ten minutes, and
-   prints Atlassian's address. The operator opens it in a private window and
+   prints Atlassian's address. The address also carries a PKCE challenge
+   (`S256`), and the exchange its proof, so a code is worth nothing to whoever
+   did not start the command. Atlassian's
+   [published metadata](https://auth.atlassian.com/.well-known/openid-configuration)
+   names `S256`; its 3LO page does not mention PKCE, so whether a wrong proof is
+   refused is part of the live proof. The operator opens it in a private window and
    signs in as the Hub's account; in an ordinary window Atlassian would take
    whoever is signed in already.
 2. Atlassian sends the browser to the callback,
@@ -244,7 +251,9 @@ one yet, so the live proof of step 7 files one with the scopes above alone.
    the private network, where the front names its person; the Hub asks for no
    session, which a private window does not have. The Hub's `feed` listener
    takes the call from the front only.
-   That person must be one whom the Hub admits; anybody else pastes the
+   That person must be one whom the Hub admits, and the one whom the command
+   named when it started: nobody else's browser finishes or refuses the
+   consent. Anybody else pastes the
    address, as below, and so does everybody where the Hub trusts no front.
    A command registers its `state` first: on the Hub's machine over the
    administration socket, on a dispatcher's over that dispatcher's own
@@ -259,10 +268,12 @@ one yet, so the live proof of step 7 files one with the scopes above alone.
 4. The command checks the result before it keeps anything: the token's sites
    (`accessible-resources`) must be exactly the configured one, with the
    scopes above and no other (that list need not show `offline_access`; a
-   refresh token in the answer proves it; an answer to a renewal that names no
-   scopes means that they are unchanged, as OAuth 2.0 has it); `myself` names the account, and the operator confirms
-   that it is the one made for the Hub; its rights must not include
-   administering the site, or reaching a project the Hub does not serve. The
+   refresh token in the answer proves it; an answer that names no scopes is
+   refused, at a renewal too, since Atlassian's page shows them in both);
+   `myself` names the account, and the operator confirms that it is the one made
+   for the Hub; its rights must not include administering the site, reaching a
+   project the Hub does not serve or, for a write app, deleting or administering
+   in any project. The
    account ID that the read app's consent stores is the only one: a
    dispatcher's command gets it from the Hub, and every consent by another
    account is refused, since it would change whose edits count as the Hub's.
@@ -328,6 +339,17 @@ One renewal:
 4. **Write the new refresh token first:** a new file, synced, moved over the
    old one, and the directory synced. Only then write the access-token file.
    A token that is not on disk is never used.
+5. **Check the new token as at the consent,** between the two writes: the site,
+   the scopes, the account, its rights and the served projects. The reader gets
+   only a token that passed. One that did not is dropped, and the one the reader
+   has is taken away. The sign-in remembers the served projects it was checked
+   against; another list needs a new consent.
+
+Each request is taken from the outbound budget of the Hub on the same machine
+before it is sent. A Hub that does not answer holds nothing back, since the pace
+in the sign-in file bounds the renewals too. Every directory on the way to a
+written file belongs to root and nobody else may change it; that is looked at
+again at each write. A token file belongs to one sign-in.
 
 | What goes wrong | What happens |
 | --- | --- |
@@ -340,10 +362,14 @@ One renewal:
 | The machine restarts | The files are on disk, and the timer also runs at start. A restart costs the sign-in only when it lost an answer and then took more than 10 minutes, or when consent ended meanwhile, as after 90 days off. |
 | The Hub's database is restored | Nothing: the sign-in is not in the database or its [backup](../packages/hub/README.md), so a restore cannot put a used token back. |
 | The machine is lost, or its disk goes back to an old image | The old refresh token was used, so Atlassian refuses it. One new consent by the same account for each app whose files were there; the cursor and the claims go on. |
-| The answer holds a new refresh token, but no access token that can be used, or other scopes | The new refresh token is kept, since the old one is used up. The reader keeps the access token it has, and the next runs try again. |
+| The answer holds a new refresh token, but no access token that can be used | The new refresh token is kept, since the old one is used up. The reader keeps the access token that passed, and the next runs try again. |
+| The new token has other scopes or names none, or does not pass a check | The new refresh token is kept, and the reader's token is taken away. The next try comes after one minute, then two, four and so on up to an hour. The Hub shows what to correct. |
+| Atlassian or Jira answers a check with 429 or 5xx, or not at all | Nothing is known against the account: the reader keeps the token that passed, and the runs go on as in an outage. |
+| The Hub's budget is spent | Nothing is sent and no attempt is noted. The next hour's first run goes on. |
 | The sign-in file is damaged | Nothing is sent. The operator removes it and consents again, naming the same account, so that no other can take its place. |
 | Somebody copies the files to a second machine | Both would renew, and Atlassian would end the sign-in for both. Moving is allowed, copying is not, and a rehearsal of a restore leaves these files out. |
-| Atlassian refuses with `invalid_grant` | Under the lock, the sign-in has ended. The program stops trying and records it. Every other refusal keeps the token and is retried. |
+| Atlassian refuses with `invalid_grant` | Under the lock, the sign-in has ended. The program stops trying, takes the reader's token away and records it. |
+| Atlassian refuses the renewal for another reason, as after a wrong client secret | The sign-in is kept and the reader's token taken away. The tries wait longer and longer, as after a failed check. |
 
 The files are private to the account that runs the renewal, the access-token
 file to its reader. No token, code or secret is ever in a log, an error or an
@@ -489,9 +515,12 @@ and Linear issues as before.
      the operator still pastes the address.
    - A dispatcher's command registers its `state` over that dispatcher's
      connection, and gets the account ID from the Hub.
-   - The page's row and the need when the consent ends, a dispatcher's report of
-     its sign-in, the command that changes the account, and the install step.
-     The row needs step 4.
+   - Built: on the Hub's machine a sign-in that ended or is refused shows on
+     Health and raises an alarm through Web Push, and the renewals use the Hub's
+     budget.
+   - The page's row while all is well, a dispatcher's report of its sign-in, the
+     command that changes the account, and the install step. The row needs
+     step 4.
 6. **The dispatcher claims on Jira,** through the steps above, with race
    tests: a concurrent assignment, a lost answer, a transition Jira does
    not offer, and history that shows a write late.
@@ -519,8 +548,9 @@ Before the first team, a Jira Cloud site of Jig's own on the Free plan, with
 one account made for the Hub, a read app and a write app for each of two
 dispatchers, proves what fakes cannot: the
 claim race, transitions, how soon history shows a write, how far search lags,
-that a used refresh token is accepted again within the 10 minutes, and that a
-callback on a private address is accepted. For the service account it proves
+that a used refresh token is accepted again within the 10 minutes, that a
+code with a wrong PKCE proof is refused, and that a callback on a private address
+is accepted. For the service account it proves
 whether one can be assigned issues, whether the issue's history tells it from
 a person, and whether each kind of credential reports its scopes. Atlassian's
 pages do not say whether the Free plan offers service accounts or whether one

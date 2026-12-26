@@ -1,7 +1,7 @@
 // Scope: what the Jira sign-in asks Atlassian: the two token requests of a 3LO
 // app, and the read-only requests that say what a new token may reach. No text
 // of an answer is ever repeated in an error.
-import { RenewalProblem } from "./credential-files.ts";
+import { PassingProblem, RenewalProblem } from "./credential-files.ts";
 import {
   type JiraSignInConfig,
   OFFLINE,
@@ -18,24 +18,40 @@ export const REQUEST_MS = 15_000;
 const ACCESS_TOKEN = /^[\x21-\x7e]{1,4096}$/;
 const MOST_ANSWER_BYTES = 4 * 1_024 * 1_024;
 const LONGEST_LIFE_SECONDS = 86_400;
-/** Fifty served projects fit on one page. The sign-in is locked during these
- * checks, so all of them must end well within the ten minutes. */
+/** All checks of one token together. The sign-in is locked meanwhile. */
+export const CHECKS_MS = 30_000;
+/** Fifty served projects fit on one page. */
 const MOST_PAGES = 10;
 const MOST_NAME = 128;
 
 /** No usable answer came, so the request may have been carried out. */
-export class LostAnswer extends RenewalProblem {}
+export class LostAnswer extends PassingProblem {}
+/** Atlassian takes this sign-in no longer, or not this app. */
+export class SignInRefused extends RenewalProblem {}
+/** The token may do more or less than was set up, or for somebody else. */
+export class AccessRefused extends RenewalProblem {}
 /** The refresh token or the code is worth nothing any more. */
 export class ConsentEnded extends RenewalProblem {}
 /** The refresh token was replaced, but the access token beside it is not one
  * to hand on. The new refresh token must be kept: the old one is used up. */
-export class OnlyRefreshToken extends RenewalProblem {
+export class OnlyRefreshToken extends PassingProblem {
   readonly refreshToken: string;
-  constructor(reason: string, refreshToken: string) {
+  /** Set where the answer itself says that the token is not as set up. */
+  readonly isRefused: boolean;
+  constructor(reason: string, refreshToken: string, isRefused = false) {
     super(reason);
     this.refreshToken = refreshToken;
+    this.isRefused = isRefused;
   }
 }
+
+/** Asked before each request. It throws where none may be sent now. */
+export type Admit = () => Promise<void>;
+const always: Admit = () => Promise.resolve();
+
+/** A refusal that a later try alone does not change. */
+const isFinal = (status: number) =>
+  status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 /** The answer's text, as long as it is no longer than any that is expected. */
 async function textOf(response: Response): Promise<string> {
@@ -54,14 +70,16 @@ async function textOf(response: Response): Promise<string> {
 async function ask(
   url: string,
   init: RequestInit,
+  end?: AbortSignal,
 ): Promise<{ readonly status: number; readonly body: unknown }> {
   let status: number;
   let text: string;
+  const deadline = AbortSignal.timeout(REQUEST_MS);
   try {
     const response = await fetch(url, {
       ...init,
       redirect: "manual",
-      signal: AbortSignal.timeout(REQUEST_MS),
+      signal: end ? AbortSignal.any([deadline, end]) : deadline,
     });
     ({ status } = response);
     text = await textOf(response);
@@ -97,6 +115,7 @@ export type TokenGrant =
       readonly grant_type: "authorization_code";
       readonly code: string;
       readonly redirect_uri: string;
+      readonly code_verifier: string;
     };
 
 /** Trade a refresh token or a consent's code for a pair of tokens. */
@@ -124,7 +143,8 @@ export async function requestTokens(
   } = fields(body);
   if (error === "invalid_grant" && status >= 400 && status < 500)
     throw new ConsentEnded("Atlassian ended the consent");
-  if (status !== 200) throw new RenewalProblem(`Atlassian answered ${status}`);
+  if (isFinal(status)) throw new SignInRefused(`Atlassian answered ${status}`);
+  if (status !== 200) throw new PassingProblem(`Atlassian answered ${status}`);
   if (refreshToken === undefined && grant.grant_type === "authorization_code")
     throw new RenewalProblem("Atlassian gave no refresh token");
   if (typeof refreshToken !== "string" || !REFRESH_TOKEN.test(refreshToken))
@@ -141,13 +161,12 @@ export async function requestTokens(
       "Atlassian's answer holds no access token that can be used",
       refreshToken,
     );
-  const isAsSetUp =
-    scope === undefined ||
-    (typeof scope === "string" && areScopes(config, scope.split(" ")));
-  if (!isAsSetUp)
+  // Atlassian documents the field for both requests, so one without it is odd.
+  if (typeof scope !== "string" || !areScopes(config, scope.split(" ")))
     throw new OnlyRefreshToken(
       "The app's scopes are not the ones set up",
       refreshToken,
+      true,
     );
   return {
     accessToken,
@@ -168,21 +187,52 @@ const printable = (value: unknown, fallback: string) =>
     .replace(/\p{C}/gu, "")
     .slice(0, MOST_NAME);
 
+const SITE_RIGHT = "ADMINISTER";
+/** What a write token must not be able to do in any project. The scope to write
+ * issues includes deleting them, so only the account's rights keep it from that.
+ * What an account may do to its own comments, files and work logs is left. */
+const PROJECT_RIGHTS = [
+  "ADMINISTER_PROJECTS",
+  "DELETE_ISSUES",
+  "DELETE_ALL_COMMENTS",
+  "DELETE_ALL_ATTACHMENTS",
+  "DELETE_ALL_WORKLOGS",
+];
+
+/** Without a project, Jira answers whether the account has a right in any. */
+function assertNoRight(app: JiraSignInConfig["app"], body: unknown): void {
+  const permissions = fields(fields(body).permissions);
+  const mayHave = (right: string) =>
+    fields(permissions[right]).havePermission !== false;
+  if (mayHave(SITE_RIGHT))
+    throw new AccessRefused(
+      "This account administers the site, or Jira does not say that it does not",
+    );
+  const right = app === "write" ? PROJECT_RIGHTS.find(mayHave) : undefined;
+  if (right !== undefined)
+    throw new AccessRefused(
+      `This account has the right ${right} in a project, or Jira does not say that it does not`,
+    );
+}
+
 /** Refuse a token that reaches another site, may do more or less than was set
  * up, or belongs to an account with rights that the Hub must not have. */
 export async function checkAccess(
   config: JiraSignInConfig,
   { accessToken }: Tokens,
+  admit: Admit = always,
 ): Promise<Account> {
+  const end = AbortSignal.timeout(CHECKS_MS);
   const read = async (address: string): Promise<unknown> => {
-    const { status, body } = await ask(`${API}${address}`, {
-      headers: {
-        Accept: "application/json",
-        Authorization: `Bearer ${accessToken}`,
-      },
-    });
-    if (status !== 200)
-      throw new RenewalProblem(`Jira answered ${status} to the setup check`);
+    await admit();
+    const headers = {
+      Accept: "application/json",
+      Authorization: `Bearer ${accessToken}`,
+    };
+    const { status, body } = await ask(`${API}${address}`, { headers }, end);
+    const reason = `Jira answered ${status} to the setup check`;
+    if (isFinal(status)) throw new AccessRefused(reason);
+    if (status !== 200) throw new PassingProblem(reason);
     return body;
   };
   const jira = `/ex/jira/${config.cloudId}/rest/api/3`;
@@ -194,25 +244,26 @@ export async function checkAccess(
     sites.length !== 1 ||
     site?.id !== config.cloudId
   )
-    throw new RenewalProblem(
+    throw new AccessRefused(
       "The consent does not reach exactly the configured site",
     );
   if (!Array.isArray(site.scopes) || !areScopes(config, site.scopes))
-    throw new RenewalProblem(
+    throw new AccessRefused(
       `The app's scopes are not the ones set up: ${SCOPES[config.app].join(" ")}`,
     );
 
   const { accountId, displayName } = fields(await read(`${jira}/myself`));
   if (typeof accountId !== "string" || !/^[\w:.-]{1,128}$/.test(accountId))
-    throw new RenewalProblem("Jira does not say which account consented");
+    throw new AccessRefused("Jira does not say which account consented");
 
-  const { permissions } = fields(
-    await read(`${jira}/mypermissions?permissions=ADMINISTER`),
+  const rights = [
+    SITE_RIGHT,
+    ...(config.app === "write" ? PROJECT_RIGHTS : []),
+  ];
+  assertNoRight(
+    config.app,
+    await read(`${jira}/mypermissions?permissions=${rights.join()}`),
   );
-  if (fields(fields(permissions).ADMINISTER).havePermission !== false)
-    throw new RenewalProblem(
-      "This account administers the site, or Jira does not say that it does not",
-    );
 
   await checkProjects(config, (at) =>
     read(`${jira}/project/search?maxResults=50&startAt=${at}`),
@@ -234,7 +285,7 @@ function servedKeys(
     const name =
       typeof key === "string" && PROJECT_KEY.test(key) ? key : "a project";
     if (projects.includes(name)) return name;
-    throw new RenewalProblem(
+    throw new AccessRefused(
       `This account reaches ${name}, which the Hub does not serve`,
     );
   });
@@ -255,9 +306,9 @@ async function checkProjects(
     if (isLast === true) {
       const missing = projects.find((key) => !reached.has(key));
       if (missing === undefined) return;
-      throw new RenewalProblem(`This account does not reach ${missing}`);
+      throw new AccessRefused(`This account does not reach ${missing}`);
     }
     if (values.length === 0) break;
   }
-  throw new RenewalProblem("Jira does not say which projects are reached");
+  throw new AccessRefused("Jira does not say which projects are reached");
 }

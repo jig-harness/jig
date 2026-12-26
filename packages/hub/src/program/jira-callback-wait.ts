@@ -12,11 +12,12 @@ const NOT_THERE =
 const never = new Promise<never>(() => undefined);
 
 /** Register the `state`. Undefined when the Hub does not take it. */
-export async function waitAtHub(
-  hubConfig: string,
-  state: string,
-  callback: string,
-) {
+export async function waitAtHub({
+  hub: hubConfig,
+  person,
+  state,
+  callback,
+}: Readonly<Record<"hub" | "person" | "state" | "callback", string>>) {
   const hub = readConfig(hubConfig, "provision");
   let isEnded = false;
 
@@ -45,7 +46,7 @@ export async function waitAtHub(
   }
 
   const { ticket } =
-    (await ask("jira-consent-register", { state, callback })) ?? {};
+    (await ask("jira-consent-register", { state, callback, person })) ?? {};
   if (ticket === undefined) return undefined;
   return {
     /** The address the browser came back to, put together again so that it is

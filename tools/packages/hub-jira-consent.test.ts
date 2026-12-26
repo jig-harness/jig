@@ -75,10 +75,13 @@ test("the pasted address signs the Hub in, and the address asks for no more than
   const ran = await hub.consent();
   expectSpawnExit(ran, 0);
   expect(hub.leaked(ran.stdout + ran.stderr)).toEqual([]);
-  const { state, ...asked } = Object.fromEntries(ran.asked?.searchParams ?? []);
+  const { state, code_challenge, ...asked } = Object.fromEntries(
+    ran.asked?.searchParams ?? [],
+  );
   expect(ran.asked?.origin).toBe("https://auth.atlassian.com");
   expect(ran.asked?.pathname).toBe("/authorize");
   expect(state).toMatch(/^[\w-]{43}$/);
+  expect(code_challenge).toMatch(/^[\w-]{43}$/);
   expect(asked).toEqual({
     audience: "api.atlassian.com",
     client_id: "read-client",
@@ -87,6 +90,7 @@ test("the pasted address signs the Hub in, and the address asks for no more than
     response_type: "code",
     prompt: "consent",
     selectedIds: SITE,
+    code_challenge_method: "S256",
   });
   expect(ran.asked?.search).toContain("jira-work%20read");
   // The operator sees whom to confirm, without control characters of a name.
@@ -337,6 +341,13 @@ test("the consent takes no configuration that the renewal refuses", async () => 
   mkdirSync(inside);
   hub.configure({ tokenFile: join(inside, "jira") });
   expectRefused(await hub.consent(), "invalid-configuration");
+  // The Hub has to know whose browser comes back.
+  hub.configure();
+  for (const args of [
+    ["--hub", hub.config],
+    ["--person", "alice"],
+  ])
+    expectRefused(await hub.consent({ args }), "expected consent-jira");
   hub.configure();
   const { jira: settings } = JSON.parse(readFileSync(hub.config, "utf8"));
   writeFileSync(hub.config, JSON.stringify({ jira: settings, more: 1 }));

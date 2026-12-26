@@ -89,7 +89,7 @@ test("a token is renewed at half of its life, and a run before that sends nothin
     const ran = await hub.renew();
     expectSpawnExit(ran, 0);
     expectNoSecret(ran);
-    expect(jira.sent).toHaveLength(requests);
+    expect(jira.tokenRequests()).toHaveLength(requests);
   }
   expect(hub.token()).not.toBe(first);
   expect(jira.isLive(hub.token())).toBe(true);
@@ -111,6 +111,7 @@ test("a token is renewed at half of its life, and a run before that sends nothin
     state: "signed-in",
     app: "read",
     cloudId: SITE,
+    signInDirectory: hub.signInDirectory,
     site: "https://example.atlassian.net",
     accountId: HUB_ACCOUNT,
     accountName: "Jig [31mHub",
@@ -126,7 +127,7 @@ test("two renewals at once make one request", async () => {
   jira.arrived = () => Bun.sleep(2_000);
   const both = await Promise.all([hub.renew(), hub.renew()]);
   for (const ran of both) expectSpawnExit(ran, 0);
-  expect(jira.sent).toHaveLength(1);
+  expect(jira.tokenRequests()).toHaveLength(1);
   expect(
     both.flatMap(({ stdout }) => stdout.split("\n").filter(Boolean)),
   ).toHaveLength(1);
@@ -139,18 +140,19 @@ test("a renewal killed at any step keeps the sign-in when it runs again within 1
   hub.pass(LIFE_MS / 2);
   expectSpawnExit(await hub.renew({ JIG_TEST_STEPS_FILE: stepsFile }), 0);
   const steps = readFileSync(stepsFile, "utf8").trim().split("\n");
-  // The note, the request, the refresh token, the access token, the status.
-  expect(steps.filter((step) => step === "send")).toHaveLength(1);
-  expect(steps.filter((step) => step === "renameSync")).toHaveLength(4);
+  // The note, the request, the refresh token, the four checks, the sign-in as
+  // checked, the access token, the status.
+  expect(steps.filter((step) => step === "send")).toHaveLength(5);
+  expect(steps.filter((step) => step === "renameSync")).toHaveLength(5);
   const send = steps.indexOf("send");
   const kept = steps.indexOf("renameSync", steps.indexOf("renameSync") + 1);
   for (const [at, step] of steps.entries()) {
     hub.pass(LIFE_MS / 2);
     const before = hub.token();
-    const requests = jira.sent.length;
+    const requests = jira.tokenRequests().length;
     const killed = await hub.renew({ JIG_TEST_KILL_AT: String(at + 1) });
     expect([step, killed.signalCode]).toEqual([step, "SIGKILL"]);
-    expect(jira.sent.length - requests).toBe(at > send ? 1 : 0);
+    expect(jira.tokenRequests().length - requests).toBe(at > send ? 1 : 0);
     expectNoSecret(killed);
     // The reader goes on with a whole token whatever was cut short.
     const left = parseToken(readFileSync(hub.tokenFile, "utf8"));
@@ -172,7 +174,7 @@ test("a lost answer is asked for once more in the same run, then every minute", 
   hub.pass(LIFE_MS / 2);
   expectSpawnExit(await hub.renew({ JIG_TEST_LOST_ANSWERS: "1" }), 0);
   const [first, second] = jira.tokenRequests();
-  expect(jira.sent).toHaveLength(2);
+  expect(jira.tokenRequests()).toHaveLength(2);
   expect(second?.body?.refresh_token).toBe(first?.body?.refresh_token);
   expect(jira.isLive(hub.token())).toBe(true);
 
@@ -181,7 +183,7 @@ test("a lost answer is asked for once more in the same run, then every minute", 
   const lost = await hub.renew({ JIG_TEST_LOST_ANSWERS: "9" });
   expectSpawnExit(lost, 1);
   expectNoSecret(lost);
-  expect(jira.sent).toHaveLength(4);
+  expect(jira.tokenRequests()).toHaveLength(4);
   expect(hub.token()).toBe(before);
   expect(hub.status()).toMatchObject({
     state: "waiting",
@@ -256,36 +258,39 @@ test("a restart of the machine and a missing or foreign token file cost nothing"
       symlinkSync(hub.signInFile, hub.tokenFile);
     },
   ]) {
+    hub.pass(16 * MINUTE_MS);
     spoil();
-    const requests = jira.sent.length;
+    const requests = jira.tokenRequests().length;
     const ran = await hub.renew();
     expectSpawnExit(ran, 0);
     expectNoSecret(ran);
-    expect(jira.sent.length - requests).toBe(1);
+    expect(jira.tokenRequests().length - requests).toBe(1);
     expect(jira.isLive(hub.token())).toBe(true);
   }
   // A clock that was set back does not make the token look young for long.
   hub.pass(-DAY_MS);
-  const requests = jira.sent.length;
+  const requests = jira.tokenRequests().length;
   expectSpawnExit(await hub.renew(), 0);
-  expect(jira.sent.length - requests).toBe(1);
+  expect(jira.tokenRequests().length - requests).toBe(1);
   expect(hub.record().accountId).toBe(HUB_ACCOUNT);
 }, 60_000);
 
 test("a full disk stops the run before it sends, and later costs no more than a kill", async () => {
-  // The writes of one run: the note, the refresh token, the access token.
+  // The writes of one run: the note, the refresh token, the sign-in as checked,
+  // the access token.
   for (const [write, requests] of [
     [1, 0],
     [2, 1],
     [3, 1],
+    [4, 1],
   ] as const) {
     hub.pass(LIFE_MS / 2);
-    const before = jira.sent.length;
+    const before = jira.tokenRequests().length;
     const full = await hub.renew({ JIG_TEST_FULL_FROM_WRITE: String(write) });
     expectSpawnExit(full, 1);
     expect(full.stderr).toContain("ENOSPC");
     expectNoSecret(full);
-    expect(jira.sent.length - before).toBe(requests);
+    expect(jira.tokenRequests().length - before).toBe(requests);
     expect(jira.isLive(hub.token())).toBe(true);
     hub.pass(MINUTE_MS);
     expectSpawnExit(await hub.renew(), 0);
@@ -301,7 +306,7 @@ test("an ended consent stops the attempts and is recorded once", async () => {
   expectSpawnExit(ended, 1);
   expectNoSecret(ended);
   expect(ended.stderr).toContain("jira-sign-in-ended");
-  expect(jira.sent).toHaveLength(1);
+  expect(jira.tokenRequests()).toHaveLength(1);
   const { endedAt } = hub.record();
   expect(hub.status()).toMatchObject({
     state: "ended",
@@ -317,7 +322,7 @@ test("an ended consent stops the attempts and is recorded once", async () => {
     expectSpawnExit(later, 0);
     expect(later.stdout + later.stderr).toBe("");
   }
-  expect(jira.sent).toHaveLength(1);
+  expect(jira.tokenRequests()).toHaveLength(1);
   // What a crash kept from being written is written by the next run.
   expect(hub.status()).toMatchObject({ state: "ended", since: endedAt });
 
@@ -330,22 +335,32 @@ test("an ended consent stops the attempts and is recorded once", async () => {
 
 test("only invalid_grant ends the sign-in: every other refusal is tried again", async () => {
   hub.pass(LIFE_MS / 2);
-  for (const [refusal, reason] of [
-    [Response.json({ error: "access_denied" }, { status: 401 }), 401],
-    [Response.json({ error: "unauthorized_client" }, { status: 403 }), 403],
-    [Response.json({ error: "rate_limited" }, { status: 429 }), 429],
-    [new Response("a-private-detail", { status: 502 }), 502],
+  for (const [refusal, reason, state] of [
+    [Response.json({ error: "rate_limited" }, { status: 429 }), 429, "waiting"],
+    [new Response("a-private-detail", { status: 502 }), 502, "waiting"],
+    [
+      Response.json({ error: "access_denied" }, { status: 401 }),
+      401,
+      "refused",
+    ],
+    [
+      Response.json({ error: "unauthorized_client" }, { status: 403 }),
+      403,
+      "refused",
+    ],
   ] as const) {
     jira.refuses = refusal;
-    const requests = jira.sent.length;
+    const requests = jira.tokenRequests().length;
     const ran = await hub.renew();
     expectSpawnExit(ran, 1);
     expect(ran.stderr).not.toContain("a-private-detail");
-    expect(jira.sent.length - requests).toBe(1);
+    expect(jira.tokenRequests().length - requests).toBe(1);
     expect(hub.status()).toMatchObject({
-      state: "waiting",
+      state,
       reason: `Atlassian answered ${reason}`,
     });
+    // Only a refusal says that the reader's token is good no longer.
+    expect(hub.hasToken()).toBe(state === "waiting");
     hub.pass(MINUTE_MS);
   }
   jira.refuses = undefined;
@@ -355,12 +370,11 @@ test("only invalid_grant ends the sign-in: every other refusal is tried again", 
 
 test("a token whose scopes have changed never reaches its reader", async () => {
   hub.pass(LIFE_MS / 2);
-  const before = hub.token();
   jira.tokenAnswer = { scope: "read:jira-work read:jira-user write:jira-work" };
   const ran = await hub.renew();
   expectSpawnExit(ran, 1);
   expectNoSecret(ran);
-  expect(hub.token()).toBe(before);
+  expect(hub.hasToken()).toBe(false);
   expect(hub.status().reason).toBe("The app's scopes are not the ones set up");
   // The refresh token was kept, so the sign-in goes on once they are right.
   jira.tokenAnswer = {};
@@ -425,7 +439,6 @@ test("a new refresh token is kept when the access token beside it cannot be used
     { expires_in: "3600" },
     { expires_in: undefined },
     { access_token: "a".repeat(5_000) },
-    { scope: ["read:jira-work", "manage:jira-configuration"] },
   ]) {
     hub.pass(LIFE_MS / 2);
     const before = hub.token();
@@ -456,13 +469,13 @@ test("a reader that changes the end in its file does not put the renewal off", a
   writeFileSync(hub.tokenFile, `${hub.token()}\n2999-01-01T00:00:00Z\n`);
   hub.pass(LIFE_MS / 2 + MINUTE_MS);
   expectSpawnExit(await hub.renew(), 0);
-  expect(jira.sent).toHaveLength(1);
+  expect(jira.tokenRequests()).toHaveLength(1);
 }, 60_000);
 
 test("the status says so when the app's secret is gone", async () => {
   rmSync(join(hub.signInDirectory, "client-secret"));
   expectSpawnExit(await hub.renew(), 1);
-  expect(hub.status().state).toBe("waiting");
+  expect(hub.status().state).toBe("refused");
   expect(hub.status().reason).toContain("The app's secret is missing");
 }, 60_000);
 
@@ -520,7 +533,7 @@ test("a sign-in directory that others may write is not touched", async () => {
   chmodSync(hub.signInDirectory, 0o750);
   expectSpawnExit(await hub.renew(), 1);
   expect(hub.status()).toMatchObject({
-    state: "waiting",
+    state: "refused",
     accountId: HUB_ACCOUNT,
   });
   expect(jira.sent).toEqual([]);

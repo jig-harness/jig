@@ -92,6 +92,13 @@ import {
 } from "./source-binding-commands.ts";
 import { breakerRegistry, KEYS, PROBE_LEASE_MS } from "./source-breakers.ts";
 import { createDeliveryTimes } from "./delivery-times.ts";
+import {
+  JIRA_SIGN_IN_KEY,
+  JIRA_SIGN_IN_PER_HOUR,
+  type JiraStanding,
+  jiraStanding,
+} from "./jira-standing.ts";
+import { linearShares } from "./linear-shares.ts";
 import { sourceHealth } from "./source-health.ts";
 import { createSourceReads } from "./source-reads.ts";
 import {
@@ -166,6 +173,8 @@ export interface SourceIntake {
   readonly sourceHealth: ReturnType<typeof sourceHealth>;
   /** The credentials a source refuses now. */
   readonly credentialRefusals: SourceRefusals;
+  /** The Jira sign-ins that a program of this machine keeps. */
+  readonly jiraStanding: JiraStanding;
   /** Cached visual icons of configured GitHub repositories, for browser feeds. */
   readonly repoIcons?: RepoIconStore | undefined;
   /** Start reading. The listeners must be open, so nothing runs for a Hub
@@ -174,26 +183,6 @@ export interface SourceIntake {
 }
 
 type SafeCheck = ProbeRequest["send"];
-
-function linearShares(linear: SourcesConfig["linear"]) {
-  const limit = linear?.callsPerHour ?? 0;
-  if (limit < 3)
-    return { limit, background: limit, delivery: 0, polling: 0, offers: 0 };
-  const tenth = Math.max(1, Math.floor(limit / 10));
-  const delivery = linear?.webhookSecretFiles.length ? tenth : 0;
-  const offers = linear?.pickupLabel ? tenth : 0;
-  const polling = Math.min(
-    limit - delivery - offers - 1,
-    Math.max(1, Math.floor(limit / 5)),
-  );
-  return {
-    limit,
-    background: limit - delivery - offers - polling,
-    delivery,
-    polling,
-    offers,
-  };
-}
 
 const HOUR_MS = 3_600_000;
 /** GitHub takes 5,000 requests an hour from one token. */
@@ -265,6 +254,7 @@ export function governance({
         [KEYS.linearBackground]: background,
         [KEYS.linearDelivery]: delivery,
         [KEYS.linearPolling]: polling,
+        [JIRA_SIGN_IN_KEY]: JIRA_SIGN_IN_PER_HOUR,
       },
     }),
   };
@@ -830,6 +820,11 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     }
   }
 
+  const standing = jiraStanding({
+    budget: governed.budget,
+    requestId: randomUUID,
+    onVerdict: refusals.of("jira"),
+  });
   const mergeViews = mergeabilityViews();
   const mergeRepositories = new Map(
     github?.repositories.map((repo) => [
@@ -859,6 +854,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       short: () => schedule?.short() ?? [],
       nowMs,
       refusedSince: refusals.githubSince,
+      signIns: standing.health,
       reads: createSourceReads({
         config,
         sources,
@@ -871,6 +867,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       }),
     }),
     credentialRefusals: refusals,
+    jiraStanding: standing,
     repoIcons,
     workDiff: connectWorkDiff(config, http, governed, githubBudget),
     releases: releaseInventoryFor(

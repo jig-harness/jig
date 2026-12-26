@@ -10,6 +10,7 @@ import {
 const NAMES: Readonly<Record<string, string>> = {
   github: "GitHub",
   linear: "Linear",
+  jira: "Jira",
 };
 
 /** How people write the name of a source of this kind. */
@@ -30,8 +31,13 @@ export interface TrackerCredential {
   readonly repoIds: readonly string[];
 }
 
-/** Every configured tracker. One with a namespace that goes to no repository
- * concerns the viewers of them all, so a refusal always reaches somebody. */
+/** The alarm of the Jira sign-ins on this machine. No configured source has
+ * them, so the credential is always known, and it is silent until one is heard. */
+const JIRA_SIGN_IN = { kind: "jira", alarmId: "tracker:jira" } as const;
+
+/** Every configured tracker, and the Jira sign-in. One with a namespace that
+ * goes to no repository concerns the viewers of them all, so a refusal always
+ * reaches somebody. */
 export function trackerCredentials(
   config: SourcesConfig,
 ): readonly TrackerCredential[] {
@@ -47,11 +53,16 @@ export function trackerCredentials(
     for (const id of targets?.map(({ repoId }) => repoId) ?? everyId)
       ids.add(id);
   }
-  return [...mapped].map(([kind, ids]) => ({
-    kind,
-    alarmId: `tracker:${kind}`,
-    repoIds: repositories
+  const namesOf = (ids: ReadonlySet<string>) =>
+    repositories
       .filter(({ repositoryId }) => ids.has(repositoryId))
-      .map(({ owner, name }) => `${owner}/${name}`.toLowerCase()),
-  }));
+      .map(({ owner, name }) => `${owner}/${name}`.toLowerCase());
+  return [
+    ...[...mapped].map(([kind, ids]) => ({
+      kind,
+      alarmId: `tracker:${kind}`,
+      repoIds: namesOf(ids),
+    })),
+    { ...JIRA_SIGN_IN, repoIds: namesOf(new Set(everyId)) },
+  ];
 }

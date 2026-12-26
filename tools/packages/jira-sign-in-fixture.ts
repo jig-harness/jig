@@ -2,7 +2,15 @@
 // authorization server that replaces a refresh token at every use as
 // Atlassian's 3LO page describes, the few read-only requests of the setup
 // check, and the installed commands that ask them.
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { installEnv } from "./artifact-check.ts";
 
@@ -24,6 +32,8 @@ const SCOPES = {
 interface Grant {
   readonly app: App;
   readonly accountId: string;
+  /** What the address that the account opened asked the exchange to prove. */
+  readonly challenge: string | null;
   current: string;
   currentSinceMs: number;
   readonly usedAtMs: Map<string, number>;
@@ -61,6 +71,12 @@ export function atlassian() {
     tokenAnswer: {} as Record<string, unknown>,
     resources: undefined as unknown,
     isAdministrator: false as unknown,
+    /** The other rights that the account has in some project. */
+    permissions: [] as readonly string[],
+    /** Answers every read-only request with this. */
+    readRefuses: undefined as Response | undefined,
+    /** The challenge in the address that was opened last. */
+    challenge: null as string | null,
     projects: ["ABC"],
     pageSize: 50,
   };
@@ -123,7 +139,12 @@ export function atlassian() {
       return refresh(String(body.refresh_token), app);
     const grant = codes.get(String(body.code));
     codes.delete(String(body.code));
-    return grant?.app === app && body.redirect_uri === CALLBACK
+    const proof = createHash("sha256")
+      .update(String(body.code_verifier))
+      .digest("base64url");
+    return grant?.app === app &&
+      body.redirect_uri === CALLBACK &&
+      (grant.challenge === null || grant.challenge === proof)
       ? issue(grant)
       : invalid();
   }
@@ -132,7 +153,9 @@ export function atlassian() {
     const holder = access.get((authorization ?? "").replace("Bearer ", ""));
     if (!holder || holder.endsAtMs <= nowMs())
       return new Response("a-private-detail", { status: 401 });
+    if (state.readRefuses) return state.readRefuses.clone();
     const { grant } = holder;
+    const asked = (url.searchParams.get("permissions") ?? "").split(",");
     const at = Number(url.searchParams.get("startAt"));
     const values = state.projects.slice(at, at + state.pageSize);
     const answers: Record<string, unknown> = {
@@ -149,7 +172,17 @@ export function atlassian() {
         displayName: "Jig \u001b[31mHub",
       },
       [`/ex/jira/${SITE}/rest/api/3/mypermissions`]: {
-        permissions: { ADMINISTER: { havePermission: state.isAdministrator } },
+        permissions: Object.fromEntries(
+          asked.map((key) => [
+            key,
+            {
+              havePermission:
+                key === "ADMINISTER"
+                  ? state.isAdministrator
+                  : state.permissions.includes(key),
+            },
+          ]),
+        ),
       },
       [`/ex/jira/${SITE}/rest/api/3/project/search`]: {
         isLast: at + values.length >= state.projects.length,
@@ -173,11 +206,16 @@ export function atlassian() {
       return holder !== undefined && holder.endsAtMs > nowMs();
     },
     /** The account agrees in its browser, which gets the code. */
-    agree(app: App, accountId = HUB_ACCOUNT): string {
+    agree(
+      app: App,
+      accountId = HUB_ACCOUNT,
+      challenge = state.challenge,
+    ): string {
       const code = planted("code");
       codes.set(code, {
         app,
         accountId,
+        challenge,
         current: "",
         currentSinceMs: 0,
         usedAtMs: new Map(),
@@ -212,7 +250,7 @@ export function jiraSignIn(
   url: string,
   app: App = "read",
 ) {
-  const root = join(cwd, crypto.randomUUID());
+  const root = join(realpathSync(cwd), crypto.randomUUID());
   const signInDirectory = join(root, "sign-in");
   const reader = join(root, "reader");
   const tokenFile = join(reader, "jira");
@@ -346,6 +384,7 @@ export function jiraSignIn(
       };
       const asked = address === undefined ? undefined : new URL(address);
       if (asked) {
+        server.challenge = asked.searchParams.get("code_challenge");
         const pasted = await paste(asked.searchParams.get("state") ?? "");
         if (pasted !== undefined) child.stdin.write(`${pasted}\n${confirm}\n`);
         else if (await until(/Type yes/)) child.stdin.write(`${confirm}\n`);
@@ -377,6 +416,8 @@ export function jiraSignIn(
       JSON.parse(readFileSync(join(signInDirectory, "sign-in.json"), "utf8")),
     status: () => JSON.parse(readFileSync(`${tokenFile}.status.json`, "utf8")),
     token: () => readFileSync(tokenFile, "utf8").split("\n")[0] ?? "",
+    /** Whether the reader has an access token, whole or left behind. */
+    hasToken: () => existsSync(tokenFile) || existsSync(`${tokenFile}.next`),
   };
 }
 

@@ -19,13 +19,9 @@ import {
   tokenText,
 } from "@jig/protocol/token-file";
 import { JIRA_CALLBACK_PATH } from "../server/routes.ts";
-import {
-  destination,
-  RenewalProblem,
-  reasonOf,
-  replace,
-} from "./credential-files.ts";
+import { destination, RenewalProblem, reasonOf } from "./credential-files.ts";
 import { contractId, exact, fail, list, path } from "./fields.ts";
+import { assertFixedPath, removeFixed, replaceFixed } from "./fixed-path.ts";
 import { readSecretFile } from "./secret-file.ts";
 
 /** The app that only reads is the Hub's, the one that writes a dispatcher's. */
@@ -40,6 +36,7 @@ export const SCOPES: Readonly<Record<JiraApp, readonly string[]>> = {
 export const OFFLINE = "offline_access";
 
 const CLOUD_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+export const isCloudId = (value: string): boolean => CLOUD_ID.test(value);
 export const PROJECT_KEY = /^[A-Z][A-Z0-9_]{1,63}$/;
 const MOST_PROJECTS = 50;
 const MOST_BYTES = 16_384;
@@ -55,6 +52,20 @@ export interface JiraSignInConfig {
   readonly projects: readonly string[];
   readonly signInDirectory: string;
   readonly tokenFile: string;
+  /** The configuration of the Hub on this machine, which counts the requests
+   * and shows a person when the sign-in needs them. */
+  readonly hub?: string;
+}
+
+export interface Attempt {
+  readonly firstAt: string;
+  readonly lastAt: string;
+  /** When the refresh token was last sent without an answer. */
+  readonly lostAt?: string;
+  /** How often Atlassian or a check has refused since the first one. */
+  readonly refusals?: number;
+  /** What the last refusal said. */
+  readonly refusal?: string;
 }
 
 /** The sign-in file. It alone holds the refresh token. */
@@ -67,14 +78,19 @@ export interface SignIn {
   readonly accountId: string;
   readonly accountName: string;
   readonly consentedAt: string;
+  /** The served projects that this consent was checked against. */
+  readonly projects: readonly string[];
   readonly refreshToken: string;
   readonly renewedAt: string;
   /** How long the access token of the last renewal lives. */
   readonly lifeSeconds: number;
   /** Which access token came with this refresh token. */
   readonly tokenDigest: string;
+  /** Renewals in a row that came before half of the token's life was over,
+   * because the reader had no token. */
+  readonly early?: number;
   /** Renewals that were begun since the last one that came through. */
-  readonly attempt?: { readonly firstAt: string; readonly lastAt: string };
+  readonly attempt?: Attempt;
   /** When Atlassian said that the consent has ended. */
   readonly endedAt?: string;
 }
@@ -108,7 +124,8 @@ const matching = (pattern: RegExp, field: string) => (value: unknown) =>
     ? value
     : fail(`Invalid ${field}`);
 
-export function jiraConfig(value: unknown): JiraSignInConfig {
+export function jiraConfig(given: unknown): JiraSignInConfig {
+  const { hub, ...value } = Object(given) as Record<string, unknown>;
   exact(value, [
     "app",
     "cloudId",
@@ -135,6 +152,7 @@ export function jiraConfig(value: unknown): JiraSignInConfig {
     ),
     signInDirectory,
     tokenFile,
+    ...(hub === undefined ? {} : { hub: path(hub) }),
   };
 }
 
@@ -158,8 +176,45 @@ export const signInFile = ({ signInDirectory }: JiraSignInConfig) =>
 
 /** Nothing in a directory that others write is opened, not even the lock:
  * a link in its place would lead the renewing account to a file of theirs. */
-export const assertOnlyWriter = (config: JiraSignInConfig): void =>
+export function assertOnlyWriter(config: JiraSignInConfig): void {
   assertOwn(config, WRITE_ACCESS);
+  assertFixedPath(signInFile(config));
+  assertFixedPath(config.tokenFile);
+}
+
+/** The status beside a token says whose it is. Two sign-ins with one token file
+ * would hand each reader the other's token. */
+export function assertOwnTokenFile(config: JiraSignInConfig): void {
+  const text = textOf(tokenStatusFile(config.tokenFile));
+  let owner: unknown;
+  try {
+    owner = JSON.parse(text ?? "{}");
+  } catch (error) {
+    // The reader may have written anything there. It names no other sign-in.
+    void error;
+  }
+  const status = Object(owner) as Record<string, unknown>;
+  if (
+    Object.keys(status).length > 0 &&
+    status.signInDirectory !== config.signInDirectory
+  )
+    throw new RenewalProblem(
+      "The token file belongs to another sign-in: give each its own, or remove its status file when the other one is gone",
+    );
+}
+
+/** The reader must not go on with a token that would not be handed on now. */
+export const takeTokenAway = ({ tokenFile }: JiraSignInConfig): void =>
+  removeFixed(tokenFile);
+
+const isSameList = (one: readonly string[], other: readonly string[]) =>
+  one.toSorted().join() === other.toSorted().join();
+
+/** Whether the consent was checked against the projects that are served now. */
+export const servesSameProjects = (
+  { projects }: JiraSignInConfig,
+  held: SignIn,
+): boolean => isSameList(projects, held.projects);
 
 /** Neither the Hub nor the dispatcher may enter the directory of the secret. */
 export function readClientSecret(config: JiraSignInConfig): string {
@@ -201,19 +256,36 @@ function isInstant(value: unknown): boolean {
   return instant !== undefined;
 }
 
+const isCount = (value: unknown) =>
+  value === undefined || (Number.isSafeInteger(value) && Number(value) >= 0);
+
+function isAttempt(attempt: Attempt | undefined): boolean {
+  if (attempt === undefined) return true;
+  if (typeof attempt !== "object" || attempt === null) return false;
+  const { firstAt, lastAt, lostAt = lastAt } = attempt;
+  return (
+    [firstAt, lastAt, lostAt].every(isInstant) &&
+    isCount(attempt.refusals) &&
+    ["string", "undefined"].includes(typeof attempt.refusal)
+  );
+}
+
 function isSignIn(value: unknown): value is SignIn {
   if (typeof value !== "object" || value === null) return false;
   const held = value as Partial<SignIn>;
-  const { attempt, endedAt } = held;
+  const { attempt, early, endedAt, projects } = held;
   return (
     held.version === 1 &&
     TEXTS.every((name) => typeof held[name] === "string") &&
     REFRESH_TOKEN.test(held.refreshToken ?? "") &&
+    Array.isArray(projects) &&
+    projects.every((key) => typeof key === "string") &&
     Number.isSafeInteger(held.lifeSeconds) &&
+    isCount(early) &&
+    isAttempt(attempt) &&
     [
       held.consentedAt,
       held.renewedAt,
-      ...(attempt === undefined ? [] : [attempt?.firstAt, attempt?.lastAt]),
       ...(endedAt === undefined ? [] : [endedAt]),
     ].every(isInstant)
   );
@@ -245,7 +317,7 @@ export function readSignIn(config: JiraSignInConfig): SignIn | undefined {
 }
 
 export const writeSignIn = (config: JiraSignInConfig, held: SignIn): void =>
-  replace(signInFile(config), `${JSON.stringify(held)}\n`);
+  replaceFixed(signInFile(config), `${JSON.stringify(held)}\n`);
 
 /** The text of a plain small file. A link or a pipe is not followed. */
 function readPlain(file: string): string {
@@ -289,6 +361,7 @@ export function keep(
   config: JiraSignInConfig,
   who: Pick<SignIn, "site" | "accountId" | "accountName" | "consentedAt">,
   tokens: Tokens,
+  early = 0,
 ): SignIn {
   const held: SignIn = {
     version: 1,
@@ -299,13 +372,15 @@ export function keep(
     accountId: who.accountId,
     accountName: who.accountName,
     consentedAt: who.consentedAt,
+    projects: config.projects,
     refreshToken: tokens.refreshToken,
     renewedAt: Temporal.Now.instant().toString(),
     lifeSeconds: tokens.lifeSeconds,
     tokenDigest: tokenDigestOf(tokens.accessToken),
+    ...(early > 0 ? { early } : {}),
   };
   writeSignIn(config, held);
-  replace(
+  replaceFixed(
     config.tokenFile,
     tokenText({ token: tokens.accessToken, endsAt: tokens.endsAt }),
   );
@@ -322,32 +397,40 @@ function textOf(file: string): string | undefined {
   return text;
 }
 
-/** What the page may know, written beside the access token. No secret is in
- * it. A run that changes nothing writes nothing. */
+/** How the sign-in stands. `waiting` passes by itself; `refused` and `ended`
+ * need a person. */
+export interface Standing {
+  readonly state: "signed-in" | "waiting" | "refused" | "ended";
+  readonly since?: string | undefined;
+  readonly reason?: string;
+}
+
+/** The standing beside the access token. No secret is in it. A run that changes
+ * nothing writes nothing. */
 export function recordSignInStatus(
   config: JiraSignInConfig,
   held: SignIn,
-  waiting?: string,
+  { state, since, reason }: Standing = { state: "signed-in" },
 ): void {
-  const ended = held.endedAt;
   const endsAt = readAccessToken(config)?.endsAt;
   const text = `${JSON.stringify({
     kind: "jira",
-    state: ended ? "ended" : waiting ? "waiting" : "signed-in",
+    state,
     app: held.app,
     cloudId: held.cloudId,
+    signInDirectory: config.signInDirectory,
     site: held.site,
     accountId: held.accountId,
     accountName: held.accountName,
     consentedAt: held.consentedAt,
     renewedAt: held.renewedAt,
     endsAt: endsAt?.toString(),
-    since: ended ?? (waiting ? held.attempt?.firstAt : undefined),
-    reason: ended ? "Atlassian ended the consent" : waiting,
+    since,
+    reason,
   })}\n`;
   const file = tokenStatusFile(config.tokenFile);
   try {
-    if (textOf(file) !== text) replace(file, text);
+    if (textOf(file) !== text) replaceFixed(file, text);
   } catch (error) {
     // The sign-in stands without it.
     console.error(

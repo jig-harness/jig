@@ -253,14 +253,14 @@ function commandMessage(command: Command, args: string[]) {
   };
 }
 
-async function ask(databasePath: string, message: object) {
+async function ask(databasePath: string, message: object, answerMs: number) {
   let answer: unknown;
   try {
     const response = await fetch("http://administration/", {
       unix: administrationSocket(databasePath),
       method: "POST",
       body: JSON.stringify(message),
-      signal: AbortSignal.timeout(ANSWER_MS),
+      signal: AbortSignal.timeout(answerMs),
     });
     answer = await response.json();
   } catch (cause) {
@@ -273,12 +273,17 @@ async function ask(databasePath: string, message: object) {
 export const askHub = (
   { storage }: Pick<ProvisionConfig, "storage">,
   message: object,
+  answerMs = ANSWER_MS,
 ) =>
-  ask(storage.databasePath, {
-    ...message,
-    instanceId: storage.instance.instanceId,
-    actor: userInfo().username,
-  });
+  ask(
+    storage.databasePath,
+    {
+      ...message,
+      instanceId: storage.instance.instanceId,
+      actor: userInfo().username,
+    },
+    answerMs,
+  );
 
 /** Text for a terminal. Another machine chose some of the names in it, so every
  * character that could steer or disguise what the terminal shows is escaped. */

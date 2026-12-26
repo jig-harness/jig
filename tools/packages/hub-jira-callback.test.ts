@@ -37,6 +37,7 @@ import {
 const ROOT = join(import.meta.dirname, "../..");
 const ORIGIN = new URL(CALLBACK).origin;
 const PATH = new URL(CALLBACK).pathname;
+const PERSON = "Alice@example.com";
 const ALICE = {
   "X-Forwarded-Host": new URL(ORIGIN).host,
   "Tailscale-User-Login": "alice@example.com",
@@ -127,13 +128,19 @@ const settings = (cwd: string) => {
   };
 };
 
-async function allowAlice({ cwd, runBeside }: Program, overrides: object) {
+const BOB = { ...ALICE, "Tailscale-User-Login": "bob@example.com" };
+
+async function allow(
+  { cwd, runBeside }: Program,
+  overrides: object,
+  viewer: string,
+) {
   writeFileSync(
     join(cwd, "scope.json"),
     JSON.stringify({ capabilities: ["work.read"], repositories: [] }),
   );
   const { exitCode, stdout, stderr } = await runBeside("allow", { overrides }, [
-    "front:alice@example.com",
+    viewer,
     "--scope",
     "scope.json",
   ]);
@@ -146,22 +153,31 @@ test("a consent comes back through the front and the Hub, which cannot use or ke
     await buildPackage(ROOT, "packages/front", join(cwd, "front"));
     const overrides = settings(cwd);
     run("provision", overrides);
-    const args = ["--hub", join(cwd, "config.json")];
+    const args = ["--hub", join(cwd, "config.json"), "--person", PERSON];
     const seen: string[] = [];
     let printed = "";
     const logs = await serve(
       async ({ feed }) => {
         // A new Hub admits nobody in its first six minutes.
         clock.set(FIRST_START_MS);
-        await allowAlice(program, overrides);
+        for (const viewer of [
+          "front:alice@example.com",
+          "front:bob@example.com",
+        ])
+          await allow(program, overrides, viewer);
         const front = await startFront(cwd, feed);
         const read = jiraSignIn(cwd, jira, server.url.href);
         /** The browser's part. It pastes nothing. */
         const visit =
-          (query: (state: string) => string, status: number, words: string) =>
+          (
+            query: (state: string) => string,
+            status: number,
+            words: string,
+            who = ALICE,
+          ) =>
           async (state: string) => {
             seen.push(state);
-            const page = await front.get(query(state));
+            const page = await front.get(query(state), who);
             expect([page.status, await page.text()]).toEqual([
               status,
               expect.stringContaining(words),
@@ -207,6 +223,14 @@ test("a consent comes back through the front and the Hub, which cannot use or ke
               400,
               "Nothing waits",
             )(state);
+            // Nor does the answer of another person, whom this Hub admits too.
+            for (const answer of ["error=access_denied", "code=x"])
+              await visit(
+                () => `?state=${state}&${answer}`,
+                400,
+                "started for another person",
+                BOB,
+              )(state);
             return visit(
               () => `?state=${state}&code=${jira.agree("write")}`,
               200,
@@ -291,7 +315,7 @@ test("a Hub that is not there, or has another address, leaves the pasted way", a
   await withProgram(async (program) => {
     const { cwd, run, serve } = program;
     const overrides = settings(cwd);
-    const args = ["--hub", join(cwd, "config.json")];
+    const args = ["--hub", join(cwd, "config.json"), "--person", PERSON];
     const read = jiraSignIn(cwd, jira, server.url.href);
     const none = await read.consent({ args });
     expectSpawnExit(none, 1);
@@ -341,7 +365,7 @@ test("a look at the Hub that fails does not end the wait for the browser", async
     try {
       const read = jiraSignIn(cwd, jira, server.url.href);
       const ran = await read.consent({
-        args: ["--hub", join(cwd, "config.json")],
+        args: ["--hub", join(cwd, "config.json"), "--person", PERSON],
         paste: () => {
           code = jira.agree("read");
           return undefined;
@@ -361,7 +385,11 @@ test("a look at the Hub that fails does not end the wait for the browser", async
   });
 }, 60_000);
 
-const viewer = { kind: "front", id: "alice", capabilities: [] } as const;
+const viewer = {
+  kind: "front",
+  id: "front:alice:40example.com",
+  capabilities: [],
+} as const;
 const ask = (
   consents: ReturnType<typeof jiraConsents>,
   query: string,
@@ -376,7 +404,7 @@ test("a state is taken once, in time, and its code goes only to its own command"
   let nowMs = 0;
   const consents = jiraConsents(ORIGIN, () => nowMs);
   const register = (state: string) =>
-    consents.register({ state, callback: CALLBACK }).ticket;
+    consents.register({ state, callback: CALLBACK, person: PERSON }).ticket;
   const [mine, others] = [register(STATE), register("o".repeat(43))];
   expect(() => register(STATE)).toThrow("known");
   expect(() => register("short")).toThrow("invalid state");
@@ -384,8 +412,16 @@ test("a state is taken once, in time, and its code goes only to its own command"
     consents.register({
       state: "n".repeat(43),
       callback: "https://other.example.com/sources/jira/callback",
+      person: PERSON,
     }),
   ).toThrow("this Hub's callback");
+  expect(() =>
+    consents.register({
+      state: "n".repeat(43),
+      callback: CALLBACK,
+      person: " ",
+    }),
+  ).toThrow("invalid person");
 
   for (const query of [
     "",
@@ -408,6 +444,16 @@ test("a state is taken once, in time, and its code goes only to its own command"
     expect(() =>
       ask(consents, `?state=${STATE}&code=c`, { ...viewer, kind }),
     ).toThrow();
+
+  // Another person can neither refuse nor answer.
+  for (const answer of ["error=access_denied", "code=c"])
+    expect(
+      ask(consents, `?state=${STATE}&${answer}`, {
+        ...viewer,
+        id: "front:bob:40example.com",
+      }).status,
+    ).toBe(400);
+  expect(consents.collect({ ticket: mine })).toEqual({});
 
   expect(ask(consents, `?state=${STATE}&code=c%2Bd`).status).toBe(200);
   expect(ask(consents, `?state=${STATE}&code=other`).status).toBe(400);

@@ -603,6 +603,7 @@ async function serve(
           reviewerHealth: () => reviewerHealth(),
           releases,
           jiraConsents: consents,
+          jiraStanding: intake?.jiraStanding,
           bindings: intake?.bindings,
           rollout: createRolloutCommands(authority, rollout, hubDigest),
           dispatch: createDispatch({

@@ -42,6 +42,8 @@ export interface SourceHealthOptions {
   readonly reads?: (
     seen: ReadonlySet<string>,
   ) => NonNullable<ViewerHealthSummary["sourceReads"]>;
+  /** The sign-ins at a source that need a person. */
+  readonly signIns?: () => NonNullable<ViewerHealthSummary["sourceReads"]>;
 }
 
 export function sourceHealth({
@@ -55,6 +57,7 @@ export function sourceHealth({
   nowMs = () => Temporal.Now.instant().epochMilliseconds,
   refusedSince,
   reads,
+  signIns,
 }: SourceHealthOptions) {
   const repositories = config.github?.repositories ?? [];
 
@@ -167,12 +170,16 @@ export function sourceHealth({
   return (repositoryIds: readonly string[]): SourceHealth => {
     const seen = new Set(repositoryIds);
     const tokenRenewals = renewals(seen);
-    const sourceReads = reads?.(seen);
+    // A sign-in reads for no repository in particular, so whoever sees one hears.
+    const sourceReads = [
+      ...(seen.size > 0 ? (signIns?.() ?? []) : []),
+      ...(reads?.(seen) ?? []),
+    ].slice(0, MAX_SOURCES);
     return {
       hubCircuitBreakers: holds(seen),
       degradedSources: degraded(seen),
       ...(tokenRenewals ? { tokenRenewals } : {}),
-      ...(sourceReads?.length ? { sourceReads } : {}),
+      ...(sourceReads.length > 0 ? { sourceReads } : {}),
     };
   };
 }
