@@ -150,6 +150,14 @@ test("blankCode masks inline code in shortcut, collapsed, and reference-labeled 
       "[                ][]\n\n[                ]: https://example.com\n",
     ],
     [
+      '[`7 guides\ntotal`]\n\n[`7 GUIDES TOTAL`]: https://example.com "Title"\n',
+      '[         \n      ]\n\n[                ]: https://example.com "Title"\n',
+    ],
+    [
+      "[`7 guides total`] and [`7 guides total`][]\n\n[`7 guides total`]: <https://example.com>\n",
+      "[                ] and [                ][]\n\n[                ]: <https://example.com>\n",
+    ],
+    [
       "[`7 guides total`]\n\n[`7 guides total`]: https://example.com\n\n`foo`\n",
       "[                ]\n\n[                ]: https://example.com\n\n     \n",
     ],
@@ -201,7 +209,7 @@ test("blankCode masks all spans after 100 shortcut or collapsed code-labeled ref
   }
 });
 
-test("blankCode preserves source mapping through Unicode case folding, full reference labels, and 999-byte labels", () => {
+test("blankCode preserves source mapping through Unicode case folding, full reference labels, and 999-character labels", () => {
   const maxLabel = `\`7 guides total\` ${"x".repeat(982)}`;
   const maxLabelShortSpan = `\`a\` ${"x".repeat(995)}`;
   const maxLabelCaseFold = `Straße \`7 guides total\` ${"x".repeat(974)}`;
@@ -276,15 +284,32 @@ test("blankCode preserves source mapping through Unicode case folding, full refe
       "<div>\n[example][`7 guides total`]\n</div>\n\n[`7 guides total`]: /test\n",
       "<div>\n[example][`7 guides total`]\n</div>\n\n[                ]: /test\n",
     ],
-    // A 1000-byte label exceeds CommonMark's 999-byte limit so its code span renders literally.
+    // A 1000-ASCII-character label exceeds CommonMark's 999-character limit so its code span renders literally.
     [
       `[\`7 guides total\` ${"x".repeat(983)}]\n\n[\`7 guides total\` ${"x".repeat(983)}]: /test\n`,
       `[                 ${"x".repeat(983)}]\n\n[                 ${"x".repeat(983)}]: /test\n`,
     ],
+    // Multi-byte UTF-8 labels beyond 999 bytes still parse as definitions up to micromark's
+    // 999-UTF-16-code-unit limit (500 BMP chars = 1,000 bytes; 499 emoji = 998 UTF-16 units = 1,996 bytes),
+    // so quoted title backticks stay intact rather than falling back to a paragraph code span.
+    [
+      `[${"é".repeat(500)}]: /u "title \`code\`"\n`,
+      `[${"é".repeat(500)}]: /u "title \`code\`"\n`,
+    ],
+    [
+      `[${"🎉".repeat(499)}]: /u "title \`code\`"\n`,
+      `[${"🎉".repeat(499)}]: /u "title \`code\`"\n`,
+    ],
+    // Upstream micromark-factory-label counts UTF-16 code units (500 emoji = 1,000 UTF-16 units),
+    // matching Bun.markdown/md4c; this pins the vendored boundary verbatim without a local fork.
+    [
+      `[${"🎉".repeat(500)}]: /u "title \`code\`"\n`,
+      `[${"🎉".repeat(500)}]: /u "title       "\n`,
+    ],
   ]);
 });
 
-test("blankCode masks every code span of 999-byte labels padded with punctuation or spaces", () => {
+test("blankCode masks every code span of 999-character labels padded with punctuation or spaces", () => {
   const head = "`a` `a` `a` `a` `7 guides total`";
   const dotLabel = `${head}${".".repeat(999 - head.length)}`;
   const dotBlank = `${" ".repeat(head.length)}${".".repeat(999 - head.length)}`;
@@ -371,7 +396,7 @@ test("blankCode blanks all fenced blocks when empty and nested fences repeat pas
   expect(out5k).not.toContain("~~~");
 });
 
-test("blankCode masks full reference labels when link text holds brackets, code spans, or over 999 bytes", () => {
+test("blankCode masks full reference labels when link text holds brackets, code spans, or over 999 characters", () => {
   const longText = "x".repeat(1005);
   expectBlanked([
     [
@@ -589,9 +614,11 @@ test("blankCode follows CommonMark 0.31.2 + GFM on HTML types 6–7, Setext fenc
       "[a]: /u\n\n</span>\n```\n7 guides total\n```\n",
       "[a]: /u\n\n</span>\n```\n7 guides total\n```\n",
     ],
-    // CommonMark 0.31.2 vs md4c: `</script>` opens a type-6 HTML block (can interrupt a paragraph),
-    // so `> ~~~~~` stays raw HTML (md4c fails to interrupt the blockquote paragraph and opens a fence).
+    // CommonMark 0.31.2 vs md4c: `</script>` is a type-7 closing tag (`script` is not a type-6 name)
+    // that cannot interrupt an ordinary paragraph, but at this block-quote container boundary it closes
+    // the block quote and opens a type-7 HTML block so `> ~~~~~` stays raw HTML (md4c treats it lazily).
     ["> two`\r</script>\r> ~~~~~\r", "> two`\r</script>\r> ~~~~~\r"],
+    ["two`\r</script>\r> ~~~~~\r", "two`\r</script>\r>      \r"],
     [
       "</script>\n```\n7 guides total\n```\n",
       "</script>\n```\n7 guides total\n```\n",
@@ -607,8 +634,11 @@ test("blankCode follows CommonMark 0.31.2 + GFM on HTML types 6–7, Setext fenc
     ],
     // Multiline quoted code span keeps enclosing `>` on continuation lines.
     ["> a `7 guides\n> total` ok\n", "> a          \n>        ok\n"],
-    // Trailing blank lines of indented code stay intact (incl. tabs).
+    // Trailing blank lines of indented code stay intact (incl. tabs and >4-column whitespace-only lines),
+    // while interior whitespace-only indented lines between code lines are blanked.
     ["    a\n\t\n\nprose\n", "     \n\t\n\nprose\n"],
+    ["    a\n    \t\n\nprose\n", "     \n    \t\n\nprose\n"],
+    ["    a\n    \t\n    b\n", "     \n     \n     \n"],
   ]);
 });
 
@@ -706,3 +736,39 @@ test("blankCode matches Bun.markdown on 2,000 seeded 3-family documents wherever
   expect(agreedTokens).toBeGreaterThan(2000);
   expect(failures).toEqual([]);
 }, 10_000);
+
+test("blankCode handles long whitespace-only indented runs without call-stack spread overflow", () => {
+  const blanks = "    \n".repeat(70_000);
+  const doc = `    a\n${blanks}    b\n`;
+  const out = blankCode(doc);
+  expect(out).toHaveLength(doc.length);
+  expect(out.startsWith("     \n")).toBe(true);
+  expect(out.endsWith("     \n")).toBe(true);
+  expect(out).not.toContain("a");
+  expect(out).not.toContain("b");
+});
+
+test("blankCode masks container-dense nested and empty fences while keeping container markers", () => {
+  const unit =
+    "> - ````md\n>   ```\n>   7 guides total\n>   ```\n>   ````\n> - ```\n>   ```\n\n";
+  const expectedUnit =
+    "> -       \n>      \n>                 \n>      \n>       \n> -    \n>      \n\n";
+  const doc = unit.repeat(60);
+  expect(blankCode(doc)).toBe(expectedUnit.repeat(60));
+});
+
+test("differential helper preserves exact CRLF boundaries and catches partial code or HTML blanking", () => {
+  const docs = generateDifferentialDocs(20261226);
+  expect(docs.some((d) => d.includes("\r\r\n"))).toBe(false);
+
+  const codeDoc = "prose `k1x2z` tail\n";
+  const partialCode = "prose ` 1x2z` tail\n";
+  expect(diffFaults(codeDoc, partialCode).faults.length).toBeGreaterThan(0);
+
+  const unblankedDelim = "prose `     ` tail\n";
+  expect(diffFaults(codeDoc, unblankedDelim).faults.length).toBeGreaterThan(0);
+
+  const htmlDoc = "<!-- k3x4z -->\nprose\n";
+  const blankedHtml = "              \nprose\n";
+  expect(diffFaults(htmlDoc, blankedHtml).faults.length).toBeGreaterThan(0);
+});

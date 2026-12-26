@@ -646,6 +646,8 @@ areas:
           - "package.json"
           - "bun.lock"
           - "mise.toml"
+          - ".config/vendored-sources.yaml"
+          - "scripts/vendored-sources.ts"
           - "tools/micromark-entry.ts"
           - "tools/vendor-micromark.ts"
           - "tools/plugin/vendor-main.ts"

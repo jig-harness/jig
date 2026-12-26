@@ -61,7 +61,7 @@ interface ActiveLabel {
 
 interface WalkState {
   ranges: Span[];
-  pendingIndentedPrefixes: Span[];
+  pendingIndentedSpans: Span[];
   fencedDepth: number;
   indentedDepth: number;
   codeTextDepth: number;
@@ -71,6 +71,7 @@ interface WalkState {
 
 const COULD_HAVE_CODE = /[`\t]|~~~| {4}/;
 const NON_EOL = /[^\r\n]/g;
+const NON_SPACE = /\S/;
 const PARSE_OPTIONS = { extensions: [gfmTable(), gfmStrikethrough()] };
 const LABEL_TEXT_PARSER = parse();
 const CONTAINER_PREFIX = new Set([
@@ -86,7 +87,7 @@ const CODE_TEXT_PART = new Set([
 ]);
 const LABEL_STRING = new Set(["definitionLabelString", "referenceString"]);
 
-function projectSpan(
+export function projectSpan(
   segments: readonly Span[],
   start: number,
   end: number,
@@ -136,17 +137,29 @@ function collectLabelCodeSpans(
       );
 }
 
+function flushPendingIndented(state: WalkState): void {
+  for (const span of state.pendingIndentedSpans) state.ranges.push(span);
+  state.pendingIndentedSpans.length = 0;
+}
+
 function enterIndented(
   state: WalkState,
+  content: string,
   type: string,
   start: number,
   end: number,
 ): void {
-  if (type === "linePrefix") state.pendingIndentedPrefixes.push([start, end]);
-  else if (type === "codeFlowValue") {
-    state.ranges.push(...state.pendingIndentedPrefixes, [start, end]);
-    state.pendingIndentedPrefixes = [];
+  if (type === "linePrefix") {
+    state.pendingIndentedSpans.push([start, end]);
+    return;
   }
+  if (type !== "codeFlowValue") return;
+  if (!NON_SPACE.test(content.slice(start, end))) {
+    state.pendingIndentedSpans.push([start, end]);
+    return;
+  }
+  flushPendingIndented(state);
+  state.ranges.push([start, end]);
 }
 
 function enterLabelPrefix(
@@ -163,6 +176,7 @@ function enterLabelPrefix(
 
 function handleEnterInside(
   state: WalkState,
+  content: string,
   type: string,
   start: number,
   end: number,
@@ -172,7 +186,7 @@ function handleEnterInside(
     return;
   }
   if (state.indentedDepth > 0) {
-    enterIndented(state, type, start, end);
+    enterIndented(state, content, type, start, end);
     return;
   }
   if (state.codeTextDepth > 0) {
@@ -185,6 +199,7 @@ function handleEnterInside(
 
 function handleEnter(
   state: WalkState,
+  content: string,
   token: Token,
   start: number,
   end: number,
@@ -200,7 +215,7 @@ function handleEnter(
   }
   if (type === "codeIndented") {
     state.indentedDepth++;
-    state.pendingIndentedPrefixes = [];
+    state.pendingIndentedSpans = [];
     return;
   }
   if (type === "codeText") {
@@ -211,7 +226,7 @@ function handleEnter(
     state.activeLabel = { segments: [], cursor: start, end, containerDepth: 0 };
     return;
   }
-  handleEnterInside(state, type, start, end);
+  handleEnterInside(state, content, type, start, end);
 }
 
 function handleExit(state: WalkState, content: string, token: Token): void {
@@ -223,7 +238,7 @@ function handleExit(state: WalkState, content: string, token: Token): void {
   }
   if (type === "codeIndented") {
     state.indentedDepth--;
-    state.pendingIndentedPrefixes = [];
+    state.pendingIndentedSpans = [];
     return;
   }
   if (type === "codeText") {
@@ -249,7 +264,7 @@ function collectCodeSpans(
 ): Span[] {
   const state: WalkState = {
     ranges: [],
-    pendingIndentedPrefixes: [],
+    pendingIndentedSpans: [],
     fencedDepth: 0,
     indentedDepth: 0,
     codeTextDepth: 0,
@@ -260,6 +275,7 @@ function collectCodeSpans(
     if (kind === "enter")
       handleEnter(
         state,
+        content,
         token,
         token.start.offset + bom,
         token.end.offset + bom,
