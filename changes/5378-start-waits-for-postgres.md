@@ -1,7 +1,3 @@
----
-release: patch
----
-
 ### Fixed
 
 - A Hub that starts while its PostgreSQL server is away waits and then serves,
