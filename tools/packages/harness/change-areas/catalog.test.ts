@@ -8,9 +8,12 @@ import { Defect } from "../../../../plugin/shared/errors.ts";
 import {
   CatalogError,
   catalogProblems,
+  configuredFieldExtensions,
   deepestProfile,
   type FieldExtensions,
+  FieldExtensionsError,
   loadCatalog,
+  parseFieldExtensions,
   profileOf,
   readCatalogFile,
   validateCatalog,
@@ -449,4 +452,50 @@ test("loading throws a CatalogError that lists every problem, naming the file", 
   expect(() => loadCatalog(join(import.meta.dir, "no-such.yaml"))).toThrow(
     /ENOENT/,
   );
+});
+
+describe("parseFieldExtensions and configuredFieldExtensions", () => {
+  test("parses valid area and validation extension declarations", () => {
+    const parsed = parseFieldExtensions({
+      area: { reviewRisk: ["high"], owners: "string[]", tag: "string" },
+      validation: { separateSuite: "boolean", runner: ["local", "remote"] },
+    });
+    expect(parsed).toEqual({
+      area: { reviewRisk: ["high"], owners: "string[]", tag: "string" },
+      validation: { separateSuite: "boolean", runner: ["local", "remote"] },
+    });
+    expect(configuredFieldExtensions({})).toBeUndefined();
+    expect(configuredFieldExtensions({ drive: {} })).toBeUndefined();
+    expect(
+      configuredFieldExtensions({ drive: { change_areas_fields: null } }),
+    ).toBeUndefined();
+    expect(
+      configuredFieldExtensions({
+        drive: { change_areas_fields: { area: { reviewRisk: ["high"] } } },
+      }),
+    ).toEqual({ area: { reviewRisk: ["high"] } });
+  });
+
+  test("rejects malformed declarations, unknown scopes, bad names, and built-in redeclarations", () => {
+    for (const [bad, pattern] of [
+      ["bad", /must be a mapping/],
+      [{ areas: { x: "string" } }, /is not a known key/],
+      [{ area: "bad" }, /drive\.change_areas_fields\.area must be a mapping/],
+      [{ area: { "": "string" } }, /invalid field name/],
+      [{ area: { "a.b": "string" } }, /invalid field name/],
+      [{ area: { constructor: "string" } }, /invalid field name/],
+      [{ area: { paths: "string" } }, /built-in area field/],
+      [{ validation: { profile: "string" } }, /built-in validation field/],
+      [{ area: { reviewRisk: "number" } }, /must be "boolean"/],
+      [{ area: { reviewRisk: [] } }, /must be "boolean"/],
+      [{ area: { reviewRisk: ["high", "high"] } }, /must be "boolean"/],
+      [{ area: { reviewRisk: [" "] } }, /must be "boolean"/],
+    ] as const) {
+      expect(() => parseFieldExtensions(bad)).toThrow(FieldExtensionsError);
+      expect(() => parseFieldExtensions(bad)).toThrow(pattern);
+    }
+    expect(() => configuredFieldExtensions({ drive: "bad" })).toThrow(
+      /drive must be a mapping/,
+    );
+  });
 });

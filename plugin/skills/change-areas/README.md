@@ -150,8 +150,11 @@ direction only) and `deployTier`. Optional blocks:
 | `ci`, `deploy`, `scaffolding`, `owner` | any | the repository's own tooling |
 
 An unknown field is an error, so a misspelt one cannot mean nothing in
-silence. `category`, `deployTier`, `agent`, tracker flags, post-deploy envs
-and the profile names take any text unless `vocabularies:` closes them.
+silence. Repositories that add extra area or `validation` fields without a
+composer declare them under `drive.change_areas_fields` in `.config/jig.yaml`
+(`boolean`, `string`, `string[]`, or a list of allowed values). `category`,
+`deployTier`, `agent`, tracker flags, post-deploy envs and the profile names
+take any text unless `vocabularies:` closes them.
 
 **The validation plan** unions the profiles the seed areas select (an area
 without a profile takes the deepest), in declared order, and the deepest

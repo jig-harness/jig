@@ -289,10 +289,9 @@ mentioned in the summary.
 
 Any failure is a blocking finding of the catalog's own validation (below),
 an unknown field included: a misspelt `review` would otherwise carry no
-`review.skills` and drop a mandatory gate in silence. A catalog with fields
-only the repository's own wrapper around the resolver (its
-[composer](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)) knows is resolved through that wrapper,
-which the repository names as `drive.validation_plan_command`.
+`review.skills` and drop a mandatory gate in silence. Declare extra catalog
+fields under `drive.change_areas_fields` in `.config/jig.yaml`, or resolve
+through a [composer](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) named as `drive.validation_plan_command`.
 
 Invoke every skill in the resolved, deduplicated `reviewSkills` once and fold
 its findings into the review output. These are mandatory specialist gates: a

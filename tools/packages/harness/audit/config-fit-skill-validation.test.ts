@@ -196,4 +196,21 @@ describe("the configuration file", () => {
       refused("", { ...changelog, "package.json": '{"version":"1.0.0"}\n' }),
     ).toBe(false);
   });
+
+  test("change-areas field-extension validation refuses built-in redeclarations and invalid shapes", () => {
+    const refused = (fields: string) =>
+      ids(
+        fit({
+          ".config/jig.yaml": `drive:\n  change_areas_fields:\n${fields}`,
+        }).report,
+      ).includes("rejected:change-areas (fields)");
+    expect(refused("    area:\n      paths: string\n")).toBe(true);
+    expect(refused("    validation:\n      profile: string\n")).toBe(true);
+    expect(refused("    area:\n      reviewRisk: []\n")).toBe(true);
+    expect(
+      refused(
+        "    area:\n      reviewRisk: [high]\n    validation:\n      separateSuite: boolean\n",
+      ),
+    ).toBe(false);
+  });
 });

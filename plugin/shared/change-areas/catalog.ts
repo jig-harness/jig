@@ -143,11 +143,52 @@ export interface Catalog {
  */
 export type FieldType = "boolean" | "string" | "string[]" | readonly string[];
 
-/** Extra fields a composer accepts on areas and on their `validation` block. */
+/** Extra fields a repository or composer accepts on areas and on their `validation` block. */
 export interface FieldExtensions {
   area?: Record<string, FieldType>;
   validation?: Record<string, FieldType>;
 }
+
+/** A malformed `drive.change_areas_fields` declaration. */
+export class FieldExtensionsError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FieldExtensionsError";
+  }
+}
+
+const FIELD_SCOPES = ["area", "validation"] as const;
+const SCALAR_FIELD_TYPES = new Set(["boolean", "string", "string[]"]);
+const FORBIDDEN_FIELD_NAMES = new Set([
+  "__proto__",
+  "prototype",
+  "constructor",
+]);
+const BUILT_IN_VALIDATION_FIELDS = new Set(["profile", "ownTests", "notes"]);
+const BUILT_IN_AREA_FIELDS = new Set([
+  "title",
+  "category",
+  "paths",
+  "workspace",
+  "impliedBy",
+  "deployTier",
+  "notes",
+  "validation",
+  "generated",
+  "review",
+  "implementation",
+  "pr",
+  "postDeploy",
+  "tracker",
+  "linear",
+  "agent",
+  "labels",
+  "serialize",
+  "ci",
+  "deploy",
+  "scaffolding",
+  "owner",
+]);
 
 /** A catalog that failed validation; `problems` lists every reason. */
 export class CatalogError extends Error {
@@ -264,6 +305,88 @@ const globs: Check = (v, f) => {
     return problem === null ? [] : [`${f}[${i}]: ${problem}`];
   });
 };
+
+function parseFieldType(value: unknown, at: string): FieldType {
+  if (typeof value === "string" && SCALAR_FIELD_TYPES.has(value))
+    return value as "boolean" | "string" | "string[]";
+  if (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every(isFilled) &&
+    new Set(value).size === value.length
+  )
+    return [...value];
+  throw new FieldExtensionsError(
+    `${at} must be "boolean", "string", "string[]", or a non-empty list of distinct non-empty strings`,
+  );
+}
+
+function parseFieldScope(
+  value: unknown,
+  scope: "area" | "validation",
+  where: string,
+): Record<string, FieldType> {
+  const at = `${where}.${scope}`;
+  if (!isRecord(value))
+    throw new FieldExtensionsError(`${at} must be a mapping`);
+  const builtIn =
+    scope === "area" ? BUILT_IN_AREA_FIELDS : BUILT_IN_VALIDATION_FIELDS;
+  const out: Record<string, FieldType> = {};
+  for (const [name, type] of Object.entries(value)) {
+    if (
+      name.trim() === "" ||
+      /[\s.]/.test(name) ||
+      FORBIDDEN_FIELD_NAMES.has(name)
+    )
+      throw new FieldExtensionsError(
+        `${at}: invalid field name ${JSON.stringify(name)}`,
+      );
+    if (builtIn.has(name))
+      throw new FieldExtensionsError(
+        `${at}.${name}: \`${name}\` is a built-in ${scope} field and cannot be redeclared`,
+      );
+    out[name] = parseFieldType(type, `${at}.${name}`);
+  }
+  return out;
+}
+
+/**
+ * Parse and validate a `drive.change_areas_fields` declaration from
+ * configuration. Throws `FieldExtensionsError` naming the exact field at fault.
+ */
+export function parseFieldExtensions(
+  value: unknown,
+  where = "drive.change_areas_fields",
+): FieldExtensions {
+  if (!isRecord(value))
+    throw new FieldExtensionsError(`${where} must be a mapping`);
+  for (const key of Object.keys(value))
+    if (!(FIELD_SCOPES as readonly string[]).includes(key))
+      throw new FieldExtensionsError(
+        `${where}.${key} is not a known key (known: ${FIELD_SCOPES.join(", ")})`,
+      );
+  const out: FieldExtensions = {};
+  for (const scope of FIELD_SCOPES)
+    if (Object.hasOwn(value, scope) && value[scope] !== undefined)
+      out[scope] = parseFieldScope(value[scope], scope, where);
+  return out;
+}
+
+/**
+ * Read declared catalog field extensions (`drive.change_areas_fields`) from a
+ * merged Jig configuration, or `undefined` when unset.
+ */
+export function configuredFieldExtensions(
+  config: Record<string, unknown>,
+): FieldExtensions | undefined {
+  const drive = config.drive;
+  if (drive === undefined || drive === null) return undefined;
+  if (!isRecord(drive))
+    throw new FieldExtensionsError("drive must be a mapping");
+  const raw = drive.change_areas_fields;
+  if (raw === undefined || raw === null) return undefined;
+  return parseFieldExtensions(raw, "drive.change_areas_fields");
+}
 
 const extension = (type: FieldType): Check => {
   if (type === "boolean")

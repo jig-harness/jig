@@ -141,8 +141,9 @@ bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill change-ar
 
 Exit 0 is valid, 1 a problem (each printed), 2 a catalog that cannot be
 read, or a repository whose files cannot be listed.
-It checks the schema (an unknown field is an error, so a typo cannot pass
-silently), the `impliedBy` graph, the GitHub output names, each workspace
+It checks the schema (an unknown field not declared in
+`drive.change_areas_fields` is an error, so a typo cannot pass silently), the
+`impliedBy` graph, the GitHub output names, each workspace
 (a directory, every file in it matched by its own area's paths), and each
 generator's outputs and sources against the repository's files.
 

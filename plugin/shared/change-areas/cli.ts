@@ -16,11 +16,17 @@ import { isAbsolute, join } from "node:path";
 import { isPrettyJson } from "../json-out.ts";
 import { Defect } from "../errors.ts";
 import { isRecord } from "../guards.ts";
-import { configSource, consumerRoot, readConfig } from "../consumer.ts";
+import {
+  configSource,
+  consumerRoot,
+  readConfig,
+  withSource,
+} from "../consumer.ts";
 import {
   type Area,
   type Catalog,
   CatalogError,
+  configuredFieldExtensions,
   type FieldExtensions,
   loadCatalog,
   readCatalogFile,
@@ -288,16 +294,38 @@ const HELP = [
   "  --catalog <path>       The catalog (default: drive.change_areas_catalog in the Jig configuration)",
 ].join("\n");
 
-/** The consumer's `drive.change_areas_catalog`, or `undefined` when unset. */
-function configuredCatalog(): unknown {
+/** The merged Jig configuration, or a UsageError naming why it could not be read. */
+function readConsumerConfig(): Record<string, unknown> {
   try {
-    const drive = readConfig().drive;
-    return isRecord(drive) ? drive.change_areas_catalog : undefined;
+    return readConfig();
   } catch (err) {
     throw new UsageError(
       `the Jig configuration cannot be read: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
+}
+
+/** The consumer's `drive.change_areas_catalog`, or `undefined` when unset. */
+function configuredCatalog(): unknown {
+  const drive = readConsumerConfig().drive;
+  return isRecord(drive) ? drive.change_areas_catalog : undefined;
+}
+
+/** The consumer's `drive.change_areas_fields`, parsed, or `undefined` when unset. */
+function configuredFields(): FieldExtensions | undefined {
+  const values = readConsumerConfig();
+  try {
+    return configuredFieldExtensions(values);
+  } catch (err) {
+    throw new UsageError(withSource(values, "drive", err).message);
+  }
+}
+
+/** Field extensions for this run: explicit composer fields, else `.config/jig.yaml`. */
+function effectiveFields(
+  explicit: FieldExtensions | undefined,
+): FieldExtensions | undefined {
+  return explicit ?? configuredFields();
 }
 
 /**
@@ -563,7 +591,7 @@ export async function runCli(
       return 0;
     }
     path = catalogPath(args.catalog, options.catalogPath);
-    catalog = loadCatalog(path, options.fields);
+    catalog = loadCatalog(path, effectiveFields(options.fields));
     // A dangling, self or cyclic `impliedBy` would resolve without a word,
     // leaving an implied area unreached, and two areas sharing an output name
     // would hide one flag: refuse them like a schema problem.
@@ -624,10 +652,11 @@ function checkProblems(
   doc: unknown,
   path: string,
   options: CheckOptions,
+  fields?: FieldExtensions,
 ): string[] {
   let catalog: Catalog;
   try {
-    catalog = validateCatalog(doc, options.fields, path);
+    catalog = validateCatalog(doc, fields, path);
   } catch (err) {
     if (err instanceof CatalogError) return err.problems;
     throw err;
@@ -659,6 +688,7 @@ export async function runCheck(
     optional: {},
   };
   let path: string | undefined;
+  let fields: FieldExtensions | undefined;
   let doc: unknown;
   try {
     const args = parseArgs(argv, catalogFlags);
@@ -672,13 +702,14 @@ export async function runCheck(
         `unknown invariant ${unknown.join(", ")} (known: ${Object.keys(INVARIANTS).join(", ")})`,
       );
     path = catalogPath(args.catalog, options.catalogPath);
+    fields = effectiveFields(options.fields);
     doc = readCatalogFile(path);
   } catch (err) {
     return failure(err, path);
   }
   let problems: string[];
   try {
-    problems = checkProblems(doc, path, options);
+    problems = checkProblems(doc, path, options, fields);
   } catch (err) {
     // A repository whose files cannot be listed cannot be checked.
     if (!(err instanceof GitError)) throw err;
