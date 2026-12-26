@@ -20,6 +20,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { arbitre, lintWorkflows } from "../../lib/test-helpers/arbitre.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { load } from "../../plugin/shared/vendor/js-yaml.mjs";
 import {
@@ -127,19 +128,6 @@ test("every use of the skill's action carries the placeholder pin the setup fill
     expect(text.slice(0, text.indexOf("\nname:"))).toContain(placeholder);
 });
 
-/** arbitre, or null when it is not installed. */
-const arbitre = Bun.which("arbitre");
-
-/** arbitre's correctness checks, failing on a finding of any level. */
-const lintWorkflows = (...args: string[]) =>
-  spawn([
-    arbitre ?? "arbitre",
-    "--profile",
-    "correctness",
-    "--strict-exit",
-    ...args,
-  ]);
-
 test.skipIf(arbitre === null && !process.env.CI)(
   "arbitre passes the template, the action and Jig's workflows (skipped locally without arbitre; mise.toml pins it)",
   () => {
@@ -149,23 +137,52 @@ test.skipIf(arbitre === null && !process.env.CI)(
     // The template names a workflow of the consumer's by a placeholder, which
     // no workflow in this repository can match.
     expectSpawnExit(
-      lintWorkflows("--ignore", "workflow-run-names", template),
+      lintWorkflows(
+        [template],
+        ['^workflow "<workflow that reports a required check>" specified at'],
+      ),
       0,
       "arbitre on the template",
     );
     expectSpawnExit(
-      lintWorkflows(join(skill, "action.yml")),
+      lintWorkflows([join(skill, "action.yml")]),
       0,
       "arbitre on the action",
     );
     const workflows = readdirSync(join(root, ".github/workflows"))
       .filter((f) => /\.ya?ml$/.test(f))
       .map((f) => join(root, ".github/workflows", f));
-    expectSpawnExit(
-      lintWorkflows(...workflows),
-      0,
-      "arbitre on Jig's workflows",
+    expectSpawnExit(lintWorkflows(workflows), 0, "arbitre on Jig's workflows");
+  },
+);
+
+test.skipIf(arbitre === null && !process.env.CI)(
+  "arbitre refuses a broken action and a broken workflow, whatever its comments ignore",
+  () => {
+    const dir = join(scratch, "arbitre-broken");
+    mkdirSync(dir);
+    const action = join(dir, "action.yml");
+    const source = readFileSync(join(skill, "action.yml"), "utf8");
+    writeFileSync(action, source.replace(/^( *)using: .*$/m, "$1using: none"));
+    const onAction = lintWorkflows([action]);
+    expectSpawnExit(onAction, 1, "arbitre on a broken action");
+    expect(onAction.stdout.toString()).toContain("[action-syntax]");
+
+    const workflow = join(dir, "workflow.yml");
+    writeFileSync(
+      workflow,
+      `on: push
+jobs:
+  a:
+    # arbitre ignore=runner-label
+    runs-on: no-such-runner # arbitre ignore=.*
+    steps:
+      - run: "true"
+`,
     );
+    const onWorkflow = lintWorkflows([workflow]);
+    expectSpawnExit(onWorkflow, 1, "arbitre on a broken workflow");
+    expect(onWorkflow.stdout.toString()).toContain("no-such-runner");
   },
 );
 

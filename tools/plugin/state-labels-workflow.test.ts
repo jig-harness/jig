@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
+import { arbitre, lintWorkflows } from "../../lib/test-helpers/arbitre.ts";
 import {
   expectSpawnExit,
   expectSpawnExitNot,
@@ -77,22 +78,11 @@ describe("the template passes Jig's workflow lints", () => {
     expectSpawnExit(result, 0, "pr-target");
   });
 
-  const arbitre = Bun.which("arbitre");
   test.skipIf(arbitre === null && !process.env.CI)(
     "arbitre (skipped locally without arbitre; mise.toml pins it)",
     () => {
       expect(arbitre).not.toBeNull();
-      expectSpawnExit(
-        spawn([
-          arbitre ?? "arbitre",
-          "--profile",
-          "correctness",
-          "--strict-exit",
-          template,
-        ]),
-        0,
-        "arbitre",
-      );
+      expectSpawnExit(lintWorkflows([template]), 0, "arbitre");
     },
   );
 });
