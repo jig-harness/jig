@@ -117,7 +117,8 @@ export interface HostConfig {
   readonly limit: number;
   /** The most workspaces this host prepares at once: a preparation checks the
    * commit out and installs its dependencies, which writes much in a short
-   * time. The next attempt waits for its turn. One when the file says none. */
+   * time. The next attempt waits for its turn, a repair round before other
+   * work. One when the file says none. */
   readonly preparations?: number;
   /** For how many days the input of a failed run is kept beside its cause. */
   readonly failureInputDays?: number;
