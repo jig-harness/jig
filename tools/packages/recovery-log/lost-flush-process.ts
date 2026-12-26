@@ -1,7 +1,8 @@
 // A Hub whose recovery log, its copy or its database's log meets a write error at a flush, and its next start.
 // At each step of that start it saves what a power cut there would leave. Linux
 // reports a failed flush once: the pages it could not write are still read as
-// written, and are on no disk until somebody writes them again. The other
+// written, and are on no disk until somebody writes them again past the page
+// cache: through it, ext4 leaves new blocks marked as never written. The other
 // commands are one start of that Hub, in a process of its own like every start.
 import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
@@ -29,6 +30,13 @@ const lost = new Set<number>();
 const again = new Set<number>();
 let onDisk = Buffer.alloc(0);
 let inMemory = Buffer.alloc(0);
+
+const isDirect = (file: number) => {
+  const flags = /^flags:\s*(\d+)$/m.exec(
+    readFileSync(`/proc/self/fdinfo/${file}`, "utf8"),
+  )?.[1];
+  return (Number.parseInt(flags ?? "0", 8) & fs.constants.O_DIRECT) !== 0;
+};
 
 const flushed = (file: number) => {
   if (nameOf(file) !== wal) return;
@@ -66,7 +74,7 @@ Object.assign(fs, {
   },
   writeSync(file: number, ...rest: [unknown, number, number, number]) {
     const written = real.writeSync(file, ...rest);
-    if (lost.size > 0 && nameOf(file) === wal) {
+    if (lost.size > 0 && nameOf(file) === wal && isDirect(file)) {
       const from = rest[3];
       for (
         let number = Math.ceil(from / page);

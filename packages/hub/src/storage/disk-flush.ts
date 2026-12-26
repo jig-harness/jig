@@ -3,7 +3,9 @@ import {
   closeSync,
   constants,
   fsync as fsyncFile,
+  fstatSync,
   fsyncSync,
+  ftruncateSync,
   openSync,
   readSync,
   realpathSync,
@@ -64,24 +66,67 @@ export function walFlusher(databasePath: string) {
 
 const rewriteBytes = 1024 * 1024;
 
+/** What direct I/O reads and writes as one: every disk's sector fits in it. */
+const DIRECT_BLOCK = 4096;
+
+/** Memory that begins at a page, as direct I/O needs. */
+const pagesOf = (bytes: number) =>
+  Buffer.from(new WebAssembly.Memory({ initial: bytes / 65_536 }).buffer);
+
+/** The file past the page cache. macOS has no such way to open one, and some
+ * file systems of Linux refuse it; ext4, which needs it here, does not. */
+function openDirect(path: string): number | undefined {
+  if (!constants.O_DIRECT) return undefined;
+  try {
+    return openSync(path, constants.O_RDWR | constants.O_DIRECT);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EINVAL") return undefined;
+    throw error;
+  }
+}
+
+function writeAll(file: number, bytes: Buffer, at: number) {
+  for (let done = 0; done < bytes.length; )
+    done += writeSync(file, bytes, done, bytes.length - done, at + done);
+}
+
 /** Make everything that a file reads as now durable. After a flush that failed,
  * Linux still answers reads with what was written and never writes it again, so
  * whoever goes on after it builds on bytes that a power cut takes away. Written
- * once more, they reach the disk with this flush. The bytes stay the same, so a
- * cut in between leaves nothing worse. Nothing else may write meanwhile. */
+ * once more, they reach the disk with this flush.
+ *
+ * Through the page cache that is not enough on ext4: a block that the failed
+ * flush was the first to write stays marked as never written, and reads as zeros
+ * after a power cut. So this writes past the cache, which takes whole blocks,
+ * and reads each from the disk again. The bytes stay the same, so a cut in
+ * between leaves nothing worse than zeros behind the end, which end a log of
+ * SQLite as the end of the file does. Nothing else may write meanwhile. */
 export function rewriteFlushed(path: string) {
   const file = openSync(path, "r+");
+  let direct: number | undefined;
   try {
-    const bytes = Buffer.allocUnsafe(rewriteBytes);
-    for (let at = 0; ; ) {
+    direct = openDirect(path);
+    const { size } = fstatSync(file);
+    const bytes = pagesOf(rewriteBytes);
+    const stored = pagesOf(rewriteBytes);
+    for (let at = 0; at < size; ) {
       const read = readSync(file, bytes, 0, bytes.length, at);
       if (read === 0) break;
-      for (let done = 0; done < read; )
-        done += writeSync(file, bytes, done, read - done, at + done);
+      if (direct === undefined) writeAll(file, bytes.subarray(0, read), at);
+      else {
+        const end = Math.ceil(read / DIRECT_BLOCK) * DIRECT_BLOCK;
+        const blocks = bytes.subarray(0, end).fill(0, read);
+        writeAll(direct, blocks, at);
+        const found = readSync(direct, stored, 0, end, at);
+        if (!blocks.equals(stored.subarray(0, found)))
+          throw new UnflushedCommit(path, "The disk holds other bytes");
+      }
       at += read;
     }
+    if (direct !== undefined) ftruncateSync(file, size);
     fsyncSync(file);
   } finally {
+    if (direct !== undefined) closeSync(direct);
     closeSync(file);
   }
 }
