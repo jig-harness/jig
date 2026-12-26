@@ -69,7 +69,7 @@ import { OpenWorkActions } from "./open-work-actions.ts";
 import { parseServedRelayBuild, RELAY_BUILD_HEADER } from "./sw-policy.ts";
 import { workReadOptions, type Positioned } from "./open-view.ts";
 import { deviceNow } from "./wall-time.ts";
-import { type HubPause, pauseText } from "./pause-words.ts";
+import { forPerson, type HubPause, pauseText } from "./pause-words.ts";
 import { withKnownIcons } from "./icon-keep.ts";
 
 export type { LiveState };
@@ -146,10 +146,7 @@ export class LiveViewer {
       phase: expired ? "connecting" : this.#phase,
       parallelWork: this.#parallelWork,
       problem: this.#problem,
-      pause:
-        this.#phase === "busy" && this.#pause?.needs !== "nothing"
-          ? this.#pause
-          : undefined,
+      pause: this.#phase === "busy" ? forPerson(this.#pause) : undefined,
       diagnostic: this.#diagnostic,
       now,
       scopeEpoch: this.#scopeEpoch,

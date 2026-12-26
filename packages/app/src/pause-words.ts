@@ -29,6 +29,10 @@ export function pauseOf({
   };
 }
 
+/** The pause, when a person has to do something about it. */
+export const forPerson = (pause: HubPause | undefined) =>
+  pause?.needs === "nothing" ? undefined : pause;
+
 export function pauseText({ sinceMs, cause, needs }: HubPause): string {
   if (needs === "nothing")
     return "Jig is recovering. Trying again automatically.";
