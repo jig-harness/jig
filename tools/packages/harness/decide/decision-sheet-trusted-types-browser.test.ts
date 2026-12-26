@@ -65,7 +65,8 @@ let missing = "";
 try {
   browser = await launchDecisionSheetBrowser();
 } catch (err) {
-  missing = (err as Error).message.split("\n")[0] ?? "Chrome did not start";
+  missing =
+    (err as Error).message.split("\n")[0] ?? "Chrome or Chromium did not start";
 }
 afterAll(async () => {
   await browser?.close();
@@ -74,12 +75,12 @@ afterAll(async () => {
 if (!browser && process.env.JIG_REQUIRE_BROWSER === "1")
   it("a browser is available where one is required", () => {
     throw new Error(
-      `these checks need Google Chrome and found none (${missing}); JIG_REQUIRE_BROWSER=1 makes a missing browser fail instead of skip`,
+      `these checks need Chrome or Chromium and found none (${missing}); JIG_REQUIRE_BROWSER=1 makes a missing browser fail instead of skip`,
     );
   });
 else if (!browser)
   console.warn(
-    `decision-sheet-trusted-types-browser: skipped, no Chrome (${missing}). Set JIG_REQUIRE_BROWSER=1 to make this an error.`,
+    `decision-sheet-trusted-types-browser: skipped, no Chrome or Chromium (${missing}). Set JIG_REQUIRE_BROWSER=1 to make this an error.`,
   );
 
 const browserIt = browser ? it : it.skip;
