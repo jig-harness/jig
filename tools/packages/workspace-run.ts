@@ -17,6 +17,7 @@ import {
   packageDigests,
   readEvidence,
 } from "./evidence.ts";
+import { runRooted } from "./child.ts";
 import { worktreeSource } from "./git-source.ts";
 import { reconcile } from "./reconcile.ts";
 import type { EvidenceKey } from "./select.ts";
@@ -53,12 +54,12 @@ export async function runPassing(
 
 /** Builds every package and runs no other task: what another copy of the same
  * sources is compared with takes an eighth of a whole run. */
-export function buildArtifacts(root: string): void {
-  const ran = Bun.spawnSync(
+export async function buildArtifacts(root: string): Promise<void> {
+  const ran = await runRooted(
     [...turboCommand(root), "run", "build", `--root-turbo-json=${TURBO_JSON}`],
     { cwd: root, env: turboEnv() },
   );
-  expectSpawnExit(ran, 0, `turbo in ${root}`);
+  expectSpawnExit({ ...ran, exitCode: ran.code }, 0, `turbo in ${root}`);
 }
 
 /** The tasks of this name that a run restored from the cache. */

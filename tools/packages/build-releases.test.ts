@@ -33,7 +33,7 @@ describe.skipIf(
       await runPassing(ws);
       const base = artifactDigests(ws);
       const independent = copies.copyOf("build-clean").ws;
-      buildArtifacts(independent);
+      await buildArtifacts(independent);
       expect(base).toEqual(artifactDigests(independent));
       const map = readSnapshot(worktreeSource(ws)).map;
       const hubLine = Object.values(map.lines)

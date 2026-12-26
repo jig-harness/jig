@@ -36,7 +36,7 @@ describe.skipIf(
     await runPassing(edits);
     base = artifactDigests(edits);
     const independent = copies.copyOf("build-clean").ws;
-    buildArtifacts(independent);
+    await buildArtifacts(independent);
     expect(base).toEqual(artifactDigests(independent));
   }, SLOW);
   afterAll(copies.remove);

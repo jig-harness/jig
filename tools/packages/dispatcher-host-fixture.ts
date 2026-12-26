@@ -244,9 +244,10 @@ async function installedHome(suite: Suite, name: string): Promise<Home> {
   });
   linkSync(program, join(home.home, relative(from.home, program)));
   const record = readFileSync(from.recordFile, "utf8");
+  const inJson = (path: string) => JSON.stringify(path).slice(1, -1);
   writeFileSync(
     home.recordFile,
-    record.replaceAll(from.home, () => home.home),
+    record.replaceAll(inJson(from.home), () => inJson(home.home)),
   );
   return home;
 }
