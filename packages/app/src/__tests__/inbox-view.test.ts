@@ -476,7 +476,7 @@ test("action items appear in priority order with plain-language labels and direc
   expect(said(view.root, ".inbox-row .record-title")).toEqual([
     "Did the branch push for “Auth fix” arrive?",
     "Publish “Export guide”?",
-    "Take over “Fix cache”?",
+    "Repairs stopped on “Fix cache”",
     "Merge “Add theme”?",
     "Try “Retry loop” again?",
   ]);

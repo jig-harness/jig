@@ -58,7 +58,7 @@ test.each([
     item: unrelated,
     said: [
       "PR #7 / Check outside the change",
-      "Run “ci: lint” again for “Export report”?",
+      "“ci: lint” failed outside the change on “Export report”",
       "nothing is wrong with the pull request itself",
       "once Jig reads that the check ran again, or when the pull request gets a new commit",
     ],
@@ -69,7 +69,7 @@ test.each([
     item: refused,
     said: [
       "PR #7 / Commit or base moved",
-      "Check “Export report” on GitHub?",
+      "Commit or base moved on “Export report”",
       "nothing is wrong with the pull request itself",
       "when the pull request gets a new commit or its base branch moves",
     ],
@@ -131,7 +131,7 @@ test("several checks outside the change are all named", () => {
     unrelated.summary.replace("(“ci: lint”)", "(“ci: lint”, “docs”)"),
   );
   expect(titleOf(item)).toBe(
-    "Run “ci: lint”, “docs” again for “Export report”?",
+    "“ci: lint”, “docs” failed outside the change on “Export report”",
   );
 });
 
@@ -156,3 +156,48 @@ test("a card whose attempts are spent keeps its words and its button", async () 
   expect(buttons(view.detail)).toContain("Retry");
   view.dispose();
 });
+
+test.each([
+  {
+    name: "unrelated check",
+    item: unrelated,
+    title: "“ci: lint” failed outside the change on “Export report”",
+  },
+  {
+    name: "unrelated check without check name",
+    item: card(
+      "round:u",
+      "The failed check is outside the pull request's change and did not run again in time — needs a person: PR #7 · Export report",
+    ),
+    title: "A check failed outside the change on “Export report”",
+  },
+  {
+    name: "refused comparison",
+    item: refused,
+    title: "Commit or base moved on “Export report”",
+  },
+])(
+  "standing-wait round card ($name) uses a plain statement title in every state",
+  async ({ item, title }) => {
+    const oneMore = `one-more-round:${pull.workId}:${"a".repeat(40)}:2`;
+    for (const [capabilities, shown] of [
+      [OPERATE, { ...item, occurrenceId: oneMore }],
+      [OPERATE, item],
+      [["work.read"], { ...item, occurrenceId: oneMore }],
+    ] as const) {
+      const { view } = await inbox(capabilities, shown, row);
+      const heading = view.detail.querySelector("h2")?.textContent ?? "";
+      const rowTitle =
+        view.root.querySelector(".inbox-row .record-title")?.textContent ?? "";
+      const guidance =
+        view.detail.querySelector(".inbox-guidance")?.textContent ?? "";
+      expect(rowTitle).toBe(title);
+      expect(heading).toBe(title);
+      expect(heading).not.toContain("?");
+      expect(guidance).not.toContain("One more round");
+      expect(guidance).not.toContain("Stop here");
+      expect(view.detail.textContent).not.toMatch(/take over/i);
+      view.dispose();
+    }
+  },
+);

@@ -61,12 +61,12 @@ export function roundsStopped(item: ViewerInboxItem): string {
 }
 
 export const STOP_NEXT =
-  "Stop here ends the rounds until a person releases the stop in Work.";
+  "Stopping ends the rounds until a person releases the stop in Work.";
 
 export const roundNext = (item: ViewerInboxItem): string =>
   oneMoreRoundOf(item)
-    ? `One more round makes Jig read the pull request from GitHub again and, if this commit still needs a repair, offer exactly one more round. ${STOP_NEXT}`
-    : `Jig cannot start another round as things stand. A new commit or a finished check may change that. ${STOP_NEXT}`;
+    ? `Open the pull request on GitHub, push a new commit, or ask Jig to read the pull request from GitHub again and, if this commit still needs a repair, offer exactly one more round. ${STOP_NEXT}`
+    : "Jig cannot start another round as things stand. Open the pull request on GitHub, push a new commit, or stop the rounds until a person releases the stop in Work.";
 
 /** The two presses of this card, in the words of `HubActions`. */
 export const ROUND_PRESSES = {

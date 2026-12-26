@@ -1,8 +1,10 @@
 // Scope: the Inbox card of a pull request whose repair rounds stopped: why, one
 // more round, a stop, and the way to GitHub.
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
-import { labelOf, titleOf, whyOf } from "../inbox-words.ts";
+import { labelOf, nextOf, titleOf, whyOf } from "../inbox-words.ts";
 import { until, useDocument } from "./dom.ts";
 import { inbox, pull, publication } from "./inbox-fixture.ts";
 
@@ -84,7 +86,7 @@ test("a pull request that Jig could not read enough of says since when", async (
     summary:
       "Jig could not read enough of it from GitHub since 2026-12-24T19:20:00Z — needs a person: PR #7 · Export report",
   };
-  expect(titleOf(unread)).toBe("Read “Export report” again?");
+  expect(titleOf(unread)).toBe("Jig could not read “Export report” in full");
   expect(labelOf(unread)).toBe("Not fully read from GitHub");
   expect(whyOf(unread)).toMatch(
     /could not read enough of this pull request from GitHub since 2026-12-24 19:20 UTC, .*until it reads the pull request again\.$/,
@@ -256,4 +258,215 @@ test("who may not operate the work sees the card without the buttons", async () 
   expect(view.detail.textContent).toContain("Your access does not allow this");
   expect(buttons(view.detail)).toEqual([]);
   view.dispose();
+});
+
+const PLAIN_TITLE = "Repairs stopped on “Export report”";
+const CAN_START_SENTENCE =
+  "Open the pull request on GitHub, push a new commit, or ask Jig to read the pull request from GitHub again and, if this commit still needs a repair, offer exactly one more round. Stopping ends the rounds until a person releases the stop in Work.";
+const NONE_CAN_START_SENTENCE =
+  "Jig cannot start another round as things stand. Open the pull request on GitHub, push a new commit, or stop the rounds until a person releases the stop in Work.";
+const READ_ONLY_SENTENCE =
+  "Your access does not allow this here. Someone who may act on this repository has to.";
+
+test.each([
+  {
+    state: "a round can start",
+    capabilities: OPERATE,
+    item: stopped,
+    act: async () => undefined,
+    title: PLAIN_TITLE,
+    sentence: CAN_START_SENTENCE,
+    controls: ["One more round", "Stop here"],
+  },
+  {
+    state: "none can start",
+    capabilities: OPERATE,
+    item: { ...stopped, occurrenceId: stopped.inboxId },
+    act: async () => undefined,
+    title: PLAIN_TITLE,
+    sentence: NONE_CAN_START_SENTENCE,
+    controls: ["Stop here"],
+  },
+  {
+    state: "read only",
+    capabilities: ["work.read"],
+    item: stopped,
+    act: async () => undefined,
+    title: PLAIN_TITLE,
+    sentence: READ_ONLY_SENTENCE,
+    controls: [],
+  },
+  {
+    state: "answer pending (sending)",
+    capabilities: OPERATE,
+    item: stopped,
+    act: async (card: Awaited<ReturnType<typeof inbox>>) => {
+      card.holdReply();
+      await card.press("One more round");
+      await card.press("Ask for one round");
+      await until(() =>
+        (card.view.detail.textContent ?? "").includes("sending…"),
+      );
+    },
+    title: PLAIN_TITLE,
+    sentence: CAN_START_SENTENCE,
+    controls: ["One more round", "Stop here"],
+  },
+  {
+    state: "answer pending (unknown)",
+    capabilities: OPERATE,
+    item: stopped,
+    act: async (card: Awaited<ReturnType<typeof inbox>>) => {
+      const reply = card.holdReply();
+      await card.press("One more round");
+      await card.press("Ask for one round");
+      reply(new Error("offline"));
+      await until(() =>
+        (card.view.detail.textContent ?? "").includes(
+          "Repeat the same request",
+        ),
+      );
+    },
+    title: PLAIN_TITLE,
+    sentence: CAN_START_SENTENCE,
+    controls: ["One more round", "Stop here", "Repeat the same request"],
+  },
+  {
+    state: "answer pending (recorded)",
+    capabilities: OPERATE,
+    item: stopped,
+    act: async (card: Awaited<ReturnType<typeof inbox>>) => {
+      await card.press("One more round");
+      await card.press("Ask for one round");
+      await until(() =>
+        (card.view.detail.textContent ?? "").includes("not applied it yet"),
+      );
+    },
+    title: PLAIN_TITLE,
+    sentence: CAN_START_SENTENCE,
+    controls: ["One more round", "Stop here", "Check outcome"],
+  },
+  {
+    state: "asking are you sure (one more round)",
+    capabilities: OPERATE,
+    item: stopped,
+    act: async (card: Awaited<ReturnType<typeof inbox>>) => {
+      await card.press("One more round");
+    },
+    title: PLAIN_TITLE,
+    sentence: CAN_START_SENTENCE,
+    controls: ["Ask for one round", "Cancel"],
+  },
+  {
+    state: "asking are you sure (stop here, a round can start)",
+    capabilities: OPERATE,
+    item: stopped,
+    act: async (card: Awaited<ReturnType<typeof inbox>>) => {
+      await card.press("Stop here");
+    },
+    title: PLAIN_TITLE,
+    sentence: CAN_START_SENTENCE,
+    controls: ["Stop the rounds", "Cancel"],
+  },
+  {
+    state: "asking are you sure (stop here, none can start)",
+    capabilities: OPERATE,
+    item: { ...stopped, occurrenceId: stopped.inboxId },
+    act: async (card: Awaited<ReturnType<typeof inbox>>) => {
+      await card.press("Stop here");
+    },
+    title: PLAIN_TITLE,
+    sentence: NONE_CAN_START_SENTENCE,
+    controls: ["Stop the rounds", "Cancel"],
+  },
+])(
+  "state table: $state shows a plain title and matching sentence",
+  async ({ capabilities, item, act, title, sentence, controls }) => {
+    const card = await inbox(capabilities, item, row);
+    try {
+      await act(card);
+      const listTitle =
+        card.view.root.querySelector(".inbox-row .record-title")?.textContent ??
+        "";
+      const heading = card.view.detail.querySelector("h2")?.textContent ?? "";
+      const guidance =
+        card.view.detail.querySelector(".inbox-guidance")?.textContent ?? "";
+      expect(listTitle).toBe(title);
+      expect(heading).toBe(title);
+      expect(heading).not.toContain("?");
+      expect(guidance).toBe(sentence);
+      // The guidance sentence never names buttons that disappear on confirmation or pending states.
+      expect(guidance).not.toContain("One more round");
+      expect(guidance).not.toContain("Stop here");
+      expect(buttons(card.view.detail)).toEqual([...controls]);
+      expect(card.view.detail.textContent).not.toMatch(/take over/i);
+    } finally {
+      card.view.dispose();
+    }
+  },
+);
+
+test("an item from an older Hub without newer fields shows a sensible title and card", async () => {
+  const { occurrenceId: _occ, ...olderItem } = stopped;
+  const { url: _url, reason: _reason, ...olderRow } = row;
+  const { view } = await inbox(OPERATE, olderItem, olderRow);
+  try {
+    expect(view.detail.querySelector("h2")?.textContent).toBe(PLAIN_TITLE);
+    expect(view.detail.querySelector(".inbox-guidance")?.textContent).toBe(
+      NONE_CAN_START_SENTENCE,
+    );
+    expect(buttons(view.detail)).toEqual(["Stop here"]);
+    expect(view.detail.textContent).not.toMatch(/take over/i);
+  } finally {
+    view.dispose();
+  }
+
+  expect(
+    titleOf({
+      ...olderItem,
+      summary: "Two repair rounds made no progress: PR #7",
+    }),
+  ).toBe("Repairs stopped on PR #7");
+  expect(titleOf({ ...olderItem, summary: "Repair limit reached" })).toBe(
+    "Repair limit reached",
+  );
+  expect(whyOf({ ...olderItem, summary: "Repair limit reached" })).toContain(
+    "used all the rounds",
+  );
+});
+
+test("no text of the app asks to take over a pull request", () => {
+  const srcDir = join(import.meta.dirname, "..");
+  for (const name of readdirSync(srcDir)) {
+    if (!name.endsWith(".ts") && !name.endsWith(".html")) continue;
+    const content = readFileSync(join(srcDir, name), "utf8");
+    expect(content).not.toMatch(/\btake over\b/i);
+  }
+  for (const lead of [
+    "Two repair rounds made no progress",
+    "Repair limit reached — needs a person",
+    "Machines find it held or closed, Jig does not — needs a person",
+    "The checks did not finish in time — needs a person",
+    "The reviewer did not report in time — needs a person",
+    "Jig did not get enough evidence in time — needs a person",
+    "Jig could not read enough of it from GitHub since 2026-12-24T19:20:00Z — needs a person",
+    "The failed check is outside the pull request's change and did not run again in time (“ci: lint”) — needs a person",
+    "A machine refused this head and base as moved, and neither changed in time — needs a person",
+    "Something newer",
+  ]) {
+    for (const occurrenceId of [ONE_MORE, stopped.inboxId, undefined]) {
+      const item: ViewerInboxItem = {
+        ...stopped,
+        summary: `${lead}: PR #7 · Export report`,
+        ...(occurrenceId === undefined ? {} : { occurrenceId }),
+      };
+      if (occurrenceId === undefined)
+        delete (item as { occurrenceId?: string }).occurrenceId;
+      const title = titleOf(item);
+      expect(title).not.toContain("?");
+      expect(`${title} ${whyOf(item)} ${nextOf(item)}`).not.toMatch(
+        /take over/i,
+      );
+    }
+  }
 });
