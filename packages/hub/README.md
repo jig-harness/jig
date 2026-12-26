@@ -206,9 +206,14 @@ Keep these rules, because no database server enforces them:
   what the Hub decided.
 - **Leave the file alone.** The Hub refuses it for good after it was copied
   back or renamed, after its mode or owner changed, and after another program
-  wrote to it. Changing it back does not help. The
-  files beside it whose names begin with its name belong to it. Open it
-  only read-only, for example with `sqlite3 -readonly`.
+  wrote to it. Changing it back does not help. Without a synchronous copy, that
+  refusal is not certain after a cut-short fold of `-wal` into the log until
+  the next whole fold finishes
+  ([#5395](https://github.com/jig-harness/jig/issues/5395)). Never write a
+  backup over a recovery log in place: one taken since the last whole fold is
+  accepted then, and what was acknowledged after that backup is missing without
+  warning. The files beside it whose names begin with its name belong to it.
+  Open it only read-only, for example with `sqlite3 -readonly`.
 - **Keep it on a local disk**, with more free space than the file that ends in
   `-wal` takes. The Hub moves that file into the log from time to time.
 
@@ -3574,7 +3579,9 @@ Jira Cloud site.
 ### Reading issues from Jira Cloud
 
 Add `jira` to `sources` to read the issues of one Jira Cloud site. The Hub only
-reads Jira: it writes no label, comment or status there.
+reads Jira: it writes no label, comment or status there. Jira stays off until
+[#5412](https://github.com/jig-harness/jig/issues/5412) is closed: do not set
+`sources.jira` before then.
 
 ```json
 "jira": {
