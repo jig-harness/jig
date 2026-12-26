@@ -2729,6 +2729,10 @@ ends the wait and its card. A check that is red on a base branch gets one card,
 however many pull requests of the repository wait for it.
 The card says what waits and what ends the wait, and that nothing is wrong with
 the pull request itself as far as the Hub knows.
+The Inbox names the other pull requests that only wait for such a check in one
+list below the cards, and not under "Needs your answer". One that also waits for
+a person's decision or for requested changes stays there, and so does one whose
+facts from GitHub are out of date, until Jig has read it again.
 
 A person is told only while Jig's last read still speaks for the pull request.
 While Jig cannot read it, the round stays with Jig and nobody is told. When its

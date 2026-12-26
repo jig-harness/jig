@@ -39,9 +39,11 @@ import {
 import {
   approvalFacts,
   blockersOf,
+  isOpenPull,
   linkTo,
   mergeSentences,
   mergeTargetOf,
+  personSentences,
   readinessOf,
   sourceEnd,
 } from "./merge-facts.ts";
@@ -313,8 +315,17 @@ function rowReason(
   if (timedOut) {
     const unread = notReadText(work);
     const read = failed.length || unread.length ? failed : [unanswered];
+    // The Inbox tells by these whether the wait for the base is the only one,
+    // so they stand first and are left out only together.
+    const person =
+      decision.waitingFor === "base-red" && isOpenPull(work.item)
+        ? personSentences(work, nowMs)
+        : [];
+    const [wait, ...notes] = repair;
+    const lead = [wait, ...person].join(" ");
+    const rest = context.filter((sentence) => !person.includes(sentence));
     return fitted(
-      [...repair, ...read, ...context, lastSentence].filter(Boolean),
+      [lead, ...notes, ...read, ...rest, lastSentence].filter(Boolean),
       [...unread, ...place].join(" "),
     );
   }
