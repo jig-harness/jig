@@ -15,8 +15,11 @@ import {
   fields,
   type Measure,
   newestSql,
+  nonNegative,
   readEvidence,
+  whole,
 } from "./model.ts";
+import { type Other, otherOf, statesTokens } from "./other-report.ts";
 import { appliedBundles, learningSignals, tokenLines } from "./run-parts.ts";
 
 type Dimensions = Readonly<Record<string, string>>;
@@ -38,14 +41,6 @@ const sample = (
   value: number | null,
   dimensions: Dimensions = {},
 ): Sample => ({ measure, dimensions, value });
-
-const whole = (value: unknown) =>
-  typeof value === "number" && Number.isSafeInteger(value) ? value : null;
-
-const nonNeg = (value: unknown) => {
-  const n = whole(value);
-  return n !== null && n >= 0 ? n : null;
-};
 
 const text = (value: unknown) =>
   typeof value === "string" ? value : "unknown";
@@ -213,40 +208,6 @@ const TOKENS = [
   ["reasoning-tokens", "reasoningTokens"],
 ] as const;
 
-/** The event of the other report on the same attempt. A worker's proposal and
- * its terminal report can both say what one run used. */
-export const otherReport = (
-  workId: unknown,
-  attempt: unknown,
-  resultKind: unknown,
-) =>
-  canonicalJson([
-    "result",
-    workId,
-    attempt,
-    resultKind === "terminal" ? "proposal" : "terminal",
-  ]);
-
-/** The other report of this run, if that is the one that counts a part of it:
- * the terminal report, unless only the proposal states the part. */
-function inOtherReport(
-  tx: Queries,
-  row: Evidence,
-  states: (report: Evidence) => boolean,
-): Evidence | undefined {
-  const { resultKind } = row.details;
-  const eventId = otherReport(row.workId, row.attempt, resultKind);
-  const [other] = readEvidence(
-    tx,
-    sql`o.p='work' AND o.source=${row.source} AND o.run_id IS ${row.runId} AND o.event_id=${eventId}
-      AND ${newestSql}`,
-  );
-  if (!other) return undefined;
-  const stated = states(other);
-  const counts = stated === states(row) ? resultKind === "proposal" : stated;
-  return counts ? other : undefined;
-}
-
 const elsewhere = (samples: readonly Sample[], countedIn?: Evidence) =>
   countedIn ? samples.map((each) => ({ ...each, countedIn })) : samples;
 
@@ -254,8 +215,8 @@ function tokenSamples(
   tx: Queries,
   row: Evidence,
   relatives: Relatives,
+  other: Other,
 ): readonly Sample[] {
-  const states = (report: Evidence) => tokenLines(tx, report).length > 0;
   const lines = isDisputed(row) ? [] : tokenLines(tx, row);
   const samples =
     lines.length === 0
@@ -272,38 +233,33 @@ function tokenSamples(
         );
   return elsewhere(
     samples,
-    inOtherReport(tx, row, states) ?? inParent(tx, relatives, row, states),
+    other.counts("tokens") ??
+      inParent(tx, relatives, row, (parent) => statesTokens(tx, parent)),
   );
 }
 
-function bundleSamples(tx: Queries, row: Evidence): readonly Sample[] {
+function bundleSamples(
+  tx: Queries,
+  row: Evidence,
+  other: Other,
+): readonly Sample[] {
   return elsewhere(
     [sample("applied-bundles", appliedBundles(tx, row)?.length ?? null)],
-    inOtherReport(tx, row, ({ details }) => details.bundles === true),
+    other.counts("bundles"),
   );
 }
 
-function signalSamples(tx: Queries, row: Evidence): readonly Sample[] {
+function signalSamples(
+  tx: Queries,
+  row: Evidence,
+  other: Other,
+): readonly Sample[] {
   return elsewhere(
     learningSignals(tx, row).map(({ category }) =>
       counted(row, "learning-signals", { category }),
     ),
-    inOtherReport(tx, row, (report) => learningSignals(tx, report).length > 0),
+    other.counts("signals"),
   );
-}
-
-function proposalDurationMs(tx: Queries, row: Evidence): number | null {
-  if (row.workId === null || row.attempt === null) return null;
-  const eventId = otherReport(row.workId, row.attempt, "terminal");
-  const proposals = readEvidence(
-    tx,
-    sql`o.p='work' AND o.source=${row.source} AND o.event_id=${eventId} AND ${newestSql}`,
-  );
-  const proposal =
-    proposals.find((each) => each.runId === row.runId) ??
-    (proposals.length === 1 ? proposals[0] : undefined);
-  if (!proposal || isDisputed(proposal)) return null;
-  return nonNeg(fields(proposal.details.execution)?.durationMs);
 }
 
 function launchDurationMs(tx: Queries, row: Evidence): number | null {
@@ -314,11 +270,11 @@ function launchDurationMs(tx: Queries, row: Evidence): number | null {
   return run.endedAtMs - run.startedAtMs;
 }
 
-function durationMsOf(tx: Queries, row: Evidence): number | null {
+function durationMsOf(tx: Queries, row: Evidence, other: Other): number | null {
   if (isDisputed(row)) return null;
   return (
-    nonNeg(fields(row.details.execution)?.durationMs) ??
-    proposalDurationMs(tx, row) ??
+    nonNegative(fields(row.details.execution)?.durationMs) ??
+    other.durationMs ??
     launchDurationMs(tx, row)
   );
 }
@@ -388,14 +344,15 @@ function runSamples(
   relatives: Relatives,
 ): Sample[] {
   const { outcome, resultKind } = row.details;
+  const other = otherOf(tx, row);
   return [
     counted(row, "reports", { outcome: text(outcome) }),
     ...(resultKind === "terminal"
-      ? [sample("attempt-duration-ms", durationMsOf(tx, row))]
+      ? [sample("attempt-duration-ms", durationMsOf(tx, row, other))]
       : []),
-    ...tokenSamples(tx, row, relatives),
-    ...bundleSamples(tx, row),
-    ...signalSamples(tx, row),
+    ...tokenSamples(tx, row, relatives, other),
+    ...bundleSamples(tx, row, other),
+    ...signalSamples(tx, row, other),
   ];
 }
 

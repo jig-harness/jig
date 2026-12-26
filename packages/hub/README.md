@@ -97,9 +97,11 @@ advances the stored one, and the recovery log keeps it. Startup requires an exis
 whose provisioning stopped before its instance row, is refused as unprovisioned;
 run `provision` again to finish it.
 
-`provision` makes a new database beside its path and puts it in place when it is
-whole. If a kill or a power failure ends it earlier, run it again. A file with
-`-draft-` in its name is then left over, and you can delete it. A Hub of an
+`provision` makes a new database, and the recovery log and copy that are
+configured as files, beside their paths, and puts each in place when it is
+whole. If a kill, a power failure or a full disk ends it earlier, make room and
+run it again. A kill or a power failure can leave a file
+with `-draft-` in its name, which you can delete after that. A Hub of an
 earlier release could leave a half-made database and a `-journal` file instead.
 `start` and `provision` then refuse with `unfinished-first-start`, name both
 files and say what to do. They say so only when nothing in the files shows that
@@ -175,6 +177,12 @@ It survives a crash, a power cut, and a damaged, lost or restored database. It
 does not survive its disk, which it usually shares with the database: losing
 that disk loses the Hub.
 
+After a write error of the disk, the Hub stops deciding. Check the disk, then
+start the Hub again. The system may have dropped what it could not write, and
+still show it to every program until the next power cut. So each start first
+writes the end of the log, and of its copy, to the disk again, and only then
+relies on it. A disk that fails again there refuses the start.
+
 With `recoveryCopyPath`, a second SQLite file on another disk keeps a
 synchronous copy of the log. Every append, erasure and fence move is synced in
 the copy before the Hub acknowledges it, and a copy that cannot be written
@@ -216,7 +224,7 @@ start.
 | Cause | What happened |
 | --- | --- |
 | `log-missing` | There is no log, or the database was used with another one. |
-| `log-leftovers` | A log that is gone left files at this path. |
+| `log-leftovers` | A log that is gone left files at this path. If a kill or a power failure just ended the command that was making the log or its copy, and the file ending in `-note` is the only one there, move it away and run the command again. |
 | `log-exists` | Another `provision` was faster. |
 | `log-invalid` | The file is not a recovery log, or it is damaged. |
 | `log-moved` | The log was made at another path. |
@@ -267,8 +275,29 @@ A disk can fill up again between the last look and the start after it. A start
 that meets a full disk therefore does not end at once: it logs
 `hub.recovery-pause` with `room`, waits until it has run for 20 minutes, and
 then ends for the service manager to start it again. Free space and restart it
-to go on earlier. Until then nothing listens, so only this log tells of it. A
-start that fails for any other reason ends at once.
+to go on earlier. Until then nothing listens, so only this log tells of it.
+
+The check for room doesn't cover the disk that holds PostgreSQL's own
+write-ahead log: it writes a temporary table, which passes while that disk
+is full. Watch that disk on the server.
+
+A start whose PostgreSQL server is away, for the database or for the recovery
+log, waits as well. It logs `hub.recovery-pause` with `nothing` and the
+`problem`, and tries again after 1 second, 5 seconds, 15 seconds, and then every
+30 seconds, in the same process. So the Hub serves again soon after the server
+answers. After 20 minutes it ends, for the service manager to start it again.
+
+The same holds while a session that was cut off still has the lock on the
+decisions (`problem` is `55P03`): the start waits until PostgreSQL has ended that
+session, and does not end it itself. While a start waits it keeps no session, lock or
+address, and a stop ends it at once. Another Hub can start on the same store
+meanwhile. The waiting start then ends with `recovery-unsafe` and leaves the
+store to that Hub.
+
+A start that fails for any other reason ends at once: a wrong password, a
+database that does not exist, a server without the configured TLS, or storage
+that is damaged or does not fit. A wrong host name or port looks like a server
+that is away, so that start waits.
 
 Don't start a second Hub beside a paused one: stop the paused one first. One
 that starts in the moment between the last look and the end loses the Hub to the
@@ -2579,7 +2608,13 @@ down, and records once how it ended:
   person may then grant one more attempt with **Resume the rest** in Work or
   `jig hub work retry`. It starts by a dispatch, or by itself if the issue has
   the pickup label. A service token cannot grant it. After the merge of a pull
-  request that was handed over, a person dispatches the issue.
+  request that was handed over, a person dispatches the issue. After a
+  [listed author's](#take-over-what-listed-authors-open) merge, a person may also
+  resume the rest if an earlier attempt was given back unused. That attempt is
+  still available, so the request only records that the rest is wanted, and Work
+  says how to start it. It starts as it would without the request: by a dispatch
+  or the pickup label, also while the follow-up of another listed author's merge
+  is due. The request itself never goes ahead of such a follow-up.
 - **Closed without a merge.** Nothing more happens by itself. A person may grant
   another attempt with `jig hub work retry`, and then dispatch the issue again.
   A retry pressed while the Hub still records the close waits for that, for up
@@ -4950,6 +4985,11 @@ goes on ten minutes later, so a pass counts up to 100,000 checks or removes up
 to 20,000 reports of them. A Hub that was away for a month with 100,000 facts a
 day in one repository has its totals after about five hours.
 
+Old work that has to stay is looked at once, 200 rows in one decision, and not
+again at each step. The Hub keeps its place in memory. It goes back when old
+evidence arrives late, and starts again after a purge, on the next day and after
+a restart.
+
 ### Reading measurements
 
 `measurementRows` answers the single facts of one partition,
@@ -5050,6 +5090,7 @@ for them:
 | `effect.reconcile` | Records what the host can prove: the effect happened, was refused, or never started. |
 | `effect.abandon` | Gives back a reservation that was never consumed. |
 | `effect.escalate` | Says that the host cannot prove the outcome. The targets stay held until it can, or until the owner decides. |
+| `effect.sent-text` | Hands over an excerpt of the reply or pull request that the host is about to escalate. |
 | `effect.status` | Returns the state of one of the host's own effects. |
 
 An effect with a proven outcome frees its targets, so one attempt can launch,
@@ -5100,8 +5141,15 @@ It looks again two minutes later and then ever more seldom, up to once an hour.
 It never concludes by itself that a write is missing.
 
 What GitHub does not show plainly waits in the Inbox. Its card shows what was
-sent, when, and what GitHub shows now, with a link, and takes one of two
-answers:
+sent, when, and what GitHub shows now, with a link. Of a review reply or a pull
+request it also shows the text that was sent: the title and at most the first
+2,000 characters, without hidden HTML comments. The host hands the text over
+right before it escalates the write. The Hub keeps it in the independent
+evidence store, with only its digest in the database and the recovery log, shows
+it to nobody else, and removes it about a minute after the write is settled.
+When the host or the Hub was of an earlier release at that moment, or the host
+has no record of the text any more, the card says that the text is not known.
+The card takes one of two answers:
 
 - **It arrived** is possible only while GitHub shows something that can be the
   write.

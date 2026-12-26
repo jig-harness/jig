@@ -716,6 +716,10 @@ loop checks ledger ownership before the task and before each push, reply and
 thread resolution. It publishes only while the branch still has the expected
 head. An unreadable ledger or a refused write ends the loop with exit 1.
 
+Each task's agent runs as a drive pass, with the guard and limits of a driver's
+pass. If the guard cannot be set up, no agent starts and the loop parks with the
+reason. A session you start by hand in the same folder is not a pass.
+
 `drive-local --detach` runs the loop in its own session. The launcher waits up
 to `DRIVE_PR_ARM_CONFIRM_SEC` for both the lease and ledger admission, then
 prints its status, process ID and log path as JSON. If the loop exits first,

@@ -134,7 +134,7 @@ export function inspectDatabase(
 
 /** The count beside the database. A file that cannot be read proves nothing,
  * just as a missing one. */
-function readRun(databasePath: string): Progress | undefined {
+export function readRun(databasePath: string): Progress | undefined {
   const text = attempt(() => readFileSync(runFile(databasePath), "utf8"));
   if ("error" in text) return undefined;
   const [, fence, commits] = /^(\d+) (\d+) *\n$/.exec(text.value) ?? [];

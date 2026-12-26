@@ -162,6 +162,14 @@ export function fields(value: unknown): Fields | undefined {
     : undefined;
 }
 
+export const whole = (value: unknown) =>
+  typeof value === "number" && Number.isSafeInteger(value) ? value : null;
+
+export const nonNegative = (value: unknown) => {
+  const n = whole(value);
+  return n !== null && n >= 0 ? n : null;
+};
+
 const optionalInteger = (value: bigint | null, field: string) =>
   value === null ? null : storedInteger(value, field);
 

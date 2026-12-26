@@ -21,6 +21,7 @@ import {
   readEvidence,
   wrote,
 } from "./model.ts";
+import { recheckOldWork } from "./old-work.ts";
 import { DAY_MS, dayOf } from "./periods.ts";
 import { nextCounted, progressOf, store } from "./publish.ts";
 import { removeCharge, removeFact } from "./retention.ts";
@@ -192,6 +193,7 @@ function removeRows(tx: Queries, purge: Purge, from: Position) {
     rememberErasedTrackerEvent(tx, fact);
     removeFact(tx, fact);
   }
+  if (partition === "work" && covered.length > 0) recheckOldWork(tx);
   const last = covered.length === BATCH ? covered.at(-1) : page.at(-1);
   const isDone = covered.length < BATCH && page.length < PAGE;
   savePosition(tx, purge, isDone || !last ? null : positionOf(last));

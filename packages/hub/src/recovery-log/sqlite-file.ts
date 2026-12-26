@@ -2,11 +2,9 @@ import { Database } from "bun:sqlite";
 import {
   closeSync,
   existsSync,
-  linkSync,
   openSync,
   readSync,
   realpathSync,
-  rmSync,
   statSync,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -37,6 +35,12 @@ import {
   syncSqliteRecoveryCopyWith,
 } from "./sqlite-copy.ts";
 import {
+  dropDraft,
+  dropDraftName,
+  placeDraft,
+  settleDraft,
+} from "./sqlite-draft.ts";
+import {
   faultOf,
   identity,
   locate,
@@ -45,6 +49,7 @@ import {
   noteChanging,
   noteFile,
   RecoveryLogFault,
+  rewriteWal,
   stamp,
   syncDirectory,
 } from "./sqlite-place.ts";
@@ -109,23 +114,14 @@ export function createSqliteRecoveryLog(
             EMPTY_RECOVERY_CHECKPOINT.digest,
           ]);
       }).immediate();
+      settleDraft(db, draft);
     }
-    // Unlike a rename, a link never replaces a file that exists.
-    try {
-      linkSync(draft, path);
-    } catch (error) {
-      if (existsSync(path))
-        throw new RecoveryLogFault("log-exists", path, error);
-      throw error;
-    }
-    rmSync(draft);
+    placeDraft(draft, path, 0);
     syncDirectory(path);
     // Opening it writes its first note, under the write lock like each later one.
     connect(path).close();
   } catch (error) {
-    if (draft)
-      for (const suffix of ["", "-wal", "-shm"])
-        rmSync(draft + suffix, { force: true });
+    if (draft) dropDraft(draft);
     throw faultOf(error, given);
   }
 }
@@ -191,6 +187,7 @@ function verifyHome(db: Database, path: string) {
   if (!existsSync(noteFile(path)) && countChanges(db) === 0) noteChanged(path);
   if (home.file !== identity(path) || !matchesNote(path, settledChanges))
     throw new RecoveryLogFault("log-replaced", path);
+  dropDraftName(path, settledChanges);
 }
 
 /** Make a private copy of a log readable at its own path, whichever log it is
@@ -259,9 +256,57 @@ function connect(path: string) {
       },
     };
   } catch (error) {
-    db?.close(true);
-    keeper.close(true);
+    closeAll([() => db?.close(true), () => keeper.close(true)]);
     throw error;
+  }
+}
+
+/** Close what a failed opening has opened. The error that ended it is the one
+ * to report, so one of a close is not. */
+function closeAll(closes: readonly (() => void)[]) {
+  for (const close of closes)
+    try {
+      close();
+    } catch {
+      // The next one still has to close.
+    }
+}
+
+/** Open the log and its copy, or neither. SQLite folds a log whose connections
+ * nobody closed when the process ends, without a note, and the next start would
+ * refuse it. */
+function connectBoth(given: string, copyGiven: string | undefined) {
+  const closes: (() => void)[] = [];
+  const open = (path: string) => {
+    const connection = connect(path);
+    closes.unshift(connection.close);
+    return {
+      ...connection,
+      path,
+      opened: identity(path),
+      wal: walFlusher(path),
+    };
+  };
+  let at = given;
+  try {
+    const path = locate(given);
+    at = path;
+    const log = open(path);
+    if (copyGiven === undefined) return { log, needsFold: false };
+    at = copyGiven;
+    const copyPath = locate(copyGiven);
+    at = copyPath;
+    if (copyPath === path) throw new RecoveryLogFault("log-replaced", copyPath);
+    const copy = open(copyPath);
+    at = path;
+    const { needsFold } = reconcileCopyOnOpen(log.db, copy.db, path, copyPath, {
+      countChanges,
+      settledChanges,
+    });
+    return { log, copy, needsFold };
+  } catch (error) {
+    closeAll(closes);
+    throw faultOf(error, at);
   }
 }
 
@@ -278,49 +323,17 @@ function copySupport(): CopySupport {
 
 /** Open a log that provisioning created, and refuse any other file. */
 export function openLogFile(given: string, options: SqliteLogOptions = {}) {
-  let path = given;
-  let connection: ReturnType<typeof connect> | undefined;
-  let copy:
-    | { path: string; connection: ReturnType<typeof connect> }
-    | undefined;
-  let foldDue = false;
+  const { log, copy, needsFold } = connectBoth(given, options.copyPath);
+  const { path, close, keeper, opened, wal, db: primary } = log;
+  const copyPath = copy?.path;
+  const copyDb = copy?.db;
+  const copyOpened = copy?.opened;
+  const copyWal = copy?.wal;
+  const db =
+    copyDb && copyPath ? mirroredDb(primary, copyDb, copyPath) : primary;
+  let foldDue = needsFold;
   /** Purged evidence still stands in the write-ahead log. */
   let evidenceLeft = false;
-  try {
-    path = locate(given);
-    connection = connect(path);
-    if (options.copyPath !== undefined) {
-      const copyPath = locate(options.copyPath);
-      if (copyPath === path)
-        throw new RecoveryLogFault("log-replaced", copyPath);
-      const copyConnection = connect(copyPath);
-      copy = { path: copyPath, connection: copyConnection };
-      const reconciled = reconcileCopyOnOpen(
-        connection.db,
-        copyConnection.db,
-        path,
-        copyPath,
-        { countChanges, settledChanges },
-      );
-      if (reconciled.needsFold) foldDue = true;
-    }
-  } catch (error) {
-    copy?.connection.close();
-    connection?.close();
-    throw faultOf(error, path);
-  }
-  const { close, keeper } = connection;
-  const opened = identity(path);
-  const copyPath = copy?.path;
-  const copyDb = copy?.connection.db;
-  const copyOpened = copyPath === undefined ? undefined : identity(copyPath);
-  const db =
-    copyDb && copyPath
-      ? mirroredDb(connection.db, copyDb, copyPath)
-      : connection.db;
-  const primary = connection.db;
-  const wal = walFlusher(path);
-  const copyWal = copyPath === undefined ? undefined : walFlusher(copyPath);
   let last: LastWrite | undefined;
   let stopped = false;
   let closing = false;
@@ -544,7 +557,17 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     requireInPlace();
   }
 
-  /** Commit what `run` accepts. A refusal rolls back. */
+  function requireDurable() {
+    observeLoopPass("storage.recovery-flush", () => rewriteWal(path));
+    if (copyPath !== undefined)
+      observeLoopPass("storage.recovery-copy-flush", () =>
+        rewriteWal(copyPath),
+      );
+  }
+
+  /** Commit the move of the fence, if `run` accepts it. A refusal rolls back.
+   * Every start does this before it relies on the log, and no Hub that still
+   * serves has a use for the write-ahead log as it left it from here on. */
   function commit<T>(
     expected: RecoveryFence,
     run: () => RecoveryResult<T>,
@@ -554,7 +577,9 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     try {
       const result = inTransaction("BEGIN IMMEDIATE", () => {
         files = mainFiles();
-        return decide(expected, run);
+        const result = decide(expected, run);
+        if (result.ok) requireDurable();
+        return result;
       });
       if (result.ok) requireSameFiles(files);
       return result;
@@ -711,7 +736,7 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     } finally {
       wal.close();
       copyWal?.close();
-      copy?.connection.close();
+      copy?.close();
       close();
     }
   }
