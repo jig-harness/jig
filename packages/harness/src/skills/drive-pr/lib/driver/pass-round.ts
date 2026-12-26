@@ -25,10 +25,12 @@ import {
   harnessOfProgram,
   type PermissionRequestScanner,
 } from "../../../../../../../plugin/shared/agent-harness/index.ts";
+import { guardClaudePass } from "../../../../shared/drive-pass-hook.ts";
 import {
   type InstalledPassGuardShims,
   installPassGuardShims,
 } from "../../../../shared/drive-pass-shim.ts";
+import { CLAUDE_CODE_RUNTIME } from "../../../../../../../plugin/shared/agent-harness/port.ts";
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
 import { currentIso } from "../../../../../../../plugin/shared/time.ts";
 import { runObservedPass } from "../driver-observation.ts";
@@ -143,6 +145,33 @@ function observePassOutput(harness: AgentHarness | null, options: RunOptions) {
   };
 }
 
+/** The result of a pass nothing was spawned for. */
+function notStarted(stderr: string): RoundPassResult {
+  return {
+    code: 2,
+    stdout: "",
+    stderr,
+    stderrTail: "",
+    timedOut: false,
+    spawnFailed: true,
+    bufferExceeded: false,
+    providerWall: null,
+    providerTransportReset: null,
+    permissionRequest: null,
+  };
+}
+
+/**
+ * Refuse a pass before its spawn. The reason goes to stderr here, matching
+ * `preparePassSpawn`, so callers that stop before spawning still surface why
+ * the pass could not start.
+ */
+function refusePass(reason: string): { ok: false; result: RoundPassResult } {
+  const message = `drive pass guard: refusing to spawn the pass — ${reason}`;
+  console.error(message);
+  return { ok: false, result: notStarted(`${message}\n`) };
+}
+
 function preparePassSpawn(
   argv: string[],
   harness: AgentHarness | null,
@@ -168,18 +197,7 @@ function preparePassSpawn(
     );
     return {
       ok: false,
-      result: {
-        code: 2,
-        stdout: "",
-        stderr: "",
-        stderrTail: "",
-        timedOut: false,
-        spawnFailed: true,
-        bufferExceeded: false,
-        providerWall: null,
-        providerTransportReset: null,
-        permissionRequest: null,
-      },
+      result: notStarted(""),
     };
   }
   env = { ...(env ?? baseEnv) };
@@ -201,7 +219,8 @@ export type PreparedRoundPass =
 
 /**
  * Prepare a pass for spawning: harness-adjusted argv and the pass-guard
- * shims, installed with the pass's final environment. Callers run this
+ * shims, installed with the pass's final environment, and for Claude Code one
+ * run of its turn-budget guard (`drive-pass-hook.ts`). Callers run this
  * BEFORE their final mailbox/claim checkpoint, not between it and the
  * spawn: installing the shims probes git synchronously (rev-parse, remotes
  * and one `remote get-url` per remote, each bounded to five seconds), and
@@ -223,31 +242,22 @@ export function prepareRoundPass(
     prepared.env ?? options.env ?? process.env,
     options.cwd ?? process.cwd(),
   );
-  if (!installed.ok) {
-    // Fail closed: a guarded POSIX pass whose process-boundary shims cannot
-    // be installed is never spawned with the guard silently disarmed — no
-    // signal says whether the pass's runtime armed a pre-tool hook. Report
-    // the refusal to stderr here, matching `preparePassSpawn`, so callers
-    // that stop before spawning still surface why the pass could not start.
-    const message = `drive pass guard: refusing to spawn the pass — ${installed.reason}`;
-    console.error(message);
-    return {
-      ok: false,
-      result: {
-        code: 2,
-        stdout: "",
-        stderr: `${message}\n`,
-        stderrTail: "",
-        timedOut: false,
-        spawnFailed: true,
-        bufferExceeded: false,
-        providerWall: null,
-        providerTransportReset: null,
-        permissionRequest: null,
-      },
-    };
+  // Fail closed: a guarded POSIX pass whose process-boundary shims cannot
+  // be installed, or whose turn-budget guard does not answer, is never
+  // spawned with the guard silently disarmed.
+  if (!installed.ok) return refusePass(installed.reason);
+  if (harness?.runtime !== CLAUDE_CODE_RUNTIME || installed.shimDir === null)
+    return { ok: true, argv: prepared.argv, harness, installed };
+  const guarded = guardClaudePass(prepared.argv, {
+    env: installed.env,
+    cwd: options.cwd ?? process.cwd(),
+    directory: installed.shimDir,
+  });
+  if (!guarded.ok) {
+    installed.cleanup();
+    return refusePass(guarded.failure.reason);
   }
-  return { ok: true, argv: prepared.argv, harness, installed };
+  return { ok: true, argv: guarded.value, harness, installed };
 }
 
 /**

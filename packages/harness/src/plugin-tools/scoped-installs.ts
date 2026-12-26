@@ -106,8 +106,11 @@ function userInstallPath(list: unknown): string | null {
 }
 
 /** Claude Code's project- and local-scope installs of the plugin. */
-export function scopedInstalls(program = "claude"): ScopedInstall[] {
-  return claudeScopedInstalls(json(program, ["plugin", "list", "--json"]));
+export function scopedInstalls(
+  program = "claude",
+  env?: Readonly<Record<string, string>>,
+): ScopedInstall[] {
+  return claudeScopedInstalls(json(program, ["plugin", "list", "--json"], env));
 }
 
 /** Says what an upgrade would do with each scoped install, changing nothing. */
