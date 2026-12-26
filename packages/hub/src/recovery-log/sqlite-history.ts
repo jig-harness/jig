@@ -55,19 +55,30 @@ export function holdsHistoryOf(
   const evidence = other.query<unknown, [string, string, number, string]>(
     "SELECT 1 FROM recovery_evidence WHERE instance_id=? AND object_id=? AND revision=? AND digest=?",
   );
+  const wentThrough = (checkpoints: string) =>
+    every<{ p: string; seq: number; digest: string }>(
+      one,
+      checkpoints,
+      ({ p, seq, digest }) =>
+        Boolean(
+          partition.get(instanceId, p) &&
+            (seq === 0 || entry.get(instanceId, p, seq, digest)),
+        ),
+    );
   const answers = [
     () =>
       fenceIsPrefix(readSingleCoordinator(one, onePath).fence, fence, false),
-    () =>
-      every<{ p: string; seq: number; digest: string }>(
-        one,
-        "SELECT p,seq,digest FROM anchor_head",
-        ({ p, seq, digest }) =>
-          Boolean(
-            partition.get(instanceId, p) &&
-              (seq === 0 || entry.get(instanceId, p, seq, digest)),
-          ),
-      ),
+    () => {
+      try {
+        return wentThrough("SELECT p,seq,digest FROM anchor_head");
+      } catch (error) {
+        if (faultOf(error, onePath).code !== "log-invalid") throw error;
+        // Without its heads, the last entry of each partition still tells.
+        return wentThrough(
+          "SELECT p,max(seq) AS seq,entry_digest AS digest FROM recovery_entry GROUP BY p",
+        );
+      }
+    },
     () =>
       every<{ object_id: string; through_rev: number }>(
         one,

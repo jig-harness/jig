@@ -636,3 +636,76 @@ test("beside a log that does not open, a copy that another program holds names n
   other.run("ROLLBACK");
   expect(refusalOfBoth().says).toContain("main.js rebuild-log");
 });
+
+test("a copy that counts its changes below zero never becomes a log", async () => {
+  await fillBoth();
+  harm(copyPath, "UPDATE log_home SET changes=-5");
+  const before = readFileSync(copyPath);
+  removeLog();
+  expectNeither(await rebuildRefusal("log-invalid"));
+  expect(readdirSync(directory).some((name) => name.startsWith("log."))).toBe(
+    false,
+  );
+  expect(readFileSync(copyPath).equals(before)).toBe(true);
+});
+
+test("a file whose format number is damaged still tells of what the other one lacks", async () => {
+  await fillBoth();
+  const older = readFileSync(path);
+  await appendWithEvidence("third");
+  removeLog(["-wal", "-shm", "-note"]);
+  writeFileSync(path, older);
+  noteChanged(path);
+  harm(copyPath, "UPDATE log_home SET changes=changes+1");
+  using db = new Database(copyPath);
+  db.run("PRAGMA user_version=9");
+  db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+  noteChanged(copyPath);
+  expectNeither(refusalOfBoth().says);
+});
+
+test("a log that lost its heads still tells by its entries what the copy lacks", async () => {
+  await fillBoth();
+  harm(
+    copyPath,
+    "UPDATE anchor_head SET seq=1,digest=(SELECT entry_digest FROM recovery_entry WHERE seq=1)",
+    "DELETE FROM recovery_entry WHERE seq=2",
+    "DELETE FROM recovery_evidence WHERE object_id='second'",
+  );
+  harm(path, "DELETE FROM recovery_evidence WHERE object_id='second'");
+  {
+    using db = new Database(path);
+    db.run("PRAGMA foreign_keys=OFF");
+    db.run("DROP TABLE anchor_head");
+    db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+  }
+  noteChanged(path);
+  expectNeither(refusalOfBoth().says);
+});
+
+test("a copy whose index misses an entry never becomes a log", async () => {
+  await fillBoth();
+  let page = 0;
+  {
+    using db = new Database(copyPath);
+    db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+    const [found] = db
+      .query(
+        "SELECT rootpage FROM sqlite_schema WHERE name='sqlite_autoindex_recovery_entry_2'",
+      )
+      .values();
+    page = Number(found?.[0]);
+  }
+  const bytes = readFileSync(copyPath);
+  // The last byte of the page's number of cells.
+  const at = (page - 1) * bytes.readUInt16BE(16) + 4;
+  expect(bytes[at]).toBe(2);
+  bytes[at] = 1;
+  writeFileSync(copyPath, bytes);
+  noteChanged(copyPath);
+  removeLog();
+  expectNeither(await rebuildRefusal("log-invalid"));
+  expect(readdirSync(directory).some((name) => name.startsWith("log."))).toBe(
+    false,
+  );
+});

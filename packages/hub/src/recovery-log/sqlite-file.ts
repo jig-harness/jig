@@ -294,7 +294,7 @@ function isUnusable(path: string): boolean {
 }
 
 /** Ask something of two files. One that cannot be read far enough tells of
- * nothing. */
+ * nothing. One whose format is damaged still tells of all that can be read. */
 function ask(
   one: string,
   other: string,
@@ -302,7 +302,6 @@ function ask(
 ): boolean {
   try {
     using db = new Database(one, { readonly: true });
-    verifyFormat(db, one);
     using beside = new Database(other, { readonly: true });
     return question(db, beside);
   } catch (error) {

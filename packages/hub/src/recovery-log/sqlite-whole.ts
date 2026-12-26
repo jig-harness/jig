@@ -72,9 +72,14 @@ const damagedRow = {
 /** Whether every row belongs to the one instance and has the types that the Hub
  * writes. The digests of the entries cover their own rows. */
 function rowsAreWhole(db: Database, instanceId: string): boolean {
-  const [home] = db.query("SELECT typeof(changes) FROM log_home").values();
   return (
-    home?.[0] === "integer" &&
+    Boolean(
+      db
+        .query(
+          "SELECT 1 FROM log_home WHERE typeof(changes)='integer' AND changes>=0",
+        )
+        .get(),
+    ) &&
     Object.entries(damagedRow).every(
       ([table, damaged]) =>
         !db
