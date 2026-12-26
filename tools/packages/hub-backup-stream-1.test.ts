@@ -7,6 +7,6 @@ import {
 
 test(
   "twenty-five backups beside a constant stream of writes all succeed or end as hub-busy and every backup restores, first Hub",
-  backUpBesideWrites,
+  () => backUpBesideWrites(),
   BACKUPS_TIMEOUT_MS,
 );

@@ -25,8 +25,15 @@ const BACKUPS = 25;
 // restore for each (sized like hub-restore.test.ts: base + 5 s each).
 export const BACKUPS_TIMEOUT_MS = 60_000 + BACKUPS * 5_000;
 
-/** Takes the backups beside the writes, kills the Hub and restores them. */
-export async function backUpBesideWrites() {
+/** The host and work writes that twenty-five backups take place beside. With as
+ * many again, the log is as long as the one that fifty backups leave: about
+ * 2,700 entries. */
+export const LONGER_LOG = { host: 450, work: 900 };
+
+/** Takes the backups beside the writes, kills the Hub and restores them. The
+ * writes `afterFirst` come between the first backup and the second, so that
+ * one restore replays them all without each of the others doing so too. */
+export async function backUpBesideWrites(afterFirst = { host: 0, work: 0 }) {
   await withProgram(
     async ({ cwd, config, clock, run, runBeside, serve, enrollment }) => {
       const logPath = join(dirname(config.databasePath), "recovery-log.sqlite");
@@ -83,7 +90,7 @@ export async function backUpBesideWrites() {
               config.instanceId,
             ).current();
             let writing = true;
-            let dirWrites = 0;
+            let hostWrites = 0;
             let workWrites = 0;
             const writerHost = (async () => {
               let seq = 1;
@@ -117,7 +124,7 @@ export async function backUpBesideWrites() {
                       ),
                     },
                   )();
-                  if (reply.status === 200) dirWrites++;
+                  if (reply.status === 200) hostWrites++;
                 } catch {
                   // Hub may stop at the end of the walk.
                 }
@@ -146,15 +153,20 @@ export async function backUpBesideWrites() {
             })();
 
             try {
+              const moreWrites = async (more: typeof LONGER_LOG) => {
+                const host = hostWrites + more.host;
+                const work = workWrites + more.work;
+                const until = performance.now() + 60_000;
+                while (
+                  (hostWrites < host || workWrites < work) &&
+                  performance.now() < until
+                )
+                  await Bun.sleep(20);
+                expect(hostWrites).toBeGreaterThanOrEqual(host);
+                expect(workWrites).toBeGreaterThanOrEqual(work);
+              };
               // Wait until both partitions are actively writing.
-              const readyAt = performance.now() + 10_000;
-              while (
-                (dirWrites < 5 || workWrites < 5) &&
-                performance.now() < readyAt
-              )
-                await Bun.sleep(20);
-              expect(dirWrites).toBeGreaterThanOrEqual(5);
-              expect(workWrites).toBeGreaterThanOrEqual(5);
+              await moreWrites({ host: 5, work: 5 });
 
               for (let k = 1; k <= BACKUPS; k++) {
                 const target = join(cwd, `busy-backup-${k}.sqlite`);
@@ -164,6 +176,7 @@ export async function backUpBesideWrites() {
                 if (result.exitCode === 0) {
                   expect(existsSync(target)).toBe(true);
                   succeeded.push(target);
+                  if (succeeded.length === 1) await moreWrites(afterFirst);
                 } else {
                   expect(result.stderr).toContain("hub-busy");
                   expect(result.stderr).not.toContain("recovery-unsafe");
