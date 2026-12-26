@@ -45,12 +45,13 @@ export function commandTimeoutMs(): number {
   return seconds * 1000;
 }
 
-/** Runs one tool command, in `cwd` when given; given `say`, prints it first. */
+/** Runs one tool command, in `cwd` and with `env` added to this environment when given; given `say`, prints it first. */
 export function run(
   command: string,
   args: string[],
   say?: Say,
   cwd?: string,
+  env?: Readonly<Record<string, string>>,
 ): string {
   say?.(
     `$ ${cwd === undefined ? "" : `(cd ${cwd}) `}${[command, ...args].join(" ")}`,
@@ -61,6 +62,7 @@ export function run(
     timeout,
     killSignal: "SIGKILL",
     ...(cwd === undefined ? {} : { cwd }),
+    ...(env === undefined ? {} : { env: { ...process.env, ...env } }),
   });
   if (result.error && code(result.error) === "ETIMEDOUT")
     throw new HarnessError(
@@ -74,8 +76,12 @@ export function run(
   return result.stdout;
 }
 
-export function json(command: string, args: string[]): unknown {
-  const output = run(command, args);
+export function json(
+  command: string,
+  args: string[],
+  env?: Readonly<Record<string, string>>,
+): unknown {
+  const output = run(command, args, undefined, undefined, env);
   try {
     return JSON.parse(output);
   } catch {

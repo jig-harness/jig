@@ -52,6 +52,7 @@ function toolChecks(
   at: Place,
   installed: Installed | undefined,
   why: string,
+  offline: boolean,
 ): DoctorCheck[] {
   if (installed === undefined) {
     const record = readRecord(at.recordPath, at.caller);
@@ -74,7 +75,7 @@ function toolChecks(
       program,
       program.status === "fail"
         ? skip(`plugin:${tool.id}`, `${tool.program} does not verify`)
-        : pluginCheck(tool, installed),
+        : pluginCheck(tool, installed, offline),
     ];
   });
 }
@@ -106,7 +107,7 @@ async function checksOf(
         fix: REINSTALL_FIX,
       };
   const why = "the installed harness does not verify";
-  const tools = toolChecks(at, installed, why);
+  const tools = toolChecks(at, installed, why, offline);
   const claude = tools.find((check) => check.id === "program:claude-code");
   return [
     harness,
@@ -118,7 +119,7 @@ async function checksOf(
       : [
           claude?.status === "fail"
             ? skip("plugin:claude:scopes", "claude-code does not verify")
-            : scopesCheck(installed.record),
+            : scopesCheck(installed.record, offline),
           ...commandChecks(home, installed.record),
           hookCheck(home, installed.record),
           ...(await passReachChecks(installed.record, { offline })),

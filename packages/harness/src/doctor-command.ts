@@ -11,7 +11,7 @@ import {
 import { PLUGIN_ID, json } from "./plugin-tools/harness-command.ts";
 import type { DoctorCheck } from "./gc/last-run.ts";
 import { codexHookState } from "./codex-hook.ts";
-import { check, message } from "./doctor-tool.ts";
+import { check, claudeAsked, message } from "./doctor-tool.ts";
 import { launcherDirectory, staleLauncherFiles } from "./launcher-copy.ts";
 import {
   belongsTo,
@@ -63,17 +63,20 @@ function scopedProblem(
  * exist, but `claude plugin update` without `--scope` picks the most specific
  * one, so a stale copy fails, as does one whose directory is gone.
  */
-export function scopesCheck(record: InstallationRecord): DoctorCheck {
+export function scopesCheck(
+  record: InstallationRecord,
+  offline = false,
+): DoctorCheck {
   const id = "plugin:claude:scopes";
   const claude = record.tools.find((tool) => tool.id === "claude-code");
   if (claude === undefined)
     return check(id, "skip", "claude-code is not among the recorded tools");
   try {
-    const scoped = scopedInstalls(claude.program);
+    const scoped = scopedInstalls(claude.program, claudeAsked(offline));
     if (scoped.length === 0)
       return check(id, "pass", "no project- or local-scope install");
     const user = claudeUserInstall(
-      json(claude.program, ["plugin", "list", "--json"]),
+      json(claude.program, ["plugin", "list", "--json"], claudeAsked(offline)),
     );
     const named = scoped.map((install) => {
       const where = directoryState(install.project);

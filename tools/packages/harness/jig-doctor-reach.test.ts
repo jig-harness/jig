@@ -7,6 +7,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -199,6 +200,47 @@ console.log(JSON.stringify(await passReachChecks(${JSON.stringify(record)}, ${JS
       },
     );
 
+    test.skipIf(process.getuid?.() === 0)(
+      "a link is followed to what refuses, and one that leads nowhere is not called denied",
+      async () => {
+        const home = homeWith("linked");
+        const vault = join(home, "vault");
+        mkdirSync(join(vault, "aws"), { recursive: true });
+        const link = (target: string, name: string) => {
+          rmSync(join(home, name), { recursive: true, force: true });
+          symlinkSync(target, join(home, name));
+        };
+        link("vault/aws", ".aws");
+        // A link to a link, whose `..` starts from where the first one leads.
+        mkdirSync(join(home, "deep", "er"), { recursive: true });
+        link("deep/er", "short");
+        link("../../vault/aws", "deep/er/second");
+        link("short/second", ".ssh");
+        link("nowhere", ".netrc");
+        link(".npmrc", ".npmrc");
+        // Refused on the way, while what it leads to opens by its own name.
+        mkdirSync(join(home, "shut"));
+        mkdirSync(join(home, "open"));
+        link("shut/../open", ".kube");
+        const closed = [vault, join(home, "shut")];
+        for (const folder of closed) chmodSync(folder, 0o000);
+        const of = await reach(home).finally(() => {
+          for (const folder of closed) chmodSync(folder, 0o700);
+        });
+        const detail = of("pass:claude-code:places")?.detail;
+        expect(detail).not.toContain("denied");
+        expect(detail).toStartWith("reachable: ~/.kube;");
+        expect(detail).toContain("~/.aws (its mode refuses");
+        expect(detail).toContain("~/.ssh (its mode refuses");
+        expect(detail).toContain("~/.npmrc (ELOOP)");
+        expect(detail).toMatch(/not there: [^;]*~\/\.netrc/);
+        const opened = await reach(home);
+        expect(opened("pass:claude-code:places")?.detail).toMatch(
+          /^reachable: ~\/\.aws, ~\/\.kube, ~\/\.ssh;/,
+        );
+      },
+    );
+
     test("a credential in the environment is named and its value is in no output", async () => {
       const of = await reach(homeWith("planted"), {
         env: {
@@ -329,7 +371,22 @@ describe.skipIf(
 
   test("names what a pass without a sandbox reaches, beside the exit code it gave before", async () => {
     const m = makeMachine(suite, "pass-reach");
-    await installMachine(suite, m);
+    // A Claude Code that notes what it was asked about its own traffic.
+    const claude = join(m.home, "claude");
+    const asked = join(m.home, "asked");
+    const listed = [
+      { id: "jig@jig", scope: "user", version: "1.0.0", enabled: true },
+    ].map((entry) => ({ ...entry, installPath: m.plugin }));
+    writeFileSync(
+      claude,
+      `#!/bin/sh\necho "\${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC-unset}" >> '${asked}'\necho '${JSON.stringify(listed)}'\n`,
+    );
+    chmodSync(claude, 0o755);
+    await installMachine(suite, m, suite.release, [
+      "--tool",
+      `claude-code=${m.plugin},${claude}`,
+    ]);
+    const asks = () => new Set(readFileSync(asked, "utf8").trim().split("\n"));
     const doctor = (extra: Record<string, string> = {}) =>
       runAs(suite, m, programOf(m), ["doctor", "--json"], extra, m.work);
     const before = await doctor();
@@ -362,6 +419,8 @@ describe.skipIf(
       detail: "reachable: EXAMPLE_API_TOKEN",
     });
     expect(of("pass:codex:network")).toBeDefined();
+    expect(asks()).toEqual(new Set(["unset"]));
+    rmSync(asked);
     const offline = await runAs(
       suite,
       m,
@@ -374,6 +433,8 @@ describe.skipIf(
     expect(offline.stdout).toMatch(
       /pass:codex:network\b.*could not be tested \(switched off\)/,
     );
+    expect(offline.stdout).toMatch(/pass\s+plugin:claude-code: /);
+    expect(readFileSync(asked, "utf8")).toBe("1\n1\n");
     const help = await runAs(
       suite,
       m,

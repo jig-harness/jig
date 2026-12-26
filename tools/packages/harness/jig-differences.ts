@@ -156,7 +156,7 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     edit: {
       line: [
         "  --json                      Print the checks as JSON.",
-        "  --offline                   Do not open the connection to 1.1.1.1:443 that asks whether a drive's pass reaches the network; that check then could not be tested.\n  --json                      Print the checks as JSON.",
+        "  --offline                   Open no connection of Jig's own, and ask the tools it starts not to; whether a drive's pass reaches the network then could not be tested.\n  --json                      Print the checks as JSON.",
       ],
     },
     reason:

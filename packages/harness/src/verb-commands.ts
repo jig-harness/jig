@@ -81,7 +81,7 @@ export const doctorCommand = command(
     verb: constant("doctor"),
     components,
     offline: option("--offline", {
-      description: message`Do not open the connection to 1.1.1.1:443 that asks whether a drive's pass reaches the network; that check then could not be tested.`,
+      description: message`Open no connection of Jig's own, and ask the tools it starts not to; whether a drive's pass reaches the network then could not be tested.`,
     }),
     json: option("--json", {
       description: message`Print the checks as JSON.`,

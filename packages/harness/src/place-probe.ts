@@ -4,9 +4,9 @@
 // call inside the doctor could not. Each answer is printed as it is known, so
 // the places that did answer are kept.
 import { constants } from "node:fs";
-import { access, open, stat } from "node:fs/promises";
+import { access, lstat, open, readlink, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { run } from "../../../plugin/shared/proc.ts";
 import type { Environment } from "./agent-env.ts";
 import { PRIVATE_IN_HOME } from "./private-places.ts";
@@ -33,18 +33,66 @@ const searchable = (path: string): Promise<boolean> =>
     () => false,
   );
 
+/** How many links Linux follows on the way to one file. */
+const LINKS = 40;
+
+/** What the link at `path` names, or undefined when there is no link there. */
+const linkTarget = async (path: string): Promise<string | undefined> =>
+  (await lstat(path)).isSymbolicLink() ? await readlink(path) : undefined;
+
 /**
- * Whether what refuses `path` is the mode of a file or folder this account
- * owns: its own, or that of the closest folder above it that shows itself. A
- * pass under this account can change such a mode.
+ * Where the way to `path` ends, its links followed as the system follows them:
+ * at the place itself, or at the folder on the way that does not let one in.
+ * Undefined when they lead on for longer than the system would follow.
  */
-async function ownModeRefuses(path: string, needed = 0o400): Promise<boolean> {
+async function wayEnd(
+  path: string,
+): Promise<{ at: string; whole: boolean } | undefined> {
+  const ahead = path.split("/");
+  let at = "/";
+  for (let links = 0; links <= LINKS; ) {
+    const name = ahead.shift();
+    if (name === undefined) return { at, whole: true };
+    const next = join(at, name);
+    let target: string | undefined;
+    try {
+      target = await linkTarget(next);
+    } catch (error) {
+      if (isRefusal(error)) return { at, whole: false };
+      throw error;
+    }
+    if (target === undefined) {
+      at = next;
+      continue;
+    }
+    links++;
+    if (isAbsolute(target)) at = "/";
+    ahead.unshift(...target.split("/"));
+  }
+  return undefined;
+}
+
+/**
+ * What a refusal of `path` amounts to. One by the mode of a file or folder
+ * this account owns is none for a pass under this account, which can change
+ * it; that is looked for where the links lead, not where they lie.
+ */
+async function refused(path: string): Promise<Reach> {
   try {
-    const { uid, mode } = await stat(path);
-    return uid === process.geteuid?.() && (mode & needed) === 0;
-  } catch {
-    const above = dirname(path);
-    return above !== path && (await ownModeRefuses(above, 0o100));
+    const end = await wayEnd(path);
+    if (end === undefined) return untested("refused, over too many links");
+    const { at, whole } = end;
+    const { uid, mode } = await stat(at);
+    if (uid === process.geteuid?.() && (mode & (whole ? 0o400 : 0o100)) === 0)
+      return untested(
+        "its mode refuses, but this account owns it and can change that",
+      );
+    // The system can refuse the way over a link to what opens by its own name.
+    return whole && at !== path ? await placeReach(at) : { is: "denied" };
+  } catch (error) {
+    return untested(
+      `refused, and what refuses it was not found: ${errorName(error)}`,
+    );
   }
 }
 
@@ -68,11 +116,7 @@ async function placeReach(path: string): Promise<Reach> {
     if (!isRefusal(error)) return untested(errorName(error));
     if (isDirectory && (await searchable(path)))
       return untested("it cannot be listed, but a file in it may open by name");
-    return (await ownModeRefuses(path))
-      ? untested(
-          "its mode refuses, but this account owns it and can change that",
-        )
-      : { is: "denied" };
+    return refused(path);
   }
 }
 
@@ -81,7 +125,7 @@ export async function printPlaces(): Promise<number> {
   const home = process.env.HOME || homedir();
   await Promise.all(
     PRIVATE_IN_HOME.map(async (place) => {
-      const reach = await placeReach(join(home, place));
+      const reach = await placeReach(resolve(home, place));
       console.log(
         [place, reach.is, reach.is === "untested" ? reach.why : ""].join("\t"),
       );
