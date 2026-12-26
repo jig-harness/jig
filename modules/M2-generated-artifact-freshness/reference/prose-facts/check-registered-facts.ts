@@ -41,11 +41,19 @@
 // disagrees; 2 the registry cannot be read or does not parse, a fact's
 // source cannot be derived (a `files` glob that matches nothing is a wrong
 // path, not an empty set; a command that fails, times out or prints no
-// integer, or one past 2^53), or a
-// prose file cannot be read or is empty.
+// integer, or one past 2^53), a prose file cannot be read or is empty, or
+// reading and searching the Markdown files exceeds the 60-second limit (in
+// which case the file being read is named and no partial findings are printed).
 //
 // Usage: check-registered-facts.ts [--root <dir>] <registry.yaml> <prose-file>...
 import { resolve } from "node:path";
+import { isMainThread } from "node:worker_threads";
+import {
+  type BoundedMarkdownOptions,
+  formatBoundedMarkdownFailure,
+  runBoundedMarkdown,
+  runMarkdownWorker,
+} from "../../../../lib/bounded-markdown.ts";
 import { runShell } from "../../../../lib/bounded-shell.ts";
 import { cli } from "../../../../lib/cli.ts";
 import {
@@ -345,7 +353,65 @@ async function deriveAll(
   return derived;
 }
 
-async function main(args: string[]): Promise<number> {
+export interface ProseFileEntry {
+  path: string;
+  shown: string;
+  repo: string;
+}
+
+export function proseEntries(
+  root: string,
+  files: readonly string[],
+): ProseFileEntry[] {
+  return files.map((shown) => {
+    const path = resolve(root, shown);
+    return { path, shown, repo: repoPath(root, path) };
+  });
+}
+
+export function forEachProseFile(
+  files: readonly ProseFileEntry[],
+  onFile: (index: number) => void,
+  visit: (content: string, repo: string) => void,
+): string | undefined {
+  for (let i = 0; i < files.length; i++) {
+    onFile(i);
+    const entry = files[i];
+    if (!entry) continue;
+    const content = readProse(entry.path, entry.shown);
+    if (content instanceof Error) return content.message;
+    visit(content, entry.repo);
+  }
+  return undefined;
+}
+
+interface ScanWorkInput {
+  facts: Array<[Fact, number]>;
+  files: ProseFileEntry[];
+}
+
+interface ScanWorkOutput {
+  stated: number;
+  findings: Finding[];
+}
+
+runMarkdownWorker<ScanWorkInput, ScanWorkOutput>(RULE, (input, onFile) => {
+  const derived = new Map<Fact, number>(input.facts);
+  const findings: Finding[] = [];
+  let stated = 0;
+  const inputError = forEachProseFile(input.files, onFile, (content, repo) => {
+    const result = scanProse(content, derived, repo);
+    stated += result.stated;
+    findings.push(...result.findings);
+  });
+  if (inputError !== undefined) return { kind: "input", message: inputError };
+  return { kind: "ok", value: { stated, findings } };
+});
+
+export async function checkRegisteredFacts(
+  args: string[],
+  options?: BoundedMarkdownOptions,
+): Promise<number> {
   const { root, registryPath, proseFiles } = parseArgs(args);
   let facts: Fact[];
   try {
@@ -355,16 +421,17 @@ async function main(args: string[]): Promise<number> {
   }
   const derived = await deriveAll(facts, root);
   if (derived instanceof Error) return couldNotCheck(RULE, derived.message);
-  const findings: Finding[] = [];
-  let stated = 0;
-  for (const prose of proseFiles) {
-    const path = resolve(root, prose);
-    const content = readProse(path, prose);
-    if (content instanceof Error) return couldNotCheck(RULE, content.message);
-    const result = scanProse(content, derived, repoPath(root, path));
-    stated += result.stated;
-    findings.push(...result.findings);
-  }
+  const entries = proseEntries(root, proseFiles);
+  const outcome = await runBoundedMarkdown<ScanWorkInput, ScanWorkOutput>(
+    new URL(import.meta.url),
+    RULE,
+    { facts: [...derived.entries()], files: entries },
+    entries.map((entry) => entry.repo),
+    options,
+  );
+  if (!outcome.ok)
+    return couldNotCheck(RULE, formatBoundedMarkdownFailure(outcome));
+  const { stated, findings } = outcome.value;
   for (const [fact, value] of derived)
     console.log(
       `${RULE}: ${fact.id} derives to ${value} from ${describe(fact)}`,
@@ -379,4 +446,5 @@ async function main(args: string[]): Promise<number> {
   return 0;
 }
 
-if (import.meta.main) cli(() => main(process.argv.slice(2)));
+if (isMainThread && import.meta.main)
+  cli(() => checkRegisteredFacts(process.argv.slice(2)));

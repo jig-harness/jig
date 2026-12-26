@@ -1,6 +1,29 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  assertFaultWorkersExitTwo,
+  assertSignalsLeaveNoProcess,
+  calibrateSmallSlowBatch,
+  copyRecordDependencies,
+  copyShippedLib,
+  goneWithin,
+  runScriptCall,
+  slowParserCodeMarkdown,
+  slowPostParserLintMarkdown,
+  spawnScriptCall,
+  survivingDescendants,
+  writeFaultWorkers,
+} from "../../../../lib/test-helpers/markdown-limit-fixtures.ts";
 import {
   DEFAULT_NOUNS,
   lintProse,
@@ -179,3 +202,208 @@ test("parseNouns lowers case and drops comments, blanks and repeats", () => {
   ]).toEqual(["recipes", "guides"]);
   expect(parseNouns("# nothing\n").size).toBe(0);
 });
+
+const repoRoot = join(import.meta.dir, "../../../..");
+const cliPath = join(repoRoot, "lib/cli.ts");
+const factsGate = join(import.meta.dir, "check-registered-facts.ts");
+const boundedTemp = mkdtempSync(join(tmpdir(), "jig-lint-counts-limit-"));
+afterAll(() => rmSync(boundedTemp, { recursive: true, force: true }));
+const faultWorkers = writeFaultWorkers(join(boundedTemp, "fault-workers"));
+
+function runBounded(
+  args: string[],
+  options: { limitMs?: number; workerUrl?: string },
+  cwd: string,
+  env?: Record<string, string | undefined>,
+) {
+  return runScriptCall({
+    scriptPath: gate,
+    exportName: "lintDerivableCounts",
+    cliPath,
+    callArgs: [args, options],
+    cwd,
+    env,
+  });
+}
+
+test("1 MiB stalled Markdown exits 2 within limit + 5 s, names the file, and prints no partial findings", async () => {
+  const dir = mkdtempSync(join(boundedTemp, "slow-parser-"));
+  cpSync(fixture, dir, { recursive: true });
+  mkdirSync(join(dir, "docs"), { recursive: true });
+  writeFileSync(join(dir, "docs/slow.md"), slowParserCodeMarkdown());
+  const limitMs = 1_000;
+  const result = await runBounded(
+    ["tallies.md", "docs/slow.md"],
+    { limitMs },
+    dir,
+  );
+  expectSpawnExit(result, 2);
+  expect(result.elapsedMs).toBeLessThan(limitMs + 5_000);
+  expect(result.stderr).toContain(
+    "derivable-count: could not check: reading the Markdown files took longer than 1 s; stopped in docs/slow.md; give the check fewer files per run",
+  );
+  expect(result.stderr).not.toContain("tallies.md");
+  expect(result.stdout).toBe("");
+  expect(await goneWithin(result.pid, 5_000)).toBe(true);
+  expect(await survivingDescendants(result.pid)).toEqual([]);
+}, 20_000);
+
+test("post-parser stall exits 2 within limit + 5 s and names the file", async () => {
+  const dir = mkdtempSync(join(boundedTemp, "slow-post-"));
+  cpSync(fixture, dir, { recursive: true });
+  mkdirSync(join(dir, "docs"), { recursive: true });
+  writeFileSync(join(dir, "docs/post-slow.md"), slowPostParserLintMarkdown());
+  const limitMs = 1_000;
+  const result = await runBounded(
+    ["tallies.md", "docs/post-slow.md"],
+    { limitMs },
+    dir,
+  );
+  expectSpawnExit(result, 2);
+  expect(result.elapsedMs).toBeLessThan(limitMs + 5_000);
+  expect(result.stderr).toContain(
+    "derivable-count: could not check: reading the Markdown files took longer than 1 s; stopped in docs/post-slow.md; give the check fewer files per run",
+  );
+  expect(result.stderr).not.toContain("tallies.md");
+  expect(result.stdout).toBe("");
+}, 20_000);
+
+test("many small crafted files pass alone and hit the shared limit together", async () => {
+  const batch = calibrateSmallSlowBatch("code");
+  const dir = mkdtempSync(join(boundedTemp, "many-"));
+  cpSync(fixture, dir, { recursive: true });
+  mkdirSync(join(dir, "many"), { recursive: true });
+  const files: string[] = [];
+  for (let i = 0; i < batch.count; i++) {
+    const rel = `many/small-${i}.md`;
+    writeFileSync(join(dir, rel), batch.content);
+    files.push(rel);
+  }
+  const single = await runBounded(
+    [files[0] ?? ""],
+    { limitMs: batch.limitMs },
+    dir,
+  );
+  expectSpawnExit(single, 0);
+
+  const combined = await runBounded(files, { limitMs: batch.limitMs }, dir);
+  expectSpawnExit(combined, 2);
+  expect(combined.elapsedMs).toBeLessThan(batch.limitMs + 5_000);
+  expect(combined.stderr).toMatch(
+    /derivable-count: could not check: reading the Markdown files took longer than .+ s; stopped in many\/small-\d+\.md; give the check fewer files per run/,
+  );
+}, 30_000);
+
+test("worker throw or exit without an answer gives exit 2, never 0", async () => {
+  await assertFaultWorkersExitTwo(
+    (workerUrl) =>
+      runBounded(["constraints.md"], { limitMs: 5_000, workerUrl }, fixture),
+    faultWorkers,
+    "derivable-count",
+    "constraints.md",
+  );
+}, 20_000);
+
+test("ordinary long output past 100 KiB keeps every finding intact", () => {
+  const dir = mkdtempSync(join(boundedTemp, "long-"));
+  writeFileSync(join(dir, "many-tallies.md"), "6 passes here\n".repeat(1_200));
+  const result = Bun.spawnSync([process.execPath, gate, "many-tallies.md"], {
+    cwd: dir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expectSpawnExit(result, 1);
+  const stderr = result.stderr.toString();
+  expect(stderr.length).toBeGreaterThan(100_000);
+  const lines = stderr
+    .trim()
+    .split("\n")
+    .filter((line) => line.includes("[derivable-count]"));
+  expect(lines).toHaveLength(1_200);
+}, 20_000);
+
+test("no process is left after SIGTERM or SIGKILL while reading Markdown", async () => {
+  const dir = mkdtempSync(join(boundedTemp, "kill-"));
+  cpSync(fixture, dir, { recursive: true });
+  await assertSignalsLeaveNoProcess(
+    (ready) =>
+      spawnScriptCall({
+        scriptPath: gate,
+        exportName: "lintDerivableCounts",
+        cliPath,
+        callArgs: [
+          ["constraints.md"],
+          { limitMs: 30_000, workerUrl: faultWorkers.stallReadyUrl },
+        ],
+        cwd: dir,
+        env: { JIG_TEST_READY_FILE: ready },
+      }),
+    dir,
+  );
+}, 30_000);
+
+test("adopter copy with lib/ and no node_modules finds the Worker and enforces the limit", async () => {
+  const adopter = mkdtempSync(join(tmpdir(), "jig adopter lint "));
+  try {
+    copyShippedLib(repoRoot, join(adopter, "lib"));
+    copyRecordDependencies(repoRoot, adopter);
+    const scriptDir = join(
+      adopter,
+      "modules/M2-generated-artifact-freshness/reference/prose-facts",
+    );
+    mkdirSync(scriptDir, { recursive: true });
+    const copiedFacts = join(scriptDir, "check-registered-facts.ts");
+    const copiedLint = join(scriptDir, "lint-derivable-counts.ts");
+    cpSync(factsGate, copiedFacts);
+    cpSync(gate, copiedLint);
+    const copiedFixture = join(adopter, "fixture");
+    cpSync(fixture, copiedFixture, { recursive: true });
+    mkdirSync(join(copiedFixture, "docs"), { recursive: true });
+    writeFileSync(
+      join(copiedFixture, "docs/slow.md"),
+      slowParserCodeMarkdown(),
+    );
+
+    expect(existsSync(join(adopter, "node_modules"))).toBe(false);
+    expect(existsSync(join(adopter, "package.json"))).toBe(false);
+
+    const pass = Bun.spawnSync(
+      [process.execPath, copiedLint, "constraints.md"],
+      { cwd: copiedFixture, stdout: "pipe", stderr: "pipe" },
+    );
+    expectSpawnExit(pass, 0, "adopter pass");
+
+    const reg = Bun.spawnSync(
+      [
+        process.execPath,
+        copiedLint,
+        "--registry",
+        "facts.yaml",
+        "registered.md",
+      ],
+      { cwd: copiedFixture, stdout: "pipe", stderr: "pipe" },
+    );
+    expectSpawnExit(reg, 0, "adopter registered");
+
+    const tally = Bun.spawnSync([process.execPath, copiedLint, "tallies.md"], {
+      cwd: copiedFixture,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expectSpawnExit(tally, 1, "adopter tallies");
+    expect(tally.stderr.toString()).toContain("[derivable-count]");
+
+    const timedOut = await runScriptCall({
+      scriptPath: copiedLint,
+      exportName: "lintDerivableCounts",
+      cliPath: join(adopter, "lib/cli.ts"),
+      callArgs: [["docs/slow.md"], { limitMs: 1_000 }],
+      cwd: copiedFixture,
+    });
+    expectSpawnExit(timedOut, 2, "adopter timeout");
+    expect(timedOut.elapsedMs).toBeLessThan(6_000);
+    expect(timedOut.stderr).toContain("stopped in docs/slow.md");
+  } finally {
+    rmSync(adopter, { recursive: true, force: true });
+  }
+}, 30_000);

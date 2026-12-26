@@ -63,13 +63,19 @@ Every check exits 0 when it found nothing, 1 on a finding, and 2 when it
 could not decide: a usage error, an unreadable input, a registry that does
 not parse, a fact whose source cannot be derived. An empty prose file is
 undecided (2) for the registry check and the lint;
-`check-stated-counts.ts` reads it as stating no count and exits 0. Findings print as
+`check-stated-counts.ts` reads it as stating no count and exits 0. For
+`check-registered-facts.ts` and `lint-derivable-counts.ts`, all Markdown
+files in one run share a 60-second reading and search limit (any registry
+`command:` entries finish first, under their own limit). When that limit
+passes, or reading fails, the script names the file it was reading, prints no
+partial findings and exits 2; pass fewer files per run when a large set needs
+more time. Findings print as
 `file:line: [rule] problem` and `fix: remedy` lines, and under GitHub Actions
 also as annotations ([`lib/findings.ts`](../../../../lib/findings.ts)).
 
-The scripts import helpers from the Jig repository's `lib/` (`cli.ts`,
-`files.ts`, `findings.ts`), so run them from a pinned Jig checkout or vendor
-`lib/` beside them, as the toolchain note in
+The scripts import helpers from the Jig repository's `lib/`
+(`bounded-markdown.ts`, `cli.ts`, `files.ts`, `findings.ts`), so run them
+from a pinned Jig checkout or vendor `lib/` beside them, as the toolchain note in
 [M1's mappings](../../../M1-gates-enforcement-ladder/mappings.md) describes.
 
 ## The registry

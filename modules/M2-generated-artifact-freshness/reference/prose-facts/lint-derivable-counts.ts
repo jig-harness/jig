@@ -30,22 +30,31 @@
 // (one per line, `#` comments) replaces it with the repository's own.
 //
 // Exit codes: 0 no finding; 1 a finding; 2 a prose file cannot be read or is
-// empty, the nouns file or the registry cannot be read or holds nothing.
+// empty, the nouns file or the registry cannot be read or holds nothing, or
+// reading and searching the Markdown files exceeds the 60-second limit (in
+// which case the file being read is named and no partial findings are printed).
 //
 // Usage: lint-derivable-counts.ts [--nouns <file>] [--registry <facts.yaml>] <prose-file>...
-import { resolve } from "node:path";
+import { isMainThread } from "node:worker_threads";
+import {
+  type BoundedMarkdownOptions,
+  formatBoundedMarkdownFailure,
+  runBoundedMarkdown,
+  runMarkdownWorker,
+} from "../../../../lib/bounded-markdown.ts";
 import { cli } from "../../../../lib/cli.ts";
 import { blankCode, readRegularFile } from "../../../../lib/files.ts";
 import {
   couldNotCheck,
   type Finding,
-  repoPath,
   reportFindings,
 } from "../../../../lib/findings.ts";
 import {
+  forEachProseFile,
+  type ProseFileEntry,
   parseRegistry,
   phrasingPattern,
-  readProse,
+  proseEntries,
 } from "./check-registered-facts.ts";
 
 /** An argument this lint was given that it cannot use. */
@@ -306,36 +315,59 @@ function loadNouns(path: string | undefined): Set<string> | Error {
   return nouns.size ? nouns : new Error(`${path} names no noun`);
 }
 
-/** The patterns of every registered phrasing, none without a registry, or why not. */
-function loadRegistered(path: string | undefined): RegExp[] | Error {
+/** Every registered phrasing, validated, none without a registry, or why not. */
+function loadRegisteredPhrasings(path: string | undefined): string[] | Error {
   if (!path) return [];
   try {
-    return parseRegistry(readRegularFile(path)).flatMap((fact) =>
-      fact.phrasings.map(phrasingPattern),
+    const phrasings = parseRegistry(readRegularFile(path)).flatMap(
+      (fact) => fact.phrasings,
     );
+    for (const phrasing of phrasings) phrasingPattern(phrasing);
+    return phrasings;
   } catch (error) {
     return new Error(`${path}: ${reason(error)}`);
   }
 }
 
-function main(args: string[]): number {
+interface LintWorkInput {
+  nouns: string[];
+  registeredPhrasings: string[];
+  files: ProseFileEntry[];
+}
+
+runMarkdownWorker<LintWorkInput, Finding[]>(RULE, (input, onFile) => {
+  const nouns = new Set(input.nouns);
+  const registered = input.registeredPhrasings.map(phrasingPattern);
+  const findings: Finding[] = [];
+  const inputError = forEachProseFile(input.files, onFile, (content, repo) => {
+    findings.push(...lintProse(content, repo, nouns, registered));
+  });
+  if (inputError !== undefined) return { kind: "input", message: inputError };
+  return { kind: "ok", value: findings };
+});
+
+export async function lintDerivableCounts(
+  args: string[],
+  options?: BoundedMarkdownOptions,
+): Promise<number> {
   const { nounsPath, registryPath, files } = parseArgs(args);
   const nouns = loadNouns(nounsPath);
   if (nouns instanceof Error) return couldNotCheck(RULE, nouns.message);
-  const registered = loadRegistered(registryPath);
-  if (registered instanceof Error)
-    return couldNotCheck(RULE, registered.message);
-  const root = process.cwd();
-  const findings: Finding[] = [];
-  for (const file of files) {
-    const content = readProse(file);
-    if (content instanceof Error) return couldNotCheck(RULE, content.message);
-    findings.push(
-      ...lintProse(content, repoPath(root, resolve(file)), nouns, registered),
-    );
-  }
-  if (findings.length) {
-    reportFindings(findings);
+  const registeredPhrasings = loadRegisteredPhrasings(registryPath);
+  if (registeredPhrasings instanceof Error)
+    return couldNotCheck(RULE, registeredPhrasings.message);
+  const entries = proseEntries(process.cwd(), files);
+  const outcome = await runBoundedMarkdown<LintWorkInput, Finding[]>(
+    new URL(import.meta.url),
+    RULE,
+    { nouns: [...nouns], registeredPhrasings, files: entries },
+    entries.map((entry) => entry.repo),
+    options,
+  );
+  if (!outcome.ok)
+    return couldNotCheck(RULE, formatBoundedMarkdownFailure(outcome));
+  if (outcome.value.length) {
+    reportFindings(outcome.value);
     return 1;
   }
   console.log(
@@ -344,4 +376,5 @@ function main(args: string[]): number {
   return 0;
 }
 
-if (import.meta.main) cli(() => main(process.argv.slice(2)));
+if (isMainThread && import.meta.main)
+  cli(() => lintDerivableCounts(process.argv.slice(2)));
