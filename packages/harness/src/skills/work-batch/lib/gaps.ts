@@ -27,6 +27,8 @@ import {
   batchableSizeOf,
   type Excluded,
   isKnownAreaOrTaxonomyLabel,
+  isSizeScreenUnchecked,
+  markSizeScreenUnchecked,
   sanitizeForDisplay,
   soloFlagOf,
 } from "./eligibility.ts";
@@ -65,7 +67,11 @@ function lacksSize(issue: PoolIssue, policy: BatchPolicy): boolean {
 
 /** The facets an issue lacks, and only when setting them could batch it. */
 function missingOf(issue: PoolIssue, policy: BatchPolicy): GapFacet[] {
-  if (policy.facets && issue.unavailableFacets?.includes("size")) return [];
+  if (
+    policy.facets &&
+    (issue.unavailableFacets?.includes("size") || isSizeScreenUnchecked(issue))
+  )
+    return [];
   const missing: GapFacet[] = [];
   if (issue.priority === 0) missing.push("priority");
   if (lacksSize(issue, policy)) missing.push("size");
@@ -257,11 +263,7 @@ export type BatchScreenAllowance = ReturnType<typeof batchScreenAllowance>;
 function screenCheckWarning(
   failed: ReadonlyArray<{ identifier: string; message: string }>,
 ): string {
-  const shown = failed
-    .slice(0, 5)
-    .map((f) => sanitizeForDisplay(f.identifier))
-    .join(", ");
-  const more = failed.length > 5 ? ` and ${failed.length - 5} more` : "";
+  const shown = failed.map((f) => sanitizeForDisplay(f.identifier)).join(", ");
   const reasons = [
     ...new Set(
       failed.map(
@@ -275,7 +277,7 @@ function screenCheckWarning(
       : `${reasons.slice(0, 2).join("; ")}; and ${reasons.length - 2} more error(s)`;
   const noun =
     failed.length === 1 ? "its edit screen offers" : "their edit screens offer";
-  return `screen check failed for ${shown}${more} (${detail}); whether ${noun} size is unknown`;
+  return `screen check failed for ${shown} (${detail}); whether ${noun} size is unknown`;
 }
 
 /** Check only the fields whose absence can lead to advice about batching. */
@@ -300,7 +302,7 @@ export async function batchScreens(
           identifier: issue.identifier,
           message: err instanceof Error ? err.message : String(err),
         });
-        out.push(issue);
+        out.push(markSizeScreenUnchecked(issue));
       }
     }
     return out;

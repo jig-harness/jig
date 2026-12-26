@@ -9,7 +9,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Defect } from "../../../../plugin/shared/errors.ts";
-import { run } from "../../../../packages/harness/src/skills/work-batch/candidates.ts";
+import {
+  renderTable,
+  run,
+} from "../../../../packages/harness/src/skills/work-batch/candidates.ts";
 import {
   batchScreenAllowance,
   batchScreens,
@@ -133,13 +136,27 @@ describe("the pool, by the size facet", () => {
     expect(p.excluded).toEqual([
       expect.objectContaining({
         identifier: "ENG-11",
-        reason: { kind: "not-batchable-size", size: null },
+        reason: {
+          kind: "not-batchable-size",
+          size: null,
+          screenUnchecked: true,
+        },
       }),
       expect.objectContaining({
         identifier: "ENG-12",
         reason: { kind: "not-batchable-size", size: null, unavailable: true },
       }),
     ]);
+    const firstExcluded = p.excluded[0];
+    expect(firstExcluded).toBeDefined();
+    if (firstExcluded !== undefined) {
+      expect(describeReason(firstExcluded.reason, F)).toContain(
+        "edit screen could not be checked",
+      );
+      expect(describeReason(firstExcluded.reason, F)).not.toContain(
+        "set one of",
+      );
+    }
     expect(p.warnings).toEqual([expect.stringContaining("ENG-11")]);
     expect(p.warnings[0]).toContain("500 Internal Server Error");
   });
@@ -199,35 +216,85 @@ describe("the pool, by the size facet", () => {
     const p = await run(tracker, catalog(), F, "billing", opts(), root());
     expect(ids(p.candidates)).toEqual(["ENG-1"]);
     expect(p.labellingGaps.map((g) => [g.identifier, g.missing])).toEqual([
-      ["ENG-2", ["size"]],
       ["ENG-4", ["size"]],
     ]);
     expect(p.warnings).toEqual([expect.stringContaining("ENG-2")]);
     expect(p.warnings[0]).toContain("403 Forbidden");
   });
 
-  it("caps listed keys, deduplicates errors, and sanitizes control characters when many screen lookups fail", async () => {
-    const tracker = fakeTracker([]);
-    const issues = Array.from({ length: 6 }, (_, i) =>
-      faceted(`ENG-${i + 1}`, { size: null, nativeType: "Bug" }),
-    );
-    tracker.unavailableFacets = async (_type, _facets, key) => {
-      if (key === "ENG-2") throw new Error("502\nBad\u001b[31m Gateway");
-      throw new Error("500 Internal Server Error");
-    };
-    const warnings: string[] = [];
-    const checked = await batchScreens(
-      tracker,
-      F,
-      issues,
-      batchScreenAllowance(),
-      warnings,
-    );
-    expect(checked).toHaveLength(6);
-    expect(warnings).toEqual([
-      "screen check failed for ENG-1, ENG-2, ENG-3, ENG-4, ENG-5 and 1 more (500 Internal Server Error; 502Bad[31m Gateway); whether their edit screens offer size is unknown",
-    ]);
-  });
+  for (const count of [6, 12]) {
+    it(`names all ${count} unreadable-screen issues in the warning, sanitizes errors, and gives none ordinary gap advice`, async () => {
+      const unreadable = Array.from({ length: count }, (_, i) =>
+        faceted(`ENG-${i + 11}`, {
+          size: null,
+          priority: i === count - 1 ? 0 : 2,
+          nativeType: "Bug",
+        }),
+      );
+      const tracker = fakeTracker([
+        faceted("ENG-1"),
+        faceted("ENG-4", { size: null, nativeType: "Task" }),
+        ...unreadable,
+      ]);
+      tracker.unavailableFacets = async (_type, _facets, key) => {
+        if (key === "ENG-4") return [];
+        if (key === "ENG-12") throw new Error("502\nBad\u001b[31m Gateway");
+        throw new Error("500 Internal Server Error");
+      };
+      const p = await run(tracker, catalog(), F, "billing", opts(), root());
+      expect(ids(p.candidates)).toEqual(["ENG-1"]);
+      expect(p.labellingGaps.map((g) => [g.identifier, g.missing])).toEqual([
+        ["ENG-4", ["size"]],
+      ]);
+      const expectedKeys = unreadable.map((i) => i.identifier).join(", ");
+      expect(p.warnings).toEqual([
+        `screen check failed for ${expectedKeys} (500 Internal Server Error; 502Bad[31m Gateway); whether their edit screens offer size is unknown`,
+      ]);
+      const table = renderTable(p, F);
+      const gapsSection = table.slice(
+        table.indexOf("Labelling gaps"),
+        table.indexOf("WARNING:"),
+      );
+      expect(gapsSection).toContain("ENG-4");
+      for (const issue of unreadable) {
+        expect(gapsSection).not.toContain(issue.identifier);
+        expect(p.warnings[0]).toContain(issue.identifier);
+      }
+    });
+
+    it(`names all ${count} unreadable-screen epic children and holds each back without ordinary size-setting advice`, async () => {
+      const epic = faceted("ENG-9", {
+        labels: [...base, "epic"],
+        isEpic: true,
+      });
+      const unreadable = Array.from({ length: count }, (_, i) =>
+        faceted(`ENG-${i + 11}`, { size: null, nativeType: "Bug" }),
+      );
+      const tracker = fakeTracker([epic], {
+        children: {
+          "ENG-9": [faceted("ENG-10"), ...unreadable],
+        },
+      });
+      tracker.unavailableFacets = async () => {
+        throw new Error("500 Internal Server Error");
+      };
+      const p = await run(tracker, catalog(), F, "ENG-9", opts(), root());
+      expect(ids(p.candidates)).toEqual(["ENG-10"]);
+      expect(p.excluded).toHaveLength(count);
+      const table = renderTable(p, F);
+      for (const issue of unreadable) {
+        expect(p.warnings[0]).toContain(issue.identifier);
+        const held = p.excluded.find((e) => e.identifier === issue.identifier);
+        expect(held?.reason).toEqual({
+          kind: "not-batchable-size",
+          size: null,
+          screenUnchecked: true,
+        });
+      }
+      expect(table).not.toContain("set one of");
+      expect(table).not.toContain("and 1 more");
+    });
+  }
 
   it("rethrows Defect from screen lookups on both epic and area proposals instead of turning a bug into a warning", async () => {
     const epic = faceted("ENG-9", { labels: [...base, "epic"], isEpic: true });
