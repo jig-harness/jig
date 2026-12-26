@@ -1,4 +1,10 @@
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { nameProcess } from "../../packages/dispatcher/src/host/process.ts";
@@ -22,6 +28,35 @@ function assertInstalledUnitFiles(
     const name = file ? basename(resolve(file)) : "";
     if (name !== unit && name !== `${unit}.d`)
       throw new Defect(`Invalid installed unit path for ${unit}: ${file}`);
+  }
+}
+
+function leaseRecord(
+  unit: string,
+  pid: string,
+  identity: string,
+  unitFiles: readonly string[],
+): string {
+  return `${JSON.stringify({
+    unit,
+    pid,
+    identity,
+    unitFiles: unitFiles.map((file) => resolve(file)),
+  })}\n`;
+}
+
+function hasOwnLease(lease: string, expected: string): boolean {
+  try {
+    const info = lstatSync(lease);
+    return (
+      info.isFile() &&
+      info.size === Buffer.byteLength(expected) &&
+      readFileSync(lease, "utf8") === expected
+    );
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    throw error;
   }
 }
 
@@ -49,8 +84,9 @@ export function startGuardedUnit(
   start: (dependencies: string[]) => void,
 ): Disposable {
   assertPackageTestUnit(unit);
-  const unitFiles = files.installedUnitFiles ?? [];
-  assertInstalledUnitFiles(unit, unitFiles);
+  const rawUnitFiles = files.installedUnitFiles ?? [];
+  assertInstalledUnitFiles(unit, rawUnitFiles);
+  const unitFiles = rawUnitFiles.map((file) => resolve(file));
   const existing = Bun.spawnSync(
     ["systemctl", "--user", "show", "-p", "LoadState", "--value", "--", unit],
     { timeout: 10_000 },
@@ -64,10 +100,19 @@ export function startGuardedUnit(
   if (!owner) throw new Defect("Cannot identify the package test process");
 
   const guard = guardName(unit);
-  const lease = join(files.directory, `.${guard}`);
-  const release = () => rmSync(lease, { force: true });
+  const lease = resolve(join(files.directory, `.${guard}`));
+  const program = resolve(files.program ?? files.directory);
+  const expectedLease = leaseRecord(
+    unit,
+    String(owner.pid),
+    owner.start,
+    unitFiles,
+  );
+  const release = () => {
+    if (hasOwnLease(lease, expectedLease)) rmSync(lease, { force: true });
+  };
   let guardStarted = false;
-  writeFileSync(lease, "", { flag: "wx" });
+  writeFileSync(lease, expectedLease, { flag: "wx" });
   try {
     const started = Bun.spawnSync(
       [
@@ -75,7 +120,9 @@ export function startGuardedUnit(
         "--user",
         "--quiet",
         "--collect",
-        "--service-type=exec",
+        "--service-type=notify",
+        "-p",
+        "NotifyAccess=all",
         "--expand-environment=no",
         `--unit=${guard}`,
         `--setenv=HOME=${process.env.HOME}`,
@@ -88,7 +135,7 @@ export function startGuardedUnit(
         owner.start,
         unit,
         lease,
-        files.program ?? files.directory,
+        program,
         ...unitFiles,
       ],
       { timeout: 10_000 },
@@ -103,7 +150,7 @@ export function startGuardedUnit(
           timeout: 10_000,
         },
       ).exitCode === 0;
-    if (!existsSync(lease) || !guardActive)
+    if (!hasOwnLease(lease, expectedLease) || !guardActive)
       throw new Defect("Package test unit lost its owner during setup");
     return { [Symbol.dispose]: release };
   } catch (error) {
@@ -118,20 +165,39 @@ if (import.meta.main) {
   const [, , pid, identity, unit, lease, program, ...unitFiles] = process.argv;
   if (!pid || !identity || !unit || !lease || !program)
     throw new Defect("Missing package test unit owner arguments");
+  if (!/^[1-9]\d*$/.test(pid))
+    throw new Defect(`Invalid package test unit owner pid: ${pid}`);
   assertPackageTestUnit(unit);
   assertInstalledUnitFiles(unit, unitFiles);
   if (basename(resolve(lease)) !== `.${guardName(unit)}`)
     throw new Defect(`Invalid package test unit lease path for ${unit}`);
-  try {
-    while (
-      existsSync(lease) &&
-      existsSync(program) &&
-      nameProcess(Number(pid))?.start === identity
-    ) {
-      await Bun.sleep(200);
+  const expectedLease = leaseRecord(unit, pid, identity, unitFiles);
+  if (!hasOwnLease(lease, expectedLease)) {
+    console.error(
+      `Refusing to stop or remove ${unit}: no matching lease for this run at ${lease}`,
+    );
+    process.exitCode = 1;
+  } else {
+    try {
+      if (process.env.NOTIFY_SOCKET) {
+        const notified = Bun.spawnSync(["systemd-notify", "--ready"], {
+          timeout: 5_000,
+        });
+        if (notified.exitCode !== 0)
+          throw new Defect(
+            `Failed to notify systemd readiness for ${unit}: ${notified.stderr.toString().trim()}`,
+          );
+      }
+      while (
+        hasOwnLease(lease, expectedLease) &&
+        existsSync(program) &&
+        nameProcess(Number(pid))?.start === identity
+      ) {
+        await Bun.sleep(200);
+      }
+    } finally {
+      if (hasOwnLease(lease, expectedLease)) rmSync(lease, { force: true });
+      removeInstalledUnit(unit, unitFiles);
     }
-  } finally {
-    rmSync(lease, { force: true });
-    removeInstalledUnit(unit, unitFiles);
   }
 }

@@ -5,14 +5,16 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   expectSpawnExit,
   expectSpawnExitNot,
 } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { nameProcess } from "../../packages/dispatcher/src/host/process.ts";
 import { eventually, hasUserManager } from "./dispatcher-host-fixture.ts";
 import {
   fixtureUnitLimits,
@@ -448,6 +450,282 @@ test.skipIf(!hasUserManager)(
         systemctl("stop", "--", u);
         systemctl("reset-failed", "--", u);
       }
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+  15_000,
+);
+
+test.skipIf(!hasUserManager)(
+  "monitor refuses to stop or remove a unit without this run's lease",
+  async () => {
+    const directory = mkdtempSync(join(tmpdir(), "jig-unit-owner-nolease-"));
+    const unit = `jig-first-run-${crypto.randomUUID()}.service`;
+    const otherUnit = `jig-first-run-${crypto.randomUUID()}.service`;
+    const guard = unit.replace(/\.service$/, "-owner.service");
+    const lease = join(directory, `.${guard}`);
+    const program = join(directory, "dispatcher");
+    const harmlessFile = join(directory, unit);
+    writeFileSync(program, "exec /bin/sleep 60\n");
+    writeFileSync(harmlessFile, "keep");
+    const active = (u: string) =>
+      systemctl("is-active", "--quiet", "--", u).exitCode === 0;
+    const owner = nameProcess(process.pid);
+    if (!owner) throw new Error("Cannot identify current test process");
+    try {
+      const up = Bun.spawnSync([
+        "systemd-run",
+        "--user",
+        "--quiet",
+        "--collect",
+        "--service-type=exec",
+        `--unit=${unit}`,
+        ...fixtureUnitLimits.flatMap((property) => ["-p", property]),
+        "/bin/sleep",
+        "60",
+      ]);
+      expectSpawnExit(up, 0, "start harmless unit");
+      expect(active(unit)).toBe(true);
+
+      // Valid UUID unit name and valid lease basename, but no lease file exists.
+      for (const extra of [[harmlessFile], []]) {
+        const cli = Bun.spawnSync(
+          [
+            process.execPath,
+            "--no-install",
+            "--no-env-file",
+            monitor,
+            String(owner.pid),
+            owner.start,
+            unit,
+            lease,
+            program,
+            ...extra,
+          ],
+          { cwd: directory, timeout: 10_000 },
+        );
+        expect(active(unit)).toBe(true);
+        expect(existsSync(harmlessFile)).toBe(true);
+        expectSpawnExitNot(cli, 0, "refuse monitor without lease");
+        expect(cli.stderr.toString()).toContain("Refusing to stop or remove");
+        expect(cli.stderr.toString()).toContain(unit);
+      }
+
+      // Empty, wrong-unit, wrong-owner, or wrong-files lease must also be refused untouched.
+      const wrongLeases = [
+        "",
+        `${JSON.stringify({ unit: otherUnit, pid: String(owner.pid), identity: owner.start, unitFiles: [resolve(harmlessFile)] })}\n`,
+        `${JSON.stringify({ unit, pid: String(owner.pid), identity: "mismatch", unitFiles: [resolve(harmlessFile)] })}\n`,
+        `${JSON.stringify({ unit, pid: String(owner.pid), identity: owner.start, unitFiles: [] })}\n`,
+      ];
+      for (const content of wrongLeases) {
+        writeFileSync(lease, content);
+        const cli = Bun.spawnSync(
+          [
+            process.execPath,
+            "--no-install",
+            "--no-env-file",
+            monitor,
+            String(owner.pid),
+            owner.start,
+            unit,
+            lease,
+            program,
+            harmlessFile,
+          ],
+          { cwd: directory, timeout: 10_000 },
+        );
+        expect(active(unit)).toBe(true);
+        expect(existsSync(harmlessFile)).toBe(true);
+        expect(existsSync(lease)).toBe(true);
+        expect(readFileSync(lease, "utf8")).toBe(content);
+        expectSpawnExitNot(cli, 0, "refuse monitor with mismatched lease");
+        expect(cli.stderr.toString()).toContain("Refusing to stop or remove");
+      }
+      // A symlink at the lease path must also be refused even if its target holds matching JSON.
+      const targetLease = join(directory, "symlink-target-lease");
+      const matchingPayload = `${JSON.stringify({ unit, pid: String(owner.pid), identity: owner.start, unitFiles: [resolve(harmlessFile)] })}\n`;
+      writeFileSync(targetLease, matchingPayload);
+      rmSync(lease, { force: true });
+      symlinkSync(targetLease, lease);
+      const symCli = Bun.spawnSync(
+        [
+          process.execPath,
+          "--no-install",
+          "--no-env-file",
+          monitor,
+          String(owner.pid),
+          owner.start,
+          unit,
+          lease,
+          program,
+          harmlessFile,
+        ],
+        { cwd: directory, timeout: 10_000 },
+      );
+      expect(active(unit)).toBe(true);
+      expect(existsSync(harmlessFile)).toBe(true);
+      expect(existsSync(targetLease)).toBe(true);
+      expectSpawnExitNot(symCli, 0, "refuse symlink lease");
+      expect(symCli.stderr.toString()).toContain("Refusing to stop or remove");
+    } finally {
+      systemctl("stop", "--", unit, guard);
+      systemctl("reset-failed", "--", unit, guard);
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+  15_000,
+);
+
+test.skipIf(!hasUserManager)(
+  "collects monitor and files when setup dies between lease and start",
+  async () => {
+    const units = userUnitsDir();
+    if (!units) throw new Error("No user systemd runtime directory");
+    const directory = mkdtempSync(join(tmpdir(), "jig-unit-owner-midsetup-"));
+    const unit = `jig-first-run-${crypto.randomUUID()}.service`;
+    const guard = unit.replace(/\.service$/, "-owner.service");
+    const lease = join(directory, `.${guard}`);
+    const program = join(directory, "main.js");
+    const readyFile = join(directory, "written");
+    const unitFile = join(units, unit);
+    const dropIn = join(units, `${unit}.d`);
+    writeFileSync(program, "console.log(1);\n");
+
+    const setupScript = join(directory, "mid-setup.ts");
+    writeFileSync(
+      setupScript,
+      [
+        'import { mkdirSync, writeFileSync } from "node:fs";',
+        'import { join } from "node:path";',
+        `import { fixtureUnitLimits, startGuardedUnit } from ${JSON.stringify(monitor)};`,
+        "const [unit, directory, program, unitFile, dropIn, readyFile] = process.argv.slice(-6);",
+        "using _owner = startGuardedUnit(",
+        "  unit,",
+        "  { directory, program, installedUnitFiles: [unitFile, dropIn] },",
+        "  (dependencies) => {",
+        "    mkdirSync(dropIn, { recursive: true });",
+        "    writeFileSync(",
+        '      join(dropIn, "test.conf"),',
+        '      ["[Unit]", ...dependencies, "CollectMode=inactive-or-failed", "[Service]", ...fixtureUnitLimits, ""].join("\\n"),',
+        "    );",
+        "    writeFileSync(",
+        "      unitFile,",
+        '      ["[Unit]", "Description=mid-setup death fixture", "[Service]", "ExecStart=/bin/sleep 60", ""].join("\\n"),',
+        "    );",
+        '    Bun.spawnSync(["systemctl", "--user", "daemon-reload"]);',
+        '    writeFileSync(readyFile, "ready");',
+        "    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20_000);",
+        "  },",
+        ");",
+      ].join("\n"),
+    );
+
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "--no-env-file",
+        setupScript,
+        unit,
+        directory,
+        program,
+        unitFile,
+        dropIn,
+        readyFile,
+      ],
+      { cwd: directory, stderr: "inherit" },
+    );
+
+    // Also test monitor starting after owner already died while its lease exists.
+    const deadOwner = Bun.spawn([
+      process.execPath,
+      "-e",
+      "await Bun.sleep(20_000)",
+    ]);
+    const deadIdentity = nameProcess(deadOwner.pid);
+    if (!deadIdentity) throw new Error("Cannot identify short-lived owner");
+    deadOwner.kill("SIGKILL");
+    await deadOwner.exited;
+    const deadUnit = `jig-first-run-${crypto.randomUUID()}.service`;
+    const deadGuard = deadUnit.replace(/\.service$/, "-owner.service");
+    const deadLease = join(directory, `.${deadGuard}`);
+    const deadUnitFile = join(units, deadUnit);
+    const deadDropIn = join(units, `${deadUnit}.d`);
+
+    try {
+      await eventually(
+        "unit files written before start",
+        () => existsSync(readyFile),
+        5_000,
+      );
+      expect(existsSync(unitFile)).toBe(true);
+      expect(existsSync(dropIn)).toBe(true);
+      child.kill("SIGKILL");
+      await child.exited;
+      expect(child.signalCode).toBe("SIGKILL");
+
+      await eventually(
+        "mid-setup monitor, lease, and installed files to be cleaned",
+        () =>
+          !existsSync(lease) &&
+          !existsSync(unitFile) &&
+          !existsSync(dropIn) &&
+          unitProperty(unit, "LoadState") === "not-found" &&
+          unitProperty(guard, "LoadState") === "not-found",
+        5_000,
+      );
+
+      mkdirSync(deadDropIn, { recursive: true });
+      writeFileSync(
+        join(deadDropIn, "test.conf"),
+        "[Unit]\nCollectMode=inactive-or-failed\n",
+      );
+      writeFileSync(deadUnitFile, "[Service]\nExecStart=/bin/sleep 60\n");
+      writeFileSync(
+        deadLease,
+        `${JSON.stringify({
+          unit: deadUnit,
+          pid: String(deadIdentity.pid),
+          identity: deadIdentity.start,
+          unitFiles: [resolve(deadUnitFile), resolve(deadDropIn)],
+        })}\n`,
+      );
+      const cli = Bun.spawnSync(
+        [
+          process.execPath,
+          "--no-install",
+          "--no-env-file",
+          monitor,
+          String(deadIdentity.pid),
+          deadIdentity.start,
+          deadUnit,
+          deadLease,
+          program,
+          deadUnitFile,
+          deadDropIn,
+        ],
+        { cwd: directory, timeout: 10_000 },
+      );
+      expectSpawnExit(
+        cli,
+        0,
+        "monitor cleans leased files after owner already died",
+      );
+      expect(existsSync(deadLease)).toBe(false);
+      expect(existsSync(deadUnitFile)).toBe(false);
+      expect(existsSync(deadDropIn)).toBe(false);
+    } finally {
+      child.kill("SIGKILL");
+      await child.exited;
+      for (const u of [unit, guard, deadUnit, deadGuard]) {
+        systemctl("stop", "--", u);
+        systemctl("reset-failed", "--", u);
+      }
+      rmSync(unitFile, { force: true });
+      rmSync(dropIn, { recursive: true, force: true });
+      rmSync(deadUnitFile, { force: true });
+      rmSync(deadDropIn, { recursive: true, force: true });
+      systemctl("daemon-reload");
       rmSync(directory, { recursive: true, force: true });
     }
   },
