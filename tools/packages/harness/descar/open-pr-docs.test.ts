@@ -175,10 +175,6 @@ describe("open-pr-docs", () => {
     ["cannot be read first", [err("HTTP 502"), ok("base-1\n")]],
     ["cannot be read again", [ok("base-1\n"), err("HTTP 502")]],
     [
-      "is gone on the second read",
-      [ok("base-1\n"), err("gh: Not Found (HTTP 404)")],
-    ],
-    [
       "is held back by a rate limit",
       [err("gh: API rate limit exceeded for installation (HTTP 403)")],
     ],
@@ -236,6 +232,35 @@ describe("open-pr-docs", () => {
           /#3.*incomplete census/,
         );
       }
+    },
+  );
+
+  it.each(refusals)(
+    "goes on, saying so, when GitHub refuses the base branch after the pages: %s",
+    (_, refusal) => {
+      const api = pages([...source, "docs/past-the-first-page.md"]);
+      const r = runner({
+        list: cut(101),
+        api,
+        tips: [ok("base-1\n"), refusal],
+      });
+      const notes: string[] = [];
+      expect(openPrDocs("docs", r, process.cwd(), notes)).toEqual([
+        "docs/past-the-first-page.md",
+      ]);
+      expect(notes).toHaveLength(1);
+      expect(notes[0]).toMatch(
+        /#3.*base branch main.*could not be checked.*Contents read on octo\/repo/,
+      );
+      const pushed = runner({
+        list: cut(101),
+        api,
+        now: state("head-new", "main", 101),
+        tips: [ok("base-1\n"), refusal],
+      });
+      expect(() => openPrDocs("docs", pushed, process.cwd(), [])).toThrow(
+        /#3.*incomplete census/,
+      );
     },
   );
 

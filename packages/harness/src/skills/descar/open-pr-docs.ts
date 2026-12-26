@@ -264,16 +264,16 @@ function allFiles(pr: OpenPr, runner: Runner, notes: string[]): string[] {
     pr.baseRefName,
     pr.changedFiles,
   ]);
-  if (
-    now.status !== 0 ||
-    now.stdout.trim() !== listed ||
-    tip === null ||
-    (tip !== REFUSED && baseTip(pr, runner, host, repository) !== tip)
-  )
+  const changed =
+    now.status !== 0 || now.stdout.trim() !== listed || tip === null;
+  // A refusal, before or after the pages, leaves the pull request's own answer.
+  const again =
+    changed || tip === REFUSED ? tip : baseTip(pr, runner, host, repository);
+  if (changed || again === null || (again !== REFUSED && again !== tip))
     throw new CensusError(
       `pull request #${pr.number} changed while its file list was read, or could not be read again; aborting rather than scoping against an incomplete census: run again`,
     );
-  if (tip === REFUSED)
+  if (again === REFUSED)
     notes.push(
       `pull request #${pr.number}: GitHub refused to show its base branch ${String(pr.baseRefName)}, so whether it moved while the file list was read could not be checked; its head, base name and file count were the same before and after. Contents read on ${repository} allows that check.`,
     );
