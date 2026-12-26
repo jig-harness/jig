@@ -11,16 +11,12 @@ import { dirname, join, resolve } from "node:path";
 import { isMainThread } from "node:worker_threads";
 import {
   type BoundedMarkdownOptions,
+  runBoundedFindings,
   runMarkdownWorker,
 } from "../lib/bounded-markdown.ts";
 import { cli } from "../lib/cli.ts";
 import { markdownFiles, readRegularFile } from "../lib/files.ts";
-import {
-  couldNotCheck,
-  type Finding,
-  repoPath,
-  runBoundedFindings,
-} from "../lib/findings.ts";
+import { couldNotCheck, type Finding, repoPath } from "../lib/findings.ts";
 import { decode, markdownLinks } from "../lib/markdown-links.ts";
 
 const RULE = "md-links";

@@ -1,21 +1,19 @@
 import { afterAll, expect, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   assertAdopterTimeout,
   assertExactLongFindings,
   assertFaultWorkersExitTwo,
-  assertManySmallExceedsSharedLimit,
+  assertProseFactsSmallBatch,
   assertScriptSignalsLeaveNoProcess,
   assertTimeoutResult,
   assertTimeoutWithCi,
+  createProseFactsHarness,
   prepareProseFactsAdopter,
-  runScriptCall,
   slowParserCodeMarkdown,
   slowPostParserFactsMarkdown,
-  writeFaultWorkers,
 } from "../../../../lib/test-helpers/markdown-limit-fixtures.ts";
 import {
   type Fact,
@@ -468,31 +466,27 @@ test("scanProse masks code spans in Unicode-folded, full-reference, and 999-byte
 
 const repoRoot = join(import.meta.dir, "../../../..");
 const cliPath = join(repoRoot, "lib/cli.ts");
-const boundedTemp = mkdtempSync(join(tmpdir(), "jig-reg-facts-limit-"));
-afterAll(() => rmSync(boundedTemp, { recursive: true, force: true }));
-const faultWorkers = writeFaultWorkers(join(boundedTemp, "fault-workers"));
-
-function runBounded(
-  args: string[],
-  options: { limitMs?: number; workerUrl?: string },
-  cwd: string,
-  env?: Record<string, string | undefined>,
-) {
-  return runScriptCall({
-    scriptPath: gate,
-    exportName: "checkRegisteredFacts",
-    cliPath,
-    callArgs: [args, options],
-    cwd,
-    env,
-  });
-}
+const {
+  tempDir: boundedTemp,
+  faultWorkers,
+  runBounded,
+  copyFixtureWithDoc,
+  cleanup: cleanupBounded,
+} = createProseFactsHarness(
+  gate,
+  "checkRegisteredFacts",
+  cliPath,
+  "jig-reg-facts-limit-",
+);
+afterAll(cleanupBounded);
 
 test("1 MiB stalled Markdown exits 2 within limit + 5 s, names the file, and prints no partial findings", async () => {
-  const dir = mkdtempSync(join(boundedTemp, "slow-parser-"));
-  cpSync(fixture, dir, { recursive: true });
-  mkdirSync(join(dir, "docs"), { recursive: true });
-  writeFileSync(join(dir, "docs/slow.md"), slowParserCodeMarkdown());
+  const dir = copyFixtureWithDoc(
+    fixture,
+    "slow-parser-",
+    "docs/slow.md",
+    slowParserCodeMarkdown(),
+  );
   const limitMs = 1_000;
   await assertTimeoutWithCi(
     (env) =>
@@ -512,10 +506,12 @@ test("1 MiB stalled Markdown exits 2 within limit + 5 s, names the file, and pri
 }, 20_000);
 
 test("post-parser stall exits 2 within limit + 5 s and names the file", async () => {
-  const dir = mkdtempSync(join(boundedTemp, "slow-post-"));
-  cpSync(fixture, dir, { recursive: true });
-  mkdirSync(join(dir, "docs"), { recursive: true });
-  writeFileSync(join(dir, "docs/post-slow.md"), slowPostParserFactsMarkdown());
+  const dir = copyFixtureWithDoc(
+    fixture,
+    "slow-post-",
+    "docs/post-slow.md",
+    slowPostParserFactsMarkdown(),
+  );
   const limitMs = 1_000;
   await assertTimeoutResult(
     await runBounded(
@@ -533,24 +529,12 @@ test("post-parser stall exits 2 within limit + 5 s and names the file", async ()
 }, 20_000);
 
 test("many small crafted files pass alone and hit the shared limit together", async () => {
-  const dir = mkdtempSync(join(boundedTemp, "many-"));
-  cpSync(fixture, dir, { recursive: true });
-  mkdirSync(join(dir, "many"), { recursive: true });
-  await assertManySmallExceedsSharedLimit({
-    kind: "code",
+  await assertProseFactsSmallBatch({
+    tempDir: boundedTemp,
+    fixtureDir: fixture,
     rule: "registered-fact",
-    runSingle: (content, limitMs) => {
-      writeFileSync(join(dir, "many/small-0.md"), content);
-      return runBounded(["facts.yaml", "many/small-0.md"], { limitMs }, dir);
-    },
-    runMany: (count, content, limitMs) => {
-      const files = Array.from({ length: count }, (_, i) => {
-        const rel = `many/small-${i}.md`;
-        writeFileSync(join(dir, rel), content);
-        return rel;
-      });
-      return runBounded(["facts.yaml", ...files], { limitMs }, dir);
-    },
+    prefixArgs: ["facts.yaml"],
+    runBounded,
   });
 }, 30_000);
 

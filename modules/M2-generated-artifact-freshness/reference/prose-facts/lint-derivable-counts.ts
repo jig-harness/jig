@@ -39,15 +39,12 @@
 import { isMainThread } from "node:worker_threads";
 import {
   type BoundedMarkdownOptions,
+  runBoundedFindings,
   runMarkdownWorker,
 } from "../../../../lib/bounded-markdown.ts";
 import { cli } from "../../../../lib/cli.ts";
 import { blankCode, readRegularFile } from "../../../../lib/files.ts";
-import {
-  couldNotCheck,
-  type Finding,
-  runBoundedFindings,
-} from "../../../../lib/findings.ts";
+import { couldNotCheck, type Finding } from "../../../../lib/findings.ts";
 import {
   forEachProseFile,
   type ProseFileEntry,

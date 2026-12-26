@@ -8,6 +8,12 @@ import {
   Worker,
   workerData,
 } from "node:worker_threads";
+import {
+  couldNotCheck,
+  type Finding,
+  finishFindings,
+  isFindingList,
+} from "./findings.ts";
 
 /** Total time one check run may spend reading and searching its Markdown files. */
 export const MARKDOWN_READ_LIMIT_MS = 60_000;
@@ -396,4 +402,26 @@ export function formatBoundedMarkdownFailure(
   const target =
     outcome.file !== undefined ? outcome.file : "the Markdown files";
   return `reading ${target} failed: ${outcome.message}`;
+}
+
+/** Run a bounded Markdown check returning `Finding[]`, report findings or `okMessage`, and return its exit code. */
+export async function runBoundedFindings<Input>(
+  workerUrl: URL | string,
+  rule: string,
+  input: Input,
+  files: readonly string[],
+  okMessage: string,
+  options?: BoundedMarkdownOptions,
+): Promise<number> {
+  const outcome = await runBoundedMarkdown<Input, Finding[]>(
+    workerUrl,
+    rule,
+    input,
+    files,
+    isFindingList,
+    options,
+  );
+  if (!outcome.ok)
+    return couldNotCheck(rule, formatBoundedMarkdownFailure(outcome));
+  return finishFindings(outcome.value, okMessage);
 }

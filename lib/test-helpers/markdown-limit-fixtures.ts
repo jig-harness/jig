@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  rmSync,
   readdirSync,
   statSync,
   writeFileSync,
@@ -559,4 +560,80 @@ export async function assertScriptSignalsLeaveNoProcess(
       }),
     dir,
   );
+}
+
+/** Create a temp directory, fault workers, and typed runner for a prose-facts script test suite. */
+export function createProseFactsHarness(
+  scriptPath: string,
+  exportName: string,
+  cliPath: string,
+  tempPrefix: string,
+) {
+  const tempDir = mkdtempSync(join(tmpdir(), tempPrefix));
+  const faultWorkers = writeFaultWorkers(join(tempDir, "fault-workers"));
+  const runBounded = (
+    args: string[],
+    options: { limitMs?: number; workerUrl?: string },
+    cwd: string,
+    env?: Record<string, string | undefined>,
+  ) =>
+    runScriptCall({
+      scriptPath,
+      exportName,
+      cliPath,
+      callArgs: [args, options],
+      cwd,
+      env,
+    });
+  const copyFixtureWithDoc = (
+    fixtureDir: string,
+    prefix: string,
+    docRelPath: string,
+    content: string,
+  ) => {
+    const dir = mkdtempSync(join(tempDir, prefix));
+    cpSync(fixtureDir, dir, { recursive: true });
+    mkdirSync(join(dir, "docs"), { recursive: true });
+    writeFileSync(join(dir, docRelPath), content);
+    return dir;
+  };
+  const cleanup = () => rmSync(tempDir, { recursive: true, force: true });
+  return { tempDir, faultWorkers, runBounded, copyFixtureWithDoc, cleanup };
+}
+
+/** Verify one calibrated small Markdown file passes while a batch exceeds the shared limit for prose-facts scripts. */
+export async function assertProseFactsSmallBatch(opts: {
+  tempDir: string;
+  fixtureDir: string;
+  rule: string;
+  prefixArgs: readonly string[];
+  runBounded: (
+    args: string[],
+    options: { limitMs?: number },
+    cwd: string,
+  ) => Promise<ScriptRunResult>;
+}): Promise<void> {
+  const dir = mkdtempSync(join(opts.tempDir, "many-"));
+  cpSync(opts.fixtureDir, dir, { recursive: true });
+  mkdirSync(join(dir, "many"), { recursive: true });
+  await assertManySmallExceedsSharedLimit({
+    kind: "code",
+    rule: opts.rule,
+    runSingle: (content, limitMs) => {
+      writeFileSync(join(dir, "many/small-0.md"), content);
+      return opts.runBounded(
+        [...opts.prefixArgs, "many/small-0.md"],
+        { limitMs },
+        dir,
+      );
+    },
+    runMany: (count, content, limitMs) => {
+      const files = Array.from({ length: count }, (_, i) => {
+        const rel = `many/small-${i}.md`;
+        writeFileSync(join(dir, rel), content);
+        return rel;
+      });
+      return opts.runBounded([...opts.prefixArgs, ...files], { limitMs }, dir);
+    },
+  });
 }
