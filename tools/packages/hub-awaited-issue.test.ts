@@ -1,7 +1,11 @@
 // Scope: a listed author's merge that names a tracker issue the Hub has not
 // read: it waits for that issue instead of being followed up for itself.
 import { expect, test } from "bun:test";
-import type { WorkShowReply } from "../../packages/protocol/src/contract/entry.ts";
+import type {
+  ViewerBatchReply,
+  ViewerSnapshotReply,
+  WorkShowReply,
+} from "../../packages/protocol/src/contract/entry.ts";
 import {
   FOREIGN_REPO_ID,
   LINEAR_PARTITION,
@@ -57,12 +61,20 @@ const asked = (on: Adoption, operation: string) =>
 const issueOf = (on: Adoption) =>
   on.store().adoptedMergeSource(PULL_WORK)?.issue;
 
-async function reasonOf(on: Adoption) {
+async function allowWorkRead(on: Adoption) {
   await on.hub.admin.allowViewer({
     ...terms,
     repositories: [REPO],
     capabilities: ["work.read"],
   });
+}
+
+async function reasonOf(on: Adoption) {
+  await allowWorkRead(on);
+  return shownReason(on);
+}
+
+async function shownReason(on: Adoption) {
   const { status, payload } = await ask(
     on.hub,
     "feed",
@@ -172,6 +184,51 @@ test("Work shows a real unread key once the tracker names its prefix", async () 
   });
   expect(on.isTaken()).toBe(false);
   expect(await reasonOf(on)).toContain("Its follow-up waits for ENG-42");
+});
+
+test("connected Work refreshes its reason when only the tracker key changes", async () => {
+  await using on = await openLinear();
+  await on.look();
+  on.reads.answer("JigLinearIssueNumber", () => success({ team: null }));
+  await on.sees({
+    more: { ...botMerge(on.at(1)), title: "Read UTF-8 (ENG-42)" },
+  });
+  await allowWorkRead(on);
+  const before = await ask(
+    on.hub,
+    "feed",
+    "/feed/snapshot",
+    asAlice,
+    frame("viewer.snapshot", { views: ["work"] }),
+  );
+  expect(before.status).toBe(200);
+  const { cursor } =
+    before.payload as unknown as ViewerSnapshotReply["payload"];
+  expect(await shownReason(on)).toContain(
+    "If that is an issue of this repository",
+  );
+
+  const serial = on.store().feedPosition(on.scratch.clock.now()).serial;
+  on.reads.answer("JigLinearIssueNumber", () => numbered());
+  on.scratch.advance(660_000);
+  await on.look();
+  expect(on.isTaken()).toBe(false);
+  expect(asked(on, "JigLinearIssue")).toBe(0);
+  expect(on.store().feedPosition(on.scratch.clock.now()).serial).toBe(serial);
+
+  const { status, payload } = await ask(
+    on.hub,
+    "feed",
+    "/feed/changes",
+    asAlice,
+    frame("viewer.changes", { cursor }),
+  );
+  expect(status).toBe(200);
+  expect(await shownReason(on)).toContain("Its follow-up waits for ENG-42");
+  expect(payload as unknown as ViewerBatchReply["payload"]).toMatchObject({
+    reset: true,
+    cursor: null,
+  });
 });
 
 test("a merge that waits is shown to a person and costs few reads", async () => {

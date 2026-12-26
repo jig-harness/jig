@@ -37,6 +37,15 @@ export interface FeedQuery {
   readonly repoId: string | null;
   readonly activeWork?: boolean;
 }
+export const queryOf = (
+  { views, repoFilter }: ViewerSnapshotRequest["payload"],
+  activeWork = false,
+): FeedQuery => ({
+  ...(activeWork && views.includes("work") ? { activeWork } : {}),
+  views: [...new Set(views)].sort((a, b) => a.localeCompare(b)),
+  repoId: repoFilter ?? null,
+});
+
 export interface FeedRead {
   readonly nowMs: number;
   readonly position: FeedPosition;

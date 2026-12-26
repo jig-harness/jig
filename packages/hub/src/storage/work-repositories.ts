@@ -1,5 +1,6 @@
 // Forge work belongs to a repository partition. Tracker work carries an
 // association to a native repository in the row itself.
+import { createHash } from "node:crypto";
 import { type SQL, sql } from "drizzle-orm/sql";
 import type { TrackerKeys } from "./awaited-issue.ts";
 import type { SourceItemView } from "./source-model.ts";
@@ -30,6 +31,18 @@ export function trackerKeysOf(
       return binding.trackerKeys?.();
   }
   return undefined;
+}
+
+/** Tracker key reads can change Work's reasons without a storage decision. */
+export function trackerKeyStamp(repositories: readonly WorkRepository[]) {
+  const keys = repositories.flatMap((binding) => {
+    const known =
+      typeof binding === "string" ? undefined : binding.trackerKeys?.();
+    return known ? [[known.prefixes, String(known.saidAtMs)]] : [];
+  });
+  return keys.length
+    ? createHash("sha256").update(JSON.stringify(keys)).digest("base64url")
+    : undefined;
 }
 
 const idList = (ids: readonly string[]) =>

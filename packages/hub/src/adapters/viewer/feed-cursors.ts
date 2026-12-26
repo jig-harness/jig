@@ -9,6 +9,7 @@ export interface FeedCursor {
   readonly position: FeedPosition;
   readonly streamSeq: number;
   readonly healthStamp?: string;
+  readonly trackerStamp?: string | undefined;
   readonly iconDigest?: string | undefined;
   readonly inboxStamp?: string | undefined;
   readonly roster?: string | undefined;
