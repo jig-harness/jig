@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm/sql";
 import { digestBytes } from "../recovery-log/integrity.ts";
+import type { RecoveryResult } from "../recovery-log/port.ts";
 import {
   first,
   HubStorageError,
@@ -44,6 +45,15 @@ export const grantStale = {
   code: "grant-stale",
   status: 403,
 } as const;
+
+/** The Hub could not sign now. The log did not refuse, so the next try may. */
+export const signingBusy = { ok: false, code: "busy" } as const;
+
+/** What a signature under the fence comes to. */
+export type Signed<T> =
+  | RecoveryResult<T>
+  | typeof grantStale
+  | typeof signingBusy;
 
 export function replayIdentity(
   caller: string,
