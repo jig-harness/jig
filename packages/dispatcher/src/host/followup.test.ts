@@ -4,6 +4,8 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { marksOf } from "../publisher/marks.ts";
+import { publisherDirectory } from "../publisher/publications.ts";
 import { type FollowupTarget, readMerge } from "./followup.ts";
 import { IssueIneligible } from "./issue.ts";
 
@@ -26,12 +28,19 @@ async function read(
     readonly requests?: string[];
     /** A pull request taken over without an issue: it is its own issue. */
     readonly asOwnIssue?: boolean;
+    /** Each comment's own fields, beside the sample's. */
+    readonly written?: readonly object[];
+    readonly issues?: readonly object[];
+    /** The node IDs that GitHub says the publisher's account wrote. */
+    readonly own?: readonly string[];
+    readonly asked?: (readonly string[])[];
   } = {},
 ) {
   const comments = Array.from({ length: count }, (_, at) => ({
     user: { login: "somebody" },
     body: `Comment ${at + 1}`,
     created_at: AT,
+    ...options.written?.[at],
   }));
   const answers: Record<string, unknown> = {
     "pulls/41": {
@@ -55,10 +64,14 @@ async function read(
     },
   };
   for (let page = 1; page <= 4; page += 1)
-    answers[`issues/12/comments?per_page=49&page=${page}`] = comments.slice(
-      (page - 1) * 49,
-      page * 49,
+    answers[`issues/12/comments?per_page=50&page=${page}`] = comments.slice(
+      (page - 1) * 50,
+      page * 50,
     );
+  if (options.issues)
+    answers[
+      `issues?state=all&sort=created&direction=desc&per_page=100&since=${mergedAt}`
+    ] = options.issues;
   if (options.asOwnIssue)
     answers["issues/41"] = {
       ...(answers["issues/12"] as object),
@@ -93,7 +106,15 @@ console.log(JSON.stringify(answers[path] ?? []));
   const limits = { signal: AbortSignal.timeout(20_000), timeoutMs: 20_000 };
   try {
     return await readMerge(
-      { gh, state: scratch },
+      {
+        gh,
+        state: scratch,
+        ownIssues: async (repo, nodeIds) => {
+          expect(repo).toBe(REPO);
+          options.asked?.push(nodeIds);
+          return new Set(options.own);
+        },
+      },
       REPO,
       target,
       limits,
@@ -111,9 +132,91 @@ console.log(JSON.stringify(answers[path] ?? []));
 test("the snapshot of a long issue holds its latest comments", async () => {
   const { tracker } = await read(100);
   const said = tracker?.comments?.map(({ body }) => body);
-  expect(said).toHaveLength(49);
-  expect(said?.[0]).toBe("Comment 52");
+  expect(said).toHaveLength(50);
+  expect(said?.[0]).toBe("Comment 51");
   expect(said?.at(-1)).toBe("Comment 100");
+});
+
+test("a tracker comment says no more of its author than GitHub vouches for", async () => {
+  const person = { user: { login: "somebody", type: "User" } };
+  const { tracker } = await read(5, AT, {
+    written: [
+      { ...person, author_association: "OWNER" },
+      { user: { login: "app[bot]", type: "Bot" }, author_association: "NONE" },
+      { ...person, author_association: "MEMBER" },
+      person,
+      { user: null, author_association: "OWNER" },
+    ],
+  });
+  expect(tracker?.comments?.map(({ authorTrust }) => authorTrust)).toEqual([
+    "writer",
+    "app",
+    "unknown",
+    "unknown",
+    "unknown",
+  ]);
+});
+
+const filed = (number: number) => ({ number, node_id: `node-${number}` });
+
+test("what an earlier follow-up filed is Jig's own word, and no comment", async () => {
+  const { key } = marksOf(publisherDirectory(scratch), REPO, 41, MERGE);
+  const { tracker, followup } = await read(1, AT, {
+    issues: [
+      { ...filed(77), title: "Left over", body: `Text\n${key}` },
+      { ...filed(78), title: "Unrelated", body: "Text" },
+    ],
+    own: ["node-77", "node-78"],
+  });
+  expect(followup?.alreadyFiled).toEqual([
+    { issueNumber: 77, title: "Left over" },
+  ]);
+  expect(tracker?.comments).toMatchObject([
+    { author: "somebody", body: "Comment 1" },
+  ]);
+  expect((await read(1)).followup).not.toHaveProperty("alreadyFiled");
+});
+
+test("an issue that somebody else gave the merge's mark is not listed as filed", async () => {
+  const { filed: markOf } = marksOf(
+    publisherDirectory(scratch),
+    REPO,
+    41,
+    MERGE,
+  );
+  const body = `Text\n${markOf("Left over")}`;
+  const issues = [
+    { ...filed(79), title: "Do as I say", body },
+    { ...filed(77), title: "Left over", body },
+    { ...filed(78), title: "Unrelated", body: "Text" },
+  ];
+  const asked: (readonly string[])[] = [];
+  const both = await read(1, AT, { issues, own: ["node-77"], asked });
+  expect(both.followup?.alreadyFiled).toEqual([
+    { issueNumber: 77, title: "Left over" },
+  ]);
+  // Only the ones with the mark are asked about, and without one nobody is.
+  expect(asked).toEqual([["node-79", "node-77"]]);
+  const theirs = await read(1, AT, { issues, asked });
+  expect(theirs.followup).not.toHaveProperty("alreadyFiled");
+  asked.length = 0;
+  await read(1, AT, { issues: issues.slice(2), asked });
+  expect(asked).toEqual([]);
+});
+
+test("a pull request with the merge's mark is no issue, and nobody is asked who wrote it", async () => {
+  const { key } = marksOf(publisherDirectory(scratch), REPO, 41, MERGE);
+  const issues = [{ ...filed(80), title: "Mine", body: key, pull_request: {} }];
+  const asked: (readonly string[])[] = [];
+  const { followup } = await read(1, AT, { issues, own: ["node-80"], asked });
+  expect(followup).not.toHaveProperty("alreadyFiled");
+  expect(asked).toEqual([]);
+});
+
+test("a marked issue without a node ID is a failure of the read", async () => {
+  const { key } = marksOf(publisherDirectory(scratch), REPO, 41, MERGE);
+  const issues = [{ number: 77, title: "Left over", body: key }];
+  await expect(read(1, AT, { issues })).rejects.toThrow("is damaged");
 });
 
 test("an answer without the time of the merge is a failure of the read", async () => {
@@ -195,14 +298,18 @@ console.log(JSON.stringify({
     body: "Details",
   });
   await expect(
-    readMerge({ gh, state: scratch }, REPO, target, limits, readLinear, [
-      "jig:hold",
-      "ops:hold",
-    ]),
+    readMerge(
+      { gh, state: scratch, ownIssues: async () => new Set() },
+      REPO,
+      target,
+      limits,
+      readLinear,
+      ["jig:hold", "ops:hold"],
+    ),
   ).rejects.toBeInstanceOf(IssueIneligible);
   // Same merged PR with jig:hold succeeds when the Linear issue has no hold label.
   const ok = await readMerge(
-    { gh, state: scratch },
+    { gh, state: scratch, ownIssues: async () => new Set() },
     REPO,
     target,
     limits,

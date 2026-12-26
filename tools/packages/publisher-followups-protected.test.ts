@@ -4,6 +4,7 @@ import { renameSync } from "node:fs";
 import { join } from "node:path";
 import { openPublications } from "../../packages/dispatcher/src/publisher/publications.ts";
 import { githubTracker } from "../../packages/dispatcher/src/publisher/tracker.ts";
+import { marksOf } from "../../packages/dispatcher/src/publisher/marks.ts";
 import { shownWrite } from "../../packages/dispatcher/src/publisher/followup.ts";
 import { owedStep } from "../../plugin/shared/operator-steps.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -140,6 +141,45 @@ test.each([
     expect(host.effects.slots).toHaveLength(3);
   },
 );
+
+test("somebody else's issue with the merge's mark keeps nothing from being filed", async () => {
+  await using host = publisherScratch();
+  const { request, mergeSha } = followupRequest(host, {
+    policy: protecting(""),
+  });
+  const { filed } = marksOf(join(host.state, "publisher"), REPO, 41, mergeSha);
+  const copied = {
+    title: "Deferred item",
+    body: `Mine.\n\n${filed("Deferred item")}`,
+    state: "open",
+    created_at: "2026-12-21T00:00:00Z",
+    updated_at: "2026-12-21T00:00:00Z",
+  } as const;
+  host.forge.issues.push({ ...copied, number: 90, isForeign: true });
+  expect(await host.start().publish(request)).toMatchObject(published);
+  expect(host.forge.issues.map(({ number }) => number)).toEqual([7, 90, 102]);
+  expect(host.reports.at(-1)?.summary).not.toContain("already filed one");
+});
+
+test("an issue that Jig filed before stands behind somebody else's and still counts", async () => {
+  await using host = publisherScratch();
+  const { request, mergeSha } = followupRequest(host, {
+    policy: protecting(""),
+  });
+  const { filed } = marksOf(join(host.state, "publisher"), REPO, 41, mergeSha);
+  const copied = {
+    title: "Deferred item",
+    body: filed("Deferred item"),
+    state: "open",
+    created_at: "2026-12-21T00:00:00Z",
+    updated_at: "2026-12-21T00:00:00Z",
+  } as const;
+  host.forge.issues.push({ ...copied, number: 89 });
+  host.forge.issues.push({ ...copied, number: 90, isForeign: true });
+  expect(await host.start().publish(request)).toMatchObject(published);
+  expect(host.forge.issues.map(({ number }) => number)).toEqual([7, 89, 90]);
+  expect(host.reports.at(-1)?.summary).toContain("already filed one");
+});
 
 test("a revert during admission for the close leaves the issue open", async () => {
   await using host = publisherScratch();

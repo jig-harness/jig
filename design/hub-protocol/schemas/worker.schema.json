@@ -183,6 +183,10 @@
             "testPostgres": {
               "type": "boolean",
               "const": true
+            },
+            "authorTrust": {
+              "type": "boolean",
+              "const": true
             }
           },
           "additionalProperties": false
@@ -254,6 +258,10 @@
               "const": true
             },
             "testPostgres": {
+              "type": "boolean",
+              "const": true
+            },
+            "authorTrust": {
               "type": "boolean",
               "const": true
             }
@@ -2214,6 +2222,15 @@
                 "items": {
                   "$ref": "common.schema.json#/$defs/sourceComment"
                 }
+              },
+              "rawPath": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "isSummary": {
+                "type": "boolean",
+                "const": true
               }
             }
           }
@@ -2261,6 +2278,27 @@
               "maxItems": 16,
               "items": {
                 "$ref": "common.schema.json#/$defs/subjectId"
+              }
+            },
+            "alreadyFiled": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["issueNumber", "title"],
+                "properties": {
+                  "issueNumber": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 99999999
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 256
+                  }
+                }
               }
             }
           }

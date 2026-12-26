@@ -571,6 +571,7 @@ exec cat "$f"`,
         hub: hostHubClient,
         slots,
         ledger,
+        ownIssues: async () => new Set(),
         async finish({ answer }) {
           finished += 1;
           answers.push(answer);
