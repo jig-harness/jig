@@ -138,7 +138,7 @@ Confirming records source, commit, digest, approved model providers for private 
 time. **Going back** approves an older commit; nothing follows the default branch automatically.
 
 **One approval for all machines; one version per drive.** The hub operator approves one version for
-all machines. The hub pins it at a drive's first offer and keeps it until merge; newer approvals
+all machines. The hub pins it at a drive's first offer; newer approvals
 apply when pinning a pull request for the first time. **Withdrawing (`jig shared withdraw <commit>`)**
 stops further launches using that version. The pull request keeps its pin:
 
@@ -149,14 +149,18 @@ stops further launches using that version. The pull request keeps its pin:
 - Waiting drives pause. Work lists launches already admitted at `effect.consume`, including ones
   that have yet to spawn, for a person to stop. Withdrawal and launch admission use the same
   transaction boundary so a concurrent withdrawal has a defined cutoff.
+- The operator may restore the same version if it passes approval again. If it cannot safely be
+  restored, the operator ends the managed drive with a recorded reason and fences its open claim
+  in the same transaction. A person finishes the pull request without the shared version's runs or
+  opens a replacement on a safe version. The original pull request keeps its pin.
 
 **Authority and named decision record.** The hub operator approves and withdraws for the hub; each
 person does so for their desk (hub withdrawal does not reach desks). Each machine sets limits the
 hub cannot lift (accepted shared repo, allowed import sources, allowed code repos, script and native
 import opt-ins). Moving version selection out of per-repo policy (`OP-EXT-16`, `OP-ID-10`) needs
-**Shared version and import authority**, a decision record before step 3. It settles who can
-set, limit, withdraw or restore a pin, clear model routes for private content, and approve or
-withdraw imports. It also settles whether a code repository must opt in first.
+**Shared version and import authority**, a decision record before step 3. It covers repository
+opt-in, model routes for private content and import approval and withdrawal. Changing a drive's pin
+in place would require a new decision in that record naming who may do it and how.
 
 ## Delivery
 
@@ -186,6 +190,8 @@ checkout skills are disabled by path ([tried](#what-was-tried-and-what-was-only-
 **Offline cache:** a verified digest and recorded default-branch ancestry at fetch let cached
 bytes serve when GitHub is down. Check live hub approval at claim and launch, or current local
 approval at each desk start. An unreadable or withdrawn approval stops a new launch.
+At the desk, a withdrawn pin requires restoring that same version, and if it cannot be restored,
+the person starts a separate session on a safe approved version or explicitly without shared content.
 
 ## Importing plugins
 
@@ -283,8 +289,8 @@ desk) explicitly clears the actual model destinations as part of the approval, w
 limits. Check the effective route before launch and before disclosure. Fail closed if routes or
 fallbacks cannot be limited to approved destinations. Code repository access grants no clearance.
 
-**Secrets.** Keep secrets out of the shared repository. `check` reports the file path when it
-finds an apparent credential. Shared-content fetch and approval logs omit file bodies.
+**Secrets.** Keep secrets out of the shared repository. `check` refuses apparent credentials and
+reports only the file path. Shared-content fetch and approval logs omit file bodies.
 
 ## When something is wrong
 
@@ -342,8 +348,8 @@ The explicit `--rules-file-pointer` opt-in records that mode and requires a read
    out of native discovery, and read ordinary and nested instructions from the trusted base
    revision ([`working-rules.ts`](../packages/harness/src/working-rules.ts)); a contradicting
    repository rule wins; the patch stays clean; withdrawal holds between offer and claim **and** at
-   launch admission (including later review pages under one claim); every failure row and bounded
-   retry cap has a test.
+   launch admission (including later review pages under one claim); restoring the same pin and
+   ending a drive with its claim fenced are tested, as are every failure row and the retry cap.
 
 **Later, in order:** if the first adopter's daily work depends on **agents or commands**, ship
 those next before calling that rollout complete. Step 4 adds passive imports. Step 5 adds hooks,
@@ -373,10 +379,9 @@ record.
 
 ## Open question for the owner
 
-**Does the first adopter need passive plugin imports for version 1?** Default to step 4, right
-after version 1. Adding them to version 1 adds a second fetch and approval path for pinned sources,
-including source access, digest verification and licence checks. It also adds extraction and delivery
-tests for required parts, name clashes, cache failures and withdrawal.
+**Does the first adopter need the passive parts of plugin imports for daily work from day one?**
+Ship them in step 4, right after version 1, unless the first adopter needs them at once for daily
+work. Including them adds a second pinned-source fetch and approval path and per-program tests.
 
 ## What was tried, and what was only read
 
@@ -440,6 +445,6 @@ Independent reviews on 2026-12-26 examined
 `17717632e4890b454b823ab8a85d0d958b13c338`
 ([second reading](https://github.com/jig-harness/jig/pull/5428#issuecomment-8091391576)). Codex
 independently read `aa4a0eb645c885eb0b0050ab3202f1ace1d6d883` and its diff on 2026-12-26,
-checked the earlier readings, author reply, Jig code and client docs, and repeated offline trials.
-Codex's edits on this pass are within lines 23–27, 59–79, 92, 108–109, 125–159, 183–244,
-270–287, 296–334, 340–379, 404–425 and 437–445.
+checked the earlier readings, author reply, Jig code and client docs, and repeated offline trials
+([independent reading](https://github.com/jig-harness/jig/pull/5428#issuecomment-8098168557)).
+The AI reviewer examined `4952e2ef1b1ae10093fa26b8c0262118a69e2404` on 2026-12-26.
