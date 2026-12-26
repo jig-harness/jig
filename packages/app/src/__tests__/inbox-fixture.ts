@@ -109,8 +109,12 @@ const previewOf = (prepared: typeof content) => ({
 export async function inbox(
   capabilities: readonly string[],
   item: ViewerInboxItem = publication,
-  shown: ViewerRowUpdate = row,
+  shown: ViewerRowUpdate | null = row,
   merges: MergeControl[] = [],
+  showRow?: (
+    workId: string,
+    signal?: AbortSignal,
+  ) => Promise<{ row: ViewerRowUpdate }>,
 ) {
   const fixture = await writesFixture();
   const asked: string[] = [];
@@ -151,11 +155,19 @@ export async function inbox(
       asked.push(`merge.show ${workId}`);
       return { items: merges, truncated: false };
     },
+    ...(showRow
+      ? {
+          show: async (workId: string, signal?: AbortSignal) => {
+            asked.push(`work.show ${workId}`);
+            return await showRow(workId, signal);
+          },
+        }
+      : {}),
   } as unknown as LiveViewer;
   const view = new InboxView(fixture.state, fixture.writes, viewer);
   const set = (
     items: readonly ViewerInboxItem[],
-    current: ViewerRowUpdate = shown,
+    current: ViewerRowUpdate | null = shown,
     over: Partial<LiveState> = {},
     selected?: string,
   ) => {
@@ -166,7 +178,7 @@ export async function inbox(
       authority: { ...hello, capabilities: [...capabilities] } as never,
       view: {
         ...seen,
-        rows: new Map([[current.workId, current]]),
+        rows: current ? new Map([[current.workId, current]]) : new Map(),
         inbox: new Map(items.map((one) => [one.inboxId, one])),
       },
       ...over,

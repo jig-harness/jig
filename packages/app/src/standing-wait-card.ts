@@ -2,7 +2,9 @@
 // a check that is red on the base branch, a check that fails for a reason
 // outside the change, and a commit or base that a machine found moved.
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
-import { oneMoreRoundOf, STOP_NEXT } from "./round-card.ts";
+
+export const STOP_NEXT =
+  "Stop here ends the rounds until a person releases the stop in Work.";
 
 interface WaitWords {
   /** Undefined where the item's kind has the label: inbox-words.ts. */
@@ -58,41 +60,52 @@ function redBase({ summary }: ViewerInboxItem): WaitWords | undefined {
 }
 
 /** What a person can do about a wait whose card has the buttons of a round. */
-const nextOf = (item: ViewerInboxItem, advice: string) =>
-  oneMoreRoundOf(item) ? undefined : `${advice} ${STOP_NEXT}`;
+const nextOf = (canStart: boolean, advice: string) =>
+  canStart ? undefined : `${advice} ${STOP_NEXT}`;
 
 const UNRELATED = "The failed check is outside the pull request's change";
 
-function unrelatedCheck(item: ViewerInboxItem, ask: boolean): WaitWords {
+function unrelatedCheck(
+  item: ViewerInboxItem,
+  ask: boolean,
+  canStart: boolean,
+): WaitWords {
   const [, checks] =
     / in time \((“.+?”)\) — needs a person/s.exec(item.summary) ?? [];
   const { ref, name } = workIn(item);
-  const canStart = ask && oneMoreRoundOf(item) !== undefined;
+  const asks = ask && canStart;
   const subject = checks
     ? `${checks} failed outside the change on ${name}`
     : `A check failed outside the change on ${name}`;
   return {
     label: "Check outside the change",
     ref,
-    title: canStart ? `${subject}: one more round, or stop?` : subject,
+    title: asks ? `${subject}: one more round, or stop?` : subject,
     why: `An agent found that the failure has a cause outside this pull request's change, and nothing has run again since. ${blameless("pull request itself")} ${ENDS} once Jig reads that the check ran again, or when the pull request gets a new commit.`,
-    next: nextOf(item, "Run the check again on GitHub, or push a new commit."),
+    next: nextOf(
+      canStart,
+      "Run the check again on GitHub, or push a new commit.",
+    ),
   };
 }
 
 const REFUSED = "A machine refused this head and base as moved";
 
-function refusedComparison(item: ViewerInboxItem, ask: boolean): WaitWords {
+function refusedComparison(
+  item: ViewerInboxItem,
+  ask: boolean,
+  canStart: boolean,
+): WaitWords {
   const { ref, name } = workIn(item);
-  const canStart = ask && oneMoreRoundOf(item) !== undefined;
+  const asks = ask && canStart;
   const subject = `Commit or base moved on ${name}`;
   return {
     label: "Commit or base moved",
     ref,
-    title: canStart ? `${subject}: one more round, or stop?` : subject,
+    title: asks ? `${subject}: one more round, or stop?` : subject,
     why: `A machine found that this commit or its base had moved and started no repair, and Jig has seen neither change since. ${blameless("pull request itself")} ${ENDS} when the pull request gets a new commit or its base branch moves.`,
     next: nextOf(
-      item,
+      canStart,
       "Look at the pull request on GitHub, and push a new commit if it needs one.",
     ),
   };
@@ -101,15 +114,19 @@ function refusedComparison(item: ViewerInboxItem, ask: boolean): WaitWords {
 /** The words of such a wait, or undefined for any other item. */
 export function standingWaitOf(
   item: ViewerInboxItem,
-  options?: { readonly ask?: boolean },
+  options?: { readonly ask?: boolean; readonly canStart?: boolean },
 ): WaitWords | undefined {
   if (item.category !== "budget-exhausted") return undefined;
   if (isSharedWait(item)) return redBase(item);
   if (!item.inboxId.startsWith("round:")) return undefined;
   const ask = options?.ask ?? true;
-  if (item.summary.startsWith(UNRELATED)) return unrelatedCheck(item, ask);
+  const canStart =
+    options?.canStart ??
+    item.occurrenceId?.startsWith("one-more-round:") === true;
+  if (item.summary.startsWith(UNRELATED))
+    return unrelatedCheck(item, ask, canStart);
   return item.summary.startsWith(REFUSED)
-    ? refusedComparison(item, ask)
+    ? refusedComparison(item, ask, canStart)
     : undefined;
 }
 

@@ -6,9 +6,10 @@ import { words } from "./dom.ts";
 import { asksHub, workOf } from "./hub-question.ts";
 import {
   isUnread,
+  oneMoreRoundOf,
+  roundItemTitle,
   roundNext,
   roundsStopped,
-  roundTitle,
 } from "./round-card.ts";
 import { namedWork, standingWaitOf } from "./standing-wait-card.ts";
 
@@ -245,12 +246,17 @@ export function titleOf(
   const kind = kindOf(item);
   if (kind === "question")
     return item.decision?.framing.call.question ?? item.summary;
+  if (kind === "round")
+    return roundItemTitle(
+      item,
+      options?.ask ?? true,
+      oneMoreRoundOf(item) !== undefined,
+    );
   const wait = standingWaitOf(item, options);
   if (wait) return wait.title;
   const read = parts(item.summary);
   if (!read) return item.summary;
   const name = read.title ? `“${read.title}”` : read.ref;
-  if (kind === "round") return roundTitle(item, name, options?.ask ?? true);
   return texts[kind].ask(name, read.lead);
 }
 

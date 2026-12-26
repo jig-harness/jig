@@ -41,7 +41,12 @@ import { answerRepo, type PersonalWrites } from "./personal-write.ts";
 import { prose, revealProse } from "./prose.ts";
 import { type HubPause, pauseText } from "./pause-words.ts";
 import { QuestionPanel } from "./question-panel.ts";
-import { ROUND_PAUSED, ROUND_PENDING, ROUND_SETTLED } from "./round-card.ts";
+import {
+  type RoundCardPresentation,
+  type RoundRequestState,
+  type RoundWorkRowState,
+  roundCardState,
+} from "./round-card.ts";
 import { relayHref } from "./routes.ts";
 import { SendPanel } from "./send-panel.ts";
 import { type SentAnswer, SentAnswers } from "./sent-answers.ts";
@@ -241,9 +246,21 @@ export class InboxView {
       viewer &&
       new InboxSettlement(
         viewer,
-        (workId, press, said = press) => {
-          const item = this.#item;
-          if (item?.workId !== workId || pressOf(item) !== press) return;
+        (workId, press, said = press, target) => {
+          const current = this.#item;
+          const listed = target?.inboxId
+            ? this.#state.view?.inbox.get(target.inboxId)
+            : undefined;
+          const item =
+            target !== undefined
+              ? current?.inboxId === target.inboxId
+                ? current
+                : listed
+              : current;
+          if (!item || item.workId !== workId || pressOf(item) !== press)
+            return;
+          if (target !== undefined && occurrenceIn(item) !== target.occurrence)
+            return;
           this.#pressed.set(item.inboxId, {
             item,
             press: said,
@@ -279,6 +296,7 @@ export class InboxView {
       this.#asks = false;
       this.#pressed.clear();
     }
+    this.#settlement?.sync(state);
     const kept = Boolean(state.kept);
     this.#answers?.sync(state);
     const sending = sameScope && !kept ? this.#sending() : undefined;
@@ -562,13 +580,44 @@ export class InboxView {
     );
   }
 
+  #roundCard(item: ViewerInboxItem, over = false): RoundCardPresentation {
+    const itemOccurrence = occurrenceIn(item);
+    const tracked = this.#settlement?.roundRequest(item);
+    const pressed = this.#pressed.get(item.inboxId);
+    const pressedOccurrence = pressed ? occurrenceIn(pressed.item) : undefined;
+    const requestOccurrence =
+      tracked?.occurrence ??
+      (pressedOccurrence === itemOccurrence ? pressedOccurrence : undefined);
+    const requestState: RoundRequestState = tracked
+      ? tracked.state
+      : pressedOccurrence === itemOccurrence
+        ? "recorded"
+        : "none";
+    const workRow: RoundWorkRowState = this.#settlement
+      ? this.#settlement.rowState(this.#state, item)
+      : "missing";
+    return roundCardState({
+      item,
+      itemOccurrence,
+      requestOccurrence,
+      requestState,
+      workRow,
+      mayOperate: this.#mayPress(item),
+      hubPaused: Boolean(this.#state.pause),
+      live: this.#state.phase === "live",
+      canCheckOutcome: this.#settlement?.canCheckOutcome(this.#state) ?? false,
+      kept: Boolean(this.#state.kept),
+      over,
+    });
+  }
+
   #cardTitle(
     item: ViewerInboxItem,
     withheld: keyof typeof mergeWithheld | undefined,
   ): string {
     if (withheld) return withheldTitleOf(item, withheld);
     if (kindOf(item) === "round")
-      return titleOf(item, { ask: this.#canAskRound(item, this.#over) });
+      return this.#roundCard(item, this.#over).title;
     return titleOf(item);
   }
 
@@ -578,14 +627,10 @@ export class InboxView {
     may: boolean,
     withheld: keyof typeof mergeWithheld | undefined,
   ): string {
+    if (kindOf(item) === "round")
+      return this.#roundCard(item, this.#over).guidance ?? "";
     if (press && !may) return NO_ACCESS;
     if (withheld) return mergeWithheld[withheld];
-    if (press === "Round") {
-      const state = this.#settlement?.roundState(item);
-      if (state === "pending") return ROUND_PENDING;
-      if (state === "settled") return ROUND_SETTLED;
-      if (this.#state.pause) return ROUND_PAUSED;
-    }
     return nextOf(item);
   }
 
@@ -635,18 +680,6 @@ export class InboxView {
     return press !== undefined && mayPress(this.#state, press, item.repoId);
   }
 
-  /** Whether this stopped-repair item can ask for one more round or a stop
-   * right now, both in the list and on its card. */
-  #canAskRound(item: ViewerInboxItem, over = false): boolean {
-    if (over || this.#state.kept || this.#state.pause) return false;
-    if (this.#pressed.has(item.inboxId)) return false;
-    if (this.#settlement?.roundState(item) !== undefined) return false;
-    if (!this.#mayPress(item)) return false;
-    if (this.#settlement && !this.#settlement.hasRow(this.#state, item))
-      return false;
-    return true;
-  }
-
   /** A ready pull request whose Merge button can't come for this person. */
   #mayNotMerge(item: ViewerInboxItem): boolean {
     return (
@@ -660,9 +693,8 @@ export class InboxView {
   #titleOf({ item, stage }: Entry): string {
     if (this.#mayNotMerge(item)) return withheldTitleOf(item, "stated");
     if (kindOf(item) === "round")
-      return titleOf(item, {
-        ask: this.#canAskRound(item, stage === "Recorded" || stage === "Ended"),
-      });
+      return this.#roundCard(item, stage === "Recorded" || stage === "Ended")
+        .title;
     return titleOf(item);
   }
 

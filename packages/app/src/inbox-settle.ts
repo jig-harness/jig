@@ -2,12 +2,21 @@
 // Merge use: Publish, Retry and Merge, and with the answer to a write whose
 // outcome nobody saw. Each is bound to what the item showed.
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
-import { HubActions, mayOperate } from "./hub-actions.ts";
+import {
+  HubActions,
+  mayOperate,
+  type RecordedTarget,
+  type Settles,
+} from "./hub-actions.ts";
 import { kindOf } from "./inbox-words.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { MergeActions, type Withheld } from "./merge-actions.ts";
 import { PublicationReview } from "./publication-review.ts";
-import { oneMoreRoundOf } from "./round-card.ts";
+import {
+  oneMoreRoundOf,
+  type RoundRequestState,
+  type RoundWorkRowState,
+} from "./round-card.ts";
 import { relayHref } from "./routes.ts";
 import { UnknownWrite } from "./unknown-write.ts";
 
@@ -20,9 +29,13 @@ export type Press =
   | "Answer";
 
 type RowRead = {
-  key: string;
-  controller: AbortController;
-  row?: ViewerRowUpdate;
+  readonly key: string;
+  readonly scopeEpoch: number;
+  readonly workId: string;
+  item: ViewerInboxItem;
+  status: "loading" | "loaded" | "missing";
+  readonly controller: AbortController;
+  row?: ViewerRowUpdate | undefined;
 };
 
 /** The press that settles this item here, where the Hub has one for it. */
@@ -64,7 +77,7 @@ export function mayPress(
 }
 
 /** The request that settles the item, bound to what the item stands for. */
-function settles(item: ViewerInboxItem) {
+function settles(item: ViewerInboxItem, workRow: RoundWorkRowState): Settles {
   const { inboxId, occurrenceId } = item;
   const press = pressOf(item);
   if (press === "Round") {
@@ -72,21 +85,24 @@ function settles(item: ViewerInboxItem) {
     return {
       verb: "round",
       inboxId,
+      item,
       occurrence: occurrenceId ?? inboxId,
+      workRow,
       ...(oneMore === undefined ? {} : { oneMore }),
-    } as const;
+    };
   }
   return press === "Release"
-    ? ({
+    ? {
         verb: "release",
         inboxId,
         ...(occurrenceId === undefined ? {} : { holdId: occurrenceId }),
-      } as const)
-    : ({ verb: "retry", inboxId } as const);
+      }
+    : { verb: "retry", inboxId };
 }
 
 export class InboxSettlement {
   readonly #viewer: LiveViewer;
+  readonly #answered: () => void;
   readonly #publication: PublicationReview;
   readonly #actions: HubActions;
   readonly #merge: MergeActions;
@@ -95,21 +111,27 @@ export class InboxSettlement {
 
   /** `recorded` hears of each press the Hub has recorded, and what its button
    * said where the card has several; `answered` of each change of what the Hub
-   * says about merging. */
+   * says about merging or settled controls. */
   constructor(
     viewer: LiveViewer,
-    recorded: (workId: string, press: Press, said?: string) => void,
+    recorded: (
+      workId: string,
+      press: Press,
+      said?: string,
+      target?: RecordedTarget,
+    ) => void,
     answered: () => void,
   ) {
     this.#viewer = viewer;
+    this.#answered = answered;
     this.#publication = new PublicationReview(viewer, (workId) =>
       recorded(workId, "Publish"),
     );
     this.#actions = new HubActions(
       viewer,
-      (workId, verb, round) =>
+      (workId, verb, round, target) =>
         round
-          ? recorded(workId, "Round", round)
+          ? recorded(workId, "Round", round, target)
           : recorded(workId, verb === "release" ? "Release" : "Retry"),
       answered,
     );
@@ -138,26 +160,50 @@ export class InboxSettlement {
     }
   }
 
+  /** Sync scope resets and prune settled intents before rendering the list. */
+  sync(state: LiveState): void {
+    this.#actions.sync(state);
+    if (this.#rowRead && this.#rowRead.scopeEpoch !== state.scopeEpoch) {
+      this.#rowRead.controller.abort();
+      this.#rowRead = undefined;
+    }
+  }
+
   /** Why no control comes for `press`, once the Hub has answered. */
   withheld(press: Press | undefined): Withheld | undefined {
     return press === "Merge" ? this.#merge.withheld : undefined;
   }
 
-  /** The state of a request sent from a stopped-repair card, if any. */
-  roundState(item: ViewerInboxItem): "pending" | "settled" | undefined {
+  /** Tracked request for a stopped-repair item at its current occurrence. */
+  roundRequest(
+    item: ViewerInboxItem,
+  ):
+    | { readonly occurrence: string; readonly state: RoundRequestState }
+    | undefined {
     if (pressOf(item) !== "Round") return undefined;
-    return this.#actions.requestStateFor(
+    return this.#actions.roundRequestFor(
       item.inboxId,
       item.occurrenceId ?? item.inboxId,
     );
   }
 
-  /** Whether the row that a card's buttons act on is loaded. */
-  hasRow(state: LiveState, item: ViewerInboxItem): boolean {
-    return (
-      state.view?.rows.has(item.workId) === true ||
-      this.#rowRead?.row?.workId === item.workId
-    );
+  /** Whether the Hub can answer `request.show` for `Check outcome`. */
+  canCheckOutcome(state: LiveState): boolean {
+    return this.#actions.canCheckOutcome(state);
+  }
+
+  /** Availability of the Work row that a card's buttons act on. */
+  rowState(state: LiveState, item: ViewerInboxItem): RoundWorkRowState {
+    if (state.view?.rows.has(item.workId)) return "there";
+    if (
+      this.#rowRead?.workId === item.workId &&
+      this.#rowRead.scopeEpoch === state.scopeEpoch
+    ) {
+      if (this.#rowRead.status === "loaded" && this.#rowRead.row)
+        return "there";
+      return this.#rowRead.status === "missing" ? "missing" : "not-loaded";
+    }
+    return "not-loaded";
   }
 
   /** A press on the open card waits for the Hub's reply. */
@@ -184,10 +230,11 @@ export class InboxSettlement {
     );
     this.#write.update(state, on("Answer"));
     const asked = on("Retry") ?? on("Release") ?? on("Round");
+    const askedRow = this.#rowOf(state, asked);
     this.#actions.update(
       state,
-      this.#rowOf(state, asked),
-      asked && settles(asked),
+      askedRow,
+      asked && settles(asked, this.rowState(state, asked)),
     );
     const merge = on("Merge");
     const row = merge && state.view?.rows.get(merge.workId);
@@ -214,33 +261,61 @@ export class InboxSettlement {
     this.#rowRead?.controller.abort();
   }
 
-  /** A closed follow-up can have an Inbox card without an open Work row. */
+  /** A closed follow-up or stopped PR can have an Inbox card without an open Work row. */
   #rowOf(
     state: LiveState,
     item: ViewerInboxItem | undefined,
   ): ViewerRowUpdate | undefined {
     const { view, phase, scopeEpoch } = state;
     const row = item && view?.rows.get(item.workId);
+    const press = item && pressOf(item);
     const key =
-      item && !row && phase === "live" && mayPress(state, "Retry", item.repoId)
+      item &&
+      !row &&
+      phase === "live" &&
+      press &&
+      mayPress(state, press, item.repoId)
         ? JSON.stringify([scopeEpoch, item.inboxId, item.createdAtMs])
         : undefined;
-    if (this.#rowRead?.key === key) return row ?? this.#rowRead?.row;
+    if (this.#rowRead?.key === key) {
+      if (item && this.#rowRead) this.#rowRead.item = item;
+      return row ?? this.#rowRead?.row;
+    }
     this.#rowRead?.controller.abort();
     this.#rowRead = undefined;
-    if (key && item) {
-      const read: RowRead = { key, controller: new AbortController() };
-      this.#rowRead = read;
-      const { signal } = read.controller;
-      void this.#viewer
-        .show(item.workId, signal)
-        .then(({ row: current }) => {
-          if (signal.aborted) return;
-          read.row = current;
-          this.#actions.update(this.#viewer.state, current, settles(item));
-        })
-        .catch(() => undefined);
-    }
+    if (key && item) this.#loadRow(key, scopeEpoch, item);
     return row;
+  }
+
+  #loadRow(key: string, scopeEpoch: number, item: ViewerInboxItem): void {
+    const controller = new AbortController();
+    const read: RowRead = {
+      key,
+      scopeEpoch,
+      workId: item.workId,
+      item,
+      status: typeof this.#viewer.show === "function" ? "loading" : "missing",
+      controller,
+    };
+    this.#rowRead = read;
+    if (read.status === "missing") return;
+    const { signal } = controller;
+    const finish = (current: ViewerRowUpdate | undefined) => {
+      if (signal.aborted) return;
+      read.row = current;
+      read.status = current ? "loaded" : "missing";
+      const latest =
+        this.#viewer.state.view?.inbox.get(read.item.inboxId) ?? read.item;
+      this.#actions.update(
+        this.#viewer.state,
+        current,
+        settles(latest, current ? "there" : "missing"),
+      );
+      this.#answered();
+    };
+    void this.#viewer
+      .show(item.workId, signal)
+      .then(({ row: current }) => finish(current))
+      .catch(() => finish(undefined));
   }
 }
