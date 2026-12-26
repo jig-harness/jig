@@ -266,7 +266,7 @@ export function sourceListingOperations(db: Queries) {
           !(
             listing.accessRestoredAtMs !== undefined &&
             gap.reason === "access-missing" &&
-            gap.observedAtMs < listing.accessRestoredAtMs
+            gap.observedAtMs <= listing.accessRestoredAtMs
           )
         );
       };

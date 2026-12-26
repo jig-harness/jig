@@ -787,7 +787,7 @@ test("unreadIssues counts only open issue gaps per partition and namespace, and 
         complete: false,
         since: 0,
         nowMs: 2_000,
-        accessRestoredAtMs: 1_800,
+        accessRestoredAtMs: 1_500,
       })
       .map(({ target }) => target),
   ).toEqual([second.target]);

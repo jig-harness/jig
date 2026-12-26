@@ -57,6 +57,7 @@ interface PollPass {
   readonly signal: AbortSignal;
   read: number;
   direct: number;
+  accessStopped?: boolean;
 }
 
 type PagePosition = Pick<LinearChanges, "cursor" | "authorityGeneration">;
@@ -77,17 +78,20 @@ export function createLinearIssueLister(
     options.onDefect?.({ stage: "refresh", partition, cause });
   }
 
-  function stopped(result: RefreshResult | undefined) {
+  function stopped(pass: PollPass, result: RefreshResult | undefined) {
     if (result?.kind === "refused") {
       report(result.code);
       return true;
     }
-    return (
-      result?.kind === "unread" &&
-      (ENDS_PASS.includes(result.reason) ||
-        (options.stopOnAccessMissing === true &&
-          result.reason === "access-missing"))
-    );
+    if (result?.kind !== "unread") return false;
+    if (
+      options.stopOnAccessMissing === true &&
+      result.reason === "access-missing"
+    ) {
+      pass.accessStopped = true;
+      return true;
+    }
+    return ENDS_PASS.includes(result.reason);
   }
 
   async function settleIssue(
@@ -123,7 +127,7 @@ export function createLinearIssueLister(
         if ((watermarks.get(captured.target) ?? 0) !== captured.watermark)
           continue;
         const result = await settleIssue(pass, page, captured, foreground);
-        if (result === "paused" || stopped(result)) return false;
+        if (result === "paused" || stopped(pass, result)) return false;
         if (result === undefined) continue;
         pass.read += 1;
         settled ||= result.kind === "refreshed";
@@ -151,6 +155,11 @@ export function createLinearIssueLister(
       selection,
     );
     if (!answer.ok) {
+      if (
+        options.stopOnAccessMissing === true &&
+        answer.failure.code === "access-missing"
+      )
+        pass.accessStopped = true;
       reportReadFailure(
         options.onDefect,
         partition,
@@ -250,7 +259,7 @@ export function createLinearIssueLister(
     for (const target of missing.slice(0, DIRECT_READS)) {
       if (signal.aborted) return false;
       const result = await refresher.refreshUnmoved(target, signal);
-      if (stopped(result)) return false;
+      if (stopped(pass, result)) return false;
       if (result !== undefined) pass.read += 1;
     }
     return missing.length <= DIRECT_READS;
@@ -292,19 +301,24 @@ export function createLinearIssueLister(
         ? { next: previous, short: false }
         : await scanBackfill(pass, previous);
     const progress = result.next;
-    if (progress?.cursor !== null || pass.signal.aborted) return result;
+    if (progress?.cursor !== null || pass.signal.aborted || pass.accessStopped)
+      return result;
     const done = await reconcile(pass, progress);
     return { next: done ? undefined : progress, short: !done };
   }
 
   return {
     async list(teamId, signal): Promise<ListingResult> {
-      const pass = { teamId, signal, read: 0, direct: 0 };
+      const pass: PollPass = { teamId, signal, read: 0, direct: 0 };
       const previous = await storage.linearListingProgress(partition, teamId);
       const markedComplete = await marked(pass);
-      const updated = await changes(pass, previous.changes);
+      const updated = pass.accessStopped
+        ? { next: previous.changes, short: true }
+        : await changes(pass, previous.changes);
       pass.direct = 0;
-      const broad = await backfill(pass, previous.backfill);
+      const broad = pass.accessStopped
+        ? { next: previous.backfill, short: true }
+        : await backfill(pass, previous.backfill);
       const progress: LinearListingProgress = {
         ...(updated.next ? { changes: updated.next } : {}),
         ...(broad.next ? { backfill: broad.next } : {}),

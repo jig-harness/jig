@@ -317,6 +317,16 @@ test("a token revoked mid-pass during an issue read recovers within five minutes
   await run.pass(30 * SECOND);
   expect(run.jiraRead()?.state).toBe("refused");
   expect(isReadable(run.world)).toBe(false);
+  // Mid-pass access refusal stops changes and backfill too (no /myself or second search).
+  expect(
+    run.world.jira.requests.filter(({ path }) => path === "/rest/api/3/myself"),
+  ).toHaveLength(0);
+  expect(
+    run.world.jira.requests.filter(
+      ({ path, query }) =>
+        path === "/rest/api/3/search/jql" && query.fields !== "id",
+    ),
+  ).toHaveLength(1);
 
   run.world.jira.state.token = renewed;
   writeFileSync(

@@ -41,8 +41,14 @@ export function followJiraAccess(
   }
 
   /** A refusal counts also when its token is no longer in the file, because
-   * the file can hold that token again. */
-  function note(url: string, status: number): void {
+   * the file can hold that token again. A 403 rate-limit response is a spent
+   * quota rather than a refused credential. */
+  function note(url: string, { status, headers }: Response): void {
+    const isQuota =
+      status === 403 &&
+      (headers.has("retry-after") ||
+        headers.get("x-ratelimit-remaining") === "0");
+    if (isQuota) return;
     // A single issue or project can be gone or hidden while the token is good.
     const isSiteRead = siteAddresses.has(url.split("?", 1)[0] ?? url);
     if (status === 401 || (isSiteRead && (status === 403 || status === 404)))
@@ -64,7 +70,7 @@ export function followJiraAccess(
       (fetch: Fetch): Fetch =>
       async (url, init) => {
         const response = await fetch(url, init);
-        note(url, response.status);
+        note(url, response);
         return response;
       },
     /** Called before a site read begins. The reader calls what it returns once
