@@ -224,6 +224,8 @@ export interface EndedRun {
   readonly signal: AbortSignal;
   readonly given: Given;
   readonly session: Pick<HarnessSession, "output">;
+  /** Why the harness did not fit at the launch: it then ends without a word. */
+  readonly mismatch?: Extract<Answer, { kind: "refused" }> | undefined;
 }
 
 /** What a run started with. */
@@ -264,7 +266,9 @@ function checkCause(
 
 /** What the run says of a failure, or undefined when nothing failed: another
  * part of the host stopped it, or it did its work and no check was red. */
-function causeOf({ offer, answer, signal }: EndedRun): Cause | undefined {
+function causeOf(run: EndedRun): Cause | undefined {
+  const { offer, signal } = run;
+  const answer = run.mismatch ?? run.answer;
   if (answer.kind === "asked") return undefined;
   if (answer.kind === "proposed")
     return offer.actionKind === "ci.repair"

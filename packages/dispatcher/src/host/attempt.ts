@@ -856,7 +856,8 @@ export function hostAttempts(
     seat.agentEnded();
     log("ended", { workId, attempt, answer: answer.kind, exitCode });
     const held = { offer, grant, answer, signal };
-    await using _kept = keepFailure(ports, { ...held, given, session });
+    const ended = { ...held, given, session, mismatch };
+    await using _kept = keepFailure(ports, ended);
     lease.workerEnded();
     return await finishExecution(
       ports,

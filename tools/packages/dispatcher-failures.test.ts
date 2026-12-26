@@ -60,8 +60,15 @@ function filesOf(directory: string): string[] {
     .map((entry) => join(entry.parentPath, entry.name));
 }
 
-/** Answers the handshake, writes `said` and answers the order with `reply`. */
-function planHarness({ harness }: World, said: string, reply: object) {
+/** Answers the handshake, writes `said` and answers the order with `reply`.
+ * With `launchedAs`, the harness names that build at the launch alone: it was
+ * replaced after the host had checked it. */
+function planHarness(
+  { harness }: World,
+  said: string,
+  reply: object,
+  launchedAs = harness.digest,
+) {
   const program = `${harness.script}-planned.ts`;
   writeFileSync(
     program,
@@ -77,7 +84,9 @@ for await (const line of createInterface({ input: process.stdin })) {
   const frame = JSON.parse(line);
   if (frame.kind === "harness.handshake")
     send(frame.kind, frame, {
-      harnessDigest: ${JSON.stringify(harness.digest)},
+      harnessDigest: process.cwd().includes("jig-probe-")
+        ? ${JSON.stringify(harness.digest)}
+        : ${JSON.stringify(launchedAs)},
       protocolVersion: 1,
       supportedWorkflows: ["ci.repair"],
       ready: true,
@@ -235,6 +244,14 @@ test("a failed agent leaves the end of its output beside the cause", async () =>
     input: { agentOutput: { text: "took ***\nError: no result\n" } },
   });
   expect(world.finished()).toBe(1);
+});
+
+test("a harness replaced before the launch is recorded with that cause", async () => {
+  await using world = await openPullWorld();
+  planHarness(world, "", refusal, `sha256:${"9".repeat(64)}`);
+  const [failure] = await repairRedCheck(world, "failed test");
+  expect(failure?.cause.code).toBe("version-incompatible");
+  expect(failure?.cause.reason).toContain("not the expected build");
 });
 
 test("a long output keeps whole lines of its end, also past a slow journal", async () => {
@@ -528,6 +545,10 @@ describe("how long an input is kept", () => {
   });
 });
 
+/** A value cut into pieces too short to give it away, with `between`. */
+const piecesOf = (value: string, between: string) =>
+  value.match(/.{1,15}/g)?.join(between) ?? "";
+
 describe("the cleaner", () => {
   const secret = "opaque+value/of-34-signs-in-a-row_";
   const clean = cleanerFor([secret]);
@@ -553,6 +574,17 @@ describe("the cleaner", () => {
     ["its hex", Buffer.from(secret).toString("hex")],
     ["its base64", Buffer.from(`user:${secret}`).toString("base64")],
     ["its URL form", encodeURIComponent(secret)],
+    ["its hex in capitals", Buffer.from(secret).toString("hex").toUpperCase()],
+    [
+      "its hex in pairs",
+      Buffer.from(secret).toString("hex").match(/../g)?.join(":"),
+    ],
+    ["lines of a listing", piecesOf(secret, "\n| ")],
+    ["lines of a diff", piecesOf(secret, "\n+")],
+    ["numbered lines", piecesOf(secret, "\n  12 | ")],
+    ["pieces put together", piecesOf(secret, '" + "')],
+    ["pieces with invisible signs between", piecesOf(secret, "\u200b")],
+    ["a dash between each sign", [...secret].join("-")],
     ["the end of a private key", "MIIabc\n-----END PRIVATE KEY-----"],
     ["its quoted start", "| -----BEGIN PRIVATE KEY-----\n| MIIabc"],
     ["binary data", "a\0b"],
@@ -579,6 +611,117 @@ describe("the cleaner", () => {
       }),
     );
     expect(credentialsOf(runner, {})).toEqual([secret]);
+  });
+});
+
+describe("a short value", () => {
+  const short = "k7Qm2Xw9Lp4z";
+  const clean = cleanerFor([short]);
+  test.each([
+    ["the value", short],
+    ["over two lines", `${short.slice(0, 6)}\n${short.slice(6)}`],
+    [
+      "over two lines of a listing",
+      `${short.slice(0, 6)}\n| ${short.slice(6)}`,
+    ],
+  ])("refuses %s", (_what, text) => {
+    const kept = clean(`before\n${text}\nafter`);
+    expect(kept ?? "").not.toContain(short.slice(6));
+  });
+});
+
+describe("what counts as a credential", () => {
+  const token = "sk-ant-oat01-invented-0123456789abcdef";
+  const runner = { name: "one", kind: "claude", model: "claude-opus-5" };
+
+  test("a private file's place is kept, and the value beside it masked", () => {
+    using host = scratchHost();
+    const file = join(host.directory, "linear.token");
+    const credentials = credentialsOf(
+      runner as Parameters<typeof credentialsOf>[0],
+      {
+        CLAUDE_CODE_OAUTH_TOKEN: token,
+        JIG_MERGE_PRIVATE_PATHS: JSON.stringify([file]),
+        JIG_QUOTA_PRIVATE_PATHS: JSON.stringify([
+          join(host.directory, "quota"),
+        ]),
+      },
+    );
+    const clean = cleanerFor(credentials ?? []);
+    const trace = `TypeError: x is undefined\n  at ${host.directory}/attempts/a/app.ts:4\n`;
+    expect(clean(trace)).toBe(trace);
+    expect(clean(`${token} read from ${file}`)).toBe(`*** read from ${file}`);
+  });
+
+  /** The cleaner of a Claude sign-in file with these lines. */
+  function signedIn(directory: string, ...lines: string[]) {
+    const signIn = join(directory, "claude.env");
+    writeFileSync(signIn, `${lines.join("\n")}\n`);
+    const credentials = credentialsOf(
+      { ...runner, signIn } as Parameters<typeof credentialsOf>[0],
+      {},
+    );
+    return cleanerFor(credentials ?? []);
+  }
+
+  test("a variable's name is kept, and its value masked", () => {
+    using host = scratchHost();
+    const clean = signedIn(
+      host.directory,
+      `CLAUDE_CODE_OAUTH_TOKEN=${token}`,
+      "ANTHROPIC_BASE_URL=https://proxy.example.com/v1",
+    );
+    const named = "Auth failed: CLAUDE_CODE_OAUTH_TOKEN is invalid";
+    expect(clean(named)).toBe(named);
+    expect(clean(`CLAUDE_CODE_OAUTH_TOKEN=${token}`)).toBe(
+      "CLAUDE_CODE_OAUTH_TOKEN=***",
+    );
+  });
+
+  test("a proxy's address is kept, and a part of it that could be a key is not", () => {
+    using host = scratchHost();
+    const key = "Zq81Wx4Ty7Lp0Rm3";
+    const clean = signedIn(
+      host.directory,
+      `CLAUDE_CODE_OAUTH_TOKEN=${token}`,
+      `ANTHROPIC_BASE_URL=https://proxy.example.com/anthropic-proxy/${key}/v1`,
+    );
+    const bare = "getaddrinfo ENOTFOUND proxy.example.com";
+    expect(clean(bare)).toBe(bare);
+    const plain = signedIn(
+      host.directory,
+      `CLAUDE_CODE_OAUTH_TOKEN=${token}`,
+      "ANTHROPIC_BASE_URL=https://proxy.example.com/v1",
+    );
+    const refused = "ECONNREFUSED https://proxy.example.com/v1/messages";
+    expect(plain(refused)).toBe(refused);
+    const keyed = `ECONNREFUSED https://proxy.example.com/anthropic-proxy/${key}/v1`;
+    expect(clean(keyed) ?? "").not.toContain(key);
+    const given = credentialsOf(runner as Parameters<typeof credentialsOf>[0], {
+      CLAUDE_CODE_OAUTH_TOKEN: token,
+      ANTHROPIC_BASE_URL: `https://proxy.example.com/${key}`,
+    });
+    expect(cleanerFor(given ?? [])(keyed) ?? "").not.toContain(key);
+  });
+
+  test("a cause that names the variable keeps its words", async () => {
+    using host = scratchHost();
+    const signIn = join(host.directory, "claude.env");
+    writeFileSync(signIn, `CLAUDE_CODE_OAUTH_TOKEN=${token}\n`);
+    const given = givenTo(
+      { ...runner, signIn } as Parameters<typeof givenTo>[0],
+      {},
+      { failedChecks: [] } as Parameters<typeof givenTo>[2],
+    );
+    const answer = {
+      kind: "refused",
+      code: "sign-in",
+      reason: `CLAUDE_CODE_OAUTH_TOKEN expired: ${token}`,
+    } as EndedRun["answer"];
+    await keepFailure(host.ports, host.run({ given, answer }));
+    expect(host.failures()[0]?.cause.reason).toBe(
+      "CLAUDE_CODE_OAUTH_TOKEN expired: ***",
+    );
   });
 });
 
