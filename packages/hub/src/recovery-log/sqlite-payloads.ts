@@ -86,7 +86,9 @@ export function evidenceIsWhole(db: Database): boolean {
   using evidence = db.prepare<{ digest: string; bytes: Uint8Array }, []>(
     "SELECT digest,bytes FROM recovery_evidence",
   );
+  // SQLite can hold a number or text here.
   for (const { digest, bytes } of evidence.iterate())
-    if (digestBytes(bytes) !== digest) return false;
+    if (!(bytes instanceof Uint8Array) || digestBytes(bytes) !== digest)
+      return false;
   return true;
 }

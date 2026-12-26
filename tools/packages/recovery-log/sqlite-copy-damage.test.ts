@@ -58,6 +58,14 @@ const unseenDamage = [
     "evidence that lost its digest",
     "UPDATE recovery_evidence SET bytes=X'00' WHERE object_id=?",
   ],
+  [
+    "a number in place of evidence",
+    "UPDATE recovery_evidence SET bytes=7 WHERE object_id=?",
+  ],
+  [
+    "text in place of evidence",
+    "UPDATE recovery_evidence SET bytes=CAST(bytes AS TEXT) WHERE object_id=?",
+  ],
 ] as const;
 
 /** Change a row of a file whose SQLite structure stays whole. */

@@ -190,8 +190,9 @@ the Hub. A start refuses a log that is behind its copy, because the database and
 log may have been rolled back together. A copy that misses only the last entries
 is brought up to date by the start. When the copy is damaged, empty or no log at
 all and no damage was found in the log itself, the start refuses with
-`log-invalid` and names the copy. For both files the Hub checks the format and
-SQLite structure, the entries, their payloads and the evidence.
+`log-invalid` and names the copy. Only after the two files failed to fit does the
+Hub check the format and SQLite structure, the entries, their payloads and the
+evidence of each. A start does not look for damage that both files share.
 If `recoveryCopyPath` is right, stop the Hub and move the copy and its
 `-wal`, `-shm` and `-note` files away. If `recoveryCopyPath` is a symbolic
 link, move the link away too. Run `provision` to make a new copy from the log.

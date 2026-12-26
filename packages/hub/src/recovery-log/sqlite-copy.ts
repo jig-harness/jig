@@ -218,7 +218,12 @@ function entriesArePrefix(
   return true;
 }
 
-const sameBytes = (a: Uint8Array, b: Uint8Array) => Buffer.compare(a, b) === 0;
+/** SQLite can hold a number or text where bytes belong. That is damage, so it
+ * equals nothing. */
+const sameBytes = (a: unknown, b: unknown) =>
+  a instanceof Uint8Array &&
+  b instanceof Uint8Array &&
+  Buffer.compare(a, b) === 0;
 
 function payloadsArePrefix(
   older: Database,
