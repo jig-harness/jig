@@ -39,7 +39,7 @@ export function addRestores(
     const codec = codecs.get(f as Facet);
     if (codec === undefined) {
       if (coreFacets.has(f as Facet)) continue;
-      throw new TrackerRequestError("invalid", `no label store for ${f}`);
+      throw new TrackerRequestError("refused", `no label store for ${f}`);
     }
     validateRestore(codec, labels, changes.find(([c]) => c === codec)?.[1]);
     if (!changes.some(([c]) => c === codec))

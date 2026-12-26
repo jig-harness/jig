@@ -94,6 +94,7 @@ function connectPostgres(
   logger: Logger,
   meet: Meet | undefined,
 ): RecoveryConnection {
+  let isClosed = false;
   const options = {
     onDiagnostic({
       kind,
@@ -103,7 +104,9 @@ function connectPostgres(
       code?: string;
     }) {
       logger.log({ level: "error", event: "hub.recovery", fields: { kind } });
-      meet?.({ code: code ?? kind });
+      // The clean-up of a session can fail after this was closed. By then the
+      // next try has begun, and it did not meet that.
+      if (!isClosed) meet?.({ code: code ?? kind });
     },
   };
   const log = checked("recovery-unavailable", () =>
@@ -121,7 +124,10 @@ function connectPostgres(
       };
     },
     fault: () => undefined,
-    [Symbol.asyncDispose]: () => log.close(),
+    [Symbol.asyncDispose]() {
+      isClosed = true;
+      return log.close();
+    },
   };
 }
 

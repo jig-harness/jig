@@ -185,13 +185,42 @@ relies on it. A disk that fails again there refuses the start.
 
 With `recoveryCopyPath`, a second SQLite file on another disk keeps a
 synchronous copy of the log. Every append, erasure and fence move is synced in
-the copy before the Hub acknowledges it, and a copy that cannot be written
-stops the Hub. A start refuses a log that is behind its copy, because the
-database and log may have been rolled back together. A copy that misses only
-the last entries is brought up to date by the start. The Hub warns with
-`hub.recovery-copy` when the copy and the log share a file system. The copy
-covers a lost first disk, and `rebuild-log` makes the log again from it under
-a new recovery epoch.
+the copy before the Hub acknowledges it, and a copy that cannot be written stops
+the Hub. A start refuses a log that is behind its copy, because the database and
+log may have been rolled back together. A copy that misses only the last entries
+is brought up to date by the start.
+
+When the two files do not fit, the start checks both: SQLite's structure, the
+entries, payloads and evidence, and what each file tells of that the other one
+lacks. `provision` and `restore` do the same. Each refusal names the next step,
+and says so when that step can lose something:
+
+- **The log is whole and holds all that the copy tells of.** The copy is damaged,
+  lost something or was put back. The refusal is `log-invalid` or `log-replaced`
+  and names the copy. If `recoveryCopyPath` is right, stop the Hub and move the
+  copy and its `-wal`, `-shm` and `-note` files away. If `recoveryCopyPath` is a
+  symbolic link, move the link away too. Run `provision` to make a new copy from
+  the log. When the copy is damaged, do this only if neither the database nor the
+  log was put back from a backup or a snapshot.
+- **Otherwise, when the copy is whole and holds all that the log tells of,** follow
+  [After the recovery log is lost](#after-the-recovery-log-is-lost).
+- **One file is whole, but the other one tells of something that it lacks.** The
+  Hub cannot tell a change that nobody was told of, as a power cut leaves it, from
+  one that is lost. The refusal says what the way by hand can lose. From a whole
+  copy: move the log away and follow
+  [After the recovery log is lost](#after-the-recovery-log-is-lost). From a whole
+  log: move the copy away and run `provision`. Keep the files that you move away.
+- **Neither is whole and as the Hub left it.** The refusal says that neither file
+  can be made again from the other, and changes nothing. Keep both files. Put back
+  the directory of the log that the Hub used last, if it was only moved. Otherwise
+  [set up a new Hub](#after-the-recovery-log-is-lost).
+
+A start does not look for damage that both files share. The Hub warns with
+`hub.recovery-copy` when the copy and the log share a file system. The copy covers
+a lost first disk, and `rebuild-log` makes the log again from it under a new
+recovery epoch. It first checks the copy in the same way, and makes no log from a
+damaged one. With the log gone, nothing shows that a copy lost evidence, a purge
+mark or an authority advance.
 
 Keep these rules, because no database server enforces them:
 
@@ -230,8 +259,8 @@ start.
 | --- | --- |
 | `log-missing` | There is no log, or the database was used with another one. |
 | `log-leftovers` | A log that is gone left files at this path. If a kill or a power failure just ended the command that was making the log or its copy, and the file ending in `-note` is the only one there, move it away and run the command again. |
-| `log-exists` | Another `provision` was faster. |
-| `log-invalid` | The file is not a recovery log, or it is damaged. |
+| `log-exists` | Another `provision` was faster. For `rebuild-log`: there is a log already, which an earlier `rebuild-log` may have made before a full disk ended it. |
+| `log-invalid` | The file is not a recovery log, or it is damaged. The line names the synchronous copy when it fails its check and the log passes its own. |
 | `log-moved` | The log was made at another path. |
 | `log-replaced` | The file is not as the Hub left it. |
 | `log-older` | The log misses runs of this database. `restore` refuses it too. |
@@ -324,6 +353,13 @@ they remain. Run `rebuild-log` to make the log again from the copy under a new
 recovery epoch. If the database was lost too, put back a backup or run
 `provision`. Run `restore` before starting the Hub, even if the database
 survived.
+
+If `rebuild-log` ends with an error, as on a full disk, repair the cause and run
+it again. When it then answers `log-exists`, the earlier run may have made the
+log before it ended. If you had moved every older log away before that run, this
+is the new one: run `provision`, which brings the copy up to date, and then
+`restore`. Otherwise it may be an older or refused log: move it away as above and
+run `rebuild-log` again.
 
 ```sh
 bun --no-env-file --no-install main.js rebuild-log hub.json
@@ -647,19 +683,54 @@ leave the database as it is.
 Releases before this one did not do that. A power failure during the start after
 such an error could leave a database whose pages or indexes do not fit each
 other. No start looks for that, since the check reads the whole file: a Hub can
-serve from a damaged index. `backup` finds it and refuses. To look yourself, or
-to repair it:
+serve from a damaged index. `backup` refuses when the damage is in the data or
+its indexes. It checks its copy, which leaves unused pages out, so damage in
+those shows only in step 2.
+
+After a write error the log can hold a commit that is on no disk. Any program
+that opens the database to write, such as `sqlite3` without `-readonly`, moves
+that commit into the database when it closes, and a power failure then damages
+it. So do these steps in this order, as the service account. They need the
+`sqlite3` program (on Debian and Ubuntu the package `sqlite3`); if you can't
+install it, do step 1 and then step 6, which needs none:
 
 1. Stop the Hub, keep it from starting again by itself, and keep a copy of the
    database with its `-wal` and `-run` files.
-2. As the service account, make every index again and check the result:
+2. Look at the whole file without changing it:
+
+   ```sh
+   sqlite3 -readonly /var/lib/hub/hub.sqlite 'PRAGMA integrity_check;'
+   ```
+
+   If the answer is `ok`, there is nothing to repair: start the Hub.
+3. Put a copy of the log that is on the disk in its place. Without a `-wal`
+   file, go on with step 4. Only if the last line is `done` is the copy on the
+   disk. Otherwise the disk still refuses: repair or replace it, mount its file
+   system again if it became read-only, and begin this step again.
+
+   ```sh
+   cd /var/lib/hub &&
+     cp -p hub.sqlite-wal hub.sqlite-wal.new &&
+     dd if=hub.sqlite-wal of=hub.sqlite-wal.new bs=1M conv=notrunc,fsync &&
+     mv hub.sqlite-wal.new hub.sqlite-wal &&
+     dd if=/dev/null of=hub.sqlite-wal conv=notrunc,fsync &&
+     echo done
+   ```
+
+   The second `dd` writes nothing into the log. It makes the disk take the new
+   name, and reports an error. This was tried on ext4; other file systems may
+   not promise it. Don't use `sync` instead: on some systems, such as Ubuntu
+   26.04, `sync` with a file name reports no error, and `sync -f` can report an
+   old one from before the disk was repaired.
+
+4. Make every index again and check the result:
 
    ```sh
    sqlite3 /var/lib/hub/hub.sqlite 'REINDEX; PRAGMA integrity_check;'
    ```
 
-3. If the answer is `ok`, start the Hub and take a new backup.
-4. With any other answer or an error, put back a backup made before the damage,
+5. If the answer is `ok`, start the Hub and take a new backup.
+6. With any other answer or an error, put back a backup made before the damage,
    or delete the database with its `-wal` and `-shm` files and `provision` a new
    one. Then run `restore`, which replays from the recovery log what is missing,
    as [Back up and restore](#back-up-and-restore) says.
