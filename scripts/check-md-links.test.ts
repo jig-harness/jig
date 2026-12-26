@@ -12,12 +12,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import {
-  assertCiTimeoutAnnotation,
+  assertAdopterTimeout,
   assertExactLongFindings,
   assertFaultWorkersExitTwo,
+  assertManySmallExceedsSharedLimit,
   assertSignalsLeaveNoProcess,
-  assertTimeoutResult,
-  calibrateSmallSlowBatch,
+  assertTimeoutWithCi,
   copyShippedLib,
   runScriptCall,
   slowParserLinksMarkdown,
@@ -54,36 +54,34 @@ test("1 MiB stalled Markdown exits 2 within limit + 5 s, names the file, and hid
   writeFileSync(join(dir, "a-bad.md"), "[broken](missing.md)\n");
   writeFileSync(join(dir, "docs/slow.md"), slowParserLinksMarkdown());
   const limitMs = 1_000;
-  await assertTimeoutResult(await runLinks(dir, { limitMs }), {
+  await assertTimeoutWithCi((env) => runLinks(dir, { limitMs }, env), {
     rule: "md-links",
     limitMs,
     stoppedFile: "docs/slow.md",
     earlierText: "a-bad.md",
   });
-
-  const ciResult = await runLinks(dir, { limitMs }, { GITHUB_ACTIONS: "true" });
-  assertCiTimeoutAnnotation(ciResult, "md-links", "docs/slow.md", "a-bad.md");
 }, 20_000);
 
 test("many small crafted files pass alone and exceed the shared limit together", async () => {
-  const batch = calibrateSmallSlowBatch("links");
-  const singleDir = mkdtempSync(join(tempRoot, "single-"));
-  writeFileSync(join(singleDir, "b"), "target\n");
-  writeFileSync(join(singleDir, "small-0.md"), batch.content);
-  expectSpawnExit(await runLinks(singleDir, { limitMs: batch.limitMs }), 0);
-
-  const manyDir = mkdtempSync(join(tempRoot, "many-"));
-  mkdirSync(join(manyDir, "many"), { recursive: true });
-  writeFileSync(join(manyDir, "many/b"), "target\n");
-  for (let i = 0; i < batch.count; i++) {
-    writeFileSync(join(manyDir, `many/small-${i}.md`), batch.content);
-  }
-  const combined = await runLinks(manyDir, { limitMs: batch.limitMs });
-  expectSpawnExit(combined, 2);
-  expect(combined.elapsedMs).toBeLessThan(batch.limitMs + 5_000);
-  expect(combined.stderr).toMatch(
-    /md-links: could not check: reading the Markdown files took longer than .+ s; stopped in many\/small-[1-9]\d*\.md; give the check fewer files per run/,
-  );
+  await assertManySmallExceedsSharedLimit({
+    kind: "links",
+    rule: "md-links",
+    runSingle: (content, limitMs) => {
+      const singleDir = mkdtempSync(join(tempRoot, "single-"));
+      writeFileSync(join(singleDir, "b"), "target\n");
+      writeFileSync(join(singleDir, "small-0.md"), content);
+      return runLinks(singleDir, { limitMs });
+    },
+    runMany: (count, content, limitMs) => {
+      const manyDir = mkdtempSync(join(tempRoot, "many-"));
+      mkdirSync(join(manyDir, "many"), { recursive: true });
+      writeFileSync(join(manyDir, "many/b"), "target\n");
+      for (let i = 0; i < count; i++) {
+        writeFileSync(join(manyDir, `many/small-${i}.md`), content);
+      }
+      return runLinks(manyDir, { limitMs });
+    },
+  });
 }, 30_000);
 
 test("worker throw or exit without an answer gives exit 2, never 0", async () => {
@@ -193,16 +191,16 @@ test("standalone copy with only lib/ and check-md-links.ts (no plugin/, no node_
     expectSpawnExit(pass, 0, "adopter links pass");
 
     writeFileSync(join(docsRoot, "docs/slow.md"), slowParserLinksMarkdown());
-    const timedOut = await runScriptCall({
-      scriptPath: copiedGate,
-      exportName: "checkLinks",
-      cliPath: join(adopter, "lib/cli.ts"),
-      callArgs: [docsRoot, { limitMs: 1_000 }],
-      cwd: adopter,
-    });
-    expectSpawnExit(timedOut, 2, "adopter links timeout");
-    expect(timedOut.elapsedMs).toBeLessThan(6_000);
-    expect(timedOut.stderr).toContain("stopped in docs/slow.md");
+    await assertAdopterTimeout(
+      {
+        scriptPath: copiedGate,
+        exportName: "checkLinks",
+        cliPath: join(adopter, "lib/cli.ts"),
+        callArgs: [docsRoot, { limitMs: 1_000 }],
+        cwd: adopter,
+      },
+      "docs/slow.md",
+    );
   } finally {
     rmSync(adopter, { recursive: true, force: true });
   }

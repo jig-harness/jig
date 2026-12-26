@@ -47,6 +47,7 @@
 // failure is reported without a file name, and no partial findings are printed).
 //
 // Usage: check-registered-facts.ts [--root <dir>] <registry.yaml> <prose-file>...
+import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { isMainThread } from "node:worker_threads";
 import {
@@ -361,18 +362,25 @@ export interface ProseFileEntry {
   repo: string;
 }
 
+function displayRepoPath(root: string, targetPath: string): string {
+  try {
+    return repoPath(realpathSync.native(root), realpathSync.native(targetPath));
+  } catch {
+    return targetPath.replaceAll("\\", "/");
+  }
+}
+
 export function proseEntries(
   root: string,
   files: readonly string[],
   resolveReadPath = true,
 ): ProseFileEntry[] {
   return files.map((shown) => {
-    const normalized = resolve(root, shown);
-    return {
-      path: resolveReadPath ? normalized : shown,
-      shown,
-      repo: repoPath(root, normalized),
-    };
+    if (resolveReadPath) {
+      const path = resolve(root, shown);
+      return { path, shown, repo: repoPath(root, path) };
+    }
+    return { path: shown, shown, repo: displayRepoPath(root, shown) };
   });
 }
 

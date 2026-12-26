@@ -1,24 +1,17 @@
 import { afterAll, expect, test } from "bun:test";
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
-  assertCiTimeoutAnnotation,
+  assertAdopterTimeout,
   assertExactLongFindings,
   assertFaultWorkersExitTwo,
+  assertManySmallExceedsSharedLimit,
   assertSignalsLeaveNoProcess,
   assertTimeoutResult,
-  calibrateSmallSlowBatch,
-  copyRecordDependencies,
-  copyShippedLib,
+  assertTimeoutWithCi,
+  prepareProseFactsAdopter,
   runScriptCall,
   slowParserCodeMarkdown,
   slowPostParserFactsMarkdown,
@@ -502,30 +495,20 @@ test("1 MiB stalled Markdown exits 2 within limit + 5 s, names the file, and pri
   mkdirSync(join(dir, "docs"), { recursive: true });
   writeFileSync(join(dir, "docs/slow.md"), slowParserCodeMarkdown());
   const limitMs = 1_000;
-  await assertTimeoutResult(
-    await runBounded(
-      ["facts.yaml", "stated-drift.md", "docs/slow.md"],
-      { limitMs },
-      dir,
-    ),
+  await assertTimeoutWithCi(
+    (env) =>
+      runBounded(
+        ["facts.yaml", "stated-drift.md", "docs/slow.md"],
+        { limitMs },
+        dir,
+        env,
+      ),
     {
       rule: "registered-fact",
       limitMs,
       stoppedFile: "docs/slow.md",
       earlierText: "stated-drift.md",
     },
-  );
-  const ciResult = await runBounded(
-    ["facts.yaml", "stated-drift.md", "docs/slow.md"],
-    { limitMs },
-    dir,
-    { GITHUB_ACTIONS: "true" },
-  );
-  assertCiTimeoutAnnotation(
-    ciResult,
-    "registered-fact",
-    "docs/slow.md",
-    "stated-drift.md",
   );
 }, 20_000);
 
@@ -551,33 +534,25 @@ test("post-parser stall exits 2 within limit + 5 s and names the file", async ()
 }, 20_000);
 
 test("many small crafted files pass alone and hit the shared limit together", async () => {
-  const batch = calibrateSmallSlowBatch("code");
   const dir = mkdtempSync(join(boundedTemp, "many-"));
   cpSync(fixture, dir, { recursive: true });
   mkdirSync(join(dir, "many"), { recursive: true });
-  const files = Array.from({ length: batch.count }, (_, i) => {
-    const rel = `many/small-${i}.md`;
-    writeFileSync(join(dir, rel), batch.content);
-    return rel;
+  await assertManySmallExceedsSharedLimit({
+    kind: "code",
+    rule: "registered-fact",
+    runSingle: (content, limitMs) => {
+      writeFileSync(join(dir, "many/small-0.md"), content);
+      return runBounded(["facts.yaml", "many/small-0.md"], { limitMs }, dir);
+    },
+    runMany: (count, content, limitMs) => {
+      const files = Array.from({ length: count }, (_, i) => {
+        const rel = `many/small-${i}.md`;
+        writeFileSync(join(dir, rel), content);
+        return rel;
+      });
+      return runBounded(["facts.yaml", ...files], { limitMs }, dir);
+    },
   });
-  expectSpawnExit(
-    await runBounded(
-      ["facts.yaml", files[0] ?? ""],
-      { limitMs: batch.limitMs },
-      dir,
-    ),
-    0,
-  );
-  const combined = await runBounded(
-    ["facts.yaml", ...files],
-    { limitMs: batch.limitMs },
-    dir,
-  );
-  expectSpawnExit(combined, 2);
-  expect(combined.elapsedMs).toBeLessThan(batch.limitMs + 5_000);
-  expect(combined.stderr).toMatch(
-    /registered-fact: could not check: reading the Markdown files took longer than .+ s; stopped in many\/small-[1-9]\d*\.md; give the check fewer files per run/,
-  );
 }, 30_000);
 
 test("worker throw or exit without an answer gives exit 2, never 0", async () => {
@@ -649,28 +624,16 @@ test("no process is left after SIGTERM or SIGKILL while reading Markdown", async
 }, 30_000);
 
 test("adopter copy with lib/ and no node_modules finds the Worker and enforces the limit", async () => {
-  const adopter = mkdtempSync(join(tmpdir(), "jig adopter facts "));
+  const {
+    adopter,
+    scriptDir,
+    copiedFixture,
+    cliPath: adopterCli,
+  } = prepareProseFactsAdopter(repoRoot, fixture, "jig adopter facts ", [
+    "check-registered-facts.ts",
+  ]);
   try {
-    copyShippedLib(repoRoot, join(adopter, "lib"));
-    copyRecordDependencies(repoRoot, adopter);
-    const scriptDir = join(
-      adopter,
-      "modules/M2-generated-artifact-freshness/reference/prose-facts",
-    );
-    mkdirSync(scriptDir, { recursive: true });
     const copiedGate = join(scriptDir, "check-registered-facts.ts");
-    cpSync(gate, copiedGate);
-    const copiedFixture = join(adopter, "fixture");
-    cpSync(fixture, copiedFixture, { recursive: true });
-    mkdirSync(join(copiedFixture, "docs"), { recursive: true });
-    writeFileSync(
-      join(copiedFixture, "docs/slow.md"),
-      slowParserCodeMarkdown(),
-    );
-
-    expect(existsSync(join(adopter, "node_modules"))).toBe(false);
-    expect(existsSync(join(adopter, "package.json"))).toBe(false);
-
     const pass = Bun.spawnSync(
       [process.execPath, copiedGate, "facts.yaml", "instructions.md"],
       { cwd: copiedFixture, stdout: "pipe", stderr: "pipe" },
@@ -685,16 +648,16 @@ test("adopter copy with lib/ and no node_modules finds the Worker and enforces t
     expectSpawnExit(drift, 1, "adopter drift");
     expect(drift.stderr.toString()).toContain("[registered-fact]");
 
-    const timedOut = await runScriptCall({
-      scriptPath: copiedGate,
-      exportName: "checkRegisteredFacts",
-      cliPath: join(adopter, "lib/cli.ts"),
-      callArgs: [["facts.yaml", "docs/slow.md"], { limitMs: 1_000 }],
-      cwd: copiedFixture,
-    });
-    expectSpawnExit(timedOut, 2, "adopter timeout");
-    expect(timedOut.elapsedMs).toBeLessThan(6_000);
-    expect(timedOut.stderr).toContain("stopped in docs/slow.md");
+    await assertAdopterTimeout(
+      {
+        scriptPath: copiedGate,
+        exportName: "checkRegisteredFacts",
+        cliPath: adopterCli,
+        callArgs: [["facts.yaml", "docs/slow.md"], { limitMs: 1_000 }],
+        cwd: copiedFixture,
+      },
+      "docs/slow.md",
+    );
   } finally {
     rmSync(adopter, { recursive: true, force: true });
   }

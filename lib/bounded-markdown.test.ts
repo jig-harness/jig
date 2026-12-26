@@ -252,14 +252,14 @@ test("abort signal stops the worker or prevents startup", async () => {
   }
 });
 
-test("stopWorker turns unconfirmed termination failure or grace expiry on ok outcomes into errors", async () => {
+test("stopWorker detaches on unconfirmed rejection or grace expiry and turns ok outcomes into errors", async () => {
   const okOutcome = { ok: true as const, value: "clean" };
-  let unrefCalled = false;
+  let rejectOkUnref = false;
   const failing = await stopWorker(
     {
       terminate: () => Promise.reject(new Error("terminate failed")),
       unref: () => {
-        unrefCalled = true;
+        rejectOkUnref = true;
       },
     },
     okOutcome,
@@ -267,6 +267,7 @@ test("stopWorker turns unconfirmed termination failure or grace expiry on ok out
     200,
     () => false,
   );
+  expect(rejectOkUnref).toBe(true);
   expect(failing).toEqual({
     ok: false,
     kind: "error",
@@ -274,23 +275,54 @@ test("stopWorker turns unconfirmed termination failure or grace expiry on ok out
     message: "worker cleanup failed: terminate failed",
   });
 
-  const alreadyExited = await stopWorker(
+  let rejectErrUnref = false;
+  const timeoutOutcome = {
+    ok: false as const,
+    kind: "timeout" as const,
+    file: "docs/a.md",
+    limitMs: 1_000,
+  };
+  const failingTimeout = await stopWorker(
     {
-      terminate: () => Promise.reject(new Error("already gone")),
-      unref: () => undefined,
+      terminate: () => Promise.reject(new Error("terminate failed")),
+      unref: () => {
+        rejectErrUnref = true;
+      },
+    },
+    timeoutOutcome,
+    () => "docs/a.md",
+    200,
+    () => false,
+  );
+  expect(rejectErrUnref).toBe(true);
+  expect(failingTimeout).toEqual(timeoutOutcome);
+
+  let exitedUnref = false;
+  let exitedNow = false;
+  const exitedDuringReject = await stopWorker(
+    {
+      terminate: () => {
+        exitedNow = true;
+        return Promise.reject(new Error("already gone"));
+      },
+      unref: () => {
+        exitedUnref = true;
+      },
     },
     okOutcome,
     () => "docs/a.md",
     200,
-    () => true,
+    () => exitedNow,
   );
-  expect(alreadyExited).toEqual(okOutcome);
+  expect(exitedUnref).toBe(false);
+  expect(exitedDuringReject).toEqual(okOutcome);
 
+  let graceUnref = false;
   const stuck = await stopWorker(
     {
       terminate: () => new Promise<number>(() => undefined),
       unref: () => {
-        unrefCalled = true;
+        graceUnref = true;
       },
     },
     okOutcome,
@@ -298,7 +330,7 @@ test("stopWorker turns unconfirmed termination failure or grace expiry on ok out
     100,
     () => false,
   );
-  expect(unrefCalled).toBe(true);
+  expect(graceUnref).toBe(true);
   expect(stuck).toEqual({
     ok: false,
     kind: "error",

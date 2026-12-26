@@ -110,7 +110,7 @@ export async function stopWorker<Output>(
       resolve(result);
     };
     const grace = setTimeout(() => {
-      worker.unref();
+      if (!hasExited()) worker.unref();
       settle(
         outcome.ok && !hasExited()
           ? {
@@ -125,7 +125,8 @@ export async function stopWorker<Output>(
     grace.unref();
     void worker.terminate().then(
       () => settle(outcome),
-      (error: unknown) =>
+      (error: unknown) => {
+        if (!hasExited()) worker.unref();
         settle(
           outcome.ok && !hasExited()
             ? {
@@ -135,7 +136,8 @@ export async function stopWorker<Output>(
                 message: `worker cleanup failed: ${errorMessage(error)}`,
               }
             : outcome,
-        ),
+        );
+      },
     );
   });
 }

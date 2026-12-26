@@ -4,10 +4,12 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   statSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { blankCode } from "../markdown-code.ts";
@@ -39,7 +41,7 @@ export function slowPostParserLintMarkdown(): string {
   return `${"7 guides total ".repeat(25_000)}\n`;
 }
 
-export interface CalibratedBatch {
+interface CalibratedBatch {
   content: string;
   singleMs: number;
   limitMs: number;
@@ -51,7 +53,7 @@ export interface CalibratedBatch {
  * `limitMs` while `count` copies together reliably pass `limitMs` after at
  * least the first file completes.
  */
-export function calibrateSmallSlowBatch(
+function calibrateSmallSlowBatch(
   kind: "code" | "links",
   targetMs = 120,
 ): CalibratedBatch {
@@ -313,7 +315,7 @@ export async function assertTimeoutResult(
 }
 
 /** Assert timeout output under `GITHUB_ACTIONS=true` emits only the timeout annotation and no earlier findings. */
-export function assertCiTimeoutAnnotation(
+function assertCiTimeoutAnnotation(
   result: ScriptRunResult,
   rule: string,
   stoppedFile: string,
@@ -435,13 +437,111 @@ export function copyShippedLib(repoRoot: string, destLibDir: string): void {
  * (used by `check-registered-facts.ts` and `lib/tree-root.ts`), keeping no
  * `node_modules` or `package.json`. `lib/bounded-markdown.ts` itself needs neither.
  */
-export function copyRecordDependencies(
-  repoRoot: string,
-  destRoot: string,
-): void {
+function copyRecordDependencies(repoRoot: string, destRoot: string): void {
   const sharedDir = join(destRoot, "plugin/shared");
   mkdirSync(sharedDir, { recursive: true });
   for (const name of ["guards.ts", "outcome.ts"]) {
     cpSync(join(repoRoot, "plugin/shared", name), join(sharedDir, name));
   }
+}
+
+/** Assert timeout output both locally and under `GITHUB_ACTIONS=true`. */
+export async function assertTimeoutWithCi(
+  run: (env?: Record<string, string | undefined>) => Promise<ScriptRunResult>,
+  opts: {
+    rule: string;
+    limitMs: number;
+    stoppedFile: string;
+    earlierText: string;
+  },
+): Promise<void> {
+  await assertTimeoutResult(await run(), opts);
+  assertCiTimeoutAnnotation(
+    await run({ GITHUB_ACTIONS: "true" }),
+    opts.rule,
+    opts.stoppedFile,
+    opts.earlierText,
+  );
+}
+
+/** Verify one calibrated small file passes while a batch exceeds the shared limit after file 0. */
+export async function assertManySmallExceedsSharedLimit(opts: {
+  kind: "code" | "links";
+  rule: string;
+  runSingle: (content: string, limitMs: number) => Promise<ScriptRunResult>;
+  runMany: (
+    count: number,
+    content: string,
+    limitMs: number,
+  ) => Promise<ScriptRunResult>;
+}): Promise<void> {
+  const batch = calibrateSmallSlowBatch(opts.kind);
+  expectSpawnExit(await opts.runSingle(batch.content, batch.limitMs), 0);
+  const combined = await opts.runMany(
+    batch.count,
+    batch.content,
+    batch.limitMs,
+  );
+  expectSpawnExit(combined, 2);
+  expect(combined.elapsedMs).toBeLessThan(batch.limitMs + 5_000);
+  expect(combined.stderr).toMatch(
+    new RegExp(
+      `${opts.rule}: could not check: reading the Markdown files took longer than .+ s; stopped in many/small-[1-9]\\d*\\.md; give the check fewer files per run`,
+    ),
+  );
+}
+
+/** Copy prose-facts scripts, lib/, and plugin/shared/deps into a standalone temp directory. */
+export function prepareProseFactsAdopter(
+  repoRoot: string,
+  fixtureDir: string,
+  prefix: string,
+  scriptFiles: readonly string[],
+): {
+  adopter: string;
+  scriptDir: string;
+  copiedFixture: string;
+  cliPath: string;
+} {
+  const adopter = mkdtempSync(join(tmpdir(), prefix));
+  copyShippedLib(repoRoot, join(adopter, "lib"));
+  copyRecordDependencies(repoRoot, adopter);
+  const scriptDir = join(
+    adopter,
+    "modules/M2-generated-artifact-freshness/reference/prose-facts",
+  );
+  mkdirSync(scriptDir, { recursive: true });
+  for (const name of scriptFiles) {
+    cpSync(
+      join(
+        repoRoot,
+        "modules/M2-generated-artifact-freshness/reference/prose-facts",
+        name,
+      ),
+      join(scriptDir, name),
+    );
+  }
+  const copiedFixture = join(adopter, "fixture");
+  cpSync(fixtureDir, copiedFixture, { recursive: true });
+  mkdirSync(join(copiedFixture, "docs"), { recursive: true });
+  writeFileSync(join(copiedFixture, "docs/slow.md"), slowParserCodeMarkdown());
+  expect(existsSync(join(adopter, "node_modules"))).toBe(false);
+  expect(existsSync(join(adopter, "package.json"))).toBe(false);
+  return {
+    adopter,
+    scriptDir,
+    copiedFixture,
+    cliPath: join(adopter, "lib/cli.ts"),
+  };
+}
+
+/** Assert an adopter copy enforces the Markdown limit and names the stalled file. */
+export async function assertAdopterTimeout(
+  call: ScriptCall,
+  stoppedFile: string,
+): Promise<void> {
+  const timedOut = await runScriptCall(call);
+  expectSpawnExit(timedOut, 2, "adopter timeout");
+  expect(timedOut.elapsedMs).toBeLessThan(6_000);
+  expect(timedOut.stderr).toContain(`stopped in ${stoppedFile}`);
 }
