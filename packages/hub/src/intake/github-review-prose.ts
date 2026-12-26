@@ -8,28 +8,51 @@ import { withoutFencedExamples } from "../../../../plugin/shared/review-summary/
 const LEAD = /^(?:\d+[.)]\s|[^\p{L}\p{N}`"'<“‘])+/u;
 /** `**Critical**: …`, `High severity: …`, `P1 — …`. */
 const SEVERE =
-  /^(?:critical|blocker|high|p[01])(?:[ -](?:severity|priority|findings?|issues?))*[*_\]]*[ \t]*(?::|[—–-](?=\s))[*_ \t]*/iu;
+  /^(critical|blocker|high|p[01])(?:[ -](?:severity|priority|findings?|issues?))*[*_\]]*[ \t]*(?::|[—–-](?=\s))[*_ \t]*/iu;
 const INCOMPLETE =
   /^(?:(?:the|this) )?review(?: (?:is|was))? (?:incomplete|not complete)(?=[*_]*[ \t]*(?:$|[.:;,!(—–]|- |because\b|since\b|as\b|due\b))/iu;
-/** A label that says there is none, and what follows it on the line. */
+/** A zero count, or an exact denial of a finding of the labelled severity. */
 const NOTHING =
-  /^(?:none|nothing|zero|0|n\/a|no (?:findings?|issues?))(?: (?:findings?|issues?|found|reported))*[*_)]*[ \t]*(?:$|[,;·|]|\.(?=\s|$))/iu;
+  /^(?:(?:none|nothing|zero|0|n\/a)(?: (?:findings?|issues?))?|no (?:findings?|issues?))(?: (?:found|reported))?(?: \(0 (?:findings?|issues?)\))?[*_]*[ \t]*/iu;
+const NO_NAMED_FINDINGS =
+  /^no (?:(critical|high)(?:-severity)? (?:findings?|issues?)|(blockers?))(?: (?:found|reported))?[*_]*[ \t]*/iu;
+const SEPARATOR = /^(?:[,;·|/—–]|[-.](?=[ \t]|$))[ \t]*/u;
+const OTHER_COUNT =
+  /^(?:medium|low|info(?:rmational)?|p[2-4]):[ \t]*\d+[ \t]*/iu;
+const PASSED = /^[—–-][ \t]+all checks passed\.?$/iu;
 
 const withoutLead = (line: string) => line.trim().replace(LEAD, "");
 
-/** `next` is the text below a label that stands alone on its line. */
+function denial(said: string, severity: string): string | undefined {
+  const plain = NOTHING.exec(said);
+  if (plain) return plain[0];
+  const named = NO_NAMED_FINDINGS.exec(said);
+  if (!named) return undefined;
+  const level = named[2] ? "blocker" : named[1]?.toLowerCase();
+  return level === severity ? named[0] : undefined;
+}
+
+/** A line is clean only when its severe labels all say none. After a denial,
+ * read every following clause, including a count of a lower severity. */
 function isSevere(line: string, next = ""): boolean {
-  const label = SEVERE.exec(line)?.[0];
-  if (label === undefined) return false;
-  const said = line.slice(label.length) || next;
-  const nothing = NOTHING.exec(said)?.[0];
-  return (
-    nothing === undefined ||
-    said
-      .slice(nothing.length)
-      .split(/[,;·|]|\.\s/)
-      .some((part) => isSevere(withoutLead(part)))
-  );
+  const heading = SEVERE.exec(line);
+  if (!heading) return false;
+  let severity = heading[1]?.toLowerCase();
+  let said = line.slice(heading[0].length) || next;
+  for (;;) {
+    const count = severity
+      ? denial(said, severity)
+      : OTHER_COUNT.exec(said)?.[0];
+    if (count === undefined) return true;
+    const rest = said.slice(count.length);
+    if (rest === "" || rest === "." || PASSED.test(rest)) return false;
+    const separator = SEPARATOR.exec(rest);
+    if (!separator) return true;
+    const clause = withoutLead(rest.slice(separator[0].length));
+    const severe = SEVERE.exec(clause);
+    severity = severe?.[1]?.toLowerCase();
+    said = severe ? clause.slice(severe[0].length) : clause;
+  }
 }
 
 /** The lines that stand in no code block, read twice: without the comments, and
