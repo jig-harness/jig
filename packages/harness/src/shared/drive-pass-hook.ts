@@ -205,6 +205,21 @@ function withHook(
 }
 
 /**
+ * Which of the host's own settings turns hooks off, the guard with them. The
+ * pass does not turn them on again: that would run the checkout's hooks too.
+ */
+function hooksOff(
+  settings: Record<string, unknown> | null,
+  { cwd, env }: PassPlace,
+): string | undefined {
+  if (settings?.disableAllHooks === true) return "the pass's --settings";
+  return [
+    join(skillSearch(cwd, env).claudeDir, "settings.json"),
+    join(cwd, ".claude", "settings.local.json"),
+  ].find((file) => read(file)?.disableAllHooks === true);
+}
+
+/**
  * `argv` with the hook in its `--settings`. Claude Code reads the last
  * `--settings` alone, so the hook joins that one. Settings a file holds stay
  * off the command line, which other users of the host can read.
@@ -212,9 +227,19 @@ function withHook(
 function withPassHook(
   argv: readonly string[],
   command: string,
-  { cwd, directory }: PassPlace,
+  place: PassPlace,
 ): Outcome<string[], "settings"> {
+  const { cwd, directory } = place;
   const given = optionValues(argv, "--settings").at(-1);
+  const inline = given?.value.trimStart().startsWith("{") ?? true;
+  const from = resolve(cwd, given?.value ?? "");
+  const settings = inline ? parsed(given?.value ?? "{}") : read(from);
+  const off = hooksOff(settings, place);
+  if (off !== undefined)
+    return failed(
+      "settings",
+      `${off} turns hooks off (disableAllHooks), the turn-budget guard with them; a pass does not run without it`,
+    );
   if (given === undefined)
     return ok([
       argv[0] ?? "",
@@ -222,9 +247,6 @@ function withPassHook(
       JSON.stringify(withHook({}, command)),
       ...argv.slice(1),
     ]);
-  const inline = given.value.trimStart().startsWith("{");
-  const from = resolve(cwd, given.value);
-  const settings = inline ? parsed(given.value) : read(from);
   const merged =
     settings === null
       ? null

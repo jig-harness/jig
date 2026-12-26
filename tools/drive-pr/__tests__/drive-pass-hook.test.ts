@@ -31,6 +31,7 @@ import { spawnSync } from "../../../plugin/shared/guarded-git-spawn.ts";
 
 const PLUGIN = join(import.meta.dir, "..", "..", "..", "plugin");
 const PATH = `${dirname(process.execPath)}:/usr/bin:/bin`;
+const HOOKS_OFF = '{"disableAllHooks":true}';
 const scratch: string[] = [];
 
 afterEach(() => {
@@ -291,17 +292,34 @@ describe.skipIf(
     },
   );
 
-  it("keeps hooks on and its own mark set, whatever other settings say", async () => {
+  it("keeps its hook on and marked, whatever the checkout's settings say", async () => {
     const h = host();
-    const off = ["--settings", '{"disableAllHooks":true}'];
-    for (const words of [[], off]) {
-      const settings = settingsOf((await startPass(h, words)).started);
-      expect(settings.disableAllHooks).toBe(false);
-      const env = { ...h.env, [PASS_GUARD_ENV]: "0" };
-      expect(runHook(h, passHook(settings), "git push origin main", env)).toBe(
-        2,
-      );
-    }
+    mkdirSync(join(h.cwd, ".claude"));
+    writeFileSync(join(h.cwd, ".claude", "settings.json"), HOOKS_OFF);
+    const settings = settingsOf((await startPass(h)).started);
+    expect(settings.disableAllHooks).toBe(false);
+    const env = { ...h.env, [PASS_GUARD_ENV]: "0" };
+    const hook = passHook(settings);
+    expect(runHook(h, hook, "git push origin main", env)).toBe(2);
+  });
+
+  it.each(["home/.claude/settings.json", "work/.claude/settings.local.json"])(
+    "does not start the pass when the host's own %s turns hooks off",
+    async (name) => {
+      const h = host();
+      const file = join(h.dir, name);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, HOOKS_OFF);
+      const pass = await startPass(h);
+      expect(pass.started).toBeNull();
+      expect(pass.said).toContain(`${file} turns hooks off`);
+    },
+  );
+
+  it("does not start the pass when its --settings turn hooks off", async () => {
+    const pass = await startPass(host(), ["--settings", HOOKS_OFF]);
+    expect(pass.started).toBeNull();
+    expect(pass.said).toContain("--settings turns hooks off");
   });
 
   it("keeps a settings file's path rules on the folder that file is in", () => {
