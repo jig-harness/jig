@@ -256,3 +256,99 @@ for (const [what, issue, project, expected] of [
     expect(await reader.issueNumbered("10001", 42, signal)).toEqual(expected);
     expect(await reader.issueNumbered("10003", 42, signal)).toBeUndefined();
   });
+
+test("single issue reads are isolated, and a fault checks the site", async () => {
+  const seen: { path: string; isolated: boolean | undefined }[] = [];
+  let profileFails = false;
+  const harness = createHarness();
+  const reader = createJiraReader({
+    ...CONTEXT,
+    key: TRACKER,
+    governed: harness,
+    siteRead: () => () => undefined,
+    requestId: randomUUID,
+    scope: {
+      async check() {
+        return { kind: "served", authorityGeneration: 1 };
+      },
+    },
+    async transport({ path, isolated }) {
+      seen.push({ path, isolated });
+      if (path === "/rest/api/3/myself")
+        return profileFails
+          ? { kind: "remote-failure", cause: "server-fault", exhausted: true }
+          : {
+              kind: "success",
+              value: { data: { timeZone: "UTC" } },
+            };
+      return {
+        kind: "remote-failure",
+        cause: "server-fault",
+        exhausted: !isolated,
+      };
+    },
+  });
+  const target = {
+    partition: "tracker:jira.example-cloud",
+    target: JSON.stringify(["10001", "20001"]),
+  };
+  const { signal } = new AbortController();
+  // A single-issue fault triggers a non-isolated site check; a healthy site stays closed.
+  const first = await reader.read(target, signal, "poll");
+  expect(first).toMatchObject({ ok: false, failure: { code: "server-fault" } });
+  expect(seen).toEqual([
+    { path: "/rest/api/3/issue/20001", isolated: true },
+    { path: "/rest/api/3/myself", isolated: undefined },
+  ]);
+
+  // When the site check also fails, it opens the breaker and returns breaker-open immediately.
+  profileFails = true;
+  const second = await reader.read(target, signal, "poll");
+  expect(second).toMatchObject({
+    ok: false,
+    failure: { code: "breaker-open" },
+  });
+});
+
+test("issue reads and numbered lookups do not fall back to the project across a binding change", async () => {
+  let generation = 1;
+  let projectReads = 0;
+  const reader = createJiraReader({
+    ...CONTEXT,
+    key: TRACKER,
+    governed: createHarness(),
+    siteRead: () => () => undefined,
+    requestId: randomUUID,
+    scope: {
+      async check() {
+        return { kind: "served", authorityGeneration: generation };
+      },
+    },
+    async transport({ path }) {
+      if (path === "/rest/api/3/project/10001") {
+        projectReads += 1;
+        return {
+          kind: "success",
+          value: { data: { id: "10001", key: "PROJ" } },
+        };
+      }
+      generation += 1;
+      return { kind: "refused", code: "access-missing" };
+    },
+  });
+  const { signal } = new AbortController();
+  const result = await reader.read(
+    {
+      partition: "tracker:jira.example-cloud",
+      target: JSON.stringify(["10001", "20042"]),
+    },
+    signal,
+    "poll",
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    failure: { code: "outside-scope" },
+  });
+  expect(await reader.issueNumbered("10001", 42, signal)).toBeUndefined();
+  expect(projectReads).toBe(0);
+});

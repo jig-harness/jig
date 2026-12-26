@@ -5,6 +5,7 @@ import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import { trackerPartition } from "../storage/records.ts";
 import type { ListedIssue } from "../storage/source-listing.ts";
+import type { CoverageGapReason } from "../storage/source-model.ts";
 import {
   categoryOf,
   isClosed,
@@ -46,6 +47,13 @@ export interface JiraReaderOptions
 const LISTED_PER_PAGE = "100";
 /** The storage records at most this many IDs of an inventory at once. */
 const IDS_PER_PAGE = "500";
+/** How long an isolated unreachable or timed-out issue waits before retry. */
+const ISOLATED_HOLD_MS = 300_000;
+
+const isIsolatedFault = (code: CoverageGapReason) =>
+  code === "server-fault" ||
+  code === "unreachable" ||
+  code === "deadline-passed";
 
 export const JIRA_PROFILE_PATH = "/rest/api/3/myself";
 const SEARCH_PATH = "/rest/api/3/search/jql";
@@ -222,7 +230,11 @@ async function readIssue(
   context: JiraContext,
 ): Promise<ReadOutcome<TargetAnswer>> {
   const { pages, project } = session;
-  const answer = await pages.page(issuePage(issueId, JIRA_ISSUE_FIELDS));
+  const answer = await pages.page(
+    issuePage(issueId, JIRA_ISSUE_FIELDS),
+    undefined,
+    true,
+  );
   if (!answer.ok) return await missingIssue(session, answer);
   const issue = object(answer.value.data);
   if (issue?.id !== issueId) return unread("invalid-reply");
@@ -243,6 +255,8 @@ async function numberedIssue(
   const keyOf = (of: Json | undefined) => text(of?.key, 100)?.toUpperCase();
   const found = await pages.page(
     issuePage(`${project.key}-${number}`, "project"),
+    undefined,
+    true,
   );
   if (found.ok) {
     const issue = object(found.value.data);
@@ -353,6 +367,49 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
     return ok({ authorityGeneration, presentIds, next });
   }
 
+  async function checkSite(
+    project: JiraProject,
+    signal: AbortSignal | undefined,
+    source: GovernedSource<RestPage>,
+  ): Promise<ReadOutcome<TargetAnswer> | undefined> {
+    const check = await profileZone(open(project, signal, source));
+    if (check.ok) return undefined;
+    const { code, holdUntilAtMs, cause } = check.failure;
+    if (
+      code === "server-fault" ||
+      code === "unreachable" ||
+      code === "breaker-open"
+    )
+      return unread("breaker-open", holdUntilAtMs, cause);
+    return code === "access-missing" ? check : undefined;
+  }
+
+  async function readGovernedIssue(
+    project: JiraProject,
+    itemId: string,
+    signal: AbortSignal | undefined,
+    source: GovernedSource<RestPage>,
+  ): Promise<ReadOutcome<TargetAnswer>> {
+    const answer = await readIssue(
+      open(project, signal, source),
+      itemId,
+      context,
+    );
+    if (source.isolated || answer.ok) return answer;
+    const { code, holdUntilAtMs, cause, sent } = answer.failure;
+    if (!isIsolatedFault(code) || sent === false) return answer;
+    const siteFailure = await checkSite(project, signal, source);
+    if (siteFailure) return siteFailure;
+    return holdUntilAtMs === null && code !== "server-fault"
+      ? unread(
+          code,
+          source.governed.clock.wallMs() + ISOLATED_HOLD_MS,
+          cause,
+          sent,
+        )
+      : answer;
+  }
+
   return {
     subjectOf: (of, namespace) =>
       of === partition && namespace !== null ? subject(namespace) : undefined,
@@ -364,7 +421,7 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
         parsed?.kind === "issue" ? served(parsed.namespace) : undefined;
       if (parsed?.kind !== "issue" || !project) return unread("outside-scope");
       return await readFrom(priority, (source) =>
-        readIssue(open(project, signal, source), parsed.itemId, context),
+        readGovernedIssue(project, parsed.itemId, signal, source),
       );
     },
     async openIssues(projectId, cursor, signal, selection) {
@@ -412,7 +469,7 @@ export function createJiraStartCheck(
     signal: AbortSignal,
   ): Promise<LinearStart | undefined> => {
     const found = await startRead(
-      { ...source, priority: true },
+      { ...source, priority: true, isolated: true },
       {
         kind: "tracker",
         trackerInstanceId: sourceInstanceId,
