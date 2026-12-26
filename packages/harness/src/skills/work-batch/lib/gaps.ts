@@ -162,8 +162,9 @@ export async function readPool(
     );
     return { issues, sizeGaps: [] };
   }
+  let sizeGaps: PoolIssue[];
   try {
-    const sizeGaps = await tracker.openIssues(
+    sizeGaps = await tracker.openIssues(
       policy.facets
         ? {
             withSomeOf: [poolLabels],
@@ -171,23 +172,22 @@ export async function readPool(
           }
         : { withSomeOf: [poolLabels], withNoneOf: policy.sizes ?? [] },
     );
-    return {
-      issues,
-      sizeGaps: await batchScreens(
-        tracker,
-        policy,
-        sizeGaps,
-        allowance,
-        warnings,
-      ),
-    };
   } catch (err) {
-    if (err instanceof Defect) throw err;
     warnings.push(
       `the labelling-gap read failed (${err instanceof Error ? err.message : String(err)}); gaps are not reported, so an area that looks drained may still hold issues with no ${policy.facets ? "priority or no " : ""}size`,
     );
     return { issues, sizeGaps: [] };
   }
+  return {
+    issues,
+    sizeGaps: await batchScreens(
+      tracker,
+      policy,
+      sizeGaps,
+      allowance,
+      warnings,
+    ),
+  };
 }
 
 const show = (labels: readonly string[]) =>
