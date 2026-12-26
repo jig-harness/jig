@@ -39,8 +39,6 @@
 import { isMainThread } from "node:worker_threads";
 import {
   type BoundedMarkdownOptions,
-  formatBoundedMarkdownFailure,
-  runBoundedMarkdown,
   runMarkdownWorker,
 } from "../../../../lib/bounded-markdown.ts";
 import { cli } from "../../../../lib/cli.ts";
@@ -48,8 +46,7 @@ import { blankCode, readRegularFile } from "../../../../lib/files.ts";
 import {
   couldNotCheck,
   type Finding,
-  isFindingList,
-  finishFindings,
+  runBoundedFindings,
 } from "../../../../lib/findings.ts";
 import {
   forEachProseFile,
@@ -332,6 +329,7 @@ function loadRegisteredPhrasings(path: string | undefined): string[] | Error {
 }
 
 interface LintWorkInput {
+  root: string;
   nouns: string[];
   registeredPhrasings: string[];
   files: ProseFileEntry[];
@@ -341,10 +339,15 @@ runMarkdownWorker<LintWorkInput, Finding[]>(RULE, (input, onFile) => {
   const nouns = new Set(input.nouns);
   const registered = input.registeredPhrasings.map(phrasingPattern);
   const findings: Finding[] = [];
-  const inputError = forEachProseFile(input.files, onFile, (content, repo) => {
-    for (const finding of lintProse(content, repo, nouns, registered))
-      findings.push(finding);
-  });
+  const inputError = forEachProseFile(
+    input.files,
+    onFile,
+    (content, repo) => {
+      for (const finding of lintProse(content, repo, nouns, registered))
+        findings.push(finding);
+    },
+    input.root,
+  );
   if (inputError !== undefined) return { kind: "input", message: inputError };
   return { kind: "ok", value: findings };
 });
@@ -359,20 +362,15 @@ export async function lintDerivableCounts(
   const registeredPhrasings = loadRegisteredPhrasings(registryPath);
   if (registeredPhrasings instanceof Error)
     return couldNotCheck(RULE, registeredPhrasings.message);
-  const entries = proseEntries(process.cwd(), files, false);
-  const outcome = await runBoundedMarkdown<LintWorkInput, Finding[]>(
+  const root = process.cwd();
+  const entries = proseEntries(root, files, false);
+  return await runBoundedFindings<LintWorkInput>(
     new URL(import.meta.url),
     RULE,
-    { nouns: [...nouns], registeredPhrasings, files: entries },
+    { root, nouns: [...nouns], registeredPhrasings, files: entries },
     entries.map((entry) => entry.repo),
-    isFindingList,
-    options,
-  );
-  if (!outcome.ok)
-    return couldNotCheck(RULE, formatBoundedMarkdownFailure(outcome));
-  return finishFindings(
-    outcome.value,
     `${RULE}: OK — no unchecked tally in ${files.length} file(s) (a judgement by shape: a false negative is possible)`,
+    options,
   );
 }
 

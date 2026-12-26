@@ -182,7 +182,7 @@ export interface ScriptRunResult {
  * Strips `GITHUB_ACTIONS` by default so local-output assertions stay deterministic
  * inside GitHub Actions workflows unless `call.env` sets it explicitly.
  */
-export function spawnScriptCall(call: ScriptCall) {
+function spawnScriptCall(call: ScriptCall) {
   const code = `
 import { cli } from ${JSON.stringify(pathToFileURL(call.cliPath).href)};
 import { ${call.exportName} } from ${JSON.stringify(pathToFileURL(call.scriptPath).href)};
@@ -544,4 +544,19 @@ export async function assertAdopterTimeout(
   expectSpawnExit(timedOut, 2, "adopter timeout");
   expect(timedOut.elapsedMs).toBeLessThan(6_000);
   expect(timedOut.stderr).toContain(`stopped in ${stoppedFile}`);
+}
+
+/** Run SIGTERM and SIGKILL lifecycle checks on a script entrypoint with a stalling worker. */
+export async function assertScriptSignalsLeaveNoProcess(
+  call: Omit<ScriptCall, "env">,
+  dir: string,
+): Promise<void> {
+  await assertSignalsLeaveNoProcess(
+    (ready) =>
+      spawnScriptCall({
+        ...call,
+        env: { JIG_TEST_READY_FILE: ready },
+      }),
+    dir,
+  );
 }

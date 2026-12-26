@@ -8,14 +8,13 @@ import {
   assertExactLongFindings,
   assertFaultWorkersExitTwo,
   assertManySmallExceedsSharedLimit,
-  assertSignalsLeaveNoProcess,
+  assertScriptSignalsLeaveNoProcess,
   assertTimeoutResult,
   assertTimeoutWithCi,
   prepareProseFactsAdopter,
   runScriptCall,
   slowParserCodeMarkdown,
   slowPostParserFactsMarkdown,
-  spawnScriptCall,
   writeFaultWorkers,
 } from "../../../../lib/test-helpers/markdown-limit-fixtures.ts";
 import {
@@ -606,19 +605,17 @@ test("ordinary long output past 100 KiB keeps every finding in order, and comman
 test("no process is left after SIGTERM or SIGKILL while reading Markdown", async () => {
   const dir = mkdtempSync(join(boundedTemp, "kill-"));
   cpSync(fixture, dir, { recursive: true });
-  await assertSignalsLeaveNoProcess(
-    (ready) =>
-      spawnScriptCall({
-        scriptPath: gate,
-        exportName: "checkRegisteredFacts",
-        cliPath,
-        callArgs: [
-          ["facts.yaml", "instructions.md"],
-          { limitMs: 30_000, workerUrl: faultWorkers.stallReadyUrl },
-        ],
-        cwd: dir,
-        env: { JIG_TEST_READY_FILE: ready },
-      }),
+  await assertScriptSignalsLeaveNoProcess(
+    {
+      scriptPath: gate,
+      exportName: "checkRegisteredFacts",
+      cliPath,
+      callArgs: [
+        ["facts.yaml", "instructions.md"],
+        { limitMs: 30_000, workerUrl: faultWorkers.stallReadyUrl },
+      ],
+      cwd: dir,
+    },
     dir,
   );
 }, 30_000);

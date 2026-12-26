@@ -16,12 +16,11 @@ import {
   assertExactLongFindings,
   assertFaultWorkersExitTwo,
   assertManySmallExceedsSharedLimit,
-  assertSignalsLeaveNoProcess,
+  assertScriptSignalsLeaveNoProcess,
   assertTimeoutWithCi,
   copyShippedLib,
   runScriptCall,
   slowParserLinksMarkdown,
-  spawnScriptCall,
   writeFaultWorkers,
 } from "../lib/test-helpers/markdown-limit-fixtures.ts";
 import { skipsOnWindows } from "../lib/test-helpers/windows-skip.ts";
@@ -152,16 +151,14 @@ test.skipIf(skipsOnWindows("file-system", "uses mkfifo for a named pipe"))(
 test("no process is left after SIGTERM or SIGKILL while reading Markdown", async () => {
   const dir = mkdtempSync(join(tempRoot, "kill-"));
   writeFileSync(join(dir, "doc.md"), "# ok\n");
-  await assertSignalsLeaveNoProcess(
-    (ready) =>
-      spawnScriptCall({
-        scriptPath,
-        exportName: "checkLinks",
-        cliPath,
-        callArgs: [dir, { limitMs: 30_000, workerUrl: workers.stallReadyUrl }],
-        cwd: dir,
-        env: { JIG_TEST_READY_FILE: ready },
-      }),
+  await assertScriptSignalsLeaveNoProcess(
+    {
+      scriptPath,
+      exportName: "checkLinks",
+      cliPath,
+      callArgs: [dir, { limitMs: 30_000, workerUrl: workers.stallReadyUrl }],
+      cwd: dir,
+    },
     dir,
   );
 }, 30_000);

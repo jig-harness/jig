@@ -15,14 +15,13 @@ import {
   assertExactLongFindings,
   assertFaultWorkersExitTwo,
   assertManySmallExceedsSharedLimit,
-  assertSignalsLeaveNoProcess,
+  assertScriptSignalsLeaveNoProcess,
   assertTimeoutResult,
   assertTimeoutWithCi,
   prepareProseFactsAdopter,
   runScriptCall,
   slowParserCodeMarkdown,
   slowPostParserLintMarkdown,
-  spawnScriptCall,
   writeFaultWorkers,
 } from "../../../../lib/test-helpers/markdown-limit-fixtures.ts";
 import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
@@ -32,7 +31,7 @@ import {
   parseNouns,
   talliesOf,
 } from "./lint-derivable-counts.ts";
-import { phrasingPattern } from "./check-registered-facts.ts";
+import { phrasingPattern, proseEntries } from "./check-registered-facts.ts";
 
 const gate = join(import.meta.dir, "lint-derivable-counts.ts"),
   fixture = join(import.meta.dir, "fixture");
@@ -333,13 +332,17 @@ test.skipIf(skipsOnWindows("file-system", "uses directory symlink traversal"))(
     expect(result.stderr).toContain(`"6 passes"`);
     expect(result.stderr).not.toMatch(/(?:^|\n)notes\.md:/);
 
+    expect(proseEntries(dir, ["alias/../missing.md"], false)[0]?.repo).toBe(
+      "alias/../missing.md",
+    );
+
     const timedOut = await runBounded(
       ["alias/../slow.md"],
       { limitMs: 1_000 },
       dir,
     );
     expectSpawnExit(timedOut, 2);
-    expect(timedOut.stderr).toContain("stopped in real/slow.md;");
+    expect(timedOut.stderr).toContain("stopped in alias/../slow.md;");
     expect(timedOut.stderr).not.toContain("stopped in slow.md;");
   },
   20_000,
@@ -348,19 +351,17 @@ test.skipIf(skipsOnWindows("file-system", "uses directory symlink traversal"))(
 test("no process is left after SIGTERM or SIGKILL while reading Markdown", async () => {
   const dir = mkdtempSync(join(boundedTemp, "kill-"));
   cpSync(fixture, dir, { recursive: true });
-  await assertSignalsLeaveNoProcess(
-    (ready) =>
-      spawnScriptCall({
-        scriptPath: gate,
-        exportName: "lintDerivableCounts",
-        cliPath,
-        callArgs: [
-          ["constraints.md"],
-          { limitMs: 30_000, workerUrl: faultWorkers.stallReadyUrl },
-        ],
-        cwd: dir,
-        env: { JIG_TEST_READY_FILE: ready },
-      }),
+  await assertScriptSignalsLeaveNoProcess(
+    {
+      scriptPath: gate,
+      exportName: "lintDerivableCounts",
+      cliPath,
+      callArgs: [
+        ["constraints.md"],
+        { limitMs: 30_000, workerUrl: faultWorkers.stallReadyUrl },
+      ],
+      cwd: dir,
+    },
     dir,
   );
 }, 30_000);

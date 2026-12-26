@@ -11,8 +11,6 @@ import { dirname, join, resolve } from "node:path";
 import { isMainThread } from "node:worker_threads";
 import {
   type BoundedMarkdownOptions,
-  formatBoundedMarkdownFailure,
-  runBoundedMarkdown,
   runMarkdownWorker,
 } from "../lib/bounded-markdown.ts";
 import { cli } from "../lib/cli.ts";
@@ -20,9 +18,8 @@ import { markdownFiles, readRegularFile } from "../lib/files.ts";
 import {
   couldNotCheck,
   type Finding,
-  isFindingList,
   repoPath,
-  finishFindings,
+  runBoundedFindings,
 } from "../lib/findings.ts";
 import { decode, markdownLinks } from "../lib/markdown-links.ts";
 
@@ -77,19 +74,13 @@ export async function checkLinks(
     path: resolve(file),
     repo: repoPath(root, file),
   }));
-  const outcome = await runBoundedMarkdown<LinkWorkInput, Finding[]>(
+  return await runBoundedFindings<LinkWorkInput>(
     new URL(import.meta.url),
     RULE,
     { files: entries },
     entries.map((entry) => entry.repo),
-    isFindingList,
-    options,
-  );
-  if (!outcome.ok)
-    return couldNotCheck(RULE, formatBoundedMarkdownFailure(outcome));
-  return finishFindings(
-    outcome.value,
     `${RULE}: OK — ${files.length} Markdown files; every relative link resolves (URLs and anchors are not followed; templates, fixtures and seeds are skipped)`,
+    options,
   );
 }
 

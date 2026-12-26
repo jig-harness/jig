@@ -362,11 +362,19 @@ export interface ProseFileEntry {
   repo: string;
 }
 
-function displayRepoPath(root: string, targetPath: string): string {
+function hasParentTraversal(path: string): boolean {
+  return path.split(/[\\/]/).includes("..");
+}
+
+function resolveWorkerRepoPath(
+  realRoot: string | undefined,
+  entry: ProseFileEntry,
+): string {
+  if (realRoot === undefined) return entry.repo;
   try {
-    return repoPath(realpathSync.native(root), realpathSync.native(targetPath));
+    return repoPath(realRoot, realpathSync.native(entry.path));
   } catch {
-    return targetPath.replaceAll("\\", "/");
+    return entry.repo;
   }
 }
 
@@ -380,7 +388,10 @@ export function proseEntries(
       const path = resolve(root, shown);
       return { path, shown, repo: repoPath(root, path) };
     }
-    return { path: shown, shown, repo: displayRepoPath(root, shown) };
+    const repo = hasParentTraversal(shown)
+      ? shown.replaceAll("\\", "/")
+      : repoPath(root, resolve(root, shown));
+    return { path: shown, shown, repo };
   });
 }
 
@@ -388,14 +399,25 @@ export function forEachProseFile(
   files: readonly ProseFileEntry[],
   onFile: (index: number) => void,
   visit: (content: string, repo: string) => void,
+  realRootSource?: string,
 ): string | undefined {
+  let realRootResolved = false;
+  let realRoot: string | undefined;
   for (let i = 0; i < files.length; i++) {
     onFile(i);
     const entry = files[i];
     if (!entry) continue;
+    if (realRootSource !== undefined && !realRootResolved) {
+      realRootResolved = true;
+      try {
+        realRoot = realpathSync.native(realRootSource);
+      } catch {
+        realRoot = undefined;
+      }
+    }
     const content = readProse(entry.path, entry.shown);
     if (content instanceof Error) return content.message;
-    visit(content, entry.repo);
+    visit(content, resolveWorkerRepoPath(realRoot, entry));
   }
   return undefined;
 }

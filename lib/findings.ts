@@ -1,4 +1,9 @@
 import { relative } from "node:path";
+import {
+  type BoundedMarkdownOptions,
+  formatBoundedMarkdownFailure,
+  runBoundedMarkdown,
+} from "./bounded-markdown.ts";
 
 /**
  * Gate output a person or an agent can act on (module M1). A gate has three
@@ -193,4 +198,26 @@ export function finishFindings(
   }
   console.log(okMessage);
   return 0;
+}
+
+/** Run a bounded Markdown check returning `Finding[]`, report findings or `okMessage`, and return its exit code. */
+export async function runBoundedFindings<Input>(
+  workerUrl: URL | string,
+  rule: string,
+  input: Input,
+  files: readonly string[],
+  okMessage: string,
+  options?: BoundedMarkdownOptions,
+): Promise<number> {
+  const outcome = await runBoundedMarkdown<Input, Finding[]>(
+    workerUrl,
+    rule,
+    input,
+    files,
+    isFindingList,
+    options,
+  );
+  if (!outcome.ok)
+    return couldNotCheck(rule, formatBoundedMarkdownFailure(outcome));
+  return finishFindings(outcome.value, okMessage);
 }
