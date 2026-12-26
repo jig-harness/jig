@@ -494,6 +494,41 @@ test("a Linear follow-up retry preserves newly discovered deferrals when a prior
   expect(issue.state.name).toBe("Done");
 }, 60_000);
 
+test("somebody else's Linear issue with the merge's mark keeps nothing from being filed", async () => {
+  await using world = await openE2eWorld(false);
+  const { issue, pull, mergeSha, common } = await mergedPull(world);
+  const marks = marksOf(
+    publisherDirectory(world.stateDir),
+    REPO,
+    pull.number,
+    mergeSha,
+  );
+  const theirs = makeLinearIssue("lin-900", {
+    title: "Deferred item",
+    description: `Mine.\n\n${marks.filed("Deferred item")}`,
+    creatorId: "somebody",
+    inverseRelations: [
+      {
+        type: "related",
+        issueId: issue.id,
+        identifier: issue.identifier,
+        title: issue.title,
+        url: issue.url,
+        teamId: TEAM_A,
+      },
+    ],
+  });
+  world.linear.issues.set(theirs.id, theirs);
+  const outcome = await runChildHost({
+    ...common,
+    mode: "followup",
+    followupComment: "Merged.",
+  });
+  expectSpawnExit(outcome, 0, "followup beside somebody else's marked issue");
+  expect(world.linear.mutations.createIssues).toBe(1);
+  expect(issue.comments.at(-1)?.body).not.toContain(theirs.url);
+}, 60_000);
+
 test("a changed-title follow-up recovers an unrelated earlier filing without creating a second issue", async () => {
   await using world = await openE2eWorld(false);
   const { issue, pull, mergeSha, common } = await mergedPull(world);

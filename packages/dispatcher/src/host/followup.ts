@@ -65,6 +65,29 @@ function commentOf({
   );
 }
 
+/** The issues among `shown` that Jig filed for the merge with this mark. The
+ * mark finds them, but anybody who has read it can copy it. */
+async function filedIssues(
+  shown: unknown,
+  mark: string,
+  own: (nodeIds: readonly string[]) => Promise<ReadonlySet<string>>,
+) {
+  // GitHub lists pull requests as issues. A follow-up opens none.
+  const marked = list(shown).filter(
+    (one) => !one.pull_request && text(one.body).includes(mark),
+  );
+  if (!marked.length) return [];
+  const nodeIds = marked.map((one) => text(one.node_id));
+  if (nodeIds.includes("")) throw damaged();
+  const isOwn = await own(nodeIds);
+  return marked
+    .filter((one) => isOwn.has(text(one.node_id)))
+    .map((one) => ({
+      issueNumber: Number(one.number),
+      title: clip(text(one.title), TITLE_LIMIT),
+    }));
+}
+
 /** Throw `IssueIneligible` when `labels` carry a configured hold label. The
  * labels of a merged pull request that stands for its own issue are left alone,
  * as on every merged pull request. */
@@ -78,6 +101,27 @@ function requireUnheld(
   if (hold) throw new IssueIneligible(`The issue has the label ${hold}`);
 }
 
+/** Which issues of a repository the publisher's account wrote, by node ID. */
+export type OwnIssues = (
+  repo: string,
+  nodeIds: readonly string[],
+  limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
+) => Promise<ReadonlySet<string>>;
+
+export type ReadLinearIssue = (
+  workId: string,
+  repo: string,
+  limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
+  options: { readonly openOnly: boolean },
+) => Promise<Issue>;
+
+type FollowupReader = Pick<HostConfig, "gh" | "state"> & {
+  readonly ownIssues: OwnIssues;
+};
+
+const damaged = () =>
+  new ProgramFailed("The forge's answer about the merge is damaged");
+
 /** What the follow-up works from, or an error that says why it cannot start. */
 export async function readMerge(
   ...asked: Parameters<typeof read>
@@ -87,22 +131,17 @@ export async function readMerge(
   } catch (error) {
     // An answer that is no JSON, or that says no time.
     if (error instanceof SyntaxError || error instanceof RangeError)
-      throw new ProgramFailed("The forge's answer about the merge is damaged");
+      throw damaged();
     throw error;
   }
 }
 
 async function read(
-  { gh, state }: Pick<HostConfig, "gh" | "state">,
+  { gh, state, ownIssues }: FollowupReader,
   repo: string,
   { prNumber, mergeSha, owedArms, issueWorkId, takenOver }: FollowupTarget,
   limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
-  readLinear?: (
-    workId: string,
-    repo: string,
-    limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
-    options: { readonly openOnly: boolean },
-  ) => Promise<Issue>,
+  readLinear?: ReadLinearIssue,
   holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
   now: () => number = Date.now,
 ): Promise<Evidence> {
@@ -190,17 +229,14 @@ async function read(
   const comments = written.slice(-FOLLOWUP_COMMENTS).flatMap(commentOf);
   const directory = publisherDirectory(state);
   const { key } = marksOf(directory, repo, prNumber, mergeSha);
-  const alreadyFiled = list(
+  const alreadyFiled = await filedIssues(
     await ask("followupFiledIssuesRead", {
       repo,
       since: String(mergedAt),
     }),
-  )
-    .filter((one) => text(one.body).includes(key))
-    .map((one) => ({
-      issueNumber: Number(one.number),
-      title: clip(text(one.title), TITLE_LIMIT),
-    }));
+    key,
+    (nodeIds) => ownIssues(repo, nodeIds, limits),
+  );
   return {
     pr: {
       prNumber,
@@ -256,13 +292,13 @@ async function readMergeWithThreads(
 
 /** Read a follow-up's evidence against the hold labels at `target.mergeSha`. */
 export function readFollowupEvidence(
-  config: Pick<HostConfig, "gh" | "state">,
+  config: FollowupReader,
   hub: Pick<HostHub, "world">,
   workId: string,
   evidenceRevision: number,
   repo: string,
   target: FollowupTarget,
-  readLinear: Parameters<typeof readMerge>[4],
+  readLinear: ReadLinearIssue | undefined,
   withHolds: <T>(
     repo: string,
     baseSha: string,

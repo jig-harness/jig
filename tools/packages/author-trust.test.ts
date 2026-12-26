@@ -71,9 +71,11 @@ test("a Hub tells a host that asks for it how far each author is trusted", async
   expect(asked).toEqual([["authorTrust", "include", "workId"]]);
 });
 
-test("an older Hub refuses the question, and the host reads the threads without it", async () => {
+test("a host that does not ask still reads that a text was cut", async () => {
   const { read, asked } = await readFrom("trust-old", true);
-  expect(read.threads).toEqual([{ ...thread, comments: [plain] }]);
+  expect(read.threads).toEqual([
+    { ...thread, comments: [{ ...plain, body: "Later. [text clipped]" }] },
+  ]);
   expect(asked).toEqual([
     ["authorTrust", "include", "workId"],
     ["include", "workId"],

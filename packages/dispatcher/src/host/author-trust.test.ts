@@ -38,18 +38,18 @@ const release = {
 };
 
 test("a harness of an older release gets the evidence without the new fields", async () => {
-  const fitted = evidenceFor(release, async () => false);
+  const fitted = evidenceFor(release, async () => false)();
   expect(await fitted(evidence, never)).toEqual(older);
 });
 
 test("a harness that takes the levels is asked once", async () => {
   const asked: string[] = [];
-  const fitted = evidenceFor(release, async (_, feature) => {
+  const fitting = evidenceFor(release, async (_, feature) => {
     asked.push(feature);
     return true;
   });
-  expect(await fitted(evidence, never)).toEqual(evidence);
-  expect(await fitted(evidence, never)).toEqual(evidence);
+  expect(await fitting()(evidence, never)).toEqual(evidence);
+  expect(await fitting()(evidence, never)).toEqual(evidence);
   expect(asked).toEqual(["authorTrust"]);
 });
 
@@ -59,16 +59,30 @@ test("an attempt that ends stops the question to the harness", async () => {
   const fitted = evidenceFor(release, async (_, __, ending) => {
     endings.push(ending);
     return undefined;
-  });
+  })();
   await fitted(evidence, signal);
   expect(endings).toEqual([signal]);
 });
 
-test("a harness that could not say is asked again, and evidence without the fields asks nothing", async () => {
+test("a harness that could not say is asked again for the next attempt, and evidence without the fields asks nothing", async () => {
   const answers = [undefined, true];
-  const fitted = evidenceFor(release, async () => answers.shift());
-  expect(await fitted(older, never)).toEqual(older);
+  const fitting = evidenceFor(release, async () => answers.shift());
+  expect(await fitting()(older, never)).toEqual(older);
   expect(answers).toHaveLength(2);
-  expect(await fitted(evidence, never)).toEqual(older);
-  expect(await fitted(evidence, never)).toEqual(evidence);
+  expect(await fitting()(evidence, never)).toEqual(older);
+  expect(await fitting()(evidence, never)).toEqual(evidence);
+});
+
+test("an attempt keeps the form of its first evidence when the harness answers late", async () => {
+  const answers = [undefined, true];
+  const fitting = evidenceFor(release, async () => answers.shift());
+  const [first, second] = [fitting(), fitting()];
+  expect(await first(evidence, never)).toEqual(older);
+  // Another attempt learns the answer meanwhile.
+  expect(await second(evidence, never)).toEqual(evidence);
+  expect(await first(evidence, never)).toEqual(older);
+  // The first read may have nothing to leave out. The answer still counts then.
+  const third = fitting();
+  expect(await third(older, never)).toEqual(older);
+  expect(await third(evidence, never)).toEqual(evidence);
 });

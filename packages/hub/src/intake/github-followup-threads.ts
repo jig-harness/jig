@@ -4,6 +4,7 @@ import type { WorldReadReply } from "@jig/protocol/contract";
 import {
   githubAuthorTrust,
   THREAD_COMMENT_AUTHOR,
+  withPlainComments,
 } from "@jig/protocol/author-trust";
 import { object } from "../server/wire.ts";
 import { members, wholeList } from "./graphql.ts";
@@ -14,6 +15,7 @@ type Thread = FollowupThreads[number];
 
 const THREAD_LIMIT = 40;
 const BODY_LIMIT = 2048;
+const CUT = " [text clipped]";
 const COMMENT = `body ${THREAD_COMMENT_AUTHOR} createdAt updatedAt`;
 
 export const FOLLOWUP_THREADS_QUERY = `query JigFollowupThreads($owner: String!, $name: String!, $number: Int!) {
@@ -87,6 +89,25 @@ function threadOf(node: Json): Thread | undefined {
         : [...opening.comments, ...answer.comments],
   };
 }
+
+/** The threads for a host of an older release, which refuses a reply with the
+ * new fields. A text that was cut says so at its end, as it did before. */
+export const threadsForOlderHost = (
+  threads: FollowupThreads,
+): FollowupThreads =>
+  threads.map(({ comments, ...thread }) => ({
+    ...thread,
+    ...withPlainComments({
+      comments: (comments ?? []).map((comment) =>
+        comment.clipped
+          ? {
+              ...comment,
+              body: `${comment.body.slice(0, BODY_LIMIT - 16).toWellFormed()}${CUT}`,
+            }
+          : comment,
+      ),
+    }),
+  }));
 
 /** A missing or over-limit list is unknown. A complete empty list is evidence. */
 export function followupThreadsOf(

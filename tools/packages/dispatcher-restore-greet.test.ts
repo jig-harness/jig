@@ -424,6 +424,7 @@ test("a never-restarted dispatcher greets the restored Hub on its own, ends pre-
             config: hostConfig,
             hub,
             slots,
+            ownIssues: async () => new Set(),
             clock: hostClock,
             log: (event, details) =>
               events.push({

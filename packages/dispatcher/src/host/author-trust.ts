@@ -30,17 +30,28 @@ function plainEvidence(evidence: Evidence): Evidence {
   };
 }
 
-/** Fit evidence to the pinned harness. It is asked once, when there is first
- * something to leave out, and again only if it could not say. */
+/** Fit the evidence of each attempt to the pinned harness. It is asked once,
+ * when there is first something to leave out, and again only if it could not
+ * say. An attempt keeps the form it began with: a late answer would change its
+ * evidence, and its work would count as stale. */
 export function evidenceFor(
   release: HarnessRelease,
   takes: typeof harnessTakes = harnessTakes,
 ) {
   let known: boolean | undefined;
-  return async (evidence: Evidence, ending: AbortSignal): Promise<Evidence> => {
-    const plain = plainEvidence(evidence);
-    if (JSON.stringify(plain) === JSON.stringify(evidence)) return evidence;
-    known ??= await takes(release, "authorTrust", ending);
-    return known ? evidence : plain;
+  return () => {
+    let isWhole: boolean | undefined;
+    return async (
+      evidence: Evidence,
+      ending: AbortSignal,
+    ): Promise<Evidence> => {
+      const plain = plainEvidence(evidence);
+      if (JSON.stringify(plain) === JSON.stringify(evidence)) return evidence;
+      if (isWhole === undefined) {
+        known ??= await takes(release, "authorTrust", ending);
+        isWhole = known === true;
+      }
+      return isWhole ? evidence : plain;
+    };
   };
 }

@@ -41,9 +41,11 @@ import {
 import {
   FOLLOWUP_PROCEDURE,
   type FollowupTarget,
+  type OwnIssues,
+  type ReadLinearIssue,
   readFollowupEvidence,
 } from "./followup.ts";
-import { type Issue, IssueIneligible } from "./issue.ts";
+import { IssueIneligible } from "./issue.ts";
 import {
   type ClaimRecord,
   freeEnd,
@@ -189,14 +191,11 @@ export interface HostPorts extends FinishPorts {
     signal: AbortSignal,
     afterAdmission: boolean,
   ) => Promise<(() => Promise<void>) | undefined>;
+  /** Which issues the publisher's account wrote. */
+  readonly ownIssues: OwnIssues;
   /** Optional Linear pickup reader and idempotent claim handler. */
   readonly linear?: {
-    readonly readIssue: (
-      workId: string,
-      repo: string,
-      limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
-      options: { readonly openOnly: boolean },
-    ) => Promise<Issue>;
+    readonly readIssue: ReadLinearIssue;
     readonly claim: (
       offer: Offer,
       grant: Grant,
@@ -249,7 +248,7 @@ export function hostAttempts(
   const { refuse, unfit, unroutable, unavailableRunner, checkHarness } =
     offerRefusals(ports, seats, runners, place);
   const withHolds = holdLabelReads(config);
-  const fitted = evidenceFor(config.harness);
+  const fitting = evidenceFor(config.harness);
   const readGithubIssue = issueReads(config, withHolds, clock.now);
   const wishOf = offerRoutes(ports, readGithubIssue, {
     signal: shutdown,
@@ -432,7 +431,7 @@ export function hostAttempts(
       // The base branch has it already.
       base: mergeSha,
       read: readFollowupEvidence(
-        config,
+        { ...config, ownIssues: ports.ownIssues },
         hub,
         workId,
         grant.evidenceRevision,
@@ -780,6 +779,7 @@ export function hostAttempts(
     });
     saveWorkspace({ identity: claimed.workspace?.identity, setupEnded: true });
     let reads = 0;
+    const fitted = fitting();
     let description: string | undefined;
     const read = async (timeoutMs: number, isRunning = false) => {
       reads += 1;

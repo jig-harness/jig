@@ -71,6 +71,7 @@ type Effects = (
   | "refuses"
   | "over"
   | "linear"
+  | "ownIssues"
   | "mergeTick"
   | "mergePrivatePaths"
   | "publicationApproved"

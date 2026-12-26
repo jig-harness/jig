@@ -1,6 +1,9 @@
 // Scope: what the Hub tells of the comments in the threads of a merge.
 import { expect, test } from "bun:test";
-import { followupThreadsOf } from "../github-followup-threads.ts";
+import {
+  followupThreadsOf,
+  threadsForOlderHost,
+} from "../github-followup-threads.ts";
 
 const MERGE = "a".repeat(40);
 const AT = "2026-12-16T10:00:00Z";
@@ -58,4 +61,21 @@ test("a comment holds its author's words alone", () => {
       clipped: true,
     },
   ]);
+});
+
+test("a host of an older release sees in the text that it was cut", () => {
+  const olderText = (body: string) =>
+    threadsForOlderHost(threadsOf(written(USER, true, body)) ?? [])[0]
+      ?.comments;
+  const by = { author: "someone", createdAtMs: Date.parse(AT) };
+  expect(olderText("x".repeat(3_000))).toEqual([
+    { ...by, body: `${"x".repeat(2_032)} [text clipped]` },
+  ]);
+  expect(olderText("x".repeat(2_048))).toEqual([
+    { ...by, body: "x".repeat(2_048) },
+  ]);
+  // The cut never leaves half a character.
+  const [cut] = olderText(`x${"\u{1f600}".repeat(1_500)}`) ?? [];
+  expect(cut?.body.isWellFormed()).toBe(true);
+  expect(cut?.body.length).toBeLessThanOrEqual(2_048);
 });

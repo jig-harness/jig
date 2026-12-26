@@ -4,9 +4,9 @@ import {
   isWorldReadRequest,
   type WorldReadReply,
 } from "@jig/protocol/contract";
-import { withPlainComments } from "@jig/protocol/author-trust";
 import type { IdentityContext } from "../identity/context.ts";
 import { reply } from "../identity/joins.ts";
+import { threadsForOlderHost } from "../intake/github-followup-threads.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler } from "../server/types.ts";
@@ -90,8 +90,7 @@ export function worldHandlers(
     const still = hub.runningFollowup(workId, hostId);
     if (still?.evidenceRevision !== evidenceRevision)
       throw new RequestRefusal("stale-revision");
-    // A host of an older release refuses a reply with the new fields.
-    const threads = takesTrust ? read : read?.map(withPlainComments);
+    const threads = takesTrust ? read : read && threadsForOlderHost(read);
     return { workId, repo, evidenceRevision, ...(threads ? { threads } : {}) };
   }
   return {

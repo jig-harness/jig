@@ -864,6 +864,7 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
       const attempts = hostAttempts(
         {
           ...(readIssue ? { linear: { readIssue } as never } : {}),
+          ownIssues: async () => new Set(),
           config: {
             runners: [runner],
             repositories: { [REPO]: process.cwd() },

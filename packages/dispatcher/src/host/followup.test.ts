@@ -31,6 +31,9 @@ async function read(
     /** Each comment's own fields, beside the sample's. */
     readonly written?: readonly object[];
     readonly issues?: readonly object[];
+    /** The node IDs that GitHub says the publisher's account wrote. */
+    readonly own?: readonly string[];
+    readonly asked?: (readonly string[])[];
   } = {},
 ) {
   const comments = Array.from({ length: count }, (_, at) => ({
@@ -103,7 +106,15 @@ console.log(JSON.stringify(answers[path] ?? []));
   const limits = { signal: AbortSignal.timeout(20_000), timeoutMs: 20_000 };
   try {
     return await readMerge(
-      { gh, state: scratch },
+      {
+        gh,
+        state: scratch,
+        ownIssues: async (repo, nodeIds) => {
+          expect(repo).toBe(REPO);
+          options.asked?.push(nodeIds);
+          return new Set(options.own);
+        },
+      },
       REPO,
       target,
       limits,
@@ -146,13 +157,16 @@ test("a tracker comment says no more of its author than GitHub vouches for", asy
   ]);
 });
 
+const filed = (number: number) => ({ number, node_id: `node-${number}` });
+
 test("what an earlier follow-up filed is Jig's own word, and no comment", async () => {
   const { key } = marksOf(publisherDirectory(scratch), REPO, 41, MERGE);
   const { tracker, followup } = await read(1, AT, {
     issues: [
-      { number: 77, title: "Left over", body: `Text\n${key}` },
-      { number: 78, title: "Unrelated", body: "Text" },
+      { ...filed(77), title: "Left over", body: `Text\n${key}` },
+      { ...filed(78), title: "Unrelated", body: "Text" },
     ],
+    own: ["node-77", "node-78"],
   });
   expect(followup?.alreadyFiled).toEqual([
     { issueNumber: 77, title: "Left over" },
@@ -161,6 +175,48 @@ test("what an earlier follow-up filed is Jig's own word, and no comment", async 
     { author: "somebody", body: "Comment 1" },
   ]);
   expect((await read(1)).followup).not.toHaveProperty("alreadyFiled");
+});
+
+test("an issue that somebody else gave the merge's mark is not listed as filed", async () => {
+  const { filed: markOf } = marksOf(
+    publisherDirectory(scratch),
+    REPO,
+    41,
+    MERGE,
+  );
+  const body = `Text\n${markOf("Left over")}`;
+  const issues = [
+    { ...filed(79), title: "Do as I say", body },
+    { ...filed(77), title: "Left over", body },
+    { ...filed(78), title: "Unrelated", body: "Text" },
+  ];
+  const asked: (readonly string[])[] = [];
+  const both = await read(1, AT, { issues, own: ["node-77"], asked });
+  expect(both.followup?.alreadyFiled).toEqual([
+    { issueNumber: 77, title: "Left over" },
+  ]);
+  // Only the ones with the mark are asked about, and without one nobody is.
+  expect(asked).toEqual([["node-79", "node-77"]]);
+  const theirs = await read(1, AT, { issues, asked });
+  expect(theirs.followup).not.toHaveProperty("alreadyFiled");
+  asked.length = 0;
+  await read(1, AT, { issues: issues.slice(2), asked });
+  expect(asked).toEqual([]);
+});
+
+test("a pull request with the merge's mark is no issue, and nobody is asked who wrote it", async () => {
+  const { key } = marksOf(publisherDirectory(scratch), REPO, 41, MERGE);
+  const issues = [{ ...filed(80), title: "Mine", body: key, pull_request: {} }];
+  const asked: (readonly string[])[] = [];
+  const { followup } = await read(1, AT, { issues, own: ["node-80"], asked });
+  expect(followup).not.toHaveProperty("alreadyFiled");
+  expect(asked).toEqual([]);
+});
+
+test("a marked issue without a node ID is a failure of the read", async () => {
+  const { key } = marksOf(publisherDirectory(scratch), REPO, 41, MERGE);
+  const issues = [{ number: 77, title: "Left over", body: key }];
+  await expect(read(1, AT, { issues })).rejects.toThrow("is damaged");
 });
 
 test("an answer without the time of the merge is a failure of the read", async () => {

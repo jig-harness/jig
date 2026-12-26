@@ -14,13 +14,18 @@ import {
   linearRoute,
   parseLinearWorkId,
 } from "../publisher/linear.ts";
+import { issueAuthors } from "../publisher/issue-authors.ts";
 import { publisherMergeCycle } from "../publisher/merge-send.ts";
 import { privateFiles } from "../publisher/merge-proof.ts";
 import {
   createPublisher,
   type PublisherOptions,
 } from "../publisher/publish.ts";
-import { LinearRateLimited, Unanswered } from "../publisher/problem.ts";
+import {
+  GitHubRateLimited,
+  LinearRateLimited,
+  Unanswered,
+} from "../publisher/problem.ts";
 import type { PublicationClaim } from "../publisher/proposal.ts";
 import {
   openPublications,
@@ -54,6 +59,7 @@ import {
   writtenClaim,
 } from "./linear-claim.ts";
 import { ProgramFailed, ToolFailed } from "./process.ts";
+import { GitHubLimited, GitHubUnanswered } from "./request-limit.ts";
 import { roundOf } from "./round.ts";
 import { measuredIn } from "./usage.ts";
 
@@ -91,6 +97,7 @@ type Effects = Pick<
   | "over"
   | "outlives"
   | "linear"
+  | "ownIssues"
   | "mergeTick"
   | "mergePrivatePaths"
   | "publicationApproved"
@@ -445,6 +452,21 @@ export function hostEffects(
   };
 
   return {
+    async ownIssues(repo, nodeIds, { signal, timeoutMs }) {
+      const token = tokenUse.for(settings, repo);
+      const ending = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+      try {
+        return await issueAuthors(settings.forge.api, token)(nodeIds, ending);
+      } catch (error) {
+        if (error instanceof SettingsProblem)
+          throw new ProgramFailed(error.message);
+        if (!(error instanceof Unanswered)) throw error;
+        const failed = new ToolFailed(error.message);
+        throw error instanceof GitHubRateLimited
+          ? new GitHubLimited(failed, error.retryAfterMs)
+          : new GitHubUnanswered(failed);
+      }
+    },
     ...(linearPort ? { linear: linearPort } : {}),
     ...(mergeTick ? { mergeTick } : {}),
     ...(privatePaths.length ? { mergePrivatePaths: privatePaths } : {}),

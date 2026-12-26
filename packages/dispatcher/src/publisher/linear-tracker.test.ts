@@ -105,6 +105,7 @@ function filedResponse(nodes: readonly object[], hasNextPage = false) {
   return Response.json({
     data: {
       organization: { id: "org" },
+      viewer: { id: "jig" },
       team: {
         id: "team",
         byId: { nodes: [] },
@@ -135,6 +136,7 @@ test("a Linear follow-up counts as filed only when related to the source issue",
             url: "https://linear.example/issue/ENG-1000",
             description: `Details\n\n${mark}`,
             updatedAt: "2026-12-20T01:00:00Z",
+            creator: { id: "jig" },
             relations: {
               nodes: relations.nodes,
               pageInfo: { hasNextPage: relations.hasNextPage ?? false },
@@ -185,6 +187,43 @@ test("a Linear follow-up counts as filed only when related to the source issue",
   ).rejects.toThrow("more relations than one page");
 });
 
+test("a Linear issue that somebody else filed never counts as Jig's", async () => {
+  const mark = "<!-- jig:followup abc 123 -->";
+  const issueBy = (creator: object | null) => ({
+    id: "filed-1",
+    title: "Deferred",
+    url: "https://linear.example/issue/ENG-1000",
+    description: `Details\n\n${mark}`,
+    updatedAt: "2026-12-20T01:00:00Z",
+    creator,
+    relations: { nodes: [{ type: "related", relatedIssue: { id: "src-1" } }] },
+    inverseRelations: { nodes: [] },
+  });
+  const look = async (nodes: readonly object[]) => {
+    await using server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => filedResponse(nodes),
+    });
+    const client = linearClient("org", server.url.href, () => "sample-token");
+    return {
+      filed: await client.filed("team", "src-1", mark, 0),
+      incomplete: await client.incompleteFiling("team", "other", mark),
+    };
+  };
+  for (const creator of [{ id: "somebody" }, null])
+    expect(await look([issueBy(creator)])).toEqual({
+      filed: undefined,
+      incomplete: undefined,
+    });
+  // Jig's own is found behind it.
+  const own = { ...issueBy({ id: "jig" }), id: "filed-2" };
+  expect(await look([issueBy({ id: "somebody" }), own])).toMatchObject({
+    filed: { url: own.url },
+    incomplete: { title: "Deferred" },
+  });
+});
+
 test("reconciling a Linear follow-up tolerates a duplicate-relation refusal when the relation exists", async () => {
   const mark = "<!-- jig:followup abc 456 -->";
   let reads = 0;
@@ -215,6 +254,7 @@ test("reconciling a Linear follow-up tolerates a duplicate-relation refusal when
           url: "https://linear.example/issue/ENG-1000",
           description: `Details\n\n${mark}`,
           updatedAt: "2026-12-20T01:00:00Z",
+          creator: { id: "jig" },
           relations: { nodes: [], pageInfo: { hasNextPage: false } },
           inverseRelations: {
             nodes: related ? [{ type: "related", issue: { id: "src-1" } }] : [],
@@ -321,6 +361,7 @@ test("Linear follow-ups share one stable issue ID per merge and ignore comment m
           url: "https://linear.example/issue/ENG-999",
           description: `Quoted ${commentOnly}`,
           updatedAt: "2026-12-20T01:00:00Z",
+          creator: { id: "jig" },
           relations: {
             nodes: [{ type: "related", relatedIssue: { id: "src-1" } }],
             pageInfo: { hasNextPage: false },
@@ -425,6 +466,7 @@ test("reconciling a Linear follow-up rechecks after a refused issueCreate", asyn
       return Response.json({
         data: {
           organization: { id: "org" },
+          viewer: { id: "jig" },
           team: {
             id: "team",
             byId: {
@@ -436,6 +478,7 @@ test("reconciling a Linear follow-up rechecks after a refused issueCreate", asyn
                   url: "https://linear.example/issue/ENG-1001",
                   description: "Plain description without HTML",
                   updatedAt: "2026-12-20T01:00:00Z",
+                  creator: { id: "jig" },
                   relations: { nodes: [], pageInfo: { hasNextPage: false } },
                   inverseRelations: {
                     nodes: [],
