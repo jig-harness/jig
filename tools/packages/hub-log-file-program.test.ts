@@ -1,6 +1,7 @@
 // The installed Hub with its recovery log in a file, and no database server.
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   closeSync,
@@ -767,12 +768,78 @@ test("a damaged copy beside a whole log is made again by the steps that its refu
       expect(refusal).not.toContain("rebuild-log");
     }
 
+    const elsewhere = copyAt(at("no-log.sqlite"), copy);
+    const refusal = run("rebuild-log", elsewhere, "log-invalid");
+    expect(refusal).toContain(`log-invalid: ${copy}: `);
+    expect(refusal).toContain("neither file can be made again from the other");
+    expect(refusal).not.toMatch(/main\.js (?:rebuild-log|provision)/);
+    expect(existsSync(at("no-log.sqlite"))).toBe(false);
+
     for (const suffix of ["", "-wal", "-shm", "-note"])
       rmSync(copy + suffix, { force: true });
     run("provision", overrides);
     await serve(ready, { overrides });
   });
 }, 90_000);
+
+test.each([
+  ["lost a piece of evidence", "DELETE FROM recovery_evidence", "log-replaced"],
+  [
+    "holds evidence of another instance",
+    "UPDATE recovery_evidence SET instance_id='other'",
+    "log-invalid",
+  ],
+  ["no longer says which file it is", "DELETE FROM log_home", "log-invalid"],
+])(
+  "beside a whole log, a copy that %s is made again by the steps that the refusal names, and nothing is lost",
+  async (_, change, code) => {
+    await withProgram(async (program) => {
+      const { run, serve } = program;
+      const { log, in: at } = paths(program);
+      const copy = at("recovery-copy.sqlite");
+      const overrides = copyAt(log, copy);
+      run("provision", overrides);
+      const ready = async ({ feed }: { feed: string }) =>
+        expect(await readiness(feed)).toBe(200);
+      await serve(ready, { overrides });
+      const alter = (file: string, statement: string) => {
+        {
+          using db = new Database(file);
+          db.run("PRAGMA foreign_keys=OFF");
+          db.run(statement);
+          db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+        }
+        noteChanged(file);
+      };
+      const bytes = "the words of a person";
+      const digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+      for (const file of [log, copy])
+        alter(
+          file,
+          `INSERT INTO recovery_evidence VALUES ('hub','kept',1,'${digest}',CAST('${bytes}' AS BLOB))`,
+        );
+      alter(copy, change);
+
+      for (const command of ["start", "provision", "restore"]) {
+        const refusal = run(command, overrides, code);
+        expect(refusal).toContain(`${code}: ${copy}: `);
+        expect(refusal).toContain("main.js provision <configuration>");
+        expect(refusal).not.toContain("rebuild-log");
+      }
+      for (const suffix of ["", "-wal", "-shm", "-note"])
+        rmSync(copy + suffix, { force: true });
+      run("provision", overrides);
+      await serve(ready, { overrides });
+      for (const file of [log, copy]) {
+        using db = new Database(file, { readonly: true });
+        expect(
+          db.query("SELECT instance_id,digest FROM recovery_evidence").values(),
+        ).toEqual([["hub", digest]]);
+      }
+    });
+  },
+  90_000,
+);
 
 test("a Hub whose recovery copy was replaced is no longer ready and logs why", async () => {
   await withProgram(async (program) => {
