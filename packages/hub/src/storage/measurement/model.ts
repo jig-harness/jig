@@ -124,6 +124,11 @@ export const countedAt = ({
 /** The same time in SQL, for a row named `o`. The index is on this expression. */
 export const countedSql = sql.raw("COALESCE(o.occurred_ms,o.observed_ms)");
 
+/** The order in which evidence is counted, page by page. */
+export const countedOrder = sql.raw(
+  "ORDER BY COALESCE(o.occurred_ms,o.observed_ms),o.source,o.event_id,o.revision",
+);
+
 /** True for the newest row `o` of a fact. The reports of one attempt share an
  * event, and each run among them is a fact of its own. */
 export const newestSql = sql.raw(`NOT EXISTS (SELECT 1 FROM observation AS n

@@ -4,7 +4,7 @@
 import type { WorkResultRequest } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { HubStorageError, type Queries, storedInteger } from "../connection.ts";
-import { canonicalJson } from "../records.ts";
+import { canonicalJson, parseStoredJson } from "../records.ts";
 import {
   type BoundaryReader,
   boundaryKey,
@@ -20,6 +20,7 @@ import {
 } from "./facts.ts";
 import { trimmedClaimsOf, trimmedRelativesOf } from "./lineage.ts";
 import { contentDigest, digestOf, type Fields, fields } from "./model.ts";
+import { dayOf } from "./periods.ts";
 import { type Change, changeOf, evidenceChanged } from "./publish.ts";
 import { claimsOf, otherReport } from "./samples.ts";
 
@@ -136,31 +137,64 @@ function insertSignals(
         ${signal.targetRef},${signal.summaryDigest})`);
 }
 
-/** Where everything that was reported of a run, and of the runs below it, is
- * counted. A parent that includes its children changes what they add. The line
- * down goes on past runs whose reports were trimmed. */
+interface ChangesBelow {
+  readonly reports: readonly Change[];
+  /** Only claims changed here. The runs of these places count as before. */
+  readonly claims: readonly Change[];
+}
+
+/** Where the reports of a run and of the runs below it are counted, and where
+ * the claims of their charges are. A parent that includes its children changes
+ * what they add, and with it which of the other claims of their charges stands,
+ * on whatever day. The line down goes on past runs whose reports were trimmed. */
 function changesBelow(
   tx: Queries,
   boundaries: BoundaryReader,
   runId: string | null,
-): Change[] {
-  if (runId === null) return [];
-  return tx
-    .all<{ at: bigint; work_id: string | null; boundary: string | null }>(
-      sql`WITH RECURSIVE below(run) AS (
+): ChangesBelow {
+  if (runId === null) return { reports: [], claims: [] };
+  const below = tx.all<{
+    at: bigint;
+    work_id: string | null;
+    boundary: string | null;
+    charge: string | null;
+  }>(
+    sql`WITH RECURSIVE below(run) AS (
           VALUES(${runId})
           UNION SELECT o.run_id FROM below JOIN observation AS o ON o.parent_id=below.run
             WHERE o.p='work' AND o.run_id IS NOT NULL
           UNION SELECT json_extract(n.lineage,'$.run') FROM below JOIN trimmed_evidence AS n
             ON n.p='work' AND json_extract(n.lineage,'$.parent')=below.run
             WHERE json_extract(n.lineage,'$.run') IS NOT NULL)
-        SELECT DISTINCT COALESCE(o.occurred_ms,o.observed_ms) AS at,o.work_id,o.boundary
-        FROM below JOIN observation AS o ON o.run_id=below.run WHERE o.p='work'`,
-    )
+        SELECT DISTINCT COALESCE(o.occurred_ms,o.observed_ms) AS at,o.work_id,o.boundary,
+          CASE WHEN substr(o.event_id,1,10)='["charge",' THEN o.event_id END AS charge
+        FROM below JOIN observation AS o ON o.run_id=below.run WHERE o.p='work'
+          AND substr(o.event_id,1,10) IN ('["result",','["charge",')`,
+  );
+  const charges = new Map(
+    below.flatMap(({ charge }) => {
+      if (charge === null) return [];
+      const [, provider, accountId, chargeId] = parseStoredJson(
+        charge,
+      ) as unknown[];
+      const named = { provider, accountId, chargeId };
+      return [[canonicalJson(named), named] as const];
+    }),
+  );
+  const reports = below
+    .filter(({ charge }) => charge === null)
     .map(({ at, work_id, boundary }) => ({
       atMs: storedInteger(at, "counted time"),
       boundary: boundary ?? boundaryKey(boundaries.ofInputs(work_id)),
     }));
+  const placeOf = ({ atMs, boundary }: Change) =>
+    canonicalJson([dayOf(atMs), boundary]);
+  const known = new Set(reports.map(placeOf));
+  const claims = [...charges.values()]
+    .flatMap((charge) => claimsOf(tx, charge))
+    .map((claim) => changeOf(boundaries, claim))
+    .filter((change) => !known.has(placeOf(change)));
+  return { reports, claims };
 }
 
 /** The other report on this attempt can have counted a part that this one
@@ -197,11 +231,16 @@ function runFact(accepted: AcceptedResult) {
 }
 
 /** Keep the report of a run once. The contract has no revision for a corrected
- * run, so a report that says something else leaves the run disputed. */
-function keepRun(tx: Queries, accepted: AcceptedResult) {
+ * run, so a report that says something else leaves the run disputed. Answers
+ * what changed below a new report. `keepClaims` settles the claims among it
+ * together with its own, so that a report counts an old day again once. */
+function keepRun(
+  tx: Queries,
+  accepted: AcceptedResult,
+): ChangesBelow | undefined {
   const { result, receivedAtMs } = accepted;
   const named = runFact(accepted);
-  if (isErased(tx, { ...named, revision: 1 })) return;
+  if (isErased(tx, { ...named, revision: 1 })) return undefined;
   const trimmed = trimmedFacts(tx, named);
   const stored = storedFacts(tx, named);
   const known = [
@@ -214,7 +253,7 @@ function keepRun(tx: Queries, accepted: AcceptedResult) {
     ...trimmed.map((row) => ({ ...row, runId: named.runId })),
   ];
   const digest = contentDigest(named);
-  if (known.some((report) => report.digest === digest)) return;
+  if (known.some((report) => report.digest === digest)) return undefined;
   const other = known.find(({ runId }) => runId === named.runId);
   const fact: Fact = {
     ...named,
@@ -228,6 +267,7 @@ function keepRun(tx: Queries, accepted: AcceptedResult) {
   for (const insert of [insertLines, insertBundles, insertSignals])
     insert(tx, fact, result);
   const boundaries = boundaryReader(tx);
+  const below = changesBelow(tx, boundaries, named.runId);
   evidenceChanged(
     tx,
     "work",
@@ -236,7 +276,7 @@ function keepRun(tx: Queries, accepted: AcceptedResult) {
       changeOf(boundaries, { ...fact, workId: result.workId }),
       ...stored.map((row) => changeOf(boundaries, row)),
       ...trimmed.map(({ countedAtMs: atMs, boundary }) => ({ atMs, boundary })),
-      ...changesBelow(tx, boundaries, named.runId),
+      ...below.reports,
       ...trimmedRelativesOf(
         tx,
         named,
@@ -246,6 +286,7 @@ function keepRun(tx: Queries, accepted: AcceptedResult) {
     receivedAtMs,
   );
   otherReportChanged(tx, boundaries, named, result);
+  return below;
 }
 
 function keepReceipts(
@@ -281,6 +322,7 @@ function keepClaims(
   tx: Queries,
   accepted: AcceptedResult,
   { runId, stage, charges = [] }: RunEvidence,
+  belowNewReport: ChangesBelow | undefined,
 ) {
   const { workId, attempt, completedAtMs } = accepted.result;
   const boundaries = boundaryReader(tx);
@@ -315,8 +357,11 @@ function keepClaims(
         ...trimmedClaimsOf(tx, { ...charge }),
       );
   }
-  if (changes.length === 0) return;
-  changes.push(...changesBelow(tx, boundaries, runId));
+  if (changes.length > 0) {
+    // The claims that this report stored are in the list already.
+    const below = belowNewReport ?? changesBelow(tx, boundaries, runId);
+    changes.push(...below.reports, ...below.claims);
+  } else changes.push(...(belowNewReport?.claims ?? []));
   evidenceChanged(tx, "work", ["claim"], changes, accepted.receivedAtMs);
 }
 
@@ -330,8 +375,9 @@ export function foldWorkResult(tx: Queries, accepted: AcceptedResult) {
     )
   )
     throw new HubStorageError("invalid-input", "a token line ends too early");
-  keepRun(tx, accepted);
+  const below = keepRun(tx, accepted);
+  // Without this part the report names no run, and so no claims below it.
   if (!runEvidence) return;
   keepReceipts(tx, accepted, runEvidence);
-  keepClaims(tx, accepted, runEvidence);
+  keepClaims(tx, accepted, runEvidence, below);
 }

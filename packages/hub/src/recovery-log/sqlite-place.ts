@@ -11,6 +11,7 @@ import {
   writeSync,
 } from "node:fs";
 import { dirname } from "node:path";
+import { rewriteFlushed } from "../storage/disk-flush.ts";
 
 // SQLite proves that its pages are whole, never that they are the newest ones.
 // So the log says which file it is, and a note beside it says how this file
@@ -136,6 +137,18 @@ export function syncDirectory(of: string) {
     fsyncSync(directory);
   } finally {
     closeSync(directory);
+  }
+}
+
+/** Make a log's last entries durable before anything relies on them. An earlier
+ * process may have ended after a flush that failed. What it wrote last can then
+ * be read and is on no disk, and a power cut would take it with every entry
+ * behind it. The caller holds the write lock. */
+export function rewriteWal(path: string) {
+  try {
+    rewriteFlushed(`${path}-wal`);
+  } catch (error) {
+    throw faultOf(error, path);
   }
 }
 

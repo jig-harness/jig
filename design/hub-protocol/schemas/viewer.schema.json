@@ -2059,6 +2059,13 @@
               },
               "maxItems": 500
             },
+            "operateRepositories": {
+              "type": "array",
+              "items": {
+                "$ref": "common.schema.json#/$defs/repoSlug"
+              },
+              "maxItems": 500
+            },
             "githubPickupLabel": {
               "type": "string",
               "minLength": 1,

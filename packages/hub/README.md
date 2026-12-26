@@ -177,6 +177,12 @@ It survives a crash, a power cut, and a damaged, lost or restored database. It
 does not survive its disk, which it usually shares with the database: losing
 that disk loses the Hub.
 
+After a write error of the disk, the Hub stops deciding. Check the disk, then
+start the Hub again. The system may have dropped what it could not write, and
+still show it to every program until the next power cut. So each start first
+writes the end of the log, and of its copy, to the disk again, and only then
+relies on it. A disk that fails again there refuses the start.
+
 With `recoveryCopyPath`, a second SQLite file on another disk keeps a
 synchronous copy of the log. Every append, erasure and fence move is synced in
 the copy before the Hub acknowledges it, and a copy that cannot be written
@@ -2427,7 +2433,10 @@ only in its summary, without a thread, counts like an open thread: the pull
 request is not ready and gets a round. The Hub takes it only from the
 reviewer's own account, reads it from the record or the finding lines in that
 summary, and never from prose. A summary that it cannot read keeps the pull
-request from being ready. The round gets the summary's text and answers in a
+request from being ready. So does a submitted review with a
+complete record when a line of its text says that the review is incomplete, or
+opens with a severe label (`Critical:`, `High severity:`, `P1:`) while neither
+the record nor a finding line holds anything severe. The round gets the summary's text and answers in a
 comment on the pull request. That answer ends the rounds for this summary, and
 does not make the pull request ready. The finding clears when a review of a
 newer head no longer has it, or when a person who can write to the repository
@@ -2464,8 +2473,8 @@ The Inbox then shows a card that says why the rounds stopped and links to the
 pull request. So it does when a wait expired, or when machines keep finding the
 pull request held or closed. Where GitHub answered for an hour without the
 evidence a round needs, the card says that Jig could not read enough of the pull
-request and since when. A person whose grant allows `work.operate` on the
-repository has two answers there, and a service has none:
+request and since when. A person whose grant allows `work.read` and
+`work.operate` on the repository has two answers there, and a service has none:
 
 - **One more round** makes exactly one more round due at the head the card
   shows. The Hub first reads the pull request again, and offers the round only
@@ -2875,6 +2884,14 @@ bun --no-env-file --no-install main.js allow hub.json \
 bun --no-env-file --no-install main.js token hub.json \
   front:alice@example.com --class human-cli
 ```
+
+Retry, hold, release and stop ask for `work.read` and `work.operate` in the
+repository of the work, on the page, with a token, from an agent and from a
+chat. So do starting work, publishing and answering a question. With
+`work.operate` alone each of the four is refused, in the same words for work
+that exists and for work that does not. The repeat of a recorded request takes
+both rights again before it gets its receipt, from a chat too. The page offers
+the four only on work of a repository where the person has both.
 
 A name starts with `front:` for someone the front verified, and the rest is
 the identity as the front reports it. A service is `service:` and a name of
@@ -4845,14 +4862,20 @@ pass in a row on, each one is the log's `hub.measurement` event with the fault
 `time-untrusted`. A step that fails is the same event, with the kind of
 partition and the code of the refusal or the kind of the error.
 
-A finished day is counted in pages of at most 200 stored facts, or 25 in the
-work partition, where a fact costs more reads. Each page is a decision of its
-own, so listeners run between two of them. The pages stay in memory, and the
-last decision stores all totals of the day at once. A Hub that stops in between
-has stored nothing of that day and counts it again. Evidence that arrives
-meanwhile has its page counted again. The report of a run has the whole day
-counted again, because it can change which claim of a charge counts. Confirmed
-charges are read together in the last decision.
+A finished day is counted in pages of at most 200 stored facts. A merge and a
+fact of the work partition cost more reads, so a page holds at most 25 of those.
+Each page is a decision of its own, so listeners run between two of them. The
+pages stay in memory, and the last decision stores all totals of the day at
+once. A Hub that stops in between has stored nothing of that day and counts it
+again. Evidence that arrives meanwhile has its page counted again. The report of
+a run has the whole day counted again, because it can change which claim of a
+charge counts. Confirmed charges are read together in the last decision.
+
+Evidence that has had its time goes in decisions of at most 40 facts of each
+kind. A pass takes at most 500 decisions for each partition and the next one
+goes on ten minutes later, so a pass counts up to 100,000 checks or removes up
+to 20,000 reports of them. A Hub that was away for a month with 100,000 facts a
+day in one repository has its totals after about five hours.
 
 ### Reading measurements
 

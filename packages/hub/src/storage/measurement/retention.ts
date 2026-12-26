@@ -16,6 +16,7 @@ import { storedFacts } from "./facts.ts";
 import {
   contentDigest,
   countedAt,
+  countedOrder,
   countedSql,
   type Evidence,
   type MeasuredKind,
@@ -27,8 +28,9 @@ import { horizons } from "./periods.ts";
 import { progressOf } from "./publish.ts";
 import { checkDigest, isDisputed } from "./samples.ts";
 
-/** How many facts one decision removes, so that its log entry stays small. */
-const BATCH = 100;
+/** How many facts one decision removes. Each takes several writes, and nothing
+ * else is answered meanwhile. */
+const BATCH = 40;
 
 interface Remains {
   readonly partition: string;
@@ -96,21 +98,30 @@ const NEWEST_SCOPE =
 
 /** What later evidence counts on: a run above a later one, another claim of a
  * charge that was claimed later, the other report of one attempt. Without it
- * the later evidence would count again. */
+ * the later evidence would count again. Each question goes to an index with the
+ * row `o`, because there are 28 days of later evidence to look through. Each
+ * names its index and its order: SQLite would go through all of it by time. */
 function neededLater(beforeMs: number) {
-  const later = sql`o.p='work' AND ${countedSql}>=${beforeMs}`;
-  const charge = sql.raw("json_extract(o.event_id,'$[1]','$[2]','$[3]')");
-  const attempt = sql.raw("o.source,o.work_id,o.attempt_no");
-  const isCharge = sql.raw(`substr(o.event_id,1,10)='["charge",'`);
-  const isResult = sql.raw(`substr(o.event_id,1,10)='["result",'`);
-  return sql`(ifnull(o.run_id IN (
-      WITH RECURSIVE above(run) AS (
-        SELECT o.parent_id FROM observation AS o WHERE ${later} AND o.parent_id IS NOT NULL
-        UNION SELECT r.parent_id FROM above JOIN observation AS r ON r.p='work' AND r.run_id=above.run
-          WHERE r.parent_id IS NOT NULL)
-      SELECT run FROM above),0)
-    OR (${isCharge} AND ${charge} IN (SELECT ${charge} FROM observation AS o WHERE ${later} AND ${isCharge}))
-    OR (${isResult} AND (${attempt}) IN (SELECT ${attempt} FROM observation AS o WHERE ${later} AND ${isResult})))`;
+  const later = sql`l.p='work' AND COALESCE(l.occurred_ms,l.observed_ms)>=${beforeMs}`;
+  // The event of a claim goes on after the charge with a comma, the character
+  // before the hyphen.
+  const charge = sql.raw(
+    `'["charge",' || substr(json_extract(o.event_id,'$[1]','$[2]','$[3]'),2,
+      length(json_extract(o.event_id,'$[1]','$[2]','$[3]'))-2)`,
+  );
+  return sql`(EXISTS (
+      WITH RECURSIVE below(run) AS (
+        SELECT o.run_id
+        UNION SELECT r.run_id FROM below CROSS JOIN observation AS r INDEXED BY observation_parent
+          ON r.p='work' AND r.parent_id=below.run
+          WHERE r.run_id IS NOT NULL)
+      SELECT 1 FROM below CROSS JOIN observation AS l INDEXED BY observation_parent
+        ON l.parent_id=below.run AND ${later})
+    OR (substr(o.event_id,1,10)='["charge",' AND EXISTS (SELECT 1 FROM observation AS l INDEXED BY observation_event
+      WHERE ${later} AND l.event_id>=${charge} || ',' AND l.event_id<${charge} || '-'))
+    OR (substr(o.event_id,1,10)='["result",' AND EXISTS (SELECT 1 FROM observation AS l INDEXED BY work_history
+      WHERE ${later} AND l.work_id=o.work_id AND l.attempt_no=o.attempt_no AND l.source=o.source
+        AND substr(l.event_id,1,10)='["result",')))`;
 }
 
 interface Cut {
@@ -132,7 +143,7 @@ function trimFacts(
   const old = readEvidence(
     tx,
     sql`o.p=${partition} AND o.source NOT IN ('tracker','forge','ci') AND ${countedSql}<${beforeMs}
-      AND ${newestSql} AND NOT ${kept} ORDER BY ${countedSql} LIMIT ${BATCH}`,
+      AND ${newestSql} AND NOT ${kept} ${countedOrder} LIMIT ${BATCH}`,
   );
   for (const fact of old) {
     const countedAtMs = countedAt(fact);
@@ -154,6 +165,9 @@ function trimFacts(
 const LATER =
   sql.raw(`EXISTS (SELECT 1 FROM observation AS n WHERE n.p=o.p AND n.source=o.source
   AND n.event_id=o.event_id AND n.revision>o.revision)`);
+const EARLIER =
+  sql.raw(`EXISTS (SELECT 1 FROM observation AS n WHERE n.p=o.p AND n.source=o.source
+  AND n.event_id=o.event_id AND n.revision<o.revision)`);
 
 /** A whole report goes when a later one replaced it. It has no totals. */
 function trimReports(tx: Queries, { partition }: Cut, evidenceMs: number) {
@@ -166,7 +180,8 @@ function trimReports(tx: Queries, { partition }: Cut, evidenceMs: number) {
 }
 
 /** A check goes when a later report replaced it, or when its commit is not the
- * head of a pull. The last report of a head still decides that pull. */
+ * head of a pull. The last report of a head still decides that pull. The first
+ * report of a check goes before the others, because it stays as a remnant. */
 function trimChecks(
   tx: Queries,
   { partition, beforeMs }: Cut,
@@ -176,17 +191,11 @@ function trimChecks(
     tx,
     sql`o.p=${partition} AND o.source='ci' AND ${countedSql}<${beforeMs} AND (${LATER} OR o.binding NOT IN (
         SELECT '["commit","' || head_sha || '"]' FROM source_item WHERE p=${partition} AND head_sha IS NOT NULL))
-      ORDER BY o.event_id,o.revision LIMIT ${BATCH}`,
+      AND NOT ${EARLIER} ${countedOrder} LIMIT ${BATCH}`,
   );
   for (const report of old) {
-    const reports = storedFacts(tx, report);
-    const [newest = report] = reports;
-    const first = reports.at(-1);
-    if (
-      report.eventId.startsWith("trusted:") &&
-      first?.revision === report.revision &&
-      !isRemembered(tx, report)
-    )
+    const [newest = report] = storedFacts(tx, report);
+    if (report.eventId.startsWith("trusted:") && !isRemembered(tx, report))
       remember(tx, {
         ...report,
         kind: "check",
