@@ -2,7 +2,7 @@
 // knows: `provision <configuration> --schema 12`, or 7 for a database that never
 // recorded a rollout.
 import { Database } from "bun:sqlite";
-import { proveLog, verifyStored } from "../storage/connection.ts";
+import { settleLog, verifyStored } from "../storage/connection.ts";
 import {
   BEFORE_HEAD_CHANGES,
   BEFORE_ROLLOUTS,
@@ -20,21 +20,19 @@ const ways: ReadonlyMap<string, (db: Database) => string | undefined> = new Map(
   ],
 );
 
-/** Begin a transaction that nobody else can read or write beside, and make the
- * write-ahead log durable in it. SQLite gives this lock only to the one
- * connection that is left, so a Hub that has the database open keeps it from
- * being taken, and nothing is written then. */
-function beginAlone(db: Database, databasePath: string) {
+/** Refuse while any other connection has the database open, before anything is
+ * written. SQLite gives this lock only to the one connection that is left, and
+ * lets go of it here. */
+function requireAlone(db: Database, databasePath: string) {
   try {
     db.query("SELECT 1 FROM main.sqlite_schema").get();
     db.run("PRAGMA locking_mode=EXCLUSIVE");
     db.run("BEGIN EXCLUSIVE");
-    proveLog(databasePath);
-  } catch (error) {
     db.run("PRAGMA locking_mode=NORMAL");
-    if (db.inTransaction) db.run("ROLLBACK");
-    // Closing last folds the log into the main file if it can write. This one
-    // cannot, so the log stays as it is.
+    db.run("ROLLBACK");
+  } catch (error) {
+    // The other one may close meanwhile. This one closes last then, and cannot
+    // write, so the log stays as it is.
     using keeper = new Database(databasePath, { readonly: true });
     using look = keeper.prepare("SELECT 1 FROM main.sqlite_schema");
     look.get();
@@ -48,7 +46,14 @@ export function returnTo(
   takeAway: (db: Database) => string | undefined,
 ) {
   using db = new Database(databasePath, { readwrite: true, strict: true });
-  beginAlone(db, databasePath);
+  requireAlone(db, databasePath);
+  // This lets go of that lock: it holds a connection of its own, so that a disk
+  // that fails here never ends in a fold. A Hub that opens the database meanwhile
+  // waits for the write lock, and the bytes stay the same.
+  settleLog(db, databasePath);
+  // A Hub that has the database open keeps this lock from being taken.
+  db.run("PRAGMA locking_mode=EXCLUSIVE");
+  db.run("BEGIN EXCLUSIVE");
   const used = takeAway(db);
   if (used) {
     db.run("ROLLBACK");

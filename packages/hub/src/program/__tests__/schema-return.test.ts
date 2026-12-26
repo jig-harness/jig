@@ -1,36 +1,38 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { copyFileSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { returnTo } from "../schema-return.ts";
 
-// The storage module binds the names of `node:fs` when it loads, so the look
-// while it flushes the log needs a process of its own.
+// The storage module binds the names of `node:fs` when it loads, so a disk that
+// fails needs a process of its own.
 const program = `
 const fs = require("node:fs");
-const { fsyncSync } = fs;
 const [module, path] = process.argv.slice(1);
-const seen = [];
-const look = \`
-const { Database } = require("bun:sqlite");
-try {
-  new Database(process.argv[1], { readwrite: true }).query("SELECT * FROM kept").all();
-  console.log("opened");
-} catch (error) { console.log(error.code); }\`;
+const { fsyncSync } = fs;
 fs.fsyncSync = (file) => {
-  const name = fs.readlinkSync("/proc/self/fd/" + file);
-  if (name === path + "-wal")
-    seen.push(Bun.spawnSync([process.execPath, "--no-env-file", "-e", look, path]).stdout.toString().trim());
-  fsyncSync(file);
+  if (fs.readlinkSync("/proc/self/fd/" + file) !== path + "-wal") return fsyncSync(file);
+  // From here on nobody can open the database either.
+  fs.chmodSync(path, 0);
+  throw Object.assign(new Error("EIO: i/o error, fsync"), { code: "EIO" });
 };
 const { returnTo } = await import(module);
-returnTo(path, (db) => { db.run("DELETE FROM kept WHERE id=1"); });
-console.log(JSON.stringify(seen));
+let refused = "";
+try { returnTo(path, () => undefined); } catch (error) { refused = error.message; }
+console.log(refused);
 `;
 
-test.skipIf(process.platform !== "linux")(
-  "nobody opens the database while the way back writes its log again",
+// Root opens every file.
+test.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
+  "a disk that fails while the way back writes the log again leaves the database unfolded",
   () => {
     const folder = mkdtempSync(join(tmpdir(), "hub-schema-return-"));
     try {
@@ -40,19 +42,21 @@ test.skipIf(process.platform !== "linux")(
         using db = new Database(from, { create: true, readwrite: true });
         db.run("PRAGMA journal_mode=WAL");
         db.run("CREATE TABLE kept(id INTEGER PRIMARY KEY)");
-        db.run("INSERT INTO kept VALUES(1),(2)");
         // What a kill leaves: a log that nobody folded.
         for (const end of ["", "-wal"]) copyFileSync(from + end, path + end);
       }
+      const files = [path, `${path}-wal`];
+      const before = files.map((file) => readFileSync(file));
+      expect(before[1]?.length).toBeGreaterThan(0);
       const module = join(import.meta.dir, "../schema-return.ts");
       const { stdout, stderr } = Bun.spawnSync(
         [process.execPath, "--no-env-file", "-e", program, module, path],
         { timeout: 20_000 },
       );
+      chmodSync(path, 0o600);
       expect(stderr.toString()).toBe("");
-      expect(JSON.parse(stdout.toString())).toEqual(["SQLITE_BUSY"]);
-      using db = new Database(path, { readonly: true });
-      expect(db.query("SELECT id FROM kept").values()).toEqual([[2]]);
+      expect(files.map((file) => readFileSync(file))).toEqual(before);
+      expect(stdout.toString()).toContain("did not take");
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }

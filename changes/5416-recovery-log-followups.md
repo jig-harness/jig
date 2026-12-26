@@ -12,6 +12,5 @@
   PostgreSQL.** The start stopped waiting when the server refused the clean-up
   connection of a recovery log that was closed already.
 - `provision --schema` leaves the database's files alone while a Hub serves. It
-  wrote the end of the database's log again before it refused. No Hub can open
-  the database while the command works on it.
+  wrote the end of the database's log again before it refused.
   **Consumer action:** none.
