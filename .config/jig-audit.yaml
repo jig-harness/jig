@@ -1122,45 +1122,54 @@ criteria:
     # Where the repository has database migrations, the discipline is written beside them or in the instruction file: a merged migration is never edited, renamed or deleted and is corrected by a new one, a migration changes structure only, each migration's ledger entry lands with it, and a migration's commit carries a review marker (expected-absent where the repository has no database migrations).
     score: absent
     evidence: >-
-      The drive and budget use ordered inline SQLite migrations applied by
-      plugin/shared/records/db.ts. Its header says that a released entry stays
-      as written and a correction adds an entry. Hub schema.ts says an upgrade
-      adds a new file under packages/hub/src/storage/migrations/ and leaves
-      earlier files alone. It asks for a change note saying whether the Hub can
-      go back after serving. These conventions cover preserving earlier steps
-      and documenting rollback. The full discipline has no structure-only
-      rule or required review marker on the migration commit.
+      packages/harness/src/skills/drive-pr/lib/state/db.ts and
+      plugin/shared/outbound/schema.ts define the drive's and budget's ordered
+      inline SQLite migrations. The runner in plugin/shared/records/db.ts says
+      that a change adds an entry and never edits one a released plugin ran.
+      Hub schema.ts says an upgrade adds a new file under
+      packages/hub/src/storage/migrations/ and leaves earlier files alone.
+      PostgreSQL's schema.ts also says to preserve released steps.
+      changes/README.md requires the change note to say whether the Hub can go
+      back after serving. These conventions do not state a structure-only rule,
+      require a ledger entry in the same change, or require a review marker on
+      the migration commit.
   M15/applied-migrations-immutable:   # standard, requires mechanical
     # A gate in CI fails a change that modifies, renames or deletes a migration file the base branch already holds, allowing only a restoration to content the file held before on that branch, and the migration runner records each file's hash when it applies it and refuses to run while an applied file's hash differs or the file is gone (expected-absent where the repository has no database migrations).
     score: absent
     evidence: >-
-      The shared SQLite runner stores a SHA-256 digest for each inline entry in
-      db_migrations and refuses a mismatch for a declared entry unless a
-      declared equivalent history matches. openDatabase accepts a longer
-      complete history when all trailing entries are additive. The unused
-      openKnownColumns path can also open a newer database without migrating
-      when its required columns exist. The Hub imports SQL files from
+      The shared SQLite runner stores a SHA-256 digest of the SQL and additive
+      flag for each applied inline entry in db_migrations. A recorded mismatch
+      for a declared entry is refused unless a declared equivalent history
+      matches and passes its schema check. openDatabase can read a newer
+      database with a complete verified history and a compatible recorded
+      minimum reader. Shortening the list by dropping trailing additive
+      entries can therefore leave such a database readable. The
+      openKnownColumns fallback, used only in tests, verifies the history and
+      checks that every named column exists before using the newer database
+      without migrating it. The Hub imports SQL files from
       packages/hub/src/storage/migrations/ in schema.ts. migrateHub checks the
       application ID and PRAGMA user_version of an existing database, compares
-      its sqlite_schema object definitions with the baseline for that version
-      built by replaying the files in memory, then checks the final definitions
-      before stamping the new version. PostgreSQL derives its steps from the
-      same files and checks existing definitions against a replay at the
-      recorded version. The Hub stores no per-file hash. CI has no check
-      against the base branch that forbids changing, renaming or deleting an
-      existing migration file or changing an existing inline entry.
+      its non-internal sqlite_schema definitions with a replay in memory for
+      that version, then checks the final definitions before stamping the new
+      version. PostgreSQL derives its steps from the same files and checks
+      existing definitions against a replay at the recorded version. The Hub
+      stores no per-file hash. CI has no base-branch comparison that bars
+      editing, renaming or deleting existing migration files or editing,
+      reordering or removing existing inline entries.
   M15/migration-ledger-integrity:   # standard, requires mechanical
     # A check in CI holds the migration ledger and the files one to one, in strictly increasing order with no gap in the sequence and every field the runner reads explicit on each entry, so no migration is skipped silently or left without an entry (expected-absent where the repository has no database migrations).
     score: absent
     evidence: >-
-      The drive and budget runner uses PRAGMA user_version and records applied
-      inline entries in db_migrations. For the Hub, the ordered imports in
-      schema.ts define the SQLite steps by position and PRAGMA user_version
-      records the applied count. PostgreSQL derives the same ordered steps
-      and records its version in hub_schema. The test in
-      tools/packages/hub-postgres-schema.test.ts checks both step counts
-      against HUB_SCHEMA_VERSION. CI has no one-to-one check of the numbered
-      files, their positions and the fields read by the runner.
+      The drive and budget runner stamps PRAGMA user_version with the applied
+      count and records each new inline step in db_migrations in the same
+      transaction. For the Hub, the migrations array in schema.ts defines
+      SQLite step order and PRAGMA user_version records the applied count.
+      PostgreSQL derives its steps in that order and records its version in
+      hub_schema. Its translation table is type-checked for length against
+      HUB_SCHEMA_VERSION, and tools/packages/hub-postgres-schema.test.ts checks
+      both engines' step counts against that version. CI has no check that
+      pairs every numbered file with its position, rejects sequence gaps and
+      verifies that every field the runner reads is explicit.
   M15/migrations-structure-only:   # strict, requires mechanical
     # A check in CI parses each migration with the database's grammar and blocks on a data statement (insert, update, delete, merge) anywhere in the statement tree, a procedural block or a function body included, fails a file whose dynamic statements it cannot read, and takes its exceptions from an allowlist outside the migration files that names each statement by identity under a reviewer's reason (expected-absent where the repository has no database migrations).
     score: absent
