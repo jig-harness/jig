@@ -396,8 +396,10 @@ Atlassian Administration, and root on the machine does the others.
 3. **Create one OAuth 2.0 credential for each holder,** all with a client
    secret: one for the Hub with the scopes `read:jira-work` and
    `read:jira-user`, and one for each dispatcher with those and
-   `write:jira-work`. No two holders share one, also not a Hub and a dispatcher
-   on one machine, so each can be revoked alone. Scopes
+   `write:jira-work`. Whether these scopes reach the rights check of all
+   projects at once is [not settled](#what-only-a-live-site-answers). No two
+   holders share one, also not a Hub and a dispatcher on one machine, so each
+   can be revoked alone. Scopes
    [cannot be changed later](https://support.atlassian.com/atlassian-ai-gateway/docs/authenticate-with-a-service-account/).
    Look on the account's Credentials tab whether it names an end.
 4. **For each holder, on its machine,** make the two directories as for a 3LO
@@ -443,13 +445,17 @@ the same questions in this order. A token is handed on only after all of them.
 | `myself` on that site | An `accountType` other than `app`; an `appType` that is given and is not `service`; an account other than the one named or kept. |
 | `mypermissions` without a project, which [answers for any project](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-permissions/) | `ADMINISTER`, `ADMINISTER_PROJECTS`, `DELETE_ISSUES`, `DELETE_ALL_COMMENTS`, `DELETE_ALL_ATTACHMENTS` or `DELETE_ALL_WORKLOGS`; an answer that leaves one of them out. |
 | The projects it can see | One that is not served, a served one that is missing or has another ID than at setup, or a list that does not end within ten pages. |
-| `permissions/check` for all served projects at once | A served project without `BROWSE_PROJECTS` or `ASSIGNABLE_USER`; for a dispatcher also one without `ASSIGN_ISSUES`, `TRANSITION_ISSUES`, `ADD_COMMENTS`, `CREATE_ISSUES` or `LINK_ISSUES`. |
+| `permissions/check` for all served projects at once, whose scope is [not settled](#what-only-a-live-site-answers) | A served project without `BROWSE_PROJECTS` or `ASSIGNABLE_USER`; for a dispatcher also one without `ASSIGN_ISSUES`, `TRANSITION_ISSUES`, `ADD_COMMENTS`, `CREATE_ISSUES` or `LINK_ISSUES`. |
 
 - **A refusal** is one of the answers in the table, an answer without what the
   table asks for, or any 4xx but 408 and 429. The new token is dropped, and the renewal takes the
   old one away too ([below](#when-a-sign-in-is-refused-or-withdrawn)).
 - **No answer,** a 408, a 429 or a 5xx, is not a refusal. The new token is
   dropped, and the old one, which passed these checks, stays until its end.
+- **The credential's known end** removes the access file by itself: the first run
+  after the end that `--ends` names takes it away, asks Atlassian and Jira
+  nothing and writes `refused` with that end as the reason, also while neither
+  can be reached.
 - **The served projects belong to the sign-in.** `sign-in.json` keeps the
   `app`, the `cloudId` and the key and ID of each project that setup checked.
   When the configuration names others, the sign-in no longer holds: the
@@ -489,9 +495,11 @@ token has. So these rules hold at every write, every removal and before a lock
 is opened, not only at the start:
 
 - **The way to each file is fixed.** Its directory is named without links. Every
-  directory above it belongs to root and either only root may write to it or, as
-  in `/tmp`, only the owner of an entry may move it. The reader owns only the
-  last directory, the token's, and nobody else may write there.
+  directory above it belongs to root and only root may write to it, so nobody
+  else can move or rename a directory on the way; a directory that others may
+  write to is refused even with the sticky bit, as `/tmp`, since the reader could
+  move its own directory there. The reader owns only the last directory, the
+  token's, and nobody else may write there.
 - **A file is replaced, never opened for writing.** The new text goes to a new
   file beside it, which must not exist yet and is not reached through a link.
   It is synced and moved over the old one. This is how the token, the status,
@@ -499,12 +507,15 @@ is opened, not only at the start:
 - **Each path has one owner on the machine.** The directory
   `/var/lib/jig-jira-sign-ins`, which only root can enter, is the same for all
   Jira sign-ins of a machine, of both kinds. A list there names every path that
-  a sign-in uses: the sign-in, token, status and lock files, both hold files, and
-  the new file beside each. Setup refuses a path that stands there for another
-  sign-in, or twice for its own, and enters its paths under the list's lock.
-  Every write and removal looks there first. So no configuration can replace or
-  remove a file of another. A sign-in that moves gives its old paths free when
-  its setup succeeds, and one whose sign-in directory is gone holds none.
+  a sign-in uses: `credential.next`, the sign-in, token, status and lock files,
+  both hold files, and the new file beside each. The list's own file and the
+  record of requests [below](#the-calls-and-what-they-cost) stand in it for all
+  sign-ins together, so no sign-in may name them. Setup refuses a path that
+  stands there for another sign-in, or twice for its own, and enters its paths
+  under the list's lock. Every write and removal looks there first. So no
+  configuration can replace or remove a file of another. A sign-in that moves
+  gives its old paths free when its setup succeeds, and one whose sign-in
+  directory is gone holds none.
 
 If one of these fails, nothing is sent, and nothing is written or removed there.
 The token that lies there ends within the hour. On the Hub's machine the program
@@ -615,11 +626,11 @@ the dispatcher read the token file for each request, so nothing restarts.
 ##### When a sign-in is refused or withdrawn
 
 **The access file goes first.** As soon as a run knows that the credential was
-refused, that a check refuses the new token or that the served projects have
-changed, it takes the access-token file away, and only then writes `refused`,
-the time and the reason. A kill between the two leaves a reader without a token,
-never with a wrong one. The Hub or the dispatcher then sends Jira nothing more,
-except a request already under way.
+refused or has passed its known end, that a check refuses the new token or that
+the served projects have changed, it takes the access-token file away, and only
+then writes `refused`, the time and the reason. A kill between the two leaves a
+reader without a token, never with a wrong one. The Hub or the dispatcher then
+sends Jira nothing more, except a request already under way.
 
 **One card in the Hub** says so at the same time and stays one card, however
 often the renewal is refused again. The runs go on with the growing wait above.
@@ -668,6 +679,7 @@ What stops and what goes on then is the same as
 | Can the account be an issue's assignee? | [Users report](https://community.atlassian.com/forums/Rovo-questions/How-to-assign-Jira-work-item-to-a-Service-account-using-Jira/qaq-p/3193028) that it can, by hand and by account ID, though automation rules do not offer it. Atlassian's own pages do not say. If a live site says no, step 6 is designed anew for such sites before it is built. |
 | Does the history tell it from a person? | Jira's [API description](https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/) gives a user the `accountType` `app` and the `appType` `service` for a service account; a change's author has only the `accountType`. So the Hub knows its own account by its ID, and never takes an `app` for a person. |
 | Do the exchange and introspection name exactly the chosen scopes? | The page on the credential shows a `scope` in the exchange's answer, and introspection's page speaks of OAuth tokens in general. Anything else is refused. |
+| Does `permissions/check` answer a token with step 3's scopes? | The [reference](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-permissions/#api-rest-api-3-permissions-check-post) names `read:jira-work`, or the granular `read:permission:jira`, but its [OpenAPI file](https://dac-static.atlassian.com/cloud/jira/platform/swagger-v3.v3.json) names no classic scope for it, only that granular one, in beta. The live test proves the answer before [step 8](#build-order) merges. If Jira refuses the check, setup refuses the sign-in and a renewal takes the token away, as at any refusal; a refused or missing answer never counts as a right. |
 | Does `accessible-resources` list the site of such a token? | Atlassian describes it for 3LO apps only. An empty list or a refusal is refused, since then nothing shows at a renewal that the token reaches this site alone. If a live site gives no list, this way is not offered until the design names another proof. |
 | Do access tokens end when their credential is revoked, or when a newer one is issued? | Not said. The code relies on neither: each holder has its own credential and replaces its token long before the end. |
 | How soon does a role that is taken away stop a token already given out? | Not said. The live proof measures it. |
