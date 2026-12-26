@@ -40,6 +40,7 @@ import {
   loadedPluginRoot,
   PLUGIN_NAME,
   readRecord,
+  type SettingsLayer,
   settingsLayers,
   skillSearch,
 } from "./skill-resolve.ts";
@@ -182,7 +183,12 @@ function rulesFrom(
   return { ...settings, permissions: Object.fromEntries(rules) };
 }
 
-/** `settings` with hooks on and the pass's own after the others, or null when they hold no list to add it to. */
+/**
+ * `settings` with the pass's own hook after the others, or null when they hold
+ * no list to add it to. It never adds `disableAllHooks: false`: that would win
+ * over an off of the host's in a place `hooksOff` does not know, and run the
+ * checkout's hooks on a host that wants none.
+ */
 function withHook(
   settings: Record<string, unknown>,
   command: string,
@@ -198,7 +204,6 @@ function withHook(
   };
   return {
     ...settings,
-    disableAllHooks: false,
     hooks: { ...hooks, PreToolUse: [...before, { hooks: [hook] }] },
   };
 }
@@ -215,10 +220,26 @@ const HOOKLESS_ENV = ["CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"];
 const hooklessEnv = (env: unknown): string | undefined =>
   isRecord(env) ? HOOKLESS_ENV.find((name) => envOn(env[name])) : undefined;
 
+/** The variables that say where Claude Code's own settings files are. */
+const PLACE_ENV = ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_COWORK_PLUGINS"];
+
+/** `env` with the places the host's `layers` name in their `env` blocks, which Claude Code applies before it reads the files there. */
+function placedEnv(env: Env, layers: readonly SettingsLayer[]): Env {
+  const placed = { ...env };
+  for (const { from, settings } of layers) {
+    const block = from === "host" ? settings?.env : undefined;
+    if (!isRecord(block)) continue;
+    for (const name of PLACE_ENV)
+      if (block[name] !== undefined) placed[name] = String(block[name]);
+  }
+  return placed;
+}
+
 /**
- * What of the host's own turns hooks off, the guard with them. The pass does
- * not turn them on again: that would run the checkout's hooks too. Claude Code
- * takes the variables of a mode from no file inside the repository.
+ * What turns hooks off, the guard with them. The pass does not turn them on
+ * again (see `withHook`), so it does not start. An off in the repository's
+ * shared file counts unless a file or `--settings` above it says false. Claude
+ * Code takes the variables of a mode from no file inside the repository.
  */
 function hooksOff(
   argv: readonly string[],
@@ -227,9 +248,13 @@ function hooksOff(
 ): string | undefined {
   const option = HOOKLESS_OPTIONS.find((word) => argv.includes(word));
   if (option !== undefined) return option;
-  const layers = [
-    { file: "the pass's --settings", from: "host", settings },
+  const known: SettingsLayer[] = [
     ...settingsLayers(skillSearch(cwd, env)),
+    { file: "the pass's --settings", from: "host", settings },
+  ];
+  const layers = [
+    ...known,
+    ...settingsLayers(skillSearch(cwd, placedEnv(env, known))),
   ];
   for (const { file, from, settings: held } of [
     { file: "the pass's environment", from: "host", settings: { env } },
@@ -238,9 +263,15 @@ function hooksOff(
     const mode = from === "host" ? hooklessEnv(held?.env) : undefined;
     if (mode !== undefined) return `${mode} in ${file}`;
   }
+  const keptOn =
+    settings?.disableAllHooks === false ||
+    layers.some(
+      ({ from, settings: held }) =>
+        from === "local" && held?.disableAllHooks === false,
+    );
   const off = layers.find(
     ({ from, settings: held }) =>
-      from !== "checkout" && held?.disableAllHooks === true,
+      held?.disableAllHooks === true && !(from === "checkout" && keptOn),
   );
   return off && `disableAllHooks in ${off.file}`;
 }

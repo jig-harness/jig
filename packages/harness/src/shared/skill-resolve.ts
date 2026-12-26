@@ -116,13 +116,15 @@ type JsonRead =
 function readJson(path: string): JsonRead {
   let text: string;
   try {
-    text = readFileSync(path, "utf8");
+    const bytes = readFileSync(path);
+    const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe;
+    text = bytes.toString(utf16 ? "utf16le" : "utf8");
   } catch (e) {
     swallow(e, `${path} cannot be read, so it records nothing`);
     return { status: existsSync(path) ? "invalid" : "absent" };
   }
   try {
-    // Claude Code reads a file that begins with a byte order mark.
+    // Claude Code reads a file that begins with a byte order mark, in UTF-8 or UTF-16LE.
     const v: unknown = JSON.parse(text.replace(/^\uFEFF/, ""));
     return typeof v === "object" && v !== null && !Array.isArray(v)
       ? { status: "ok", value: v as Record<string, unknown> }
@@ -229,11 +231,12 @@ export interface SettingsLayer {
 }
 
 /**
- * Every file below the managed settings and `--settings` that a Claude Code
- * session started in `search.root` reads settings from, a later one winning.
- * This is the one list of them. Two rules are not visible in it: the shared
- * file is that of the start folder alone, and of its own configuration file
- * Claude Code takes only the `env` block.
+ * The files below the managed settings and `--settings` that a Claude Code
+ * session started in `search.root` is known to read settings from, a later one
+ * winning. Claude Code may read others: a setting missing here is unknown, not
+ * unset. Two rules are not visible in the list: the shared file is that of the
+ * start folder alone, and of its own configuration file Claude Code takes only
+ * the `env` block.
  */
 export function settingsLayers(search: SkillSearch): SettingsLayer[] {
   const inside = (root: string, name: string) => join(root, ".claude", name);

@@ -32,6 +32,7 @@ import { spawnSync } from "../../../plugin/shared/guarded-git-spawn.ts";
 const PLUGIN = join(import.meta.dir, "..", "..", "..", "plugin");
 const PATH = `${dirname(process.execPath)}:/usr/bin:/bin`;
 const HOOKS_OFF = '{"disableAllHooks":true}';
+const UTF16 = "UTF-16LE:";
 const scratch: string[] = [];
 
 afterEach(() => {
@@ -91,10 +92,17 @@ function host(pluginName = "plugin") {
 }
 type Host = ReturnType<typeof host>;
 
+/** `@/` in `text` stands for the host's folder; UTF16 before it writes the file in UTF-16LE with its mark. */
 function put(h: Host, name: string, text: string): string {
   const file = join(h.dir, name);
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, text);
+  const held = text.replace("@/", `${h.dir}/`);
+  writeFileSync(
+    file,
+    held.startsWith(UTF16)
+      ? Buffer.from(`\uFEFF${held.slice(UTF16.length)}`, "utf16le")
+      : held,
+  );
   return file;
 }
 
@@ -321,15 +329,50 @@ describe.skipIf(
     },
   );
 
-  it("keeps its hook on and marked, whatever the checkout's settings say", async () => {
+  it("keeps its hook marked, whatever the environment of a call says", async () => {
     const h = host();
-    mkdirSync(join(h.cwd, ".claude"));
-    writeFileSync(join(h.cwd, ".claude", "settings.json"), HOOKS_OFF);
-    const settings = settingsOf((await startPass(h)).started);
-    expect(settings.disableAllHooks).toBe(false);
+    const hook = passHook(settingsOf((await startPass(h)).started));
     const env = { ...h.env, [PASS_GUARD_ENV]: "0" };
-    const hook = passHook(settings);
     expect(runHook(h, hook, "git push origin main", env)).toBe(2);
+  });
+
+  // Claude Code merges by key and `--settings` win, so a value there would
+  // decide over an off of the host's in a place no list here names.
+  it.each<[string, string[], string]>([
+    ["no settings", [], "{}"],
+    ["settings of its own", ["--settings", '{"model":"x"}'], "{}"],
+    ["a checkout with hooks", [], '{"hooks":{"PreToolUse":[]}}'],
+    ["a checkout that says hooks are on", [], '{"disableAllHooks":false}'],
+  ])(
+    "leaves hooks off where the host turned them off in an unknown place: %s",
+    async (_, words, checkout) => {
+      const h = host();
+      put(h, "work/.claude/settings.json", checkout);
+      const settings = settingsOf((await startPass(h, words)).started);
+      expect(passHook(settings).onFailure).toBe("block");
+      const unknown = JSON.parse(HOOKS_OFF) as Settings;
+      expect({ ...unknown, ...settings }.disableAllHooks).toBe(true);
+    },
+  );
+
+  it("does not start the pass when the checkout turns hooks off, unless the host's own word above it is false", async () => {
+    const h = host();
+    const file = put(h, "work/.claude/settings.json", HOOKS_OFF);
+    const on = '{"disableAllHooks":false}';
+    // The user's settings are below the checkout's.
+    put(h, "home/.claude/settings.json", on);
+    const refused = await startPass(h);
+    expect(refused.started).toBeNull();
+    expect(refused.said).toContain(
+      `disableAllHooks in ${file} turns hooks off`,
+    );
+
+    const given = await startPass(h, ["--settings", on]);
+    expect(settingsOf(given.started).disableAllHooks).toBe(false);
+    put(h, "work/.claude/settings.local.json", on);
+    const local = settingsOf((await startPass(h)).started);
+    expect(passHook(local).onFailure).toBe("block");
+    expect(local).not.toHaveProperty("disableAllHooks");
   });
 
   const HOME_SETTINGS = "home/.claude/settings.json";
@@ -337,6 +380,9 @@ describe.skipIf(
   const SIMPLE = '{"env":{"CLAUDE_CODE_SIMPLE":" TRUE "}}';
   const COWORK = { CLAUDE_CODE_USE_COWORK_PLUGINS: "1" };
   const BOM = "\uFEFF";
+  const COWORK_FILE = "home/.claude/cowork_settings.json";
+  const TO_COWORK = JSON.stringify({ env: COWORK });
+  const TO_CONF = '{"env":{"CLAUDE_CONFIG_DIR":"@/conf"}}';
 
   // Where the pass starts, the file and what it holds: each was tried with Claude Code.
   it.each<[string, string, string, Record<string, string>?]>([
@@ -344,12 +390,15 @@ describe.skipIf(
     ["main", HOME_SETTINGS, BOM + HOOKS_OFF],
     ["main", HOME_SETTINGS, SIMPLE],
     ["main", HOME_SETTINGS, BOM + SIMPLE],
-    ["main", "home/.claude/cowork_settings.json", HOOKS_OFF, COWORK],
-    ["main", "home/.claude/cowork_settings.json", SIMPLE, COWORK],
+    ["main", HOME_SETTINGS, UTF16 + HOOKS_OFF],
+    ["main", HOME_SETTINGS, UTF16 + SIMPLE],
+    ["main", COWORK_FILE, HOOKS_OFF, COWORK],
+    ["main", COWORK_FILE, SIMPLE, COWORK],
     ["main", "home/.claude.json", SIMPLE],
     ["main", "home/.claude/.config.json", SIMPLE],
     ["main", `main/${LOCAL}`, HOOKS_OFF],
     ["main", `main/${LOCAL}`, BOM + HOOKS_OFF],
+    ["main", `main/${LOCAL}`, UTF16 + HOOKS_OFF],
     ["main/pkg", `main/${LOCAL}`, HOOKS_OFF],
     ["main/pkg", `main/pkg/${LOCAL}`, HOOKS_OFF],
     ["linked", `main/${LOCAL}`, HOOKS_OFF],
@@ -374,11 +423,37 @@ describe.skipIf(
     },
   );
 
+  // The `env` block of one of the host's files says where the others are.
+  it.each<[string, string, string, string, string[]]>([
+    [HOME_SETTINGS, TO_COWORK, COWORK_FILE, HOOKS_OFF, []],
+    [HOME_SETTINGS, TO_COWORK, COWORK_FILE, SIMPLE, []],
+    ["home/.claude.json", TO_COWORK, COWORK_FILE, HOOKS_OFF, []],
+    [HOME_SETTINGS, TO_CONF, "conf/settings.json", HOOKS_OFF, []],
+    [HOME_SETTINGS, "{}", COWORK_FILE, HOOKS_OFF, ["--settings", TO_COWORK]],
+  ])(
+    "does not start the pass when %s holds %s and %s holds %s (case %#)",
+    async (from, place, name, text, words) => {
+      const h = host();
+      put(h, from, place);
+      const file = put(h, name, text);
+      const pass = await startPass(h, words);
+      expect(pass.started).toBeNull();
+      expect(pass.said).toContain(`in ${file} turns hooks off`);
+    },
+  );
+
+  it("does not follow a checkout that says where the host's settings are", async () => {
+    const h = host();
+    put(h, "work/.claude/settings.json", TO_CONF);
+    put(h, "conf/settings.json", HOOKS_OFF);
+    expect((await startPass(h)).started).not.toBeNull();
+  });
+
   // Files Claude Code does not read there, or does not take that setting from.
   it.each<[string, string, string, Record<string, string>?]>([
     ["main", HOME_SETTINGS, '{"env":{"OTHER":"1"},"disableAllHooks":false}'],
     ["main", HOME_SETTINGS, HOOKS_OFF, COWORK],
-    ["main", "home/.claude/cowork_settings.json", HOOKS_OFF],
+    ["main", COWORK_FILE, HOOKS_OFF],
     ["main", "home/.claude.json", HOOKS_OFF],
     ["main", "main/.claude/settings.json", SIMPLE],
     ["main", `main/${LOCAL}`, SIMPLE],
@@ -419,9 +494,8 @@ describe.skipIf(
     expect(none.started).toEqual(["-p", "the prompt"]);
     expect(none.said).toContain("not checked");
     put(h, "main/.claude/settings.json", plugin(true));
-    expect(settingsOf((await startPass(at)).started).disableAllHooks).toBe(
-      false,
-    );
+    const pass = await startPass(at);
+    expect(passHook(settingsOf(pass.started)).onFailure).toBe("block");
   });
 
   it("finds an install recorded for the main checkout from a worktree's subfolder", async () => {
