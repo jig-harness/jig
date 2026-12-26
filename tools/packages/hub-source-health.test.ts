@@ -410,3 +410,192 @@ test("only a dashboard that asks is told of the reads of each source", async () 
   // The closed schema of an older dashboard has no such field.
   expect(await displayed({})).not.toHaveProperty("sourceReads");
 });
+
+test("Health names both Jira and Linear when one issue of each in the same repository cannot be read", async () => {
+  using scratch = enrollmentScratch();
+  const jiraInstance = "jira.site-widgets";
+  const jiraProject = "10001";
+  const secretTeam = "team-secrets";
+  const secretProject = "10002";
+  const sharedNamespace = "shared-ns";
+  const dualSources = [
+    ...SOURCES,
+    configuredSource({
+      kind: "tracker",
+      trackerInstanceId: jiraInstance,
+      trackerNamespace: jiraProject,
+    }),
+  ];
+  const jiraReads = key("jira-reads", "https://api.atlassian.com/ex/jira/site");
+  const registry = createRegistry([
+    WIDGET_READS,
+    SECRET_READS,
+    LINEAR_READS,
+    jiraReads,
+  ]);
+  assert(registry.ok);
+  await using hub = await openWork(scratch, {
+    sourceHealth: (storage) =>
+      sourceHealth({
+        config: {
+          registryTokenFile: undefined,
+          github: {
+            repositories: [
+              repository(WIDGETS, "10"),
+              repository(SECRETS, "20"),
+            ],
+          },
+          linear: {
+            teamRepositories: {
+              [TEAM]: WIDGETS.repositoryId,
+              [secretTeam]: SECRETS.repositoryId,
+              [sharedNamespace]: WIDGETS.repositoryId,
+            },
+          },
+          jira: {
+            projects: [
+              { projectId: jiraProject, repositoryId: WIDGETS.repositoryId },
+              { projectId: secretProject, repositoryId: SECRETS.repositoryId },
+              {
+                projectId: sharedNamespace,
+                repositoryId: WIDGETS.repositoryId,
+              },
+            ],
+          },
+        } as unknown as Parameters<typeof sourceHealth>[0]["config"],
+        registry: registry.value,
+        storage: {
+          breakerRecord: storage.breakerRecord,
+          gappedSources: storage.gappedSources,
+          everScanned: () => true,
+        },
+        sources: dualSources,
+        short: () => [],
+        perOwner: ["github-reads"],
+        linear: LINEAR_READS.key,
+        jira: jiraReads.key,
+      }),
+  });
+  const linearPart = trackerPartition(LINEAR);
+  const jiraPart = trackerPartition(jiraInstance);
+  expect(await hub.hub.addPartition(linearPart)).toMatchObject({ ok: true });
+  expect(await hub.hub.addPartition(jiraPart)).toMatchObject({ ok: true });
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read"],
+  });
+  const health = async () => {
+    const reply = await ask(
+      hub,
+      "feed",
+      "/feed/snapshot",
+      asAlice,
+      frame("viewer.snapshot", { views: ["health"] }),
+    );
+    expect(reply.status).toBe(200);
+    return (reply.payload as unknown as { health: ViewerHealthSummary }).health;
+  };
+  const readIssue = async (
+    partition: string,
+    sourceInstanceId: string,
+    namespace: string,
+    itemId: string,
+    verifiedRepositoryId: string,
+  ) => {
+    const target = JSON.stringify([namespace, itemId]);
+    const captured = hub.hub.captureSourceTarget({ partition, target });
+    expect(
+      await hub.hub.recordTrustedRead({
+        captured,
+        coverage: "complete",
+        sourceUpdatedAtMs: scratch.clock.now(),
+        reads: [
+          {
+            kind: "tracker",
+            verifiedRepositoryId,
+            observation: {
+              sourceInstanceId,
+              namespace,
+              itemId,
+              observedAtMs: scratch.clock.now(),
+              state: "Todo",
+            },
+          },
+        ],
+      }),
+    ).toMatchObject({ ok: true });
+    return target;
+  };
+  const gap = async (partition: string, target: string) =>
+    expect(
+      await hub.hub.recordCoverageGap({
+        partition,
+        target,
+        reason: "budget-exhausted",
+        holdUntilAtMs: scratch.clock.now() + MINUTE,
+        observedAtMs: scratch.clock.now(),
+      }),
+    ).toMatchObject({ ok: true });
+
+  // Both issues were already read into the same repository, then fail to refresh.
+  const linearTarget = await readIssue(
+    linearPart,
+    LINEAR,
+    TEAM,
+    "lin-1",
+    WIDGETS.repositoryId,
+  );
+  const jiraTarget = await readIssue(
+    jiraPart,
+    jiraInstance,
+    jiraProject,
+    "20001",
+    WIDGETS.repositoryId,
+  );
+  const hiddenLinear = await readIssue(
+    linearPart,
+    LINEAR,
+    secretTeam,
+    "lin-hidden",
+    SECRETS.repositoryId,
+  );
+  const hiddenJira = await readIssue(
+    jiraPart,
+    jiraInstance,
+    secretProject,
+    "20002",
+    SECRETS.repositoryId,
+  );
+  expect((await health()).degradedSources).toEqual([]);
+
+  await gap(jiraPart, jiraTarget);
+  expect((await health()).degradedSources).toEqual(["jira:sample/widgets"]);
+  await gap(linearPart, linearTarget);
+  await gap(jiraPart, hiddenJira);
+  await gap(linearPart, hiddenLinear);
+  expect((await health()).degradedSources).toEqual([
+    "jira:sample/widgets",
+    "linear:sample/widgets",
+  ]);
+
+  // Repairing one tracker leaves only the other in Health.
+  await readIssue(
+    jiraPart,
+    jiraInstance,
+    jiraProject,
+    "20001",
+    WIDGETS.repositoryId,
+  );
+  expect((await health()).degradedSources).toEqual(["linear:sample/widgets"]);
+
+  await readIssue(linearPart, LINEAR, TEAM, "lin-1", WIDGETS.repositoryId);
+  expect((await health()).degradedSources).toEqual([]);
+
+  // Never-read issues in both trackers also stay separate, even with the same namespace ID.
+  await gap(jiraPart, JSON.stringify([sharedNamespace, "20099"]));
+  await gap(linearPart, JSON.stringify([sharedNamespace, "lin-99"]));
+  expect((await health()).degradedSources).toEqual([
+    "jira:sample/widgets",
+    "linear:sample/widgets",
+  ]);
+});
