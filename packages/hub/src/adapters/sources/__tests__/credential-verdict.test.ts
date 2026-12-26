@@ -7,6 +7,7 @@ import { startDeadline } from "../../../core/clock.ts";
 import { createGraphqlTransport, GRAPHQL_URL } from "../graphql-transport.ts";
 import type { CredentialVerdict, Fetch } from "../http.ts";
 import { createRegistryApi } from "../registry-api.ts";
+import { createRestTransport } from "../rest-transport.ts";
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
@@ -130,3 +131,38 @@ test("a token file that cannot be read after the answer tells nothing and keeps 
   expect(await verdicts("github", () => json({ data: {} }), token)).toEqual([]);
   expect(answered).toEqual({ kind: "success", value: { data: {} } });
 });
+
+test.each([
+  ["a bad token", 401, "token-1", ["refused"]],
+  ["an answer", 200, "token-1", ["accepted"]],
+  ["a missing item", 404, "token-1", []],
+  ["a late answer to a replaced token", 401, "token-2", []],
+] as const)(
+  "a REST source tells %s too",
+  async (_name, status, next, expected) => {
+    let token = "token-1";
+    const { clock, heard, http } = harness(
+      () => {
+        token = next;
+        return json({}, status);
+      },
+      () => token,
+    );
+    const base = GRAPHQL_URL.linear;
+    const transport = createRestTransport({
+      ...http,
+      base,
+      probePath: "/me",
+      authorization: () => `Bearer ${token}`,
+      quotaReset: () => null,
+      longestWaitMs: 60_000,
+    });
+    await transport.send({
+      destination: base,
+      operation: "Sample",
+      path: "/me",
+      deadline: startDeadline(clock, { allowancesMs: [10_000] }),
+    });
+    expect(heard).toEqual([...expected]);
+  },
+);

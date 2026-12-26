@@ -10,7 +10,11 @@ import { projectHolds } from "../core/health-holds.ts";
 import { HubStorageError, type RecoveredHubStorage } from "../storage/index.ts";
 import type { GappedSource } from "../storage/source-gaps.ts";
 import { ownerKey } from "./source-owners.ts";
-import { GITHUB_FORGE, type SourcesConfig } from "./sources-config.ts";
+import {
+  GITHUB_FORGE,
+  namespaceMapping,
+  type SourcesConfig,
+} from "./sources-config.ts";
 import { inspectTokenRenewals } from "./token-renewal-health.ts";
 
 /** Sources that a health summary may name, as the contract allows. */
@@ -30,7 +34,9 @@ export interface SourceHealthOptions {
   >;
   /** The keys that one owner's requests take, before the owner's name. */
   readonly perOwner: readonly string[];
+  /** The key that every request to each tracker takes. */
   readonly linear: string;
+  readonly jira?: string;
   readonly sources: readonly ConfiguredSource[];
   /** The sources that are not read now. They leave no gap of their own. */
   readonly short: () => readonly ConfiguredSource[];
@@ -50,6 +56,7 @@ export function sourceHealth({
   storage,
   perOwner,
   linear,
+  jira,
   sources,
   short,
   nowMs = () => Temporal.Now.instant().epochMilliseconds,
@@ -60,6 +67,10 @@ export function sourceHealth({
 
   /** The repositories whose reads stop while this key is held. */
   function readWith(key: string): readonly string[] {
+    if (key === jira)
+      return (config.jira?.projects ?? []).map(
+        ({ repositoryId }) => repositoryId,
+      );
     if (key === linear)
       return Object.values(config.linear?.teamRepositories ?? {}).flatMap(
         mappedRepositories,
@@ -126,14 +137,19 @@ export function sourceHealth({
         // An issue that was never read may belong to any repository of its team.
         const ids = repositoryId
           ? [repositoryId]
-          : mappedRepositories(
-              config.linear?.teamRepositories?.[namespace ?? ""],
-            );
+          : mappedRepositories(namespaceMapping(config, namespace ?? ""));
+        const tracker = config.jira?.projects.some(
+          ({ projectId }) => projectId === namespace,
+        )
+          ? "jira"
+          : "linear";
         return repositories
           .filter((known) => ids.includes(known.repositoryId))
           .filter((known) => seen.has(known.repositoryId))
           .map(({ owner, name }) =>
-            source === "forge" ? `${owner}/${name}` : `linear:${owner}/${name}`,
+            source === "forge"
+              ? `${owner}/${name}`
+              : `${tracker}:${owner}/${name}`,
           );
       });
     return [...new Set(names)]
