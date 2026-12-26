@@ -18,6 +18,7 @@
 import { readFileSync } from "node:fs";
 import { Defect } from "../errors.ts";
 import { REVIEWER } from "../forge-logins.ts";
+import { formatField, parseField } from "../config-layers.ts";
 import { isRecord } from "../guards.ts";
 import { load as loadYaml } from "../yaml.ts";
 import { globProblem } from "../glob.ts";
@@ -164,31 +165,15 @@ const FORBIDDEN_FIELD_NAMES = new Set([
   "prototype",
   "constructor",
 ]);
-const BUILT_IN_VALIDATION_FIELDS = new Set(["profile", "ownTests", "notes"]);
-const BUILT_IN_AREA_FIELDS = new Set([
-  "title",
-  "category",
-  "paths",
-  "workspace",
-  "impliedBy",
-  "deployTier",
-  "notes",
-  "validation",
-  "generated",
-  "review",
-  "implementation",
-  "pr",
-  "postDeploy",
-  "tracker",
-  "linear",
-  "agent",
-  "labels",
-  "serialize",
-  "ci",
-  "deploy",
-  "scaffolding",
-  "owner",
-]);
+
+/** True only for plain YAML/JSON mappings (excludes arrays, Date, RegExp, etc.). */
+export function isPlainMapping(
+  value: unknown,
+): value is Record<string, unknown> {
+  if (!isRecord(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
 
 /** A catalog that failed validation; `problems` lists every reason. */
 export class CatalogError extends Error {
@@ -324,13 +309,14 @@ function parseFieldType(value: unknown, at: string): FieldType {
 function parseFieldScope(
   value: unknown,
   scope: "area" | "validation",
-  where: string,
+  prefix: readonly string[],
 ): Record<string, FieldType> {
-  const at = `${where}.${scope}`;
-  if (!isRecord(value))
+  const scopePath = [...prefix, scope];
+  const at = formatField(scopePath);
+  if (!isPlainMapping(value))
     throw new FieldExtensionsError(`${at} must be a mapping`);
   const builtIn =
-    scope === "area" ? BUILT_IN_AREA_FIELDS : BUILT_IN_VALIDATION_FIELDS;
+    scope === "area" ? builtInAreaFields() : builtInValidationFields();
   const out: Record<string, FieldType> = {};
   for (const [name, type] of Object.entries(value)) {
     if (
@@ -341,11 +327,12 @@ function parseFieldScope(
       throw new FieldExtensionsError(
         `${at}: invalid field name ${JSON.stringify(name)}`,
       );
+    const fieldAt = formatField([...scopePath, name]);
     if (builtIn.has(name))
       throw new FieldExtensionsError(
-        `${at}.${name}: \`${name}\` is a built-in ${scope} field and cannot be redeclared`,
+        `${fieldAt}: \`${name}\` is a built-in ${scope} field and cannot be redeclared`,
       );
-    out[name] = parseFieldType(type, `${at}.${name}`);
+    out[name] = parseFieldType(type, fieldAt);
   }
   return out;
 }
@@ -356,19 +343,21 @@ function parseFieldScope(
  */
 export function parseFieldExtensions(
   value: unknown,
-  where = "drive.change_areas_fields",
+  where: string | readonly string[] = "drive.change_areas_fields",
 ): FieldExtensions {
-  if (!isRecord(value))
-    throw new FieldExtensionsError(`${where} must be a mapping`);
+  const prefix = typeof where === "string" ? parseField(where) : where;
+  const at = formatField(prefix);
+  if (!isPlainMapping(value))
+    throw new FieldExtensionsError(`${at} must be a mapping`);
   for (const key of Object.keys(value))
     if (!(FIELD_SCOPES as readonly string[]).includes(key))
       throw new FieldExtensionsError(
-        `${where}.${key} is not a known key (known: ${FIELD_SCOPES.join(", ")})`,
+        `${formatField([...prefix, key])} is not a known key (known: ${FIELD_SCOPES.join(", ")})`,
       );
   const out: FieldExtensions = {};
   for (const scope of FIELD_SCOPES)
     if (Object.hasOwn(value, scope) && value[scope] !== undefined)
-      out[scope] = parseFieldScope(value[scope], scope, where);
+      out[scope] = parseFieldScope(value[scope], scope, prefix);
   return out;
 }
 
@@ -381,11 +370,11 @@ export function configuredFieldExtensions(
 ): FieldExtensions | undefined {
   const drive = config.drive;
   if (drive === undefined || drive === null) return undefined;
-  if (!isRecord(drive))
+  if (!isPlainMapping(drive))
     throw new FieldExtensionsError("drive must be a mapping");
   const raw = drive.change_areas_fields;
   if (raw === undefined || raw === null) return undefined;
-  return parseFieldExtensions(raw, "drive.change_areas_fields");
+  return parseFieldExtensions(raw, ["drive", "change_areas_fields"]);
 }
 
 const extension = (type: FieldType): Check => {
@@ -500,6 +489,110 @@ function extend(
   return spec;
 }
 
+function builtInValidationSpec(profileNames: string[] | undefined): Spec {
+  return {
+    profile: { check: word(profileNames) },
+    ownTests: { check: filled },
+    notes: { check: text },
+  };
+}
+
+function builtInAreaSpec(vocab: Vocabularies, validation: Spec): Spec {
+  const tracker = mapping({
+    labels: { check: textList },
+    flags: { check: words(vocab.flags, false) },
+  });
+  return {
+    title: { required: true, check: filled },
+    category: { required: true, check: word(vocab.category) },
+    paths: { required: true, check: globs },
+    workspace: { required: true, check: textList },
+    impliedBy: {
+      required: true,
+      check: (v, f) =>
+        when(
+          Array.isArray(v) &&
+            v.every((ref) => isText(ref) && AREA_ID.test(ref)),
+          `\`${f}\` must be a list of area ids`,
+        ),
+    },
+    deployTier: { required: true, check: word(vocab.deployTier) },
+    notes: { check: text },
+    validation: { check: mapping(validation) },
+    generated: { check: generated },
+    review: {
+      check: mapping({
+        skills: {
+          required: true,
+          check: (v, f) =>
+            when(
+              isTextList(v) && v.length > 0,
+              `\`${f}\` must list at least one skill`,
+            ),
+        },
+        notes: { check: text },
+      }),
+    },
+    implementation: {
+      check: (v, f) => [
+        ...mapping({
+          skills: { check: textList },
+          notes: { check: text },
+        })(v, f),
+        ...when(
+          !isRecord(v) || hasItems(v.skills) || isFilled(v.notes),
+          `\`${f}\` must give skills or notes`,
+        ),
+      ],
+    },
+    pr: {
+      check: (v, f) => [
+        ...mapping({
+          labels: { check: textList },
+          reviewers: { check: reviewers },
+        })(v, f),
+        ...when(
+          !isRecord(v) || hasItems(v.labels) || hasItems(v.reviewers),
+          `\`${f}\` must give labels or reviewers`,
+        ),
+      ],
+    },
+    postDeploy: {
+      check: listOf({
+        action: { required: true, check: filled },
+        when: { required: true, check: filled },
+        envs: { required: true, check: words(vocab.envs, true) },
+        notes: { check: text },
+      }),
+    },
+    tracker: { check: tracker },
+    linear: { check: tracker },
+    agent: { check: word(vocab.agent) },
+    labels: { check: textList },
+    serialize: { check: extension("boolean") },
+    // Reserved for projections a repository's own tooling reads; their
+    // shape is that tooling's.
+    ci: { check: anything },
+    deploy: { check: anything },
+    scaffolding: { check: anything },
+    owner: { check: anything },
+  };
+}
+
+let cachedBuiltInValidationFields: Set<string> | undefined;
+function builtInValidationFields(): Set<string> {
+  cachedBuiltInValidationFields ??= new Set(
+    Object.keys(builtInValidationSpec(undefined)),
+  );
+  return cachedBuiltInValidationFields;
+}
+
+let cachedBuiltInAreaFields: Set<string> | undefined;
+function builtInAreaFields(): Set<string> {
+  cachedBuiltInAreaFields ??= new Set(Object.keys(builtInAreaSpec({}, {})));
+  return cachedBuiltInAreaFields;
+}
+
 /** The checks of every built-in area field, under the catalog's vocabularies. */
 function areaSpec(doc: Record<string, unknown>, fields: FieldExtensions): Spec {
   // A malformed vocabulary is reported on its own; the field it would close
@@ -513,97 +606,11 @@ function areaSpec(doc: Record<string, unknown>, fields: FieldExtensions): Spec {
     ? Object.keys(doc.profiles)
     : vocab.profile;
   const validation = extend(
-    {
-      profile: { check: word(profileNames) },
-      ownTests: { check: filled },
-      notes: { check: text },
-    },
+    builtInValidationSpec(profileNames),
     fields.validation,
     "validation",
   );
-  const tracker = mapping({
-    labels: { check: textList },
-    flags: { check: words(vocab.flags, false) },
-  });
-  return extend(
-    {
-      title: { required: true, check: filled },
-      category: { required: true, check: word(vocab.category) },
-      paths: { required: true, check: globs },
-      workspace: { required: true, check: textList },
-      impliedBy: {
-        required: true,
-        check: (v, f) =>
-          when(
-            Array.isArray(v) &&
-              v.every((ref) => isText(ref) && AREA_ID.test(ref)),
-            `\`${f}\` must be a list of area ids`,
-          ),
-      },
-      deployTier: { required: true, check: word(vocab.deployTier) },
-      notes: { check: text },
-      validation: { check: mapping(validation) },
-      generated: { check: generated },
-      review: {
-        check: mapping({
-          skills: {
-            required: true,
-            check: (v, f) =>
-              when(
-                isTextList(v) && v.length > 0,
-                `\`${f}\` must list at least one skill`,
-              ),
-          },
-          notes: { check: text },
-        }),
-      },
-      implementation: {
-        check: (v, f) => [
-          ...mapping({
-            skills: { check: textList },
-            notes: { check: text },
-          })(v, f),
-          ...when(
-            !isRecord(v) || hasItems(v.skills) || isFilled(v.notes),
-            `\`${f}\` must give skills or notes`,
-          ),
-        ],
-      },
-      pr: {
-        check: (v, f) => [
-          ...mapping({
-            labels: { check: textList },
-            reviewers: { check: reviewers },
-          })(v, f),
-          ...when(
-            !isRecord(v) || hasItems(v.labels) || hasItems(v.reviewers),
-            `\`${f}\` must give labels or reviewers`,
-          ),
-        ],
-      },
-      postDeploy: {
-        check: listOf({
-          action: { required: true, check: filled },
-          when: { required: true, check: filled },
-          envs: { required: true, check: words(vocab.envs, true) },
-          notes: { check: text },
-        }),
-      },
-      tracker: { check: tracker },
-      linear: { check: tracker },
-      agent: { check: word(vocab.agent) },
-      labels: { check: textList },
-      serialize: { check: extension("boolean") },
-      // Reserved for projections a repository's own tooling reads; their
-      // shape is that tooling's.
-      ci: { check: anything },
-      deploy: { check: anything },
-      scaffolding: { check: anything },
-      owner: { check: anything },
-    },
-    fields.area,
-    "area",
-  );
+  return extend(builtInAreaSpec(vocab, validation), fields.area, "area");
 }
 
 function vocabularyProblems(value: unknown, hasProfiles: boolean): string[] {

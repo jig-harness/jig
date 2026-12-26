@@ -3,6 +3,7 @@
  * vocabularies and profiles, and the fields a composer adds.
  */
 import { describe, expect, test } from "bun:test";
+import { load as loadYaml } from "../../../../plugin/shared/yaml.ts";
 import { join } from "node:path";
 import { Defect } from "../../../../plugin/shared/errors.ts";
 import {
@@ -497,5 +498,35 @@ describe("parseFieldExtensions and configuredFieldExtensions", () => {
     expect(() => configuredFieldExtensions({ drive: "bad" })).toThrow(
       /drive must be a mapping/,
     );
+  });
+
+  test("rejects YAML timestamp Date objects at drive, change_areas_fields, area, and validation", () => {
+    for (const [yaml, pattern] of [
+      ["drive: 2026-12-26\n", /drive must be a mapping/],
+      [
+        "drive:\n  change_areas_fields: 2026-12-26\n",
+        /drive\.change_areas_fields must be a mapping/,
+      ],
+      [
+        "drive:\n  change_areas_fields:\n    area: 2026-12-26\n",
+        /drive\.change_areas_fields\.area must be a mapping/,
+      ],
+      [
+        "drive:\n  change_areas_fields:\n    validation: 2026-12-26\n",
+        /drive\.change_areas_fields\.validation must be a mapping/,
+      ],
+    ] as const) {
+      const parsed = loadYaml(yaml) as Record<string, unknown>;
+      expect(() => configuredFieldExtensions(parsed)).toThrow(
+        FieldExtensionsError,
+      );
+      expect(() => configuredFieldExtensions(parsed)).toThrow(pattern);
+    }
+  });
+
+  test("formats non-identifier extension names as quoted config field segments", () => {
+    expect(() =>
+      parseFieldExtensions({ area: { "build+mode": "number" } }),
+    ).toThrow(/drive\.change_areas_fields\.area\."build\+mode" must be/);
   });
 });

@@ -28,6 +28,8 @@ import {
   CatalogError,
   configuredFieldExtensions,
   type FieldExtensions,
+  FieldExtensionsError,
+  isPlainMapping,
   loadCatalog,
   readCatalogFile,
   validateCatalog,
@@ -305,37 +307,37 @@ function readConsumerConfig(): Record<string, unknown> {
   }
 }
 
-/** The consumer's `drive.change_areas_catalog`, or `undefined` when unset. */
-function configuredCatalog(): unknown {
-  const drive = readConsumerConfig().drive;
-  return isRecord(drive) ? drive.change_areas_catalog : undefined;
-}
-
-/** The consumer's `drive.change_areas_fields`, parsed, or `undefined` when unset. */
-function configuredFields(): FieldExtensions | undefined {
-  const values = readConsumerConfig();
-  try {
-    return configuredFieldExtensions(values);
-  } catch (err) {
-    throw new UsageError(withSource(values, "drive", err).message);
-  }
-}
-
-/** Field extensions for this run: explicit composer fields, else `.config/jig.yaml`. */
-function effectiveFields(
-  explicit: FieldExtensions | undefined,
-): FieldExtensions | undefined {
-  return explicit ?? configuredFields();
+interface CatalogInput {
+  path: string;
+  fields: FieldExtensions | undefined;
 }
 
 /**
- * The catalog to read: `--catalog`, else the composer's, else the
- * consumer's `drive.change_areas_catalog`, resolved against its root.
+ * The catalog and field extensions for a run. An explicit `--catalog` flag or
+ * composer `options.catalogPath` is standalone and does not read Jig
+ * configuration; otherwise both `drive.change_areas_catalog` and
+ * `drive.change_areas_fields` come from the merged Jig configuration, with
+ * explicit composer `options.fields` still taking precedence.
  */
-function catalogPath(flag: string | undefined, fallback?: string): string {
-  const explicit = flag ?? fallback;
-  if (explicit !== undefined) return explicit;
-  const configured = configuredCatalog();
+function catalogInput(
+  flag: string | undefined,
+  options: { catalogPath?: string; fields?: FieldExtensions },
+): CatalogInput {
+  const explicit = flag ?? options.catalogPath;
+  if (explicit !== undefined) return { path: explicit, fields: options.fields };
+  const values = readConsumerConfig();
+  const drive = values.drive;
+  if (drive !== undefined && drive !== null && !isPlainMapping(drive))
+    throw new UsageError(
+      withSource(
+        values,
+        "drive",
+        new FieldExtensionsError("drive must be a mapping"),
+      ).message,
+    );
+  const configured = isPlainMapping(drive)
+    ? drive.change_areas_catalog
+    : undefined;
   if (configured === undefined || configured === null)
     throw new UsageError(
       "no change-area catalog: pass --catalog <path> or set drive.change_areas_catalog in .config/jig.yaml",
@@ -344,7 +346,18 @@ function catalogPath(flag: string | undefined, fallback?: string): string {
     throw new UsageError(
       `drive.change_areas_catalog must be a path: ${configSource("drive.change_areas_catalog")}`,
     );
-  return isAbsolute(configured) ? configured : join(consumerRoot(), configured);
+  const path = isAbsolute(configured)
+    ? configured
+    : join(consumerRoot(), configured);
+  let fields = options.fields;
+  if (fields === undefined) {
+    try {
+      fields = configuredFieldExtensions(values);
+    } catch (err) {
+      throw new UsageError(withSource(values, "drive", err).message);
+    }
+  }
+  return { path, fields };
 }
 
 /**
@@ -590,8 +603,9 @@ export async function runCli(
       console.log(HELP);
       return 0;
     }
-    path = catalogPath(args.catalog, options.catalogPath);
-    catalog = loadCatalog(path, effectiveFields(options.fields));
+    const input = catalogInput(args.catalog, options);
+    path = input.path;
+    catalog = loadCatalog(path, input.fields);
     // A dangling, self or cyclic `impliedBy` would resolve without a word,
     // leaving an implied area unreached, and two areas sharing an output name
     // would hide one flag: refuse them like a schema problem.
@@ -701,8 +715,9 @@ export async function runCheck(
       throw new UsageError(
         `unknown invariant ${unknown.join(", ")} (known: ${Object.keys(INVARIANTS).join(", ")})`,
       );
-    path = catalogPath(args.catalog, options.catalogPath);
-    fields = effectiveFields(options.fields);
+    const input = catalogInput(args.catalog, options);
+    path = input.path;
+    fields = input.fields;
     doc = readCatalogFile(path);
   } catch (err) {
     return failure(err, path);

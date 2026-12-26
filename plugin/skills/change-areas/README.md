@@ -152,7 +152,9 @@ direction only) and `deployTier`. Optional blocks:
 An unknown field is an error, so a misspelt one cannot mean nothing in
 silence. Repositories that add extra area or `validation` fields without a
 composer declare them under `drive.change_areas_fields` in `.config/jig.yaml`
-(`boolean`, `string`, `string[]`, or a list of allowed values). `category`,
+(`boolean`, `string`, `string[]`, or a nonempty list of distinct non-empty,
+non-whitespace strings); an explicit `--catalog` flag or composer
+`options.catalogPath` runs standalone without reading Jig configuration. `category`,
 `deployTier`, `agent`, tracker flags, post-deploy envs and the profile names
 take any text unless `vocabularies:` closes them.
 
@@ -241,7 +243,7 @@ resolver and checks, with `reviewRisk` as its field.
 |---|---|---|
 | 0 | resolved | the catalog is valid |
 | 1 | the resolution could not be made (a git command failed) | a problem, each printed |
-| 2 | a usage error (an event with no diff here, or a flag for another event's diff, included), a catalog that is missing, unreadable or invalid in its schema, its `impliedBy` graph or its output names, or a validation plan its profiles cannot make | a usage error, a catalog that is missing or cannot be parsed, or a repository whose files cannot be listed |
+| 2 | a usage error (an event with no diff here, or a flag for another event's diff, included), unreadable or malformed Jig configuration (such as an invalid `drive.change_areas_fields`), a catalog that is missing, unreadable or invalid in its schema, its `impliedBy` graph or its output names, or a validation plan its profiles cannot make | a usage error, unreadable or malformed Jig configuration (such as an invalid `drive.change_areas_fields`), a catalog that is missing or cannot be parsed, or a repository whose files cannot be listed |
 
 A git failure never reads as an empty change, so a pre-push gate built on
 the resolver [fails closed](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);

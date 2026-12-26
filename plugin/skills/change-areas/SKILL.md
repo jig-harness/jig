@@ -139,10 +139,13 @@ Then check the catalog, and fix every problem it prints:
 bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill change-areas check
 ```
 
-Exit 0 is valid, 1 a problem (each printed), 2 a catalog that cannot be
-read, or a repository whose files cannot be listed.
+Exit 0 is valid, 1 a problem (each printed), 2 a usage error, unreadable or
+malformed Jig configuration (such as an invalid `drive.change_areas_fields`),
+a catalog that cannot be read, or a repository whose files cannot be listed.
 It checks the schema (an unknown field not declared in
-`drive.change_areas_fields` is an error, so a typo cannot pass silently), the
+`drive.change_areas_fields` when using `drive.change_areas_catalog` is an
+error, so a typo cannot pass silently; `--catalog` runs standalone without
+reading Jig configuration), the
 `impliedBy` graph, the GitHub output names, each workspace
 (a directory, every file in it matched by its own area's paths), and each
 generator's outputs and sources against the repository's files.

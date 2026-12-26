@@ -204,6 +204,88 @@ describe("change-area checker (check.ts) with declared extensions", () => {
   });
 });
 
+describe("standalone, timestamp, and layer-attribution edge cases", () => {
+  test("rejects YAML timestamps at drive, change_areas_fields, area, and validation", () => {
+    for (const [snippet, expected] of [
+      ["drive: 2026-12-26\n", "drive must be a mapping"],
+      [
+        "drive:\n  change_areas_catalog: .config/change-areas.yaml\n  change_areas_fields: 2026-12-26\n",
+        "drive.change_areas_fields must be a mapping",
+      ],
+      [
+        "drive:\n  change_areas_catalog: .config/change-areas.yaml\n  change_areas_fields:\n    area: 2026-12-26\n",
+        "drive.change_areas_fields.area must be a mapping",
+      ],
+      [
+        "drive:\n  change_areas_catalog: .config/change-areas.yaml\n  change_areas_fields:\n    validation: 2026-12-26\n",
+        "drive.change_areas_fields.validation must be a mapping",
+      ],
+    ] as const) {
+      const root = consumerRepo(snippet);
+      const res = run(root, "resolve.ts", ["--files", "-"], {
+        input: "src/app.ts\n",
+      });
+      expectSpawnExit(res, 2);
+      expect(res.stderr).toContain(expected);
+      const chk = run(root, "check.ts", []);
+      expectSpawnExit(chk, 2);
+      expect(chk.stderr).toContain(expected);
+    }
+  });
+
+  test("explicit --catalog remains standalone when .config/jig.yaml is broken", () => {
+    const builtinCatalog = `areas:
+  core:
+    title: "Core"
+    category: library
+    paths: ["src/**"]
+    workspace: []
+    impliedBy: []
+    deployTier: none
+`;
+    const root = consumerRepo("drive:\n  broken: [unclosed\n", builtinCatalog);
+    const res = run(
+      root,
+      "resolve.ts",
+      [
+        "--catalog",
+        ".config/change-areas.yaml",
+        "--files",
+        "-",
+        "--no-validation",
+      ],
+      { input: "src/app.ts\n" },
+    );
+    expectSpawnExit(res, 0);
+    expect(JSON.parse(res.stdout).seedAreas).toEqual(["core"]);
+
+    const chk = run(root, "check.ts", [
+      "--catalog",
+      ".config/change-areas.yaml",
+    ]);
+    expectSpawnExit(chk, 0);
+    expect(chk.stdout).toContain("is valid");
+  });
+
+  test("blames the user layer, not a higher sibling repository layer, for a bad special-character field name", () => {
+    const root = consumerRepo();
+    const jigHome = join(root, ".tmp-jig-home");
+    write(
+      root,
+      ".tmp-jig-home/jig.yaml",
+      'drive:\n  change_areas_fields:\n    area:\n      "build+mode": number\n',
+    );
+    const res = rawRun(root, "resolve.ts", ["--files", "-"], {
+      input: "src/app.ts\n",
+      env: { JIG_HOME: jigHome },
+    });
+    expectSpawnExit(res, 2);
+    expect(res.stderr).toContain('drive.change_areas_fields.area."build+mode"');
+    expect(res.stderr).toContain(".tmp-jig-home/jig.yaml");
+    expect(res.stderr).not.toContain(".config/jig.yaml");
+  });
+});
+
 describe("Jig's own repository catalog", () => {
   const repoRoot = join(import.meta.dir, "../../../..");
 

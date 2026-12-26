@@ -52,7 +52,10 @@ import { parsePostMerge } from "../../../shared/pickup/post-merge.ts";
 import { parseWorkTypes } from "../../../../../../plugin/shared/pickup/work-types.ts";
 import { parsePrPolicy } from "../../../../../../plugin/shared/drive/pr-policy.ts";
 import { parseCodeScanningSeverities } from "../../../shared/review-threads/code-scanning-severity.ts";
-import { parseFieldExtensions } from "../../../../../../plugin/shared/change-areas/catalog.ts";
+import {
+  isPlainMapping,
+  parseFieldExtensions,
+} from "../../../../../../plugin/shared/change-areas/catalog.ts";
 import { parseSeverityFormats } from "../../../../../../plugin/shared/drive/severity-formats.ts";
 import { journalPath } from "../../../shared/reflection/context.ts";
 import {
@@ -341,7 +344,7 @@ export function skillValidation(
   attempt("change-areas (fields)", () => {
     const drive = config.drive;
     if (
-      isRecord(drive) &&
+      isPlainMapping(drive) &&
       drive.change_areas_fields !== undefined &&
       drive.change_areas_fields !== null
     )
