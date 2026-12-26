@@ -1,7 +1,13 @@
 // Scope: a first run with two hosts on one Hub, each with its own installed
 // dispatcher, state, clone, harness and way to the Hub, so a test can take one
 // host's network away and leave the other's.
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { openFirstRun, REPO, type FirstRun } from "./first-run-fixture.ts";
@@ -13,9 +19,16 @@ import {
   provisionAnchor,
   withProgram,
 } from "./hub-program-install.ts";
+import { readHub } from "./hub-sources-fixture.ts";
 
 /** The Hub admits nothing in its first six minutes. */
 const HOLD_MS = 360_000;
+/** One step of `inMinutes`: shorter than a 60 s reservation, offer TTL, and
+ * 40 s feed deadline, at the same overall pace as 60 s per 8 s. */
+const STEP_MS = 15_000;
+const STEP_WAIT_MS = 2_000;
+/** Total time `inMinutes` may pass (fewer than a 5-minute lease). */
+const MAX_WAIT_MS = 4 * 60_000;
 /** With it the Hub offers an issue by itself, also after a lapsed lease. */
 export const PICKUP_LABEL = "jig:pickup";
 
@@ -82,6 +95,28 @@ const isAtWork = (host: Host) => {
   return working.size > 0;
 };
 
+/** Treat a transient SQLite lock or mid-init schema as active work. */
+const isTransientSqlite = (error: unknown) =>
+  /locked|busy|no such table/i.test(String(error));
+
+/** Whether a host journal currently has a write handed over to git or a forge. */
+const hasHandedOverEffect = (state: string, instanceId: string): boolean => {
+  const journal = join(state, `${instanceId}.effects.sqlite`);
+  if (!existsSync(journal)) return false;
+  try {
+    return (
+      readHub(journal, (db) =>
+        db
+          .query("SELECT 1 FROM effect_try WHERE step = 'handed-over' LIMIT 1")
+          .values(),
+      ).length > 0
+    );
+  } catch (error) {
+    if (isTransientSqlite(error)) return true;
+    throw error;
+  }
+};
+
 export interface TwoHosts {
   readonly world: FirstRun;
   readonly hosts: readonly [Host, Host];
@@ -91,8 +126,9 @@ export interface TwoHosts {
   readonly advance: (ms: number) => void;
   readonly now: () => number;
   /** Wait while a few minutes pass, so that what is tried again only after a
-   * minute is. They are fewer than a lease has. No minute passes between a
-   * claim and its result: it would end the deadlines of the agent's start. */
+   * minute is. They are fewer than a lease has. The clock never jumps while a
+   * host is running an agent or publishing under an active reservation or
+   * hand-off, and each step stays below a reservation and feed deadline. */
   readonly inMinutes: <T>(awaited: Promise<T>) => Promise<T>;
   /** Run the Hub on its stored data during `walk`, then stop or kill it. */
   readonly serve: (
@@ -124,6 +160,32 @@ export const withTwoHosts = (
       { ...world, connect: program.hostConnection },
       { ...second, connect: link.connect },
     ];
+    const hostStates = [
+      JSON.parse(readFileSync(join(program.cwd, "host.json"), "utf8"))
+        .state as string,
+      join(program.cwd, "second-state"),
+    ];
+    const hasOpenReservation = (): boolean => {
+      if (!existsSync(config.databasePath)) return false;
+      try {
+        return (
+          readHub(config.databasePath, (db) =>
+            db
+              .query(
+                "SELECT 1 FROM effect WHERE p='work' AND status='reserved' AND expires_ms > ? LIMIT 1",
+              )
+              .values(clock.now()),
+          ).length > 0
+        );
+      } catch (error) {
+        if (isTransientSqlite(error)) return true;
+        throw error;
+      }
+    };
+    const isBusy = () =>
+      hosts.some(isAtWork) ||
+      hasOpenReservation() ||
+      hostStates.some((state) => hasHandedOverEffect(state, config.instanceId));
     const advance = (ms: number) => {
       offsetMs += ms;
       clock.set(offsetMs);
@@ -144,14 +206,15 @@ export const withTwoHosts = (
         const over = awaited.finally(() => {
           isOver = true;
         });
-        for (let minutes = 0; minutes < 4; ) {
-          // Time for a host to ask for its feed again: the Hub offers nothing
-          // to one that it has not heard for two minutes.
-          await Promise.race([over, Bun.sleep(8_000)]);
+        for (let advanced = 0; advanced < MAX_WAIT_MS; ) {
+          // Step in 15 s increments so held feed polls (30 s wait / 40 s
+          // deadline) complete cleanly, and wait while any host is running an
+          // agent or holding an open effect reservation or hand-off.
+          await Promise.race([over, Bun.sleep(STEP_WAIT_MS)]);
           if (isOver) break;
-          if (hosts.some(isAtWork)) continue;
-          advance(60_000);
-          minutes += 1;
+          if (isBusy()) continue;
+          advance(STEP_MS);
+          advanced += STEP_MS;
         }
         return await over;
       },
