@@ -103,27 +103,13 @@ const NEWEST_SCOPE =
     AND NOT EXISTS (SELECT 1 FROM observation AS n WHERE n.p=s.p AND n.source=s.source
       AND n.event_id=s.event_id AND n.revision>s.revision)))`);
 
-/** The claim `o` comes before the claim `l` in the order of `claimsOf`, so it
- * stands for their charge while `l` is counted in it. */
-const STANDS_BEFORE = sql.raw(`(o.revision>l.revision
-  OR (o.revision=l.revision AND (o.source,o.event_id)<(l.source,l.event_id)))`);
-
 /** What later evidence counts on: a run above a later one, another claim of a
  * charge that was claimed later, the other report of one attempt. Without it
  * the later evidence would count again. Each question goes to an index with the
  * row `o`, because there are 28 days of later evidence to look through. Each
- * names its index and its order: SQLite would go through all of it by time.
- * A run above stays for later evidence that is old as well, and so does the
- * claim that stands for a later claim of its charge: that evidence goes in a
- * later portion, and a late report between the two would count it again
- * without the row it is counted in. The other report of an attempt leaves a
- * record instead (`countedFor`). */
+ * names its index and its order: SQLite would go through all of it by time. */
 function neededLater(beforeMs: number) {
   const later = sql`l.p='work' AND COALESCE(l.occurred_ms,l.observed_ms)>=${beforeMs}`;
-  const after =
-    sql.raw(`l.p='work' AND (COALESCE(l.occurred_ms,l.observed_ms),l.source,l.event_id)
-    >(COALESCE(o.occurred_ms,o.observed_ms),o.source,o.event_id)
-    AND NOT (l.source=o.source AND l.event_id=o.event_id)`);
   // The event of a claim goes on after the charge with a comma, the character
   // before the hyphen.
   const charge = sql.raw(
@@ -137,10 +123,9 @@ function neededLater(beforeMs: number) {
           ON r.p='work' AND r.parent_id=below.run
           WHERE r.run_id IS NOT NULL)
       SELECT 1 FROM below CROSS JOIN observation AS l INDEXED BY observation_parent
-        ON l.parent_id=below.run AND ${after})
+        ON l.parent_id=below.run AND ${later})
     OR (substr(o.event_id,1,10)='["charge",' AND EXISTS (SELECT 1 FROM observation AS l INDEXED BY observation_event
-      WHERE l.event_id>=${charge} || ',' AND l.event_id<${charge} || '-'
-        AND (${later} OR (${after} AND ${STANDS_BEFORE}))))
+      WHERE ${later} AND l.event_id>=${charge} || ',' AND l.event_id<${charge} || '-'))
     OR (substr(o.event_id,1,10)='["result",' AND EXISTS (SELECT 1 FROM observation AS l INDEXED BY work_history
       WHERE ${later} AND l.work_id=o.work_id AND l.attempt_no=o.attempt_no AND l.source=o.source
         AND substr(l.event_id,1,10)='["result",')))`;

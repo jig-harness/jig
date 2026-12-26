@@ -201,7 +201,12 @@ function inParent(
         fields(parent.details.run)?.includesChildren === true && states(parent),
     );
     if (holds) return holds;
-    above = parents[0] ? parents[0].parentRunId : trimmedParentOf(tx, above);
+    // The first report that names a run above: one report of a run may name
+    // none while the other names it, in either order.
+    above = parents[0]
+      ? (parents.find(({ parentRunId }) => parentRunId !== null)?.parentRunId ??
+        null)
+      : trimmedParentOf(tx, above);
   }
   return undefined;
 }
