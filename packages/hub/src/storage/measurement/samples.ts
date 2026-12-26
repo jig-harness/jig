@@ -55,10 +55,15 @@ const counted = (row: Evidence, measure: Measure, dimensions?: Dimensions) =>
 const RESULTS = sql.raw(`substr(o.event_id,1,10)='["result",'`);
 const CHARGES = sql.raw(`substr(o.event_id,1,10)='["charge",'`);
 
+/** The reports of one run in a complete order: the first of them decides the
+ * run above, so it must not depend on how the rows are stored. Each event of
+ * one source has one newest row for a run. */
+const RUN_ORDER = sql.raw("ORDER BY o.source,o.event_id");
+
 export const reportsOf = (tx: Queries, runId: string) =>
   readEvidence(
     tx,
-    sql`o.p='work' AND o.run_id=${runId} AND ${RESULTS} AND ${newestSql}`,
+    sql`o.p='work' AND o.run_id=${runId} AND ${RESULTS} AND ${newestSql} ${RUN_ORDER}`,
   );
 
 /** What the facts of one count ask about the runs above them and about the
@@ -148,7 +153,7 @@ export function relativesOf(tx: Queries): Relatives {
         if (runs.size === 0) return;
         below = readEvidence(
           tx,
-          sql`o.p='work' AND o.run_id IN ${listed(runs)} AND ${RESULTS} AND ${newestSql}`,
+          sql`o.p='work' AND o.run_id IN ${listed(runs)} AND ${RESULTS} AND ${newestSql} ${RUN_ORDER}`,
         );
         const byRun = Map.groupBy(below, ({ runId }) => runId);
         const claiming = new Set(
@@ -174,7 +179,8 @@ const trimmedParentOf = (tx: Queries, runId: string) =>
     tx,
     sql`SELECT json_extract(lineage,'$.parent') AS parent FROM trimmed_evidence
       WHERE p='work' AND json_extract(lineage,'$.run')=${runId}
-        AND json_extract(lineage,'$.parent') IS NOT NULL LIMIT 1`,
+        AND json_extract(lineage,'$.parent') IS NOT NULL
+      ORDER BY source,event_id,revision DESC LIMIT 1`,
   )?.parent ?? null;
 
 /** The report of a run above this one, whose figures include its children, if it

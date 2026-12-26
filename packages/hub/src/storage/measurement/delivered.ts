@@ -109,7 +109,8 @@ export function countingReport(tx: Queries, workId: string, attempt: number) {
   const reports = readEvidence(
     tx,
     sql`o.p='work' AND o.work_id=${workId} AND o.attempt_no=${attempt}
-      AND o.event_id IN (${events[0]},${events[1]}) AND o.run_id IS NOT NULL AND ${newestSql}`,
+      AND o.event_id IN (${events[0]},${events[1]}) AND o.run_id IS NOT NULL AND ${newestSql}
+      ORDER BY o.source,o.run_id`,
   ).filter((report) => !isDisputed(report));
   const ordered = events.flatMap((event) =>
     reports.filter((report) => report.eventId === event),

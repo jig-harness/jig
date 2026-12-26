@@ -204,3 +204,40 @@ test("a charge that two runs claim counts once whichever portion a late report f
     sent("second", claimed("second", DAY_TWO + HOUR)),
   ]);
 });
+
+test("the reports of one run give the same totals in either stored order", async () => {
+  const totals = [];
+  for (const reversed of [false, true]) {
+    using f = recoveryFixture();
+    const middle = [
+      // The proposal names the run above; the terminal report names none.
+      sent("middle", {
+        ...PROPOSAL,
+        completedAtMs: DAY_ONE + 2 * HOUR,
+        runEvidence: runOf("middle", { parentRunId: "top" }),
+      }),
+      sent("middle", {
+        completedAtMs: DAY_ONE + 2 * HOUR,
+        runEvidence: runOf("middle"),
+      }),
+    ];
+    const m = await started(f, [
+      sent("top", {
+        completedAtMs: DAY_ONE + HOUR,
+        runEvidence: holder("top"),
+        ...TOKENS,
+      }),
+      ...(reversed ? middle.reverse() : middle),
+      sent("bottom", {
+        completedAtMs: DAY_ONE + 3 * HOUR,
+        runEvidence: runOf("bottom", { parentRunId: "middle" }),
+        ...TOKENS,
+      }),
+    ]);
+    using _hub = m.hub;
+    m.clock.ms = DAY_ONE + 3 * DAY;
+    await m.settle();
+    totals.push(runTotals(f));
+  }
+  expect(totals[1]).toEqual(totals[0]);
+});
