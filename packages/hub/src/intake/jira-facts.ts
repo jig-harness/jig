@@ -87,10 +87,14 @@ function jiraWorkflow({ status, resolution }: Json) {
     : "done";
 }
 
-/** The rank from 1 (urgent) to 4 (low), null for none, and undefined for a name
- * that a site made up: a wrong rank would be worse than no rank. */
+/** The rank from 1 (urgent) to 4 (low), null for none or a name that a site
+ * made up (clearing a previously stored rank), and undefined when the field or
+ * its name is missing: a wrong rank would be worse than no rank. */
 function jiraPriority(value: unknown): number | null | undefined {
-  return nullable(value, ({ name }) => PRIORITIES.get(fold(name) ?? ""));
+  return nullable(value, ({ name }) => {
+    const folded = fold(name);
+    return folded ? (PRIORITIES.get(folded) ?? null) : undefined;
+  });
 }
 
 const projectKeyOf = (issueKey: unknown) =>

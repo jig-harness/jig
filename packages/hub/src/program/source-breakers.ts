@@ -23,10 +23,23 @@ export const KEYS = {
   linearDelivery: "linear-reads.delivery",
   linearPolling: "linear-reads.polling",
   jira: "jira-reads",
-  jiraBackground: "jira-reads.background",
-  jiraDelivery: "jira-reads.delivery",
-  jiraPolling: "jira-reads.polling",
 } as const;
+
+type JiraSite = Pick<NonNullable<SourcesConfig["jira"]>, "cloudId">;
+
+/** The breaker key of one Jira Cloud site, scoped to its immutable cloud ID. */
+export const jiraKey = ({ cloudId }: JiraSite) => `${KEYS.jira}.${cloudId}`;
+
+/** The budget keys of one Jira Cloud site, scoped to its immutable cloud ID. */
+export const jiraKeys = (site: JiraSite) => {
+  const all = jiraKey(site);
+  return {
+    all,
+    background: `${all}.background`,
+    delivery: `${all}.delivery`,
+    polling: `${all}.polling`,
+  } as const;
+};
 
 export const PROBE_LEASE_MS = 15_000;
 const BACKOFF = { baseMs: 30_000, capMs: 900_000 } as const;
@@ -57,7 +70,9 @@ export function breakerRegistry(config: SourcesConfig): BreakerRegistry {
       entry(KEYS.deliveries, "https://api.github.com/app/hook/deliveries"),
     ],
     linear: [entry(KEYS.linear, GRAPHQL_URL.linear)],
-    jira: config.jira ? [entry(KEYS.jira, jiraBase(config.jira))] : [],
+    jira: config.jira
+      ? [entry(jiraKey(config.jira), jiraBase(config.jira))]
+      : [],
   } satisfies Record<TypedSource["kind"], unknown>;
   const registry = createRegistry(Object.values(byKind).flat());
   if (!registry.ok) throw new Refusal("invalid-configuration", registry);

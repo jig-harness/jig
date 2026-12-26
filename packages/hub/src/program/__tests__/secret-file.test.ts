@@ -1,8 +1,12 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   insecureSecretMode,
   mountIsReadOnly,
   readOnlyMounts,
+  readSecretFile,
 } from "../secret-file.ts";
 
 const mountinfo = [
@@ -39,4 +43,18 @@ test("a file is on a read-only mount when its nearest mount is read-only", () =>
   expect(mountIsReadOnly("/run/secrets/writable/key", mounts)).toBe(false);
   expect(mountIsReadOnly("/run/secrets-other/key", mounts)).toBe(false);
   expect(mountIsReadOnly("/etc/key", mounts)).toBe(false);
+});
+
+test("reading a private secret file owned by this account skips /proc/self/mountinfo", () => {
+  const dir = fs.mkdtempSync(join(tmpdir(), "jig-secret-file-"));
+  const file = join(dir, "token");
+  try {
+    fs.writeFileSync(file, "secret-value\n", { mode: 0o600 });
+    using reads = spyOn(fs, "readFileSync");
+    expect(readSecretFile(file, 0o600)).toBe("secret-value\n");
+    const paths = reads.mock.calls.map(([target]) => target);
+    expect(paths).not.toContain("/proc/self/mountinfo");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

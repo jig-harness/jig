@@ -1,4 +1,5 @@
 import {
+  type BigIntStats,
   closeSync,
   fstatSync,
   openSync,
@@ -6,6 +7,39 @@ import {
   realpathSync,
 } from "node:fs";
 import { Refusal } from "./failure.ts";
+
+/** File identity used to detect changes before re-reading a secret file. */
+export interface SecretFileStamp {
+  readonly dev: bigint;
+  readonly ino: bigint;
+  readonly size: bigint;
+  readonly mtimeNs: bigint;
+  readonly ctimeNs: bigint;
+  readonly mode: bigint;
+  readonly uid: bigint;
+}
+
+export const secretFileStamp = (stat: BigIntStats): SecretFileStamp => ({
+  dev: stat.dev,
+  ino: stat.ino,
+  size: stat.size,
+  mtimeNs: stat.mtimeNs,
+  ctimeNs: stat.ctimeNs,
+  mode: stat.mode,
+  uid: stat.uid,
+});
+
+export const sameSecretFileStamp = (
+  a: SecretFileStamp,
+  b: SecretFileStamp,
+): boolean =>
+  a.dev === b.dev &&
+  a.ino === b.ino &&
+  a.size === b.size &&
+  a.mtimeNs === b.mtimeNs &&
+  a.ctimeNs === b.ctimeNs &&
+  a.mode === b.mode &&
+  a.uid === b.uid;
 
 /** Mount points whose filesystem is mounted read-only, from the kernel's table. */
 export function readOnlyMounts(
@@ -59,26 +93,35 @@ function mountTable() {
   }
 }
 
-/** Reads a secret file after checking its mode on the opened file. A refusal
- * names the file, never its content. */
-export function readSecretFile(file: string, requiredMode?: number): string {
+/** Reads a secret file and returns its content with the opened file's stat
+ * identity. Only reads `/proc/self/mountinfo` when a read-only mount could
+ * permit the file's owner or mode. */
+export function readSecretFileWithStamp(
+  file: string,
+  requiredMode?: number,
+): { readonly text: string; readonly stamp: SecretFileStamp } {
   const fd = openSync(file, "r");
   try {
-    const stat = fstatSync(fd);
-    const account = process.getuid?.() ?? stat.uid;
+    const stat = fstatSync(fd, { bigint: true });
+    const mode = Number(stat.mode & 0o777n);
+    const uid = Number(stat.uid);
+    const account = process.getuid?.() ?? uid;
     if (
       !stat.isFile() ||
-      (requiredMode !== undefined && (stat.mode & 0o777) !== requiredMode) ||
-      insecureSecretMode(
-        stat.mode & 0o777,
-        stat.uid,
-        account,
-        mountIsReadOnly(realpathSync(file), mountTable()),
-      )
+      (requiredMode !== undefined && mode !== requiredMode) ||
+      insecureSecretMode(mode, uid, account, true) ||
+      (insecureSecretMode(mode, uid, account, false) &&
+        !mountIsReadOnly(realpathSync(file), mountTable()))
     )
       throw new Refusal("insecure-secret-file", undefined, file);
-    return readFileSync(fd, "utf8");
+    return { text: readFileSync(fd, "utf8"), stamp: secretFileStamp(stat) };
   } finally {
     closeSync(fd);
   }
+}
+
+/** Reads a secret file after checking its mode on the opened file. A refusal
+ * names the file, never its content. */
+export function readSecretFile(file: string, requiredMode?: number): string {
+  return readSecretFileWithStamp(file, requiredMode).text;
 }

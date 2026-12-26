@@ -58,8 +58,19 @@ test("a Jira site is a source with its projects, its own breaker key and its own
       repoId: "1001",
     },
   ]);
-  expect(breakerRegistry(config).get("jira-reads")?.destination).toBe(
-    `https://api.atlassian.com/ex/jira/${CLOUD_ID}`,
+  expect(
+    breakerRegistry(config).get(`jira-reads.${CLOUD_ID}`)?.destination,
+  ).toBe(`https://api.atlassian.com/ex/jira/${CLOUD_ID}`);
+  const moved = readSources({
+    ...base,
+    jira: { ...jira, cloudId: "22222222-2222-3333-4444-555555555555" },
+  });
+  expect(
+    breakerRegistry(moved).get(
+      "jira-reads.22222222-2222-3333-4444-555555555555",
+    )?.destination,
+  ).toBe(
+    "https://api.atlassian.com/ex/jira/22222222-2222-3333-4444-555555555555",
   );
   // The binding is in the Hub's store, whatever registry Linear has.
   const bind = { action: "bind", positionals: [PROJECT_ID] };
@@ -143,4 +154,10 @@ test("refuses a registry that would hold the bindings of a Jira site, and a proj
       linear: { ...base.linear, teamIds: [PROJECT_ID] },
     }),
   ).toThrow("A Jira project has the ID of a Linear team");
+});
+
+test("refusing an empty sources object names github, linear and jira", () => {
+  expect(() => readSources({})).toThrow(
+    "The sources name none of github, linear or jira",
+  );
 });

@@ -4,6 +4,7 @@
 import { sourceKindOf } from "@jig/protocol/source-kind";
 import type { TargetRepository } from "../core/source-bindings/mode-record.ts";
 import { createPrivateKey, sign } from "node:crypto";
+import { type BigIntStats, statSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   type ConfiguredRegistry,
@@ -15,6 +16,7 @@ import {
 } from "../core/source-bindings/signing.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import type { ConnectorRepository } from "../identity/connector-grant.ts";
+import { faultKind, type IntakeDefect } from "../intake/index.ts";
 import type { GithubRepository } from "../intake/github-reader.ts";
 import type { JiraProject } from "../intake/jira-facts.ts";
 import {
@@ -28,9 +30,16 @@ import {
   type StoredToken,
 } from "@jig/protocol/token-file";
 import { subjectId } from "../storage/index.ts";
+import { Refusal } from "./failure.ts";
 import { contractId, exact, fail, forgeName, list, path } from "./fields.ts";
 import { HOLD_LABEL } from "./issue-offers.ts";
-import { readSecretFile } from "./secret-file.ts";
+import {
+  readSecretFile,
+  readSecretFileWithStamp,
+  sameSecretFileStamp,
+  type SecretFileStamp,
+  secretFileStamp,
+} from "./secret-file.ts";
 
 /** The one forge a registry and a repository can be on. */
 export const GITHUB_FORGE = "github.com";
@@ -566,7 +575,7 @@ export function readSources(value: unknown): SourcesConfig {
   } = value as Record<string, unknown>;
   exact(rest, []);
   if (github === undefined && linear === undefined && jira === undefined)
-    return fail("The sources name neither github nor linear");
+    return fail("The sources name none of github, linear or jira");
   const named = registries(listed);
   const forge = github === undefined ? undefined : githubSource(github);
   const registryFile = sharedRegistryFile(github, shared, named);
@@ -725,10 +734,97 @@ export interface SourceSecrets {
 const storedToken = (file: string, mode?: number): StoredToken =>
   parseToken(readSecretFile(file, mode)) ?? fail("Invalid source token");
 
+const activeToken = (stored: StoredToken): string | undefined =>
+  endsWithin(stored, LAST_USE_MS) ? undefined : stored.token;
+
 /** The token of a file, or undefined while it waits to be renewed. */
 export function readToken(file: string, mode?: number): string | undefined {
-  const stored = storedToken(file, mode);
-  return endsWithin(stored, LAST_USE_MS) ? undefined : stored.token;
+  return activeToken(storedToken(file, mode));
+}
+
+type CachedToken =
+  | {
+      readonly stamp: SecretFileStamp;
+      readonly ok: true;
+      readonly stored: StoredToken;
+    }
+  | {
+      readonly stamp: SecretFileStamp;
+      readonly ok: false;
+      readonly error: Refusal;
+    };
+
+function fileStampOf(file: string): SecretFileStamp | undefined {
+  const stat: BigIntStats = statSync(file, { bigint: true });
+  return stat.isFile() ? secretFileStamp(stat) : undefined;
+}
+
+function unwrapCached(entry: CachedToken): string | undefined {
+  if (!entry.ok) throw entry.error;
+  return activeToken(entry.stored);
+}
+
+/** Reads a token file again only when its file metadata changes, while still
+ * noticing a token's expiry on every call. */
+function createTokenReader(
+  file: string,
+  mode?: number,
+): () => string | undefined {
+  let cached: CachedToken | undefined;
+  return () => {
+    let currentStamp: SecretFileStamp | undefined;
+    try {
+      currentStamp = fileStampOf(file);
+    } catch (error) {
+      cached = undefined;
+      throw error;
+    }
+    if (
+      cached &&
+      currentStamp &&
+      sameSecretFileStamp(cached.stamp, currentStamp)
+    )
+      return unwrapCached(cached);
+    cached = undefined;
+    try {
+      const { text, stamp } = readSecretFileWithStamp(file, mode);
+      const stored = parseToken(text) ?? fail("Invalid source token");
+      cached = { stamp, ok: true, stored };
+      return activeToken(stored);
+    } catch (error) {
+      if (currentStamp && error instanceof Refusal)
+        cached = { stamp: currentStamp, ok: false, error };
+      throw error;
+    }
+  };
+}
+
+/** The token that a tracker's file holds now, read again when it changes. */
+export function trackerTokenReader(
+  tokenFile: string,
+  onDefect: (defect: IntakeDefect) => void,
+  allowMissing = false,
+): () => string | undefined {
+  const read = createTokenReader(tokenFile, 0o600);
+  let reportedFault: string | undefined;
+  return () => {
+    try {
+      const token = read();
+      reportedFault = undefined;
+      return token;
+    } catch (error) {
+      if (allowMissing && (error as NodeJS.ErrnoException).code === "ENOENT") {
+        reportedFault = undefined;
+        return undefined;
+      }
+      const cause = faultKind(error);
+      if (cause !== reportedFault) {
+        reportedFault = cause;
+        onDefect({ stage: "read", partition: "work", cause });
+      }
+      return undefined;
+    }
+  };
 }
 
 function webhookSecret(file: string): string {

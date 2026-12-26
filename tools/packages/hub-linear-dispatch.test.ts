@@ -863,7 +863,11 @@ test("the administration channel passes a Linear key or a GitHub issue to the di
       ).json()) as { ok: boolean; code?: string };
     expect(await send("eng-42")).toMatchObject({ ok: true });
     expect(await send("Example-Owner/Sample#12")).toMatchObject({ ok: true });
-    expect(await send("ENG-0")).toMatchObject({ code: "invalid-request" });
+    expect(await send("ENG-0")).toMatchObject({
+      code: "invalid-request",
+      reason:
+        "name the issue as <owner>/<repository>#<number>, or by its tracker key",
+    });
     expect(named).toEqual([
       { key: "ENG-42" },
       { repo: "example-owner/sample", number: "12" },
@@ -872,4 +876,58 @@ test("the administration channel passes a Linear key or a GitHub issue to the di
     await channel[Symbol.asyncDispose]();
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("dispatch refusal messages for unknown and duplicate tracker keys do not name Linear only", async () => {
+  const { env, seed } = await openLinearDispatch();
+  await using _env = env;
+  await seed("backlog");
+  const dispatch = command(env);
+  let unknownError: unknown;
+  try {
+    await dispatch({ key: "PROJ-999" });
+  } catch (error) {
+    unknownError = error;
+  }
+  expect(unknownError).toBeInstanceOf(RefusedCommand);
+  expect((unknownError as RefusedCommand).code).toBe("not-found");
+  expect((unknownError as RefusedCommand).message).toBe(
+    "no Linear team or Jira project that maps to a repository of this Hub has an issue with this key",
+  );
+
+  // Store a second issue with the same key so dispatch refuses ambiguity.
+  const secondItem = "c00757f0-2480-4491-93dc-902ada43d812";
+  const secondTarget = JSON.stringify([TEAM, secondItem]);
+  const partition = trackerPartition(WORKSPACE);
+  env.reads.answer("JigLinearIssue", () =>
+    linearAnswer(
+      linearIssue({
+        id: secondItem,
+        identifier: "ENG-42",
+        number: 42,
+        state: { name: "Our backlog", type: "backlog" },
+      }),
+    ),
+  );
+  await env.hub.hub.recordWebhookDelivery({
+    partition,
+    target: secondTarget,
+    authenticatedIdentity: `linear-${randomBytes(4).toString("hex")}`,
+    bodyDigest: DIGEST,
+    receivedAtMs: env.scratch.clock.now(),
+  });
+  expect(
+    await env.reads.refresher.refresh({ partition, target: secondTarget }),
+  ).toMatchObject({ kind: "refreshed" });
+  let duplicateError: unknown;
+  try {
+    await dispatch({ key: "ENG-42" });
+  } catch (error) {
+    duplicateError = error;
+  }
+  expect(duplicateError).toBeInstanceOf(RefusedCommand);
+  expect((duplicateError as RefusedCommand).code).toBe("several-issues");
+  expect((duplicateError as RefusedCommand).message).toBe(
+    "the Hub has read several issues with this key; dispatch one from Work",
+  );
 });

@@ -90,7 +90,13 @@ import {
   createSourceBindingCommands,
   type SourceBindingCommands,
 } from "./source-binding-commands.ts";
-import { breakerRegistry, KEYS, PROBE_LEASE_MS } from "./source-breakers.ts";
+import {
+  breakerRegistry,
+  jiraKey,
+  jiraKeys,
+  KEYS,
+  PROBE_LEASE_MS,
+} from "./source-breakers.ts";
 import { createDeliveryTimes } from "./delivery-times.ts";
 import { sourceHealth } from "./source-health.ts";
 import { createSourceReads } from "./source-reads.ts";
@@ -113,9 +119,9 @@ import {
 } from "./source-owners.ts";
 import {
   configuredSubjects,
+  trackerTokenReader,
   GITHUB_FORGE,
   inNamedRegistry,
-  readToken,
   type SourcesConfig,
   type SourceSecrets,
   targetRepositoriesOf,
@@ -183,12 +189,6 @@ const LINEAR_KEYS = {
   delivery: KEYS.linearDelivery,
   polling: KEYS.linearPolling,
 } as const;
-const JIRA_KEYS = {
-  all: KEYS.jira,
-  background: KEYS.jiraBackground,
-  delivery: KEYS.jiraDelivery,
-  polling: KEYS.jiraPolling,
-} as const;
 
 const HOUR_MS = 3_600_000;
 /** GitHub takes 5,000 requests an hour from one token. */
@@ -224,11 +224,13 @@ export function governance({
   const outbound = kept && { ...kept, clock, registry };
   const github = githubBudgetLimits(config);
   const linear = trackerBudget(LINEAR_KEYS, trackerShares(config.linear));
-  const jira = trackerBudget(JIRA_KEYS, trackerShares(config.jira));
+  const jira = config.jira
+    ? trackerBudget(jiraKeys(config.jira), trackerShares(config.jira))
+    : undefined;
   const parents = new Map([
     ...github.parents,
     ...linear.parents,
-    ...(config.jira ? jira.parents : []),
+    ...(jira?.parents ?? []),
   ]);
   return {
     clock,
@@ -252,7 +254,7 @@ export function governance({
         ...github.limits,
         [KEYS.deliveries]: 600,
         ...linear.perHour,
-        ...(config.jira ? jira.perHour : {}),
+        ...(jira?.perHour ?? {}),
       },
     }),
   };
@@ -474,6 +476,9 @@ function connectWorkDiff(
   };
 }
 
+const jiraHealthKey = (jira: SourcesConfig["jira"]) =>
+  jira ? { jira: jiraKey(jira) } : {};
+
 export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const { config, secrets, instanceId, storage, clock, onDefect } = options;
   const isByListedAuthor = byListedAuthor(config.github, storage);
@@ -606,15 +611,6 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     });
   }
   const { github, linear } = config;
-  /** The token that a tracker's file holds now, read again for each request. */
-  const trackerToken = (tokenFile: string) => () => {
-    try {
-      return readToken(tokenFile, 0o600);
-    } catch (error) {
-      onDefect({ stage: "read", partition: "work", cause: faultKind(error) });
-      return undefined;
-    }
-  };
   /** Until when an issue whose pickup or hold label changed is read ahead. */
   const relabelled = new Map<string, number>();
   const keyOf = ({ partition, target }: SourceTarget) =>
@@ -659,7 +655,11 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     });
   const { reader: linearReader, issues: linearIssues } = linear
     ? buildLinearSource(
-        source("linear", KEYS.linear, trackerToken(linear.tokenFile)),
+        source(
+          "linear",
+          KEYS.linear,
+          trackerTokenReader(linear.tokenFile, onDefect),
+        ),
         github,
         linear,
       )
@@ -669,7 +669,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     governed,
     scope,
     config,
-    token: trackerToken,
+    token: (tokenFile) => trackerTokenReader(tokenFile, onDefect, true),
   });
   checks.push(...jira.checks);
   const readers = [
@@ -854,7 +854,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       storage,
       perOwner: [KEYS.registry, KEYS.github],
       linear: KEYS.linear,
-      jira: KEYS.jira,
+      ...jiraHealthKey(config.jira),
       sources,
       short: () => schedule?.short() ?? [],
       nowMs,

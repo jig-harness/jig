@@ -387,12 +387,12 @@ export function createDispatch(options: DispatchOptions) {
     if (!source || !known)
       throw new RefusedCommand(
         "not-found",
-        "no Linear team that maps to a repository of this Hub has an issue with this key",
+        "no Linear team or Jira project that maps to a repository of this Hub has an issue with this key",
       );
     if (other)
       throw new RefusedCommand(
         "several-issues",
-        "the Hub has read several Linear issues with this key; dispatch one from Work",
+        "the Hub has read several issues with this key; dispatch one from Work",
       );
     if (storage.quarantine().active)
       throw new RequestRefusal("quarantine-active");

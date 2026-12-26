@@ -127,7 +127,7 @@ const commands: Readonly<
     const issue = numbered(named);
     if (!issue)
       throw new InvalidCommand(
-        "name the issue as <owner>/<repository>#<number>, or by its Linear key",
+        "name the issue as <owner>/<repository>#<number>, or by its tracker key",
       );
     return operations.dispatch(issue);
   },
