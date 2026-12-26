@@ -55,15 +55,21 @@ export const TEST_PATH = new RegExp(`^(?:${DIR}|${FILE})$`);
 /** The one shape an own-tests command takes: `bun run test ./dir/ …`. */
 export const OWN_TESTS = new RegExp(`^bun run test(?: ${DIR})+$`);
 
-/** How many parallel test legs CI splits a narrowed run into at most. */
-export const MAX_SHARDS = 4;
-
 /**
  * How many parallel test legs CI splits the whole suite into. The test legs
- * are the run's critical path, so the whole suite takes more legs than a
- * narrowed run, whose legs carry fewer files.
+ * are the run's critical path, so each takes a share it finishes in a few
+ * minutes.
  */
 export const FULL_SHARDS = 8;
+
+/**
+ * How many parallel test legs CI splits a narrowed run into at most: as many
+ * as the whole suite. A narrowed run can hold most of the suite's work (one
+ * that reaches `tools/packages/` holds about three quarters of it), and a
+ * lower limit made such a run end later than the whole suite does. A small
+ * run still takes few legs, by `FILES_PER_SHARD`.
+ */
+export const MAX_SHARDS = FULL_SHARDS;
 
 /**
  * About how many test files one CI leg takes before another leg pays off. A
