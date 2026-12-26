@@ -313,6 +313,12 @@ const rewritten: readonly (readonly [string, readonly string[], string])[] = [
     ["::varchar", "::varchar"],
     "SELECT 1 FROM t WHERE work_id <> ALL((SELECT hub_texts($1::varchar))::text[]) AND other = ANY((SELECT hub_values($2::varchar))::jsonb[])",
   ],
+  // The index on this time serves these words, and no others.
+  [
+    "SELECT 1 FROM observation AS o WHERE COALESCE(o.occurred_ms,o.observed_ms)>=$1 AND COALESCE(o.occurred_ms,o.observed_ms)<$2 ORDER BY COALESCE(o.occurred_ms,o.observed_ms),o.source,o.event_id,o.revision",
+    ["::bigint", "::bigint"],
+    "SELECT 1 FROM observation AS o WHERE COALESCE(o.occurred_ms,o.observed_ms)>=as_integer($1::bigint) AND COALESCE(o.occurred_ms,o.observed_ms)<as_integer($2::bigint) ORDER BY COALESCE(o.occurred_ms,o.observed_ms) NULLS LAST,o.source NULLS LAST,o.event_id NULLS LAST,o.revision NULLS LAST",
+  ],
   [
     "SELECT head_sha AS headSha FROM t AS i",
     [],

@@ -7,6 +7,7 @@ import { approvalReceiptUpkeep } from "../../packages/hub/src/storage/approval-r
 import type { Queries } from "../../packages/hub/src/storage/connection.ts";
 import { cycleUpkeep } from "../../packages/hub/src/storage/measurement/cycle-upkeep.ts";
 import { measurementOperations } from "../../packages/hub/src/storage/measurement/index.ts";
+import { trimEvidence } from "../../packages/hub/src/storage/measurement/retention.ts";
 import { ALPHA, DAY, DAY_ONE, HOUR } from "./hub-measurement-fixture.ts";
 import { recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 
@@ -209,4 +210,50 @@ test("legacy receipts with equal dates resume after a discarded page and stay wi
     // The following date makes the newer receipt eligible.
   }
   expect(remaining()).toBe(0);
+});
+
+/** How SQLite reads what one step of the expiry of a partition asks for. */
+function expiryPlan(partition: string) {
+  using fixture = recoveryFixture();
+  fixture.db.run(
+    "INSERT INTO measurement_progress(p,day_ms,month_ms) VALUES (?,?,?)",
+    [partition, DAY_ONE + DAY, DAY_ONE],
+  );
+  const db = drizzle(fixture.db);
+  const dialect = new SQLiteSyncDialect();
+  const plans: { statement: string; detail: string }[] = [];
+  const planned: Queries = {
+    all<T>(query: SQL) {
+      const { sql: statement, params } = dialect.sqlToQuery(query);
+      const steps = fixture.db
+        .query<{ detail: string }, SQLQueryBindings[]>(
+          `EXPLAIN QUERY PLAN ${statement}`,
+        )
+        .all(...(params as SQLQueryBindings[]));
+      plans.push(...steps.map(({ detail }) => ({ statement, detail })));
+      return db.all<T>(query);
+    },
+    run: db.run.bind(db),
+  };
+  trimEvidence(planned, partition, DAY_ONE + 40 * DAY);
+  return plans;
+}
+
+test("expiring work evidence looks for later evidence through an index", () => {
+  // `l` is the later evidence, 28 days of it.
+  const later = expiryPlan("work").map(({ detail }) => detail);
+  expect(later.filter((detail) => /^(?:SEARCH|SCAN) l /.test(detail))).toEqual([
+    "SEARCH l USING INDEX observation_parent (p=? AND parent_id=?)",
+    "SEARCH l USING INDEX observation_event (p=? AND event_id>? AND event_id<?)",
+    "SEARCH l USING INDEX work_history (p=? AND work_id=? AND attempt_no=?)",
+  ]);
+});
+
+test("old checks go from the oldest on, without a look at the newer ones", () => {
+  const checks = expiryPlan(ALPHA.pull.partition).filter(({ statement }) =>
+    statement.includes("o.source='ci'"),
+  );
+  expect(checks.map(({ detail }) => detail)).toContain(
+    "SEARCH o USING INDEX observation_counted (p=? AND <expr><?)",
+  );
 });

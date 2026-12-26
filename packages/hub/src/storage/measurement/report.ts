@@ -4,7 +4,7 @@
 import type { WorkResultRequest } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { HubStorageError, type Queries, storedInteger } from "../connection.ts";
-import { canonicalJson } from "../records.ts";
+import { canonicalJson, parseStoredJson } from "../records.ts";
 import {
   type BoundaryReader,
   boundaryKey,
@@ -137,7 +137,8 @@ function insertSignals(
 }
 
 /** Where everything that was reported of a run, and of the runs below it, is
- * counted. A parent that includes its children changes what they add. The line
+ * counted. A parent that includes its children changes what they add, and with it
+ * which of the other claims of their charges stands, on whatever day. The line
  * down goes on past runs whose reports were trimmed. */
 function changesBelow(
   tx: Queries,
@@ -145,22 +146,42 @@ function changesBelow(
   runId: string | null,
 ): Change[] {
   if (runId === null) return [];
-  return tx
-    .all<{ at: bigint; work_id: string | null; boundary: string | null }>(
-      sql`WITH RECURSIVE below(run) AS (
+  const below = tx.all<{
+    at: bigint;
+    work_id: string | null;
+    boundary: string | null;
+    charge: string | null;
+  }>(
+    sql`WITH RECURSIVE below(run) AS (
           VALUES(${runId})
           UNION SELECT o.run_id FROM below JOIN observation AS o ON o.parent_id=below.run
             WHERE o.p='work' AND o.run_id IS NOT NULL
           UNION SELECT json_extract(n.lineage,'$.run') FROM below JOIN trimmed_evidence AS n
             ON n.p='work' AND json_extract(n.lineage,'$.parent')=below.run
             WHERE json_extract(n.lineage,'$.run') IS NOT NULL)
-        SELECT DISTINCT COALESCE(o.occurred_ms,o.observed_ms) AS at,o.work_id,o.boundary
+        SELECT DISTINCT COALESCE(o.occurred_ms,o.observed_ms) AS at,o.work_id,o.boundary,
+          CASE WHEN substr(o.event_id,1,10)='["charge",' THEN o.event_id END AS charge
         FROM below JOIN observation AS o ON o.run_id=below.run WHERE o.p='work'`,
-    )
-    .map(({ at, work_id, boundary }) => ({
+  );
+  const charges = new Map(
+    below.flatMap(({ charge }) => {
+      if (charge === null) return [];
+      const [, provider, accountId, chargeId] = parseStoredJson(
+        charge,
+      ) as unknown[];
+      const named = { provider, accountId, chargeId };
+      return [[canonicalJson(named), named] as const];
+    }),
+  );
+  return [
+    ...below.map(({ at, work_id, boundary }) => ({
       atMs: storedInteger(at, "counted time"),
       boundary: boundary ?? boundaryKey(boundaries.ofInputs(work_id)),
-    }));
+    })),
+    ...[...charges.values()].flatMap((charge) =>
+      claimsOf(tx, charge).map((claim) => changeOf(boundaries, claim)),
+    ),
+  ];
 }
 
 /** The other report on this attempt can have counted a part that this one

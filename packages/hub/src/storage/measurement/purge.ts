@@ -15,6 +15,7 @@ import {
 } from "./erased.ts";
 import {
   countedAt,
+  countedOrder,
   countedSql,
   type Evidence,
   readEvidence,
@@ -177,7 +178,7 @@ function removeRows(tx: Queries, purge: Purge, from: Position) {
       AND (${countedSql},o.source,o.event_id,o.revision)>(${atMs},${source},${eventId},${revision})
       AND o.source NOT IN ('tracker','forge') AND NOT (o.source='ci' AND o.binding IN (
         SELECT '["commit","' || head_sha || '"]' FROM source_item WHERE p=${partition} AND head_sha IS NOT NULL))
-      ORDER BY ${countedSql},o.source,o.event_id,o.revision LIMIT ${PAGE}`,
+      ${countedOrder} LIMIT ${PAGE}`,
   );
   const boundaries = boundaryReader(tx);
   const covered = page

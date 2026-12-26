@@ -115,11 +115,12 @@ function checksOf(tx: Queries, partition: string, { where, from }: Place) {
         AND t.event_id=o.event_id)`,
     from,
   );
-  return first.flatMap((row) =>
-    readEvidence(
-      tx,
-      sql`o.p=${partition} AND o.source='ci' AND o.event_id=${row.eventId} AND ${newestSql}`,
-    ),
+  if (first.length === 0) return [];
+  const checks = canonicalJson(first.map(({ eventId }) => eventId));
+  return readEvidence(
+    tx,
+    sql`o.p=${partition} AND o.source='ci' AND ${newestSql}
+      AND o.event_id IN (SELECT value FROM json_each(${checks}))`,
   );
 }
 
