@@ -42,12 +42,18 @@ const [module, path, disk] = process.argv.slice(1);
 const isDirect = (file) =>
   (Number.parseInt(/flags:\\s*(\\d+)/.exec(fs.readFileSync("/proc/self/fdinfo/" + file, "utf8"))[1], 8) & constants.O_DIRECT) !== 0;
 let direct = 0;
+const sector = disk === "has sectors of 16 KiB" ? 16384 : 512;
+const whole = (length, at) => {
+  if (length % sector || at % sector)
+    throw Object.assign(new Error("EINVAL: invalid argument"), { code: "EINVAL" });
+};
 fs.readSync = (file, bytes, offset, length, at) =>
-  isDirect(file) ? readSync(file, bytes, offset, length, at)
+  isDirect(file) ? (whole(length, at), readSync(file, bytes, offset, length, at))
   : disk === "ends early" && at >= 5000 ? 0
   : readSync(file, bytes, offset, disk === "keeps other bytes" ? length : Math.min(length, 5000 - (at % 5000)), at);
 fs.writeSync = (file, bytes, ...rest) => {
   if (!isDirect(file)) return writeSync(file, bytes, ...rest);
+  whole(rest[1], rest[2]);
   direct += 1;
   if (disk !== "keeps other bytes") return writeSync(file, bytes, ...rest);
   bytes.fill(0, 0, 4096);
@@ -85,6 +91,16 @@ onLinux("a disk that keeps other bytes than it was given is refused", () =>
 onLinux("a read that stops in the middle of a block loses nothing", () =>
   onFile(8 * 1024 * 1024 + 20_000, (path, bytes) => {
     expect(rewriteOn("reads short", path)).toEqual({ direct: 2, refused: "" });
+    expect(readFileSync(path).equals(bytes)).toBe(true);
+  }),
+);
+
+onLinux("a disk with sectors of 16 KiB takes the last block too", () =>
+  onFile(20_000, (path, bytes) => {
+    expect(rewriteOn("has sectors of 16 KiB", path)).toEqual({
+      direct: 1,
+      refused: "",
+    });
     expect(readFileSync(path).equals(bytes)).toBe(true);
   }),
 );

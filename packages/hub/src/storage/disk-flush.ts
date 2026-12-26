@@ -69,8 +69,9 @@ export function walFlusher(databasePath: string) {
  * bytes that are on no disk before they were read. */
 const rewriteBytes = 8 * 1024 * 1024;
 
-/** What direct I/O reads and writes as one: every disk's sector fits in it. */
-const DIRECT_BLOCK = 4096;
+/** What direct I/O reads and writes as one. Linux takes disk sectors of up to
+ * 64 KiB, and a direct write of less than a whole sector is refused. */
+const DIRECT_BLOCK = 64 * 1024;
 
 /** Memory that begins at a page, as direct I/O needs. */
 const pagesOf = (bytes: number) =>
