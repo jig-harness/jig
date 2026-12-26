@@ -5,7 +5,15 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { asksRunningHub } from "../../packages/hub/src/program/bind-source-route.ts";
-import { breakerRegistry } from "../../packages/hub/src/program/source-breakers.ts";
+import { projectLogRecord } from "../../packages/hub/src/core/log-record.ts";
+import {
+  type BreakerKeyWarning,
+  breakerRegistry,
+} from "../../packages/hub/src/program/source-breakers.ts";
+import {
+  SOURCE_LOG_EVENTS,
+  sourceBreakerKeyWarning,
+} from "../../packages/hub/src/program/source-log.ts";
 import {
   configuredSubjects,
   readSources,
@@ -160,4 +168,96 @@ test("refusing an empty sources object names github, linear and jira", () => {
   expect(() => readSources({})).toThrow(
     "The sources name none of github, linear or jira",
   );
+});
+
+test("an explicit unscoped jira-reads breaker setting still lets a Jira Hub start and applies safeCheck", () => {
+  const { base, jira } = files();
+  const warnings: BreakerKeyWarning[] = [];
+  const legacy = readSources({
+    ...base,
+    jira,
+    breakers: [{ key: "jira-reads", safeCheck: false }],
+  });
+  const registry = breakerRegistry(legacy, (w) => warnings.push(w));
+  expect(registry.get(`jira-reads.${CLOUD_ID}`)?.safeCheck).toBe(false);
+  expect(warnings).toEqual([
+    {
+      key: "jira-reads",
+      activeKey: `jira-reads.${CLOUD_ID}`,
+      applied: true,
+    },
+  ]);
+
+  // An explicit site-scoped entry takes precedence over the unscoped legacy entry.
+  const both = readSources({
+    ...base,
+    jira,
+    breakers: [
+      { key: "jira-reads", safeCheck: false },
+      { key: `jira-reads.${CLOUD_ID}`, safeCheck: true },
+    ],
+  });
+  expect(breakerRegistry(both).get(`jira-reads.${CLOUD_ID}`)?.safeCheck).toBe(
+    true,
+  );
+
+  // Without sources.jira, Jira breaker keys are still refused just as on main.
+  expect(() =>
+    breakerRegistry(
+      readSources({
+        ...base,
+        breakers: [{ key: "jira-reads", safeCheck: false }],
+      }),
+    ),
+  ).toThrow("sources.breakers names a key this Hub does not register");
+});
+
+test("changing cloudId with a previous site breaker setting still starts, ignores the stale entry, and warns", () => {
+  const { base, jira } = files();
+  const nextCloudId = "22222222-2222-3333-4444-555555555555";
+  const warnings: BreakerKeyWarning[] = [];
+  const moved = readSources({
+    ...base,
+    jira: { ...jira, cloudId: nextCloudId },
+    breakers: [{ key: `jira-reads.${CLOUD_ID}`, safeCheck: false }],
+  });
+  const registry = breakerRegistry(moved, (w) => warnings.push(w));
+  expect(registry.get(`jira-reads.${nextCloudId}`)?.safeCheck).toBe(true);
+  expect(warnings).toEqual([
+    {
+      key: `jira-reads.${CLOUD_ID}`,
+      activeKey: `jira-reads.${nextCloudId}`,
+      applied: false,
+    },
+  ]);
+  expect(
+    projectLogRecord(
+      sourceBreakerKeyWarning(warnings[0] as BreakerKeyWarning),
+      1_000,
+      SOURCE_LOG_EVENTS,
+    ),
+  ).toEqual({
+    droppedFields: 0,
+    entry: {
+      atMs: 1_000,
+      level: "warn",
+      event: "hub.source-breaker-key",
+      fields: {
+        declaredKey: `jira-reads.${CLOUD_ID}`,
+        activeKey: `jira-reads.${nextCloudId}`,
+        state: "ignored",
+      },
+    },
+  });
+
+  // Malformed Jira breaker keys and unknown keys are still refused.
+  expect(() =>
+    breakerRegistry(
+      readSources({
+        ...base,
+        jira,
+        breakers: [{ key: "jira-reads.bad/key", safeCheck: false }],
+      }),
+    ),
+  ).toThrow("sources.breakers names a key this Hub does not register");
 });

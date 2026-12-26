@@ -271,6 +271,16 @@ async function resolveHoldLabels(
   return storage.repoHoldLabels(repositoryId);
 }
 
+const unknownKeyReason = (source: IssueSource | undefined) =>
+  source?.jira !== undefined
+    ? "no Linear team or Jira project that maps to a repository of this Hub has an issue with this key"
+    : "no Linear team that maps to a repository of this Hub has an issue with this key";
+
+const severalIssuesReason = (source: IssueSource | undefined) =>
+  source?.jira !== undefined
+    ? "the Hub has read several issues with this key; dispatch one from Work"
+    : "the Hub has read several Linear issues with this key; dispatch one from Work";
+
 export function createDispatch(options: DispatchOptions) {
   const { storage, clock, random, inTurn } = options;
 
@@ -385,15 +395,9 @@ export function createDispatch(options: DispatchOptions) {
     );
     const [known, other] = targets;
     if (!source || !known)
-      throw new RefusedCommand(
-        "not-found",
-        "no Linear team or Jira project that maps to a repository of this Hub has an issue with this key",
-      );
+      throw new RefusedCommand("not-found", unknownKeyReason(source));
     if (other)
-      throw new RefusedCommand(
-        "several-issues",
-        "the Hub has read several issues with this key; dispatch one from Work",
-      );
+      throw new RefusedCommand("several-issues", severalIssuesReason(source));
     if (storage.quarantine().active)
       throw new RequestRefusal("quarantine-active");
     const reader = forOperator(pullReaderOf(source));

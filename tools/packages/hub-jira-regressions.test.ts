@@ -1,6 +1,19 @@
 // Scope: Jira regression coverage for custom priorities, site cloud ID changes,
 // and unchanged behavior when sources.jira is omitted.
 import { expect, setDefaultTimeout, test } from "bun:test";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  administrationSocket,
+  openAdministration,
+} from "../../packages/hub/src/program/administration-channel.ts";
 import type { Fetch } from "../../packages/hub/src/adapters/sources/http.ts";
 import { initialRecord } from "../../packages/hub/src/core/breaker.ts";
 import { issueTarget } from "../../packages/hub/src/intake/index.ts";
@@ -182,7 +195,7 @@ test("5: changing the Jira cloud ID allows a fresh outbound allowance and comple
   await verifyLiveRead(world, nextConfig, replacement);
 });
 
-test("a Hub without sources.jira registers no Jira keys and reads Linear normally", async () => {
+test("a Hub without sources.jira registers no Jira keys, preserves repeated Linear token defects, and reads Linear normally", async () => {
   const env = await openLinearHub();
   try {
     const issue = makeIssue("issue-1");
@@ -194,6 +207,28 @@ test("a Hub without sources.jira registers no Jira keys and reads Linear normall
         .list()
         .filter(({ key }) => key.includes("jira")),
     ).toEqual([]);
+
+    // Three repeated Linear token read failures stay three defects (not collapsed to one).
+    const tokenFile = env.parsed.linear?.tokenFile;
+    if (!tokenFile) throw new Error("Linear token file missing");
+    const savedToken = readFileSync(tokenFile, "utf8");
+    unlinkSync(tokenFile);
+    const beforeDefects = env.defects.length;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await env.intake.issues?.refresher.refresh({
+        partition: LINEAR_PARTITION,
+        target: issueTarget(TEAM, `missing-token-${attempt}`),
+      });
+    }
+    expect(
+      env.defects
+        .slice(beforeDefects)
+        .filter(
+          ({ stage, partition }) => stage === "read" && partition === "work",
+        ),
+    ).toHaveLength(3);
+    writeFileSync(tokenFile, savedToken, { mode: 0o600 });
+
     await using _running = env.intake.start();
     await env.pass(
       () =>
@@ -211,5 +246,50 @@ test("a Hub without sources.jira registers no Jira keys and reads Linear normall
     ).toEqual([]);
   } finally {
     await env.close();
+  }
+});
+
+test("administration dispatch names Linear key when Jira is off and tracker key when Jira is on", async () => {
+  for (const [hasJira, expected] of [
+    [
+      false,
+      "name the issue as <owner>/<repository>#<number>, or by its Linear key",
+    ],
+    [
+      true,
+      "name the issue as <owner>/<repository>#<number>, or by its tracker key",
+    ],
+  ] as const) {
+    const directory = mkdtempSync(join(tmpdir(), "jig-dispatch-jira-name-"));
+    const databasePath = join(directory, "hub.db");
+    const channel = await openAdministration(
+      { databasePath, instanceId: "hub", fenceToken: 1 },
+      {
+        quarantine: () => ({ active: false }),
+        hasJira,
+        dispatch: async () => ({}),
+      } as never,
+      console.error,
+    );
+    try {
+      const reply = (await (
+        await fetch("http://localhost/", {
+          unix: administrationSocket(databasePath),
+          method: "POST",
+          body: JSON.stringify({
+            command: "dispatch",
+            instanceId: "hub",
+            issue: "ENG-0",
+          }),
+        })
+      ).json()) as { code?: string; reason?: string };
+      expect(reply).toMatchObject({
+        code: "invalid-request",
+        reason: expected,
+      });
+    } finally {
+      await channel[Symbol.asyncDispose]();
+      rmSync(directory, { recursive: true, force: true });
+    }
   }
 });

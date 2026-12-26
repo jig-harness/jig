@@ -397,7 +397,7 @@ function linearSource(value: unknown) {
   };
 }
 
-const CLOUD_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
+export const CLOUD_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 const JIRA_SITE = /^https:\/\/[a-z0-9][a-z0-9-]{0,62}\.atlassian\.net$/;
 const JIRA_PROJECT_ID = /^[1-9]\d{0,18}$/;
 const JIRA_PROJECT_KEY = /^[A-Z][A-Z0-9_]{0,63}$/;
