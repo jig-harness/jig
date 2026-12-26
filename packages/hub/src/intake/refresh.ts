@@ -68,6 +68,11 @@ export type RefreshResult =
   /** The storage could not take the answer, nor a gap. */
   | { readonly kind: "refused"; readonly code: StorageRefusal };
 
+export type ConfirmResult = RefreshResult & {
+  /** False when the read was refused before a request left the Hub. */
+  readonly sent?: boolean;
+};
+
 export type RefreshPass = readonly (SourceTarget & {
   readonly result: RefreshResult;
 })[];
@@ -100,6 +105,13 @@ export interface SourceRefresher {
     signal?: AbortSignal,
     priority?: "pickup" | "poll",
   ): Promise<RefreshResult | undefined>;
+  /** Read a target once before an offer, and keep what the answer says of the
+   * item. A read that says nothing of it keeps nothing, so no gap holds the next
+   * one back: the caller spaces its tries. Undefined when it was overtaken. */
+  confirm(
+    target: SourceTarget,
+    signal?: AbortSignal,
+  ): Promise<ConfirmResult | undefined>;
   /** Commit an answer read since `captured`, or the gap it leaves. Undefined
    * when a newer delivery overtook it. */
   settle(
@@ -417,6 +429,28 @@ export function createSourceRefresher(
       : undefined;
   }
 
+  async function readToConfirm(
+    { partition, target }: SourceTarget,
+    signal: AbortSignal | undefined,
+    began: (captured: CapturedTarget) => void,
+  ): Promise<ConfirmResult | undefined> {
+    const reader = readerOf({ partition, target });
+    if (!reader) return undefined;
+    const captured = await storage.captureSourceTarget({ partition, target });
+    began(captured);
+    const answer = await reader.read({ partition, target }, signal, "offer");
+    if (answer.ok || answer.failure.code === "not-visible")
+      return await settle(captured, answer);
+    const { code: reason, holdUntilAtMs } = answer.failure;
+    reportReadFailure(options.onDefect, partition, target, answer.failure);
+    return {
+      kind: "unread",
+      reason,
+      holdUntilAtMs,
+      sent: readSent(answer.failure),
+    };
+  }
+
   /** Run one read, tell the work partition of its facts, and leave a gap where
    * it fails. */
   async function attempt<Result extends RefreshResult | undefined>(
@@ -621,6 +655,8 @@ export function createSourceRefresher(
     },
     refreshUnmoved: (captured, signal, priority) =>
       attempt(captured, () => readUnmoved(captured, signal, priority)),
+    confirm: (target, signal) =>
+      attempt(target, (began) => readToConfirm(target, signal, began)),
     settle,
     async refreshPending(partition, pass) {
       const { limit, signal } = pass;

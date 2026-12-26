@@ -3340,7 +3340,8 @@ secrets and the transports that add the source credentials.
 
 Add `sources` to `hub.json` to name what the Hub reads. Without it the
 `webhooks` listener refuses every delivery. Leave out `github` or `linear` when
-the Hub reads only the other.
+the Hub reads only the other. [`jira`](#reading-issues-from-jira-cloud) adds a
+Jira Cloud site.
 
 ```json
 "sources": {
@@ -3470,7 +3471,8 @@ the Hub reads only the other.
   can still prompt a read sooner.
   Both sources can take several passes to cover a large repository or team.
   Rate limits and failed reads can delay discovery. A partial set never proves
-  a blocker was removed. The hosted reader supports GitHub and Linear.
+  a blocker was removed. A Jira issue is always read
+  separately, with its links.
 - **Choosing the GitHub allowance.** Start with `github.callsPerHour: 1200`
   for a Hub serving 40 managed pulls. The Hub gives one fifth of each owner's
   allowance to reads needed for publication, pickup and repairs. A pass over
@@ -3568,6 +3570,85 @@ the Hub reads only the other.
   so the next host finishes it after a kill.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
+
+### Reading issues from Jira Cloud
+
+Add `jira` to `sources` to read the issues of one Jira Cloud site. The Hub only
+reads Jira: it writes no label, comment or status there.
+
+```json
+"jira": {
+  "tokenFile": "/run/secrets/jira-read-token",
+  "callsPerHour": 1000,
+  "cloudId": "<cloud ID of the site>",
+  "site": "https://example.atlassian.net",
+  "projects": {
+    "<numeric project ID>": { "key": "PROJ", "repositoryId": "1001" }
+  }
+}
+```
+
+- **The token file** has the form of the Hub's other token files: an OAuth
+  access token on the first line and, when it ends by itself, its end on the
+  second. Only its owner may read it (mode `600`). The Hub sends it as `Bearer`
+  to `https://api.atlassian.com/ex/jira/<cloudId>` and nowhere else, and reads
+  the file again for each request, so a new token needs no restart. The token
+  needs the scopes `read:jira-work` and `read:jira-user`.
+- **Without a working token** (its file is missing, also when the Hub starts, it
+  has ended, or Jira refuses it) the page's Health names `jira:<owner>/<repository>` among the
+  sources that are behind, and the Hub offers none of the site's issues, not
+  even when a person dispatches one, until Jira has answered both a search and
+  the read of the token's profile. Only answers that the Hub can use count, to
+  reads that began after the last refusal, with the token that the file holds
+  now. An answer for a single issue is not enough. The Hub's next search for
+  changes asks both, at most five minutes later. A new token waits for that too,
+  also when the one before it worked. During this wait Health can show Jira as
+  ok. The other sources go on. When Jira refuses the token
+  itself (401), the Hub also logs `hub.source-credential` (`source: jira`), once
+  when that begins and once when it ends. A 403 to the searches or to the profile
+  writes no such line: Health shows it, with Jira's reads as `failing`.
+- **Right before the Hub offers an issue by its label**, once a host has room
+  for it, it reads that issue from Jira again, and then each issue that blocks
+  it. It offers the issue only when every one of these reads worked, the
+  blockers are closed, and the issue's status, labels, assignee and project are
+  what they were. So an issue that was closed, moved, deleted or lost its label
+  since the last search is not offered, also while Jira is down or limits
+  requests. A change in the short moment between Jira's answer and the offer is
+  not seen, and an offer that is already out is not checked again.
+- **When that read leads to no offer**, the Hub tries the issue again after a
+  minute. When the read of the issue or of a blocker failed, the wait doubles
+  with each failure in a row, up to an hour, and a read that worked ends that.
+  After a restart the waits begin anew. An issue that was moved or deleted and
+  comes back can wait for about an hour. Such a failure does not count as an
+  outage of Jira, so the searches and the other issues go on. Two things hold
+  the others back for a while: a 429 that names a time, and ten failures in a
+  row. When Jira keeps answering several single issues with a 429 that names a
+  time, the others can be offered late, by more than half an hour. All reads for one offer have six seconds together, with at most eight
+  blockers read at once: an issue with many blockers is not offered while Jira
+  is too slow for that.
+- **`projects`** names each project by its ID, which stays when its key is
+  renamed. `GET /rest/api/3/project/<key>` shows the ID. After a rename, change
+  `key` here: the Hub uses it to recognise blockers between served projects.
+  Each project goes to one repository of `github`. Bind it like a Linear team,
+  by its ID: `bind-source hub.json bind "<numeric project ID>"`. The binding is
+  kept in the Hub's own store, also when Linear's bindings are in a registry.
+- **`site`** is where the links to issues lead.
+- **What it reads.** Every five minutes the Hub searches each project for
+  issues that changed, from five minutes before its last complete search, and
+  goes through the open issues and those changed in the last day as well, which
+  finds a change that Jira's search showed late. It writes the time on the clock of the token's own Jira profile,
+  as Jira reads it. A search only names issues: each changed one is then read
+  directly.
+- **States and priorities.** The status categories To Do, In Progress and Done
+  count as queued, in progress and done; a resolution such as "Won't Do" or
+  "Duplicate" as cancelled. Jira's priorities Highest, High, Medium, Low and
+  Lowest count as 1, 2, 3, 4 and 4. An issue with a priority of the site's own
+  name has none in the Hub. "Is blocked by" links become blockers.
+- **When Jira limits requests**, the Hub waits until the time that Jira names,
+  at most an hour at once: Jira counts its longest limit by the hour.
+- **`pickupLabel`** offers an open issue with that label without a command. Leave
+  it out for now: the dispatcher cannot claim a Jira issue yet and declines each
+  offer.
 
 ### One Linear team for several repositories
 

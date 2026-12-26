@@ -137,13 +137,17 @@ const FILES: Record<string, (cwd: string) => [object, readonly Expected[]]> = {
 function said(source: ReturnType<typeof typedSources>[number]): Expected {
   const { kind, webhookSecretFiles, callsPerHour, pickupLabel } = source;
   const shared = { kind, webhookSecretFiles, callsPerHour, pickupLabel };
-  return source.kind === "github"
-    ? {
-        ...shared,
-        tokenFiles: source.owners.map(({ tokenFile }) => tokenFile),
-        serves: source.repositories.map(({ repositoryId }) => repositoryId),
-      }
-    : { ...shared, tokenFiles: [source.tokenFile], serves: source.teamIds };
+  if (source.kind === "github")
+    return {
+      ...shared,
+      tokenFiles: source.owners.map(({ tokenFile }) => tokenFile),
+      serves: source.repositories.map(({ repositoryId }) => repositoryId),
+    };
+  const serves =
+    source.kind === "linear"
+      ? source.teamIds
+      : source.projects.map(({ projectId }) => projectId);
+  return { ...shared, tokenFiles: [source.tokenFile], serves };
 }
 
 test.each(Object.entries(FILES))(
