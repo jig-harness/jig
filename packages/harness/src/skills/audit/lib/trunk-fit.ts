@@ -4,15 +4,22 @@
  * `pull_requests.title_pattern`. Both read the clone's own refs as of its
  * last fetch; the audit never fetches.
  */
-import { run } from "../../../shared/detect.ts";
+import { readFileSync } from "node:fs";
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
 import {
+  filterReleaseCommits,
+  historyLogArgs,
   type KeyForm,
   keyIsAmbiguous,
+  matchesTitlePattern,
+  parseHistoryLog,
+  parseShallowBoundary,
+  releaseEvidenceConfig,
   TITLE_SHARE,
   titlePatternShare,
   validateTitlePattern,
 } from "../../../../../../plugin/shared/title-pattern.ts";
+import { run } from "../../../shared/detect.ts";
 import { at, type Finding } from "./schema.ts";
 
 /** How many recent eligible subjects the title pattern is judged from. */
@@ -20,6 +27,29 @@ const TITLE_HISTORY = 30;
 
 /** Bounded raw non-merge commits scanned to collect up to TITLE_HISTORY eligible subjects. */
 const TITLE_SCAN_LIMIT = 120;
+
+function shallowBoundary(
+  root: string,
+): ReadonlySet<string> | "all" | undefined {
+  if (
+    run("git", ["rev-parse", "--is-shallow-repository"], {
+      cwd: root,
+    }).stdout.trim() !== "true"
+  )
+    return undefined;
+  const path = run(
+    "git",
+    ["rev-parse", "--path-format=absolute", "--git-path", "shallow"],
+    { cwd: root },
+  );
+  if (path.code !== 0) return "all";
+  try {
+    return parseShallowBoundary(readFileSync(path.stdout.trim(), "utf8"));
+  } catch (e) {
+    swallow(e, "shallow boundary file could not be read");
+    return "all";
+  }
+}
 
 /**
  * How many commits of the integration branch HEAD lacks, from the clone's
@@ -66,9 +96,10 @@ export function behindIntegrationBranch(
 
 /**
  * `pull_requests.title_format: pattern` against the integration branch's
- * last thirty non-merge subjects (excluding automated release commits). With squash merges a pull request's title
- * is the subject, so a pattern most recent subjects do not follow is a
- * declaration the history contradicts (or a convention not yet adopted).
+ * last thirty non-merge subjects (excluding evidenced release commits). With
+ * squash merges a pull request's title is the subject, so a pattern most
+ * recent subjects do not follow is a declaration the history contradicts (or
+ * a convention not yet adopted).
  */
 export function titlePatternFindings(
   config: Record<string, unknown>,
@@ -120,22 +151,30 @@ export function titlePatternFindings(
         message: `the integration branch's history is unavailable, so whether recent subjects follow pull_requests.title_pattern ${JSON.stringify(pattern)} is unchecked`,
       },
     ];
-  const log = run(
-    "git",
-    [
-      "log",
-      "--no-merges",
-      "--format=%s",
-      "-n",
-      String(TITLE_SCAN_LIMIT),
-      ref,
-      "--",
-    ],
-    { cwd: root },
-  );
-  const share =
+  const log = run("git", historyLogArgs(ref, TITLE_SCAN_LIMIT), { cwd: root });
+  const filtered =
     log.code === 0
-      ? titlePatternShare(pattern, log.stdout.split("\n"), form, TITLE_HISTORY)
+      ? filterReleaseCommits(
+          parseHistoryLog(log.stdout, shallowBoundary(root)),
+          releaseEvidenceConfig(config),
+          {
+            limit: TITLE_HISTORY,
+            keep: (subject) => matchesTitlePattern(pattern, subject, form),
+          },
+        )
+      : null;
+  const shallowNote: Finding[] = filtered?.unreadable
+    ? [
+        {
+          id: "unchecked:title-pattern-release-evidence",
+          severity: "info",
+          message: `this clone is shallow, so release-commit file evidence on ${ref} could not be read at the shallow boundary; those commits were counted as ordinary`,
+        },
+      ]
+    : [];
+  const share =
+    filtered !== null
+      ? titlePatternShare(pattern, filtered.subjects, form, TITLE_HISTORY)
       : null;
   if (share === null)
     return [
@@ -144,13 +183,15 @@ export function titlePatternFindings(
         severity: "info",
         message: `${ref} has too few commit subjects to judge pull_requests.title_pattern ${JSON.stringify(pattern)} from`,
       },
+      ...shallowNote,
     ];
-  if (share.matching / share.total >= TITLE_SHARE) return [];
+  if (share.matching / share.total >= TITLE_SHARE) return shallowNote;
   return [
     {
       id: "contradiction:pull_requests.title_pattern",
       severity: "warning",
       message: `${share.matching} of the last ${share.total} commit subjects on ${ref} follow pull_requests.title_pattern ${JSON.stringify(pattern)}: with squash merges the pull request title is the subject, so either the history predates the pattern or the pattern is not the repository's convention`,
     },
+    ...shallowNote,
   ];
 }

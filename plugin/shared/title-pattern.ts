@@ -10,6 +10,7 @@
  */
 
 import { JigError } from "./errors.ts";
+import { isRecord } from "./guards.ts";
 
 /** The placeholders a title pattern uses; each appears exactly once. */
 const TITLE_PLACEHOLDERS = ["key", "summary"] as const;
@@ -142,24 +143,221 @@ export function matchesTitlePattern(
 /** Semantic Versioning 2.0.0 expression (matches changelog/lint-structure.ts). */
 const SEMVER_SOURCE = String.raw`(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?`;
 
-/**
- * Subjects written by automated release and changelog workflows, which carry
- * no tracker key and follow their own template rather than pull-request titles.
- */
 const RELEASE_SUBJECT = new RegExp(
-  String.raw`^(?:chore\(release\): v?${SEMVER_SOURCE}(?:\s+\[skip ci\])?|docs\(changelog\): write \d+ change note\(s\) under Unreleased)${SQUASH_SUFFIX}$`,
+  String.raw`^chore\(release\): v?${SEMVER_SOURCE}(?:\s+\[skip ci\])?${SQUASH_SUFFIX}$`,
 );
 
-/** Whether `subject` is an automated release or changelog commit. */
-export function isReleaseCommitSubject(subject: string): boolean {
-  return RELEASE_SUBJECT.test(subject);
+const DEFAULT_CHANGELOG =
+  /^(?:changelog|changes|history)(?:\.(?:md|txt|rst))?$/i;
+const DEFAULT_VERSION_FILES = new Set([
+  "package.json",
+  "pyproject.toml",
+  "Cargo.toml",
+  "VERSION",
+  "VERSION.txt",
+]);
+const RELEASE_LOCKFILES = new Set([
+  "package-lock.json",
+  "npm-shrinkwrap.json",
+  "bun.lock",
+  "bun.lockb",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "Cargo.lock",
+  "uv.lock",
+  "poetry.lock",
+]);
+
+/** One non-merge commit read from git history, with its release-evidence signals. */
+export interface HistoryCommit {
+  subject: string;
+  /** Tag names pointing at this commit (without `refs/tags/`). */
+  tags?: readonly string[];
+  /** Paths changed by this commit; `null` when a shallow boundary hides them. */
+  files?: readonly string[] | null;
+}
+
+/** Repository paths and tag prefix used to verify release commits. */
+export interface ReleaseEvidenceConfig {
+  changelogFile?: string;
+  /** Configured version files (`[]` when version lives in tags only), or undefined for standard root manifests. */
+  versionFiles?: readonly string[];
+  tagPrefix?: string;
+  notesDir?: string;
+  consumerActionsRecord?: string;
+}
+
+function normalizePath(p: string): string {
+  return p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+}
+
+/** Extract release-evidence settings from a parsed `.config/jig.yaml` mapping. */
+export function releaseEvidenceConfig(
+  config: Record<string, unknown> | null,
+): ReleaseEvidenceConfig {
+  const section = config?.changelog;
+  if (!isRecord(section)) return {};
+  const out: ReleaseEvidenceConfig = {};
+  if (typeof section.file === "string" && section.file.trim() !== "")
+    out.changelogFile = normalizePath(section.file.trim());
+  if (typeof section.tag_prefix === "string")
+    out.tagPrefix = section.tag_prefix;
+  if (typeof section.notes_dir === "string" && section.notes_dir.trim() !== "")
+    out.notesDir = normalizePath(section.notes_dir.trim());
+  if (
+    typeof section.consumer_actions_record === "string" &&
+    section.consumer_actions_record.trim() !== ""
+  )
+    out.consumerActionsRecord = normalizePath(
+      section.consumer_actions_record.trim(),
+    );
+  if (isRecord(section.version)) {
+    if (section.version.tags === true) out.versionFiles = [];
+    else if (Array.isArray(section.version.files))
+      out.versionFiles = section.version.files.flatMap((entry) =>
+        isRecord(entry) &&
+        typeof entry.path === "string" &&
+        entry.path.trim() !== ""
+          ? [normalizePath(entry.path.trim())]
+          : [],
+      );
+  }
+  return out;
+}
+
+/** Git arguments that read recent non-merge commits with tags and changed paths. */
+export function historyLogArgs(ref: string, limit: number): string[] {
+  return [
+    "-c",
+    "core.quotepath=false",
+    "log",
+    "--no-merges",
+    "--decorate=full",
+    "--name-only",
+    "--no-renames",
+    "-n",
+    String(limit),
+    "--format=%x1e%H%x1f%D%x1f%s",
+    ref,
+    "--",
+  ];
+}
+
+/** Parse a `.git/shallow` file into its boundary commit hashes. */
+export function parseShallowBoundary(text: string): ReadonlySet<string> {
+  return new Set(
+    text
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean),
+  );
+}
+
+/** Parse `historyLogArgs` stdout into commits; commits at `shallowBoundary` get `files: null`. */
+export function parseHistoryLog(
+  stdout: string,
+  shallowBoundary?: ReadonlySet<string> | "all",
+): HistoryCommit[] {
+  const commits: HistoryCommit[] = [];
+  for (const chunk of stdout.split("\x1e")) {
+    if (chunk === "") continue;
+    const [header = "", ...rest] = chunk.split(/\r?\n/);
+    const [sha = "", refs = "", ...subjectParts] = header.split("\x1f");
+    const tags = refs
+      .split(", ")
+      .filter((r) => r.startsWith("tag: refs/tags/"))
+      .map((r) => r.slice("tag: refs/tags/".length));
+    const cut = shallowBoundary === "all" || shallowBoundary?.has(sha) === true;
+    commits.push({
+      subject: subjectParts.join("\x1f"),
+      tags,
+      files: cut ? null : rest.filter((line) => line !== ""),
+    });
+  }
+  return commits;
+}
+
+function isReleaseTag(tag: string, tagPrefix?: string): boolean {
+  const prefix = tagPrefix !== undefined ? escapeRegExp(tagPrefix) : "v?";
+  return new RegExp(`^${prefix}${SEMVER_SOURCE}$`).test(tag);
+}
+
+function hasReleaseFiles(
+  files: readonly string[],
+  evidence?: ReleaseEvidenceConfig,
+): boolean {
+  if (files.length === 0) return false;
+  const versionSet =
+    evidence?.versionFiles !== undefined
+      ? new Set(evidence.versionFiles)
+      : DEFAULT_VERSION_FILES;
+  const notesPrefix = `${evidence?.notesDir ?? "changes"}/`;
+  let sawChangelog = false;
+  let sawVersion = false;
+  for (const raw of files) {
+    const p = normalizePath(raw);
+    if (
+      evidence?.changelogFile !== undefined
+        ? p === evidence.changelogFile
+        : DEFAULT_CHANGELOG.test(p)
+    )
+      sawChangelog = true;
+    else if (versionSet.has(p)) sawVersion = true;
+    else if (
+      !p.startsWith(notesPrefix) &&
+      p !== evidence?.consumerActionsRecord &&
+      !RELEASE_LOCKFILES.has(p)
+    )
+      return false;
+  }
+  return sawChangelog && sawVersion;
 }
 
 /**
- * How many of `subjects` follow `pattern`; callers pass non-merge commits
- * only, and automated release commits that do not themselves match `pattern`
- * are skipped. When `limit` is given, at most that many eligible subjects are
- * judged. `null` when fewer than `TITLE_MIN_SUBJECTS` remain.
+ * Whether `commit` is an evidenced release commit, an ordinary commit, or
+ * unreadable because a shallow boundary hides its changed files.
+ */
+function classifyReleaseCommit(
+  commit: HistoryCommit,
+  evidence?: ReleaseEvidenceConfig,
+): "release" | "ordinary" | "unreadable" {
+  if (!RELEASE_SUBJECT.test(commit.subject)) return "ordinary";
+  if ((commit.tags ?? []).some((t) => isReleaseTag(t, evidence?.tagPrefix)))
+    return "release";
+  if (commit.files === null) return "unreadable";
+  if (commit.files && hasReleaseFiles(commit.files, evidence)) return "release";
+  return "ordinary";
+}
+
+/**
+ * Exclude evidenced release commits from `commits`; commits without release
+ * evidence, or whose file evidence is hidden by a shallow boundary, stay in
+ * the sample as ordinary commits.
+ */
+export function filterReleaseCommits(
+  commits: readonly HistoryCommit[],
+  evidence?: ReleaseEvidenceConfig,
+  opts?: { limit?: number; keep?: (subject: string) => boolean },
+): { subjects: string[]; unreadable: boolean } {
+  const subjects: string[] = [];
+  let unreadable = false;
+  for (const commit of commits) {
+    if (commit.subject.trim() === "") continue;
+    if (!opts?.keep?.(commit.subject)) {
+      const kind = classifyReleaseCommit(commit, evidence);
+      if (kind === "release") continue;
+      if (kind === "unreadable") unreadable = true;
+    }
+    subjects.push(commit.subject);
+    if (opts?.limit !== undefined && subjects.length >= opts.limit) break;
+  }
+  return { subjects, unreadable };
+}
+
+/**
+ * How many of `subjects` follow `pattern`; callers pass eligible non-merge
+ * subjects. When `limit` is given, at most that many subjects are judged.
+ * `null` when fewer than `TITLE_MIN_SUBJECTS` remain.
  */
 export function titlePatternShare(
   pattern: string,
@@ -167,11 +365,7 @@ export function titlePatternShare(
   form: KeyForm,
   limit?: number,
 ): { matching: number; total: number } | null {
-  const eligible = subjects.filter(
-    (s) =>
-      s.trim() !== "" &&
-      (matchesTitlePattern(pattern, s, form) || !isReleaseCommitSubject(s)),
-  );
+  const eligible = subjects.filter((s) => s.trim() !== "");
   const own = limit === undefined ? eligible : eligible.slice(0, limit);
   if (own.length < TITLE_MIN_SUBJECTS) return null;
   return {
