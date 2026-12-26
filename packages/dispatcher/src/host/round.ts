@@ -98,15 +98,17 @@ function recordedFindings(body: string): readonly string[] {
 }
 
 /** A text in pieces that each fit one comment of the snapshot, with every line
- * that fits one whole. GitHub's limit
- * on a comment keeps them well below the most comments a thread may have. */
+ * that fits one whole. GitHub's limit on a comment keeps them well below the
+ * most comments a thread may have. */
 function pieces(text: string): readonly string[] {
   const parts: string[] = [];
   let part = "";
   const chunks = text
     .split(/(?<=\n)/)
     .flatMap((line) =>
-      line.length <= BODY_LIMIT ? line : (line.match(/[\s\S]{1,4000}/gu) ?? []),
+      line.trimEnd().length <= BODY_LIMIT
+        ? line
+        : (line.match(/[\s\S]{1,4000}/gu) ?? []),
     );
   for (const chunk of chunks) {
     if (part && part.length + chunk.length > BODY_LIMIT) {

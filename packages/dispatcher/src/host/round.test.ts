@@ -259,23 +259,27 @@ test("a reviewer's summary is read whole, without what a reader does not see", a
 });
 
 test("a severe finding of the record stays whole in one comment", async () => {
-  const said = [3_000, 7_500, 300].map((length) => "x".repeat(length));
-  const body = encoded(
-    said.map((comment, at) => ({ ...held, fingerprint: `f${at}`, comment })),
-  );
   const { pullRequest } = thread([]);
-  const [summary] =
-    (
-      await read(asks(1), [
-        { id: "thread-1", pullRequest, ...comment(`Seen.\n${body}`) },
-      ])
-    ).threads ?? [];
-  const lines = summary?.comments?.flatMap((one) => one.body.split("\n")) ?? [];
-  expect(
-    lines
-      .filter((line) => line.startsWith("{"))
-      .map((line) => JSON.parse(line).comment),
-  ).toEqual(said);
+  const linesOf = async (said: readonly string[]) => {
+    const body = encoded(
+      said.map((comment, at) => ({ ...held, fingerprint: `f${at}`, comment })),
+    );
+    const summary = {
+      id: "thread-1",
+      pullRequest,
+      ...comment(`Seen.\n${body}`),
+    };
+    const { threads } = await read(asks(1), [summary]);
+    return (threads?.[0]?.comments ?? [])
+      .flatMap((one) => one.body.split("\n"))
+      .filter((line) => line.startsWith("{"));
+  };
+  const [empty = ""] = await linesOf(["x"]);
+  const longest = 8_192 - empty.length + 1;
+  const said = [3_000, 7_500, longest, 300].map((length) => "x".repeat(length));
+  const lines = await linesOf(said);
+  expect(lines.map((line) => JSON.parse(line).comment)).toEqual(said);
+  expect(lines[2]).toHaveLength(8_192);
 });
 
 test("a commenter who writes Jig's note for a summary only writes a comment", async () => {
