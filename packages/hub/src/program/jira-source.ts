@@ -13,7 +13,7 @@ import { createLinearIssueLister } from "../intake/linear-listing.ts";
 import type { SourceScope } from "../intake/index.ts";
 import type { TrackerIssueSource } from "./issue-offers.ts";
 import { followJiraAccess } from "./jira-access.ts";
-import { KEYS } from "./source-breakers.ts";
+import { jiraKeys } from "./source-breakers.ts";
 import {
   jiraBase,
   jiraInstanceId,
@@ -55,6 +55,7 @@ export function buildJiraSource({
 }) {
   const { jira } = config;
   if (!jira) return NO_SITE;
+  const keys = jiraKeys(jira);
   const { limit, background, delivery, polling } = trackerShares(jira);
   const base = jiraBase(jira);
   const sourceInstanceId = jiraInstanceId(jira);
@@ -62,7 +63,7 @@ export function buildJiraSource({
   const transport = createRestTransport({
     ...http,
     fetch: access.watch(http.fetch),
-    key: KEYS.jira,
+    key: keys.all,
     base,
     probePath: JIRA_PROFILE_PATH,
     authorization() {
@@ -74,7 +75,7 @@ export function buildJiraSource({
   });
   const source = {
     governed,
-    key: KEYS.jira,
+    key: keys.all,
     scope,
     transport: transport.send,
     quotaResetAtMs: transport.quotaResetAtMs,
@@ -82,9 +83,9 @@ export function buildJiraSource({
   };
   const reader = createJiraReader({
     ...source,
-    ...(background < limit ? { backgroundBudgetKey: KEYS.jiraBackground } : {}),
-    ...(polling > 0 ? { pollingBudgetKey: KEYS.jiraPolling } : {}),
-    ...(delivery > 0 ? { deliveryBudgetKey: KEYS.jiraDelivery } : {}),
+    ...(background < limit ? { backgroundBudgetKey: keys.background } : {}),
+    ...(polling > 0 ? { pollingBudgetKey: keys.polling } : {}),
+    ...(delivery > 0 ? { deliveryBudgetKey: keys.delivery } : {}),
     sourceInstanceId,
     projects: jira.projects,
     siteRead: access.siteRead,
@@ -120,6 +121,6 @@ export function buildJiraSource({
     readers: [reader],
     issues,
     lister,
-    checks: [[KEYS.jira, transport.probe]] as const,
+    checks: [[keys.all, transport.probe]] as const,
   };
 }
