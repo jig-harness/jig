@@ -546,55 +546,68 @@ describe.skipIf(
     expect(help.stdout).not.toContain("ask the tools it starts not to");
   }, 240_000);
 
-  test("leaves any drive.codex_pass_args untested and prints no argument values", async () => {
-    const m = makeMachine(suite, "pass-reach-codex-args");
-    await installMachine(suite, m, suite.release);
-    mkdirSync(join(m.home, ".ssh"));
-    const doctor = () =>
-      runAs(suite, m, programOf(m), ["doctor", "--json"], {}, m.work);
-    const before = await doctor();
-    for (const [label, drive, forbidden] of [
-      [
-        "sandbox + invalid flag",
-        {
-          codex_pass_args: [
-            "--sandbox",
-            "danger-full-access",
-            "--jig-fixture-invalid-option",
-          ],
-        },
-        ["--sandbox", "danger-full-access", "--jig-fixture-invalid-option"],
-      ],
-      [
-        "bypass + value-shaped-like-sandbox",
-        {
-          codex_bypass: true,
-          codex_pass_args: [
-            "-o",
-            "--sandbox=danger-full-access",
-            "-c",
-            `fixture_key=${PLANTED}`,
-          ],
-        },
-        ["--sandbox=danger-full-access", "fixture_key", PLANTED],
-      ],
-    ] as const) {
+  test.each([
+    [
+      "sandbox-with-invalid",
+      {
+        codex_pass_args: [
+          "--sandbox",
+          "danger-full-access",
+          "--jig-fixture-invalid-option",
+        ],
+      },
+      ["--sandbox", "danger-full-access", "--jig-fixture-invalid-option"],
+    ],
+    [
+      "value-looks-like-sandbox",
+      { codex_pass_args: ["-o", "--sandbox=danger-full-access"] },
+      ["--sandbox=danger-full-access"],
+    ],
+    [
+      "bypass-with-config",
+      {
+        codex_bypass: true,
+        codex_pass_args: ["-c", `fixture_key=${PLANTED}`],
+      },
+      ["fixture_key", PLANTED],
+    ],
+  ] as const)(
+    "reports untested Codex place reach independently of credential names: %s",
+    async (label, drive, forbidden) => {
+      const m = makeMachine(suite, `pass-reach-${label}`);
+      await installMachine(suite, m, suite.release);
+      mkdirSync(join(m.home, ".ssh"));
+      const doctor = () =>
+        runAs(
+          suite,
+          m,
+          programOf(m),
+          ["doctor", "--offline", "--json"],
+          { EXAMPLE_API_TOKEN: PLANTED },
+          m.work,
+        );
+      const before = await doctor();
       writeFileSync(
         join(m.jigHome, "jig.yaml"),
         `drive: ${JSON.stringify(drive)}\n`,
       );
       const untried = await doctor();
       expectSpawnExit(untried, before.exitCode, `doctor with ${label}`);
-      for (const secret of forbidden)
+      for (const secret of [...forbidden, PLANTED])
         expect(untried.stdout + untried.stderr).not.toContain(secret);
-      const untriedChecks = (JSON.parse(untried.stdout) as { checks: Check[] })
-        .checks;
-      const places = untriedChecks.find((c) => c.id === "pass:codex:places");
-      expect(places?.status).toBe("skip");
-      expect(places?.detail).toStartWith("could not be tested: ");
-      expect(places?.detail).toContain(
-        "drive.codex_pass_args was not tried against Codex",
-      );
-    }
-  }, 240_000);
+      const { checks } = JSON.parse(untried.stdout) as { checks: Check[] };
+      const of = (id: string) => checks.find((check) => check.id === id);
+      expect(of("pass:codex:places")).toMatchObject({
+        status: "skip",
+        detail: expect.stringMatching(
+          /^could not be tested: .*drive\.codex_pass_args was not tried against Codex/,
+        ),
+      });
+      expect(of("pass:codex:environment")).toMatchObject({
+        status: "warn",
+        detail: "reachable: EXAMPLE_API_TOKEN",
+      });
+    },
+    240_000,
+  );
 });
