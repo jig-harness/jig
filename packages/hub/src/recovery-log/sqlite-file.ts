@@ -31,6 +31,7 @@ import fileSchema from "./sqlite.sql" with { type: "text" };
 import {
   buildCopyFromSource,
   type CopySupport,
+  entriesAreWhole,
   reconcileCopyOnOpen,
   syncSqliteRecoveryCopyWith,
 } from "./sqlite-copy.ts";
@@ -273,14 +274,20 @@ function closeAll(closes: readonly (() => void)[]) {
     }
 }
 
-/** Whether a file is no log at all: SQLite says that it is damaged, or it is
- * empty or of another format. A file that cannot be read just now throws. */
-function isUnusable(path: string): boolean {
+/** Whether a file is no log at all: SQLite says that it is damaged, it is empty
+ * or of another format, or `holds` refuses what is in it. A file that cannot be
+ * read just now throws. */
+function isUnusable(
+  path: string,
+  holds: (db: Database) => boolean = () => true,
+): boolean {
   try {
     using db = new Database(path, { readonly: true });
     db.run(LOCK_WAIT);
+    db.run("BEGIN");
     verifyFormat(db, path);
-    return db.query("PRAGMA integrity_check(1)").values()[0]?.[0] !== "ok";
+    const [found] = db.query("PRAGMA integrity_check(1)").values();
+    return found?.[0] !== "ok" || !holds(db);
   } catch (error) {
     if (faultOf(error, path).code === "log-invalid") return true;
     throw error;
@@ -288,20 +295,19 @@ function isUnusable(path: string): boolean {
 }
 
 /** Why the copy of a log that opened was refused. An error of SQLite while the
- * two are compared does not say which of them it met. A fault that names the log
- * does, and stands. This reads the copy once more, and the log only if the copy
- * is unusable. */
+ * two are compared does not say which of them it met. The operator is told to
+ * make the copy again from the log, so every entry of the log is checked first.
+ * This reads the copy once more, and the log only if the copy is unusable. */
 function faultBesideLog(
-  error: unknown,
   fault: RecoveryLogFault,
   path: string,
   copyPath: string,
 ): RecoveryLogFault {
-  if (error instanceof RecoveryLogFault && error.path === path) return fault;
   if (fault.code !== "log-invalid" && fault.code !== "log-replaced")
     return fault;
   try {
-    return isUnusable(copyPath) && !isUnusable(path)
+    return isUnusable(copyPath) &&
+      !isUnusable(path, (db) => entriesAreWhole(db, path))
       ? new UnusableCopy(copyPath, fault)
       : fault;
   } catch {
@@ -325,7 +331,7 @@ function connectBoth(given: string, copyGiven: string | undefined) {
     };
   };
   let at = given;
-  let explain = (error: unknown, at: string) => faultOf(error, at);
+  let besideLog = (fault: RecoveryLogFault) => fault;
   try {
     const path = locate(given);
     at = path;
@@ -335,8 +341,7 @@ function connectBoth(given: string, copyGiven: string | undefined) {
     const copyPath = locate(copyGiven);
     at = copyPath;
     if (copyPath === path) throw new RecoveryLogFault("log-replaced", copyPath);
-    explain = (error, at) =>
-      faultBesideLog(error, faultOf(error, at), path, copyPath);
+    besideLog = (fault) => faultBesideLog(fault, path, copyPath);
     const copy = open(copyPath);
     at = path;
     const { needsFold } = reconcileCopyOnOpen(log.db, copy.db, path, copyPath, {
@@ -346,7 +351,7 @@ function connectBoth(given: string, copyGiven: string | undefined) {
     return { log, copy, needsFold };
   } catch (error) {
     closeAll(closes);
-    throw explain(error, at);
+    throw besideLog(faultOf(error, at));
   }
 }
 

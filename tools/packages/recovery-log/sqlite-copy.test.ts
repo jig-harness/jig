@@ -276,40 +276,50 @@ test.each([
   },
 );
 
-test("a log whose entries are invalid is named, also beside a damaged copy", async () => {
-  const append = async (opId: string) => {
-    using log = openSqliteRecoveryLog(path, { copyPath });
-    const next = entry(opId, await readHead(log));
-    expect(await log.append(next)).toMatchObject({ ok: true });
-  };
-  await append("first");
-  save("copy-before", copyPath);
-  await append("second");
-  restore("copy-before", copyPath);
-  {
-    using primary = new Database(path);
-    primary.run("UPDATE anchor_head SET seq=3 WHERE p='work'");
-  }
-  noteChanged(path);
-  // A page that belongs to nothing. Only SQLite's own check meets it.
-  const bytes = readFileSync(copyPath);
-  bytes.writeUInt32BE(bytes.readUInt32BE(28) + 1, 28);
-  writeFileSync(copyPath, Buffer.concat([bytes, Buffer.alloc(4096)]));
-  noteChanged(copyPath);
-  {
-    using copy = new Database(copyPath, { readonly: true });
-    const found = copy.query("PRAGMA integrity_check").values()[0]?.[0];
-    expect(found).toContain("never used");
-  }
-  let refusal: unknown;
-  try {
-    openSqliteRecoveryLog(path, { copyPath })[Symbol.dispose]();
-  } catch (error) {
-    refusal = error;
-  }
-  expect(refusal).toMatchObject({ code: "log-invalid", path });
-  expect(refusal).not.toBeInstanceOf(UnusableCopy);
-});
+test.each([
+  ["copy that reads well", "log"],
+  ["copy that cannot be opened", "copy"],
+])(
+  "a log with invalid entries is never called whole beside a damaged %s",
+  async (_, named) => {
+    const append = async (opId: string) => {
+      using log = openSqliteRecoveryLog(path, { copyPath });
+      const next = entry(opId, await readHead(log));
+      expect(await log.append(next)).toMatchObject({ ok: true });
+    };
+    await append("first");
+    save("copy-before", copyPath);
+    await append("second");
+    restore("copy-before", copyPath);
+    {
+      using primary = new Database(path);
+      primary.run("UPDATE anchor_head SET seq=3 WHERE p='work'");
+    }
+    noteChanged(path);
+    if (named === "copy") writeFileSync(copyPath, "damaged".repeat(1000));
+    else {
+      // A page that belongs to nothing. Only SQLite's own check meets it.
+      const bytes = readFileSync(copyPath);
+      bytes.writeUInt32BE(bytes.readUInt32BE(28) + 1, 28);
+      writeFileSync(copyPath, Buffer.concat([bytes, Buffer.alloc(4096)]));
+      using copy = new Database(copyPath, { readonly: true });
+      const found = copy.query("PRAGMA integrity_check").values()[0]?.[0];
+      expect(found).toContain("never used");
+    }
+    noteChanged(copyPath);
+    let refusal: unknown;
+    try {
+      openSqliteRecoveryLog(path, { copyPath })[Symbol.dispose]();
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toMatchObject({
+      code: "log-invalid",
+      path: named === "copy" ? copyPath : path,
+    });
+    expect(refusal).not.toBeInstanceOf(UnusableCopy);
+  },
+);
 
 test("a copy that was put back from an older one is refused as replaced, not as damaged", async () => {
   const older = join(directory, "older.sqlite");

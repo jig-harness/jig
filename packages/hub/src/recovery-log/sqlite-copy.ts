@@ -776,6 +776,14 @@ function compareCopySnapshots(
   return prefix.fence;
 }
 
+/** Whether every entry of a log follows from the one before it, up to the heads
+ * that the log names. */
+export function entriesAreWhole(db: Database, path: string): boolean {
+  const { fence } = readSingleCoordinator(db, path);
+  const heads = readHeadsMap(db, fence.instanceId);
+  return Boolean(heads && validCopySuffix(db, fence, new Map(), heads));
+}
+
 /** Compare WAL snapshots without holding write locks. When their counters
  * differ, take the writer's locks in primary-then-copy order and recheck the
  * counters before acting. A commit between the snapshots can look like lag. */
