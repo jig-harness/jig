@@ -116,8 +116,7 @@ names that the repository lacks, declared values the
 repository contradicts, tracker labels that the label taxonomy
 (`issue_tracker.taxonomy`, or `label-taxonomy.yaml` when that is unset) does
 not define, a `review.taxonomy.types` that differs from that taxonomy
-(`taxonomy:<field>`), a repository that keeps issue facets on its tracker and
-runs no weekly sweep for issues filed without them
+(`taxonomy:<field>`), `do_item.agents.labels` or `do_item.agents.catalog` out of parity with its agent labels, a repository that keeps issue facets on its tracker and runs no weekly sweep for issues filed without them
 (`suggestion:issue_tracker.sweep`), a comment-only scheduled sweep without
 `--position <file>` to reach issues past the read cap
 (`suggestion:issue_tracker.sweep.position`), workflow steps that open pull requests

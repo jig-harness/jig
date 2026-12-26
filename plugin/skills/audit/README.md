@@ -30,7 +30,9 @@ added since, and it does not repeat a recommendation the team declined.
    pool issue-type scope (one estimate request each, which the transport may resend after a transient failure, given a few seconds before the
    counts are reported unchecked), declared values the repository contradicts (`stacking: none` with
    stacked pull requests open), tracker labels its label taxonomy does not
-   define, a comment-only scheduled sweep missing `--position <file>` (so
+   define, `do_item.agents.labels` or `do_item.agents.catalog` disagreeing
+   with the taxonomy's agent labels, a comment-only scheduled sweep missing
+   `--position <file>` (so
    issues past the read cap are never reached), and settings its shape suggests. It also reports what a run
    would trip over: a checkout behind its integration branch, a leftover
    `groundwork` configuration, `.context/` not ignored, a tracker command

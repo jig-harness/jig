@@ -67,10 +67,11 @@ interface Taxonomy {
   labels: Set<string>;
   /** The group labels alone: the only labels a size can be. */
   groupLabels: Set<string>;
-  /** The categories, each with its id, prefix, open pattern (`null` = closed), and whether it is field-only. */
+  /** The categories, each with its id, prefix, closed labels, open pattern (`null` = closed), and whether it is field-only. */
   categories: {
     id: string;
     prefix: string;
+    labels: string[];
     open: RegExp | null;
     fieldOnly: boolean;
   }[];
@@ -154,14 +155,17 @@ function parseTaxonomy(root: string, path: string): Taxonomy {
       typeof category.id === "string" && category.id.trim() !== ""
         ? category.id.trim()
         : prefix;
+    const categoryLabels = [...ids(category.labels, "categories.labels")].map(
+      (label) => `${prefix}${label}`,
+    );
     prefixed.push({
       id,
       prefix,
+      labels: categoryLabels,
       open: openPattern(category.open, prefix),
       fieldOnly: category.field_only === true,
     });
-    for (const id of ids(category.labels, "categories.labels"))
-      labels.add(`${prefix}${id}`);
+    for (const label of categoryLabels) labels.add(label);
   }
   return {
     types: ids(parsed.types, "types", true),
@@ -378,6 +382,72 @@ function typeCopyFindings(
       message: `review.taxonomy.types differs from the types in ${path} (${sides.join("; ")})`,
     },
   ];
+}
+
+/**
+ * Parity between the routing that maps issue labels to agents
+ * (`do_item.agents.labels`) and the taxonomy's agent family (the category
+ * whose prefix is `agent:`, else the one whose id is `agent`).
+ *
+ * A routing key the taxonomy does not declare in that family can never be
+ * carried by an issue it files; a label of the family left out of
+ * `do_item.agents.labels` routes nothing to its agent; and an agent named in
+ * `do_item.agents.catalog` must have its `<prefix><name>` label declared in
+ * the family. Each mismatch names the side that lacks the label.
+ */
+function agentLabelFindings(
+  config: Record<string, unknown>,
+  taxonomy: Taxonomy,
+  path: string,
+): Finding[] {
+  const family =
+    taxonomy.categories.find((c) => c.prefix === "agent:") ??
+    taxonomy.categories.find((c) => c.id === "agent");
+  const rawLabels = at(config, "do_item.agents.labels");
+  const rawCatalog = at(config, "do_item.agents.catalog");
+  const configured = isMapping(rawLabels) ? Object.keys(rawLabels) : [];
+  const catalog = isMapping(rawCatalog) ? Object.keys(rawCatalog) : [];
+  if (family === undefined && configured.length === 0 && catalog.length === 0)
+    return [];
+  const prefix = family?.prefix ?? "agent:";
+  const inFamily = (label: string) => {
+    if (family === undefined) return false;
+    if (family.labels.includes(label)) return true;
+    if (!label.startsWith(prefix)) return false;
+    const slug = label.slice(prefix.length);
+    return slug !== "" && (family.open?.test(slug) ?? false);
+  };
+  const findings: Finding[] = [];
+  const onlyConfig = configured.filter((label) => !inFamily(label));
+  const onlyTaxonomy = (family?.labels ?? []).filter(
+    (label) => !configured.includes(label),
+  );
+  if (onlyConfig.length || onlyTaxonomy.length) {
+    const sides = [
+      onlyConfig.length ? `not in ${path}: ${onlyConfig.join(", ")}` : "",
+      onlyTaxonomy.length
+        ? `missing from do_item.agents.labels: ${onlyTaxonomy.join(", ")}`
+        : "",
+    ].filter(Boolean);
+    findings.push({
+      id: "taxonomy:do_item.agents.labels",
+      severity: "warning",
+      message: `do_item.agents.labels differs from the agent labels in ${path} (${sides.join("; ")})`,
+    });
+  }
+  const unknownCatalog = catalog
+    .map((key) => ({
+      key,
+      label: key.startsWith(prefix) ? key : `${prefix}${key}`,
+    }))
+    .filter(({ label }) => !inFamily(label));
+  if (unknownCatalog.length)
+    findings.push({
+      id: "taxonomy:do_item.agents.catalog",
+      severity: "warning",
+      message: `do_item.agents.catalog names ${unknownCatalog.map((c) => c.key).join(", ")}, whose agent labels ${unknownCatalog.map((c) => c.label).join(", ")} ${path} does not declare`,
+    });
+  return findings;
 }
 
 /** Exact field-store match for a configured Jira `field_labels` key (no case-folding). */
@@ -633,5 +703,6 @@ function checkAgainst(
   return [
     ...labelFindings(config, taxonomy, path),
     ...typeCopyFindings(config, taxonomy, path),
+    ...agentLabelFindings(config, taxonomy, path),
   ];
 }
