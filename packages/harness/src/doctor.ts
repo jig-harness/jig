@@ -17,6 +17,7 @@ import {
   readRecord,
   toolDrift,
 } from "./installed.ts";
+import { passReachChecks } from "./pass-reach.ts";
 import { EXIT, REINSTALL } from "./refusal.ts";
 
 const label = { pass: "pass", fail: "FAIL", skip: "skip", warn: "WARN" };
@@ -31,6 +32,14 @@ const skip = (id: string, detail: string): DoctorCheck => ({
   detail,
 });
 
+/** The last line when nothing failed: a warning is not a pass, so each is named. */
+function passedLine(checks: readonly DoctorCheck[]): string {
+  const warned = checks.filter((check) => check.status === "warn");
+  return warned.length === 0
+    ? "Every check passes."
+    : `No check fails; warnings: ${warned.map((check) => check.id).join(", ")}.`;
+}
+
 /** Whether a failed check means the installed set is not the tested one. */
 const concernsInstalledSet = (check: DoctorCheck): boolean =>
   check.status === "fail" &&
@@ -43,6 +52,7 @@ function toolChecks(
   at: Place,
   installed: Installed | undefined,
   why: string,
+  offline: boolean,
 ): DoctorCheck[] {
   if (installed === undefined) {
     const record = readRecord(at.recordPath, at.caller);
@@ -65,7 +75,7 @@ function toolChecks(
       program,
       program.status === "fail"
         ? skip(`plugin:${tool.id}`, `${tool.program} does not verify`)
-        : pluginCheck(tool, installed),
+        : pluginCheck(tool, installed, offline),
     ];
   });
 }
@@ -76,8 +86,12 @@ const verifiedPluginRoot = (installed: Installed | undefined): string | null =>
     (tool) => toolDrift(installed.manifest, tool) === undefined,
   )?.pluginRoot ?? null;
 
-/** Every check, in order: the installed set, the command, collection, then the repository's configuration fit. */
-async function checksOf(at: Place, home: string): Promise<DoctorCheck[]> {
+/** Every check, in order: the installed set, the command, what a drive's pass can reach, collection, then the repository's configuration fit. */
+async function checksOf(
+  at: Place,
+  home: string,
+  offline: boolean,
+): Promise<DoctorCheck[]> {
   const read = readInstalled(at);
   const installed = read.ok ? read.value : undefined;
   const harness: DoctorCheck = read.ok
@@ -93,21 +107,22 @@ async function checksOf(at: Place, home: string): Promise<DoctorCheck[]> {
         fix: REINSTALL_FIX,
       };
   const why = "the installed harness does not verify";
-  const tools = toolChecks(at, installed, why);
+  const tools = toolChecks(at, installed, why, offline);
   const claude = tools.find((check) => check.id === "program:claude-code");
   return [
     harness,
     ...tools,
     ...(installed === undefined
-      ? ["plugin:claude:scopes", "bun", "command", "codex-hook"].map((id) =>
-          skip(id, why),
+      ? ["plugin:claude:scopes", "bun", "command", "codex-hook", "pass:*"].map(
+          (id) => skip(id, why),
         )
       : [
           claude?.status === "fail"
             ? skip("plugin:claude:scopes", "claude-code does not verify")
-            : scopesCheck(installed.record),
+            : scopesCheck(installed.record, offline),
           ...commandChecks(home, installed.record),
           hookCheck(home, installed.record),
+          ...(await passReachChecks(installed.record, { offline })),
         ]),
     ...(await gcChecks(await gcStatus(), installed?.record.harness.path)),
     await configFitCheck(verifiedPluginRoot(installed)),
@@ -116,11 +131,11 @@ async function checksOf(at: Place, home: string): Promise<DoctorCheck[]> {
 
 /** Runs `jig doctor`: 0 when every check passes, 4 when the installed set is not the tested one, 1 when only other checks fail. */
 export async function doctorMain(
-  args: { json: boolean; components?: readonly string[] },
+  args: { json: boolean; offline: boolean; components?: readonly string[] },
   at: Place,
 ): Promise<number> {
   const home = dirname(dirname(at.recordPath));
-  const all = await checksOf(at, home);
+  const all = await checksOf(at, home, args.offline);
   const selected = args.components ?? [];
   const checks =
     selected.length === 0
@@ -138,7 +153,7 @@ export async function doctorMain(
     for (const check of checks) console.log(formatCheck(check));
     console.log(
       failed.length === 0
-        ? "Every check passes."
+        ? passedLine(checks)
         : `Failing: ${failed.map((check) => check.id).join(", ")}.`,
     );
   }
