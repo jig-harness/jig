@@ -961,8 +961,17 @@ enforces its rules then, so the
   A kill or a power cut during the change therefore does not look like a copy.
   The note then holds how many changes the file had counted before, so an older
   copy is still refused.
+- A stop only records the end of the run. The first write of the next run moves
+  the write-ahead log into the main file, so short runs don't add up. So does a
+  serving Hub, once that log passes 4 MiB.
+- The end of the run enters the log beside the database's last commit, before
+  either is on the disk. A stop that is killed while it waits for the disk has
+  therefore ended cleanly. After a power cut the log can count one commit that
+  the database lost. That commit is empty, and `<databasePath>-run` still holds
+  the count before it, so the start accepts the database.
 - A purge overwrites the evidence and empties the write-ahead log. While
-  another process reads the log, the next write after it ends does that.
+  another process reads the log, the next write after it ends does that, or the
+  stop.
 - A network file system, another owner, a mode that lets others in and a
   directory in which others can write are refused. A full disk and a failed
   write stop the Hub.

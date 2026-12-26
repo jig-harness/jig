@@ -161,7 +161,14 @@ export function isLastRun(
   if (fence < last) return false;
   if (!recorded) return true;
   if (recorded.stoppedCommits !== null)
-    return commits === recorded.stoppedCommits;
+    // A power cut during a stop can keep its number in the log and lose the
+    // empty commit it counts. The file has that number only after the commit.
+    return (
+      commits === recorded.stoppedCommits ||
+      (commits === recorded.stoppedCommits - 1 &&
+        before?.fence === fence &&
+        before.commits === commits)
+    );
   // A Hub that still serves may commit between these reads.
   const after = readRun(databasePath);
   return (
@@ -314,10 +321,11 @@ export function runCommits(
     /** Commit while the Hub serves. Readers see the commit when `committed`
      * runs, in the caller's turn. The promise keeps the order of the flushes,
      * the database and then the run file, and whoever asked for the decision
-     * hears of it only after both. The caller starts no other commit before. */
-    async commitServing(committed?: () => void) {
+     * hears of it only after both. The caller starts no other commit before.
+     * The commit that ends a run leaves a full log to the next start. */
+    async commitServing(committed?: (commits: number) => void, ends = false) {
       const next = observeLoopPass("storage.local-commit", commitCounted);
-      committed?.();
+      committed?.(next.commits);
       await wal.flush("storage.local-flush");
       try {
         await overwriteFlushed(
@@ -329,7 +337,7 @@ export function runCommits(
         // The commit stands, and at worst the start after a crash asks for a
         // restore.
       }
-      foldFull(next);
+      if (!ends) foldFull(next);
       return next.commits;
     },
     /** Fold a full log between two commits. */
