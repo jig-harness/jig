@@ -534,6 +534,8 @@ export function gitHubTracker(client: Client): Tracker {
       (patch.removeLabels ?? []).length > 0 ||
       patch.facetLabels !== undefined ||
       patch.priority !== undefined ||
+      patch.type !== undefined ||
+      patch.size !== undefined ||
       patch.project !== undefined ||
       client.facets.touches(patch)
     );
@@ -978,5 +980,15 @@ export function gitHubTracker(client: Client): Tracker {
       return true;
     },
   };
-  return withFacets(tracker, client.facetSlots, client.facets.own);
+  const wrapped = withFacets(tracker, client.facetSlots, client.facets.own);
+  return {
+    ...wrapped,
+    async updateIssue(key, patch, signal) {
+      signal?.throwIfAborted();
+      checkPatch(key, patch);
+      if (touchesRepositoryNames(patch))
+        refuseForeign(key, "labels, priority, type, size or project");
+      return wrapped.updateIssue(key, patch, signal);
+    },
+  };
 }
