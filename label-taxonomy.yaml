@@ -161,7 +161,8 @@ categories:
         notes: >-
           Routine hosted-Hub hardening item cleared for unattended Hub pickup.
           Given by hand only to routine hardening issues. Never apply to an
-          epic (sub-issues inherit it), nor to an issue about security,
+          epic (sub-issues inherit it in Hub priority matching), nor to an
+          issue about security,
           sign-in, rights, storage, workflows, releases, or one that needs a
           person.
 
