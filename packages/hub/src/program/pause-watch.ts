@@ -74,7 +74,7 @@ export const LONGEST_PROOF_MS = 15 * 60_000;
 const SETTLES: ReadonlySet<string> = new Set(["storage-error", "unavailable"]);
 
 /** A fault that lasts longer than this does not pass without a person. */
-export const LONGEST_FAULT_MS = 60 * 60_000;
+const LONGEST_FAULT_MS = 60 * 60_000;
 
 /** How SQLite, the kernel and PostgreSQL say that a disk is full. */
 const FULL: ReadonlySet<string> = new Set([
@@ -126,17 +126,16 @@ export async function holdFullStart(
     readonly requireRoom: () => void;
   },
 ): Promise<void> {
-  let met = triedWith(error);
-  if (met.needs === "nothing")
+  const { code = "storage-error", ...met } = triedWith(error);
+  let { needs, problem } = met;
+  if (needs === "nothing")
     try {
       requireRoom();
     } catch (cause) {
-      met = { ...triedWith(cause), code: met.code };
+      ({ needs, problem } = triedWith(cause));
     }
-  if (met.needs !== "room") return;
-  const sinceMs = clock.wallMs();
-  const cause = met.code ?? "storage-error";
-  onReport({ sinceMs, cause, needs: "room" }, met.problem);
+  if (needs !== "room") return;
+  onReport({ sinceMs: clock.wallMs(), cause: code, needs }, problem);
   const ranMs = clock.monotonicMs() - startedAtMs;
   await clock.sleep(Math.max(0, LEAST_RUN_MS - ranMs));
 }
