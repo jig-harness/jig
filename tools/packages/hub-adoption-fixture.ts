@@ -7,17 +7,27 @@ import {
   logAdoption,
 } from "../../packages/hub/src/program/adoptions.ts";
 import { createTakeOver } from "../../packages/hub/src/program/take-over.ts";
-import { FOREIGN_REPO_ID, REPO_ID } from "./hub-intake-fixture.ts";
 import {
+  FOREIGN_REPO_ID,
+  OWNER_ID,
+  REPO_ID,
+  TEAM,
+  WORKSPACE,
+} from "./hub-intake-fixture.ts";
+import {
+  list,
   PULL,
   pullAnswer,
   pullsAnswer,
   REPOSITORY,
+  success,
 } from "./hub-read-fixture.ts";
 import {
+  merged,
   openTakeover,
   PULL_WORK,
   REPO,
+  show,
   type Shown,
 } from "./hub-takeover-fixture.ts";
 
@@ -36,9 +46,16 @@ export const OTHER_REPO = "example-owner/ungranted";
 export async function openAdoption(
   takeOverAuthors: readonly string[] = AUTHORS,
   secondRepository = false,
+  /** The repository of the issues of a Linear team that serves this one. */
+  linearRepository?: string,
 ) {
+  const teamRepositories =
+    linearRepository === undefined
+      ? undefined
+      : new Map([[TEAM, linearRepository]]);
   const on = await openTakeover({
     takeOverAuthors,
+    ...(teamRepositories ? { teamRepositories } : {}),
     ...(secondRepository
       ? {
           repositories: [
@@ -55,9 +72,18 @@ export async function openAdoption(
     wallMs: on.scratch.clock.now,
     sleep: () => Promise.resolve("elapsed" as const),
   };
-  const source = secondRepository
-    ? { ...on.source, repositories: [...on.source.repositories, OTHER] }
-    : on.source;
+  const linear = teamRepositories && {
+    organizationId: WORKSPACE,
+    teams: [{ teamId: TEAM, repository: REPOSITORY }],
+    issueNumbered: on.reads.linear.issueNumbered,
+  };
+  const source = {
+    ...on.source,
+    ...(linear ? { linear } : {}),
+    ...(secondRepository
+      ? { repositories: [...on.source.repositories, OTHER] }
+      : {}),
+  };
   on.reads.answer("JigMergedPulls", () => pullsAnswer([]));
   function adoptions() {
     const storage = on.store();
@@ -90,6 +116,9 @@ export async function openAdoption(
       await on.read(shown);
       await look(never);
     },
+    /** The labels of the team's issues send them to this repository now. */
+    routesTo: (repositoryId: string) =>
+      teamRepositories?.set(TEAM, repositoryId),
     isTaken: () => on.store().isTakenOver(PULL_WORK),
     /** The host asks to launch the follow-up it claimed. */
     reserveLaunch(
@@ -124,3 +153,31 @@ export async function openAdoption(
 }
 
 export type Adoption = Awaited<ReturnType<typeof openAdoption>>;
+
+/** A listed author's pull request, merged at this time. */
+export function botMerge(mergedAt: string) {
+  return {
+    ...BOT,
+    ...merged,
+    mergedAt,
+    mergeCommit: {
+      ...merged.mergeCommit,
+      parents: list([{ oid: "d".repeat(40) }]),
+    },
+  };
+}
+
+/** The merged listing answers with this one merge from now on. */
+export function listsMerge(on: Adoption, more: Record<string, unknown>) {
+  on.reads.answer("JigMergedPulls", () =>
+    success({
+      repository: {
+        databaseId: REPO_ID,
+        owner: { databaseId: OWNER_ID },
+        pullRequests: list([{ number: 7, ...more }]),
+      },
+    }),
+  );
+  on.reads.answer("JigPull", () => pullAnswer(more));
+  show(on.reads, { more });
+}
