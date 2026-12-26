@@ -24,7 +24,8 @@ const env = Object.fromEntries(
     ([key]) =>
       !(LEAKY_GIT_ENV as readonly string[]).includes(key.toUpperCase()) &&
       key !== "CI" &&
-      key !== "RATCHET_BASE",
+      key !== "RATCHET_BASE" &&
+      key !== "RATCHET_HISTORICAL",
   ),
 );
 

@@ -53,7 +53,13 @@ above the chosen limit from growing, including in test files.
     warnings, so promoting a rule to an error is not a loosening. When the
     base's own configuration cannot be measured for a counter the base's
     wiring already had, that is itself a loosening, since this check cannot
-    run; for a counter new in this change it is skipped;
+    run; for a counter new in this change it is skipped. The base is counted
+    once, for both, when the change's wiring and the base's call every command
+    `repeatable` with the same files, the base already has those files and the
+    head's configuration and support files (the same entries, permissions and
+    bytes, ignored files included, and no links), and every counter succeeded.
+    It is still counted twice when a command left the base's checkout changed,
+    whatever its wiring says;
   - *declared*: a rule, plugin, preset or compiler flag that a configuration
     file sets less strictly than the base did, and a rule named only to switch
     it off. This covers rules that have no findings to measure. An override
@@ -130,7 +136,7 @@ The configuration file (JSON, comments allowed) wires the commands:
 
 | Key | Meaning |
 |-----|---------|
-| `counters[]` | `{ name, format, command }` for `biome-json` (Biome's `--reporter=json`; every warning counts, plugin findings by the `<scope>/<name>:` prefix of their message) or `tsc` (`--pretty false` output, counted per error code); or `{ name, format: "grep", patterns, files? }` to count regular-expression matches in the repository's files. or `{ name, format: "file-lines", limit, files, exclude? }` to count excess physical lines in tracked and untracked source files. `limit` is a positive integer; `files` and `exclude` are regular expressions. Or `{ name, format: "json", command, per? }` for any counting command that prints `{"counts": {"<rule>": {"<file>": n}}}` and exits 0; other output, or another exit code, stops the gate. Measuring the merge base, the command runs with `RATCHET_HISTORICAL=1`, so it can measure inputs the base predates as no findings. `per: "file"` compares each file's count rather than the total; dropping it is a loosening. A json counter keeps its counts with no promotion to suggest, and its measured-loosening check compares rules by the names the command prints, per file when `per: "file"` is set, with a trailer naming the counter. Names are unique |
+| `counters[]` | `{ name, format, command }` for `biome-json` (Biome's `--reporter=json`; every warning counts, plugin findings by the `<scope>/<name>:` prefix of their message) or `tsc` (`--pretty false` output, counted per error code); or `{ name, format: "grep", patterns, files? }` to count regular-expression matches in the repository's files. or `{ name, format: "file-lines", limit, files, exclude? }` to count excess physical lines in tracked and untracked source files. `limit` is a positive integer; `files` and `exclude` are regular expressions. Or `{ name, format: "json", command, per? }` for any counting command that prints `{"counts": {"<rule>": {"<file>": n}}}` and exits 0; other output, or another exit code, stops the gate. Measuring the merge base, the command runs with `RATCHET_HISTORICAL=1`, so it can measure inputs the base predates as no findings. `per: "file"` compares each file's count rather than the total; dropping it is a loosening. `repeatable: ["<file>"]` on a command states that it counts the same on every run over the same files: it reads only their names, permissions and contents, never their times, and keeps nothing from one run to the next, so no cache and no server. The files it names pin the versions of the command's tools, such as a lockfile and a tool version file. The gate cannot check the statement from outside; without it, or when one of those files changed, the merge base is counted twice. It takes effect with the first change after the one that adds it, since a change cannot vouch for its own command. A json counter keeps its counts with no promotion to suggest, and its measured-loosening check compares rules by the names the command prints, per file when `per: "file"` is set, with a trailer naming the counter. Names are unique |
 | `configs[]` | `{ path, kind }` with `kind` `biome`, `tsconfig` or `fallow`: the files compared for loosening |
 | `support[]` | Further paths the head's configuration needs in the base tree (plugin directories, extended configs). Each is copied over the base, so the findings inside it are not compared. Paths in `configs[]` and `support[]` are relative, with forward slashes and no `.` or `..` segment; any other form is refused |
 
@@ -144,6 +150,7 @@ run by `bun run quality`.
 | `ratchet.ts` | The gate and comparison flow |
 | `ratchet-changed.ts`, `ratchet-changed.test.ts` | Changed-file measurement for local per-file counters (`--changed-only`) and its self-tests |
 | `ratchet-config.ts` | Configuration parsing and strictness comparisons |
+| `ratchet-base-once.ts`, `ratchet-base-once.test.ts` | When one count of the base serves for both configurations, and its self-tests |
 | `ratchet-common.ts`, `ratchet-types.ts` | Shared file readers and data contracts |
 | `ratchet-json.ts`, `ratchet-json.test.ts` | A counting command's JSON and what a changed command loses, and their self-tests: per-file growth fails where totals pass, a counter new in the change is measured with the head's command, unreadable output stops the gate, and dropping per-file comparison, a command that finds less, or one that moves findings to another file needs a trailer |
 | `ratchet-file-lines.ts` | Excess-line measurement |
