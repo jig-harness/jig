@@ -250,8 +250,13 @@ function keepRun(
       revision: row.revision,
       digest: contentDigest(row),
     })),
-    // What is left of a trimmed report no longer names its run.
-    ...trimmed.map((row) => ({ ...row, runId: named.runId })),
+    // What is left of a trimmed report counts for any run, until its day has
+    // expired. From then on it is only kept for the other report, and a report
+    // of another run says nothing against it.
+    ...trimmed.map((row) => ({
+      ...row,
+      runId: row.expired ? row.expired.run : named.runId,
+    })),
   ];
   const digest = contentDigest(named);
   if (known.some((report) => report.digest === digest)) return undefined;

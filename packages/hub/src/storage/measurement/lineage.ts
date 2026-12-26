@@ -15,6 +15,12 @@ import { evidenceChanged, progressOf, settleMonth } from "./publish.ts";
 /** How many unlinked rows one decision settles. */
 const BATCH = 100;
 
+/** What is left of a report whose own day has expired, while the other report
+ * of its attempt stays. It tells that one what it counted, and its own event
+ * which run it named. No walk over the lineage finds it, as if it were gone. */
+export const expiredLineage = (run: unknown, countedFor: unknown = []) =>
+  canonicalJson({ expired: { run: run ?? null }, countedFor });
+
 /** The lineage of a trimmed row: `{}` when it names no run and counted nothing
  * for another report. */
 export function lineageOf(

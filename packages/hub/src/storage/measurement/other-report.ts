@@ -81,9 +81,10 @@ function leftUnder(tx: Queries, row: Evidence): Known[] {
       const said = fields(lineage && parseStoredJson(lineage));
       // Rows from before the Hub kept lineage do not say which run it was.
       if (!said || said.unknown === true) return [];
+      const { run } = fields(said.expired) ?? said;
       return [
         {
-          runId: typeof said.run === "string" ? said.run : null,
+          runId: typeof run === "string" ? run : null,
           left: {
             boundary: storedBoundary(boundary),
             countedFor: Array.isArray(said.countedFor)

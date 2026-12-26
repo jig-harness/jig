@@ -4,7 +4,7 @@
 // reads are compared with it or later facts rest on it.
 import { type SQL, sql } from "drizzle-orm/sql";
 import type { Queries } from "../connection.ts";
-import { canonicalJson } from "../records.ts";
+import { canonicalJson, parseStoredJson } from "../records.ts";
 import {
   type BoundaryReader,
   boundaryKey,
@@ -19,11 +19,12 @@ import {
   countedOrder,
   countedSql,
   type Evidence,
+  fields,
   type MeasuredKind,
   newestSql,
   readEvidence,
 } from "./model.ts";
-import { lineageOf } from "./lineage.ts";
+import { expiredLineage, lineageOf } from "./lineage.ts";
 import { countedFor } from "./other-report.ts";
 import { horizons } from "./periods.ts";
 import { progressOf } from "./publish.ts";
@@ -168,7 +169,10 @@ function trimFacts(
         digest: contentDigest(fact),
         countedAtMs,
         disputed: isDisputed(fact),
-        lineage: lineageOf(fact, counted),
+        lineage:
+          countedAtMs >= dailyMs
+            ? lineageOf(fact, counted)
+            : expiredLineage(fact.runId, counted),
       });
     removeFact(tx, fact);
   }
@@ -283,8 +287,7 @@ const batchOf = (table: string, where: SQL) =>
     SELECT rowid FROM ${sql.raw(table)} WHERE ${where} LIMIT ${BATCH})`;
 
 /** Remove the totals that have had their time: days after 400 days and months
- * after 24 months. What is left of trimmed evidence goes with its day, or once
- * the reports of its attempt are gone. */
+ * after 24 months. What is left of trimmed evidence goes with its day. */
 export function expireTotals(tx: Queries, partition: string, nowMs: number) {
   const { dailyMs, monthlyMs } = horizons(nowMs);
   // A day stays until the total of its month holds it.
@@ -296,13 +299,39 @@ export function expireTotals(tx: Queries, partition: string, nowMs: number) {
         OR (resolution='month' AND start_ms<${monthlyMs}))`,
     ),
   );
-  tx.run(
-    batchOf(
-      "trimmed_evidence",
-      sql`p=${partition} AND counted_ms<${days} AND NOT EXISTS (SELECT 1 FROM observation AS o
-        WHERE o.p=trimmed_evidence.p AND o.source=trimmed_evidence.source AND o.event_id IN (trimmed_evidence.event_id,
-          replace(trimmed_evidence.event_id,',"proposal"]',',"terminal"]'),
-          replace(trimmed_evidence.event_id,',"terminal"]',',"proposal"]')))`,
-    ),
+  expireRemains(tx, partition, days);
+}
+
+const storedAs = (event: SQL) => sql`EXISTS (SELECT 1 FROM observation AS o
+  WHERE o.p=t.p AND o.source=t.source AND o.event_id IN (${event}))`;
+const OWN = storedAs(sql`t.event_id`);
+/** For any event but a report this is the event itself. */
+const OTHER = storedAs(sql`replace(t.event_id,',"proposal"]',',"terminal"]'),
+  replace(t.event_id,',"terminal"]',',"proposal"]')`);
+
+/** End what is left of the evidence of expired days. While the other report of
+ * its attempt is stored, a report leaves what that one still asks for. */
+function expireRemains(tx: Queries, partition: string, beforeMs: number) {
+  const rows = tx.all<{
+    rowid: bigint;
+    lineage: string | null;
+    is_asked: bigint;
+  }>(
+    sql`SELECT rowid,lineage,CASE WHEN ${OTHER} THEN 1 ELSE 0 END AS is_asked FROM trimmed_evidence AS t
+      WHERE t.p=${partition} AND t.counted_ms<${beforeMs} AND NOT ${OWN}
+        AND (t.lineage IS NULL OR json_extract(t.lineage,'$.expired') IS NULL OR NOT ${OTHER}) LIMIT ${BATCH}`,
   );
+  const gone: number[] = [];
+  for (const { rowid, lineage, is_asked } of rows) {
+    const said = fields(lineage && parseStoredJson(lineage));
+    // Rows from before the Hub kept lineage have nothing to tell.
+    if (Number(is_asked) === 0 || !said || said.unknown === true)
+      gone.push(Number(rowid));
+    else
+      tx.run(sql`UPDATE trimmed_evidence SET lineage=${expiredLineage(said.run, said.countedFor)}
+        WHERE rowid=${rowid}`);
+  }
+  if (gone.length > 0)
+    tx.run(sql`DELETE FROM trimmed_evidence
+      WHERE rowid IN (SELECT value FROM json_each(${canonicalJson(gone)}))`);
 }
