@@ -298,14 +298,18 @@ console.log(JSON.stringify({
     body: "Details",
   });
   await expect(
-    readMerge({ gh, state: scratch }, REPO, target, limits, readLinear, [
-      "jig:hold",
-      "ops:hold",
-    ]),
+    readMerge(
+      { gh, state: scratch, ownIssues: async () => new Set() },
+      REPO,
+      target,
+      limits,
+      readLinear,
+      ["jig:hold", "ops:hold"],
+    ),
   ).rejects.toBeInstanceOf(IssueIneligible);
   // Same merged PR with jig:hold succeeds when the Linear issue has no hold label.
   const ok = await readMerge(
-    { gh, state: scratch },
+    { gh, state: scratch, ownIssues: async () => new Set() },
     REPO,
     target,
     limits,
