@@ -162,9 +162,8 @@ categories:
           Routine hosted-Hub hardening item cleared for unattended Hub pickup.
           Given by hand only to routine hardening issues. Never apply to an
           epic (sub-issues inherit it in Hub priority matching), nor to an
-          issue about security,
-          sign-in, rights, storage, workflows, releases, or one that needs a
-          person.
+          issue about security, sign-in, rights, storage, workflows, releases,
+          or one that needs a person.
 
   # The issue asking for a recurring reflection class's structural fix:
   # `pattern:<class>`, the slug being the class's name. `/jig:reflect` and
