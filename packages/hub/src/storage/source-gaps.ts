@@ -9,6 +9,8 @@ import { openGap } from "./source-reads.ts";
 export interface GappedSource {
   /** `forge` for the repository and the issues it keeps itself. */
   readonly source: "forge" | "tracker";
+  /** Which tracker instance the gap belongs to; null for the forge. */
+  readonly trackerInstanceId: string | null;
   /** The repository's ID, or the tracker's own name for where an issue is when
    * nobody has read yet which repository it belongs to. */
   readonly repositoryId: string | null;
@@ -29,6 +31,7 @@ function namespaceOf(item: string): string | null {
 }
 
 const REPOSITORY = "repo:";
+const TRACKER = "tracker:";
 
 export function sourceGapOperations(db: Queries) {
   return {
@@ -59,7 +62,7 @@ export function sourceGapOperations(db: Queries) {
         return last == null ? undefined : storedInteger(last, "scan end");
       }),
 
-    /** Each source with an open gap, once per repository or namespace. */
+    /** Each source with an open gap, once per tracker instance and repository or namespace. */
     gappedSources: (forgeId: string): GappedSource[] =>
       readQuery(() => {
         const rows = db.all<{ p: string; item: string; repo: string | null }>(
@@ -71,17 +74,27 @@ export function sourceGapOperations(db: Queries) {
         const found = new Map<string, GappedSource>();
         for (const { p, item, repo } of rows) {
           const isRepository = p.startsWith(REPOSITORY);
-          const isForge = isRepository || p === `tracker:${forgeId}`;
+          const isForge = isRepository || p === `${TRACKER}${forgeId}`;
           const namespace = isRepository
             ? text(names(p.slice(REPOSITORY.length))[1])
             : namespaceOf(item);
           const repositoryId = repo ?? (isForge ? namespace : null);
           const source = isForge ? "forge" : "tracker";
-          found.set(JSON.stringify([source, repositoryId ?? [namespace]]), {
-            source,
-            repositoryId,
-            namespace,
-          });
+          const trackerInstanceId =
+            !isForge && p.startsWith(TRACKER) ? p.slice(TRACKER.length) : null;
+          found.set(
+            JSON.stringify([
+              source,
+              trackerInstanceId,
+              repositoryId ?? [namespace],
+            ]),
+            {
+              source,
+              trackerInstanceId,
+              repositoryId,
+              namespace,
+            },
+          );
         }
         return [...found.values()];
       }),

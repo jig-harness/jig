@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   type HubStorage,
   openHubStorage,
+  trackerPartition,
 } from "../../packages/hub/src/storage/index.ts";
 import {
   accepted,
@@ -710,4 +711,76 @@ test("an answer older than the newest confirmation of an item is refused", () =>
     sourceUpdatedAtMs: 1_100,
   });
   expect(store.sourceItem(pull.partition, pull.target)?.state).toBe("open");
+});
+
+test("gappedSources keeps open gaps of Jira and Linear apart on the same repository", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const linear = {
+    partition: trackerPartition("linear-org"),
+    target: '["team-1","lin-1"]',
+  };
+  const jira = {
+    partition: trackerPartition("jira.site-1"),
+    target: '["10001","20001"]',
+  };
+  for (const partition of [linear.partition, jira.partition])
+    f.db
+      .query("INSERT INTO partition_head VALUES (?, 'tracker', 0, NULL, NULL)")
+      .run(partition);
+  readNow(store, linear, [
+    issueRead(
+      { sourceInstanceId: "linear-org", namespace: "team-1", itemId: "lin-1" },
+      "repository",
+    ),
+  ]);
+  readNow(store, jira, [
+    issueRead(
+      { sourceInstanceId: "jira.site-1", namespace: "10001", itemId: "20001" },
+      "repository",
+    ),
+  ]);
+  expect(
+    store.recordCoverageGap({
+      ...linear,
+      reason: "budget-exhausted",
+      holdUntilAtMs: 2_000,
+      observedAtMs: 1_500,
+    }),
+  ).toEqual(accepted);
+  expect(store.gappedSources("github.com")).toEqual([
+    {
+      source: "tracker",
+      trackerInstanceId: "linear-org",
+      repositoryId: "repository",
+      namespace: "team-1",
+    },
+  ]);
+  expect(
+    store.recordCoverageGap({
+      ...jira,
+      reason: "budget-exhausted",
+      holdUntilAtMs: 2_000,
+      observedAtMs: 1_500,
+    }),
+  ).toEqual(accepted);
+  const both = store
+    .gappedSources("github.com")
+    .toSorted((a, b) =>
+      (a.trackerInstanceId ?? "").localeCompare(b.trackerInstanceId ?? ""),
+    );
+  expect(both).toEqual([
+    {
+      source: "tracker",
+      trackerInstanceId: "jira.site-1",
+      repositoryId: "repository",
+      namespace: "10001",
+    },
+    {
+      source: "tracker",
+      trackerInstanceId: "linear-org",
+      repositoryId: "repository",
+      namespace: "team-1",
+    },
+  ]);
 });

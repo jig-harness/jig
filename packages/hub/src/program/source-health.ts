@@ -3,6 +3,7 @@
 // for one credential, so it belongs to the repositories that are read with it,
 // and a viewer of none of them is told nothing about it.
 import type { ViewerHealthSummary } from "@jig/protocol/contract";
+import { sourceKindOf } from "@jig/protocol/source-kind";
 import type { BreakerRecord } from "../core/breaker.ts";
 import type { BreakerRegistry } from "../core/breaker-registry.ts";
 import { type ConfiguredSource, mappedRepositories } from "../intake/index.ts";
@@ -123,31 +124,42 @@ export function sourceHealth({
           subject.kind === "repository"
             ? {
                 source: "forge",
+                trackerInstanceId: null,
                 repositoryId: subject.repoId,
                 namespace: null,
               }
             : {
                 source: "tracker",
+                trackerInstanceId: subject.trackerInstanceId,
                 repositoryId: null,
                 namespace: subject.trackerNamespace,
               },
       )
       .concat(storage.gappedSources(GITHUB_FORGE))
-      .flatMap(({ source, repositoryId, namespace }) => {
+      .flatMap(({ source, trackerInstanceId, repositoryId, namespace }) => {
+        const tracker =
+          source === "forge"
+            ? null
+            : trackerInstanceId !== null
+              ? sourceKindOf(trackerInstanceId)
+              : config.jira?.projects.some(
+                    ({ projectId }) => projectId === namespace,
+                  )
+                ? "jira"
+                : "linear";
         // An issue that was never read may belong to any repository of its team.
         const ids = repositoryId
           ? [repositoryId]
-          : mappedRepositories(namespaceMapping(config, namespace ?? ""));
-        const tracker = config.jira?.projects.some(
-          ({ projectId }) => projectId === namespace,
-        )
-          ? "jira"
-          : "linear";
+          : tracker === null
+            ? []
+            : mappedRepositories(
+                namespaceMapping(config, namespace ?? "", tracker),
+              );
         return repositories
           .filter((known) => ids.includes(known.repositoryId))
           .filter((known) => seen.has(known.repositoryId))
           .map(({ owner, name }) =>
-            source === "forge"
+            tracker === null
               ? `${owner}/${name}`
               : `${tracker}:${owner}/${name}`,
           );

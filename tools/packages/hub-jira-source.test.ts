@@ -21,7 +21,14 @@ import {
   SITE,
   status,
 } from "./hub-jira-fixture.ts";
-import { INSTANCE, REPO, REPO_ID } from "./hub-linear-fixture.ts";
+import {
+  INSTANCE,
+  LINEAR_PARTITION,
+  makeIssue,
+  REPO,
+  REPO_ID,
+  TEAM,
+} from "./hub-linear-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 
 // A busy machine takes longer to answer over the loopback.
@@ -584,4 +591,41 @@ test("a wait that Jira names beyond its hourly window is tried again after an ho
   const heldMs = clock.wallMs();
   await world.pass(() => jira.requests.length > asked, 68 * MINUTE);
   expect(clock.wallMs() - heldMs).toBeGreaterThan(55 * MINUTE);
+});
+
+test("Health names both Jira and Linear when one issue of each cannot be read in the same repository", async () => {
+  await using world = await openJiraHub();
+  const { jira, linearServer, hub, clock } = world;
+  jira.put(jiraIssue(1, clock.wallMs() - MINUTE));
+  linearServer.issues.set("lin-1", makeIssue("lin-1"));
+  const linearTarget = issueTarget(TEAM, "lin-1");
+  const jiraTarget = issueTarget(PROJECT_ID, "20001");
+  await using _running = await started(world);
+  await world.pass(
+    () =>
+      itemOf(world, 1) !== undefined &&
+      hub.hub.sourceItem(LINEAR_PARTITION, linearTarget) !== undefined,
+  );
+  expect(degraded(world)).toEqual([]);
+
+  expect(
+    await hub.hub.recordCoverageGap({
+      partition: JIRA_PARTITION,
+      target: jiraTarget,
+      reason: "budget-exhausted",
+      holdUntilAtMs: clock.wallMs() + MINUTE,
+      observedAtMs: clock.wallMs(),
+    }),
+  ).toMatchObject({ ok: true });
+  expect(
+    await hub.hub.recordCoverageGap({
+      partition: LINEAR_PARTITION,
+      target: linearTarget,
+      reason: "budget-exhausted",
+      holdUntilAtMs: clock.wallMs() + MINUTE,
+      observedAtMs: clock.wallMs(),
+    }),
+  ).toMatchObject({ ok: true });
+
+  expect(degraded(world)).toEqual([`jira:${REPO}`, `linear:${REPO}`]);
 });

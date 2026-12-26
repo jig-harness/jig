@@ -1,7 +1,7 @@
 // Scope: the `sources` part of the configuration file: which repositories and
 // teams the Hub reads, the registries that bind them, and the files that hold
 // each source's secrets. A problem names the field, never its value.
-import { sourceKindOf } from "@jig/protocol/source-kind";
+import { type SourceKind, sourceKindOf } from "@jig/protocol/source-kind";
 import type { TargetRepository } from "../core/source-bindings/mode-record.ts";
 import { createPrivateKey, sign } from "node:crypto";
 import { resolve } from "node:path";
@@ -630,9 +630,19 @@ export const targetOf = ({
 export const namespaceMapping = (
   { linear, jira }: Sources,
   namespace: string,
-): TeamRepositories | undefined =>
-  linear?.teamRepositories?.[namespace] ??
-  jira?.projects.find(({ projectId }) => projectId === namespace)?.repositoryId;
+  kind?: SourceKind,
+): TeamRepositories | undefined => {
+  if (kind === "linear") return linear?.teamRepositories?.[namespace];
+  if (kind === "jira")
+    return jira?.projects.find(({ projectId }) => projectId === namespace)
+      ?.repositoryId;
+  if (kind !== undefined) return undefined;
+  return (
+    linear?.teamRepositories?.[namespace] ??
+    jira?.projects.find(({ projectId }) => projectId === namespace)
+      ?.repositoryId
+  );
+};
 
 /** The configured repositories that a Linear team or a Jira project maps to:
  * the default first, then by label. */
