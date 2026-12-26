@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import {
   DamagedDatabase,
   type ListenerStorageConfig,
+  storageFailure,
   verifyStored,
 } from "./connection.ts";
 import { copyDatabase } from "./copy.ts";
@@ -35,10 +36,15 @@ export async function writeBackup(
   verifyStored(config);
   const partial = `${target}.${randomUUID()}.partial`;
   try {
-    copyDatabase(config.databasePath, partial);
     const copy = { ...config, databasePath: partial };
-    verifyStored(copy);
-    requireWhole(partial);
+    try {
+      copyDatabase(config.databasePath, partial);
+      verifyStored(copy);
+      requireWhole(partial);
+    } catch (error) {
+      // SQLite can refuse a damaged page before anything reports it.
+      throw storageFailure(error);
+    }
     await check(copy);
     sync(partial);
     writeApplicationId(partial, BACKUP_APPLICATION_ID);

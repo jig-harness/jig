@@ -25,6 +25,7 @@ function returnTo(
   takeAway: (db: Database) => string | undefined,
 ) {
   using db = new Database(databasePath, { readwrite: true, strict: true });
+  settleLog(db, databasePath);
   // A Hub that has the database open keeps this lock from being taken.
   db.run("PRAGMA locking_mode=EXCLUSIVE");
   db.run("BEGIN EXCLUSIVE");
@@ -63,7 +64,6 @@ export function returnSchema(args: readonly string[]) {
       );
     checked("storage-unavailable", () => {
       verifyStored(storage);
-      settleLog(storage.databasePath);
       returnTo(storage.databasePath, takeAway);
     });
     console.log(JSON.stringify({ schema: Number(version) }));

@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { writeBackup } from "../backup.ts";
-import { connect, settleLog } from "../connection.ts";
+import { connect } from "../connection.ts";
 import { databaseOf } from "../database.ts";
 import { provision } from "../program.ts";
 import { openSqliteStore } from "../recover.ts";
@@ -78,18 +78,29 @@ test(
     const main = readFileSync(databasePath);
     const before = written(log);
     store.begin();
-    expect(() => settleLog(databasePath, 50)).toThrow("locked");
     expect(() => connect(config)).toThrow("locked");
     // A backup beside a Hub that serves only reads.
     await writeBackup(config, `${databasePath}.backup`, async () => undefined);
     expect(written(log)).toBe(before);
     store.rollback();
     const bytes = readFileSync(log);
-    settleLog(databasePath);
+    connect(config).sqlite.close();
     expect(written(log)).toBeGreaterThan(before);
     expect(readFileSync(log).equals(bytes)).toBe(true);
     expect(readFileSync(databasePath).equals(main)).toBe(true);
     store.close();
+  }),
+);
+
+test(
+  "a start beside a program that writes waits for it, also when the log is still empty",
+  onDatabase((config) => {
+    using other = new Database(config.databasePath, { readwrite: true });
+    other.run("BEGIN IMMEDIATE");
+    expect(statSync(`${config.databasePath}-wal`).size).toBe(0);
+    expect(() => connect(config)).toThrow("locked");
+    other.run("ROLLBACK");
+    connect(config).sqlite.close();
   }),
 );
 

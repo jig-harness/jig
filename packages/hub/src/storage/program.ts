@@ -113,12 +113,11 @@ export function provision(config: ListenerStorageConfig) {
   // SQLite itself clears what a lost database left when it makes a new one.
   if (["", "-journal", "-wal"].every((name) => !isThere(databasePath + name)))
     create(config);
-  if (isProvisioned(databasePath)) {
-    if (schemaVersion(databasePath) === HUB_SCHEMA_VERSION)
-      return verifyStored(config);
-    settleLog(databasePath);
-  }
+  const upgrades = isProvisioned(databasePath);
+  if (upgrades && schemaVersion(databasePath) === HUB_SCHEMA_VERSION)
+    return verifyStored(config);
   using db = new Database(databasePath, { create: true, readwrite: true });
+  if (upgrades) settleLog(db, databasePath);
   complete(db, instance);
 }
 

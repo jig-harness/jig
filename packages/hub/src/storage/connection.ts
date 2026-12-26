@@ -508,24 +508,39 @@ export function readStored<T>(
   }
 }
 
-/** Make every commit in the write-ahead log durable. Call this before opening a
- * connection that can fold the log into the main file, which closing one does
+/** Make every commit in the write-ahead log durable. Call this first on a
+ * connection that can fold the log into the main file, which closing it does
  * too. An earlier process may have ended after a flush that failed: what it
  * wrote last can be read and is on no disk, and a power cut during the fold
- * would leave the main file with pages that nothing completes. */
-export function settleLog(databasePath: string, waitMs = LOCK_WAIT_MS) {
-  const log = walPath(databasePath);
-  if (!statSync(log, { throwIfNoEntry: false })?.size) return;
+ * would leave the main file with pages that nothing completes. A flush that
+ * fails later, in another program, is reported to this connection as well: it
+ * has the log open by then, and SQLite flushes the log before each fold.
+ * When this throws, `writer` is closed. */
+export function settleLog(
+  writer: Database,
+  databasePath: string,
+  waitMs = LOCK_WAIT_MS,
+) {
   // The last connection to close folds the log if it can write. This one
   // cannot, and it closes last, so a disk that still refuses changes nothing.
   using keeper = new Database(databasePath, { readonly: true });
-  keeper.run(`PRAGMA busy_timeout=${waitMs}`);
-  using look = keeper.prepare("SELECT 1 FROM main.sqlite_schema");
-  look.get();
-  using writer = new Database(databasePath, { readwrite: true });
-  writer.run(`PRAGMA busy_timeout=${waitMs}`);
-  // No other program writes to the log meanwhile. Closing ends this.
-  writer.run("BEGIN IMMEDIATE");
+  try {
+    keeper.run(`PRAGMA busy_timeout=${waitMs}`);
+    using look = keeper.prepare("SELECT 1 FROM main.sqlite_schema");
+    look.get();
+    writer.run(`PRAGMA busy_timeout=${waitMs}`);
+    // No other program writes to the log meanwhile.
+    writer.run("BEGIN IMMEDIATE");
+    rewriteLog(walPath(databasePath));
+    writer.run("ROLLBACK");
+  } catch (error) {
+    writer.close();
+    throw error;
+  }
+}
+
+function rewriteLog(log: string) {
+  if (!statSync(log, { throwIfNoEntry: false })?.size) return;
   try {
     rewriteFlushed(log);
     syncDirectory(log);
@@ -546,7 +561,6 @@ export function connect(config: ListenerStorageConfig) {
   const path = provisionedPath(databasePath);
   let sqlite: Database;
   try {
-    settleLog(path, openWaitMs);
     sqlite = new Database(path, {
       readwrite: true,
       strict: true,
@@ -557,6 +571,7 @@ export function connect(config: ListenerStorageConfig) {
   }
   endStatements(sqlite);
   try {
+    settleLog(sqlite, path, openWaitMs);
     sqlite.exec(
       `PRAGMA busy_timeout=${openWaitMs}; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL`,
     );

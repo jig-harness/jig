@@ -201,17 +201,18 @@ test("an error escaping the Hub command is fatal and logs only its kind and plac
   });
 }, 60_000);
 
-/** Take every row out of an index of a database that nobody has open, as a
- * power cut can that loses the index's page. */
-function emptyIndex(database: string) {
+/** Give an index of a database that nobody has open another page, as a power cut
+ * can that loses the index's own. */
+function damageIndex(database: string, header: "empty" | "unreadable") {
   using db = new Database(database, { readonly: true });
   using asked = db.prepare(
     "SELECT rootpage,(SELECT page_size FROM pragma_page_size) FROM sqlite_schema WHERE name='sqlite_autoindex_partition_head_1'",
   );
   const [root = 0, size = 0] = (asked.values()[0] ?? []).map(Number);
   const page = Buffer.alloc(size);
-  // The header of an index page without cells.
-  page.set([10, 0, 0, 0, 0, size >> 8, size & 255, 0]);
+  if (header === "empty")
+    // An index page without cells.
+    page.set([10, 0, 0, 0, 0, size >> 8, size & 255, 0]);
   const file = openSync(database, "r+");
   writeSync(file, page, 0, size, (root - 1) * size);
   closeSync(file);
@@ -229,13 +230,18 @@ test("backup refuses a database with a damaged index until the documented repair
     const { database, log, in: at } = paths(program);
     const overrides = logAt(log);
     run("provision", overrides);
-    emptyIndex(database);
-    expect(integrity(database)).not.toBe("ok");
+    const whole = at("whole.sqlite");
+    copyFileSync(database, whole);
     const backup = at("backup.sqlite");
-    run("backup", overrides, 'section "After the database is damaged"', [
-      backup,
-    ]);
-    expect(readdirSync(dirname(backup)).join()).not.toContain("backup");
+    for (const header of ["unreadable", "empty"] as const) {
+      copyFileSync(whole, database);
+      damageIndex(database, header);
+      run("backup", overrides, 'section "After the database is damaged"', [
+        backup,
+      ]);
+      expect(readdirSync(dirname(backup)).join()).not.toContain("backup");
+    }
+    expect(integrity(database)).not.toBe("ok");
     {
       using db = new Database(database, { readwrite: true });
       db.run("REINDEX");
