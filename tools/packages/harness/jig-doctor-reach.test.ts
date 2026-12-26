@@ -297,6 +297,13 @@ console.log(JSON.stringify(await passReachChecks(${JSON.stringify(record)}, ${JS
         ),
         { tools },
       );
+      const escapedFull = await reach(
+        homeWith(
+          "escaped-full",
+          `drive: { codex_pass_args: ["-c", 'sandbox_mode="danger\\u002dfull\\u002daccess"'] }\n`,
+        ),
+        { tools },
+      );
       const repeatedFull = await reach(
         homeWith(
           "repeated-full",
@@ -333,7 +340,7 @@ console.log(JSON.stringify(await passReachChecks(${JSON.stringify(record)}, ${JS
             "Codex's own configuration decides",
           );
         }
-        for (const of of [bypassed, configFull, repeatedFull])
+        for (const of of [bypassed, configFull, escapedFull, repeatedFull])
           expect(of(id)?.status).toBe("warn");
       }
     });

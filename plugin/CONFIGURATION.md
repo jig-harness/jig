@@ -916,8 +916,9 @@ pass for. Three checks per tool, `pass:<tool>:places`, `:network` and
   but may still give a file by name, a place, or a folder a link to it leads through, is closed only by a mode that this
   account owns and can change, a variable names a proxy where no direct
   connection opens, or a Codex sandbox can hold a pass's commands (Codex
-  without `drive.codex_bypass` and without a `danger-full-access` sandbox in
-  `drive.codex_pass_args`), which the doctor cannot look into.
+  without `drive.codex_bypass` and without `danger-full-access` as the
+  effective sandbox in `drive.codex_pass_args`), which the doctor cannot look
+  into.
 
 To ask about the network, each run opens one connection to `1.1.1.1`, port 443,
 sends nothing and closes it. With `jig doctor --offline`, Jig opens no

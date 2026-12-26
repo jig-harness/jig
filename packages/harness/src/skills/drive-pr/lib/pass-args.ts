@@ -365,21 +365,24 @@ function codexPass(
   );
 }
 
-function unquoteTomlString(raw: string): string {
+function parseTomlString(raw: string): string | undefined {
   const trimmed = raw.trim();
-  if (
-    trimmed.length >= 2 &&
-    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-      (trimmed.startsWith("'") && trimmed.endsWith("'")))
-  )
-    return trimmed.slice(1, -1);
+  if (!trimmed) return undefined;
+  if (!trimmed.includes("\n") && !trimmed.includes("\r")) {
+    try {
+      const parsed = Bun.TOML.parse(`v = ${trimmed}`) as { v?: unknown };
+      return typeof parsed.v === "string" ? parsed.v || undefined : undefined;
+    } catch {
+      // Codex parses -c values as TOML, falling back to a literal string.
+    }
+  }
   return trimmed;
 }
 
 function configSandboxValue(assignment: string): string | undefined {
   const match = /^sandbox_mode\s*=\s*(.+)$/.exec(assignment);
   if (match === null) return undefined;
-  return unquoteTomlString(match[1] as string) || undefined;
+  return parseTomlString(match[1] as string);
 }
 
 /** Value of a `--long`/`-s` flag at `words[i]` (separate, `=`, or attached short form) and extra words consumed. */

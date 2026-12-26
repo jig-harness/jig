@@ -298,6 +298,7 @@ describe("effectivePassArgs", () => {
       ["-c=sandbox_mode='danger-full-access'"],
       ["-csandbox_mode=danger-full-access"],
       ["-c", "sandbox_mode=read-only", "-c", "sandbox_mode=danger-full-access"],
+      ["-c", 'sandbox_mode="danger\\u002dfull\\u002daccess"'],
     ])
       expect(codexPerm(...extra).mode).toBe("sandbox danger-full-access");
     expect(
