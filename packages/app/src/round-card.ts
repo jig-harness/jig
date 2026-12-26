@@ -60,13 +60,33 @@ export function roundsStopped(item: ViewerInboxItem): string {
   );
 }
 
+/** What the card of a pull request whose repair rounds stopped is called:
+ * asks only when a person can start another round here. */
+export function roundTitle(
+  item: ViewerInboxItem,
+  name: string,
+  ask = true,
+): string {
+  const canStart = ask && oneMoreRoundOf(item) !== undefined;
+  if (isUnread(item))
+    return canStart
+      ? `Read ${name} again?`
+      : `Jig could not read ${name} in full`;
+  return canStart
+    ? `Repairs stopped on ${name}: one more round, or stop?`
+    : `Repairs stopped on ${name}`;
+}
+
 export const STOP_NEXT =
   "Stop here ends the rounds until a person releases the stop in Work.";
+
+export const ROUND_PENDING =
+  "Your request is waiting on Jig. Check its status below.";
 
 export const roundNext = (item: ViewerInboxItem): string =>
   oneMoreRoundOf(item)
     ? `One more round makes Jig read the pull request from GitHub again and, if this commit still needs a repair, offer exactly one more round. ${STOP_NEXT}`
-    : `Jig cannot start another round as things stand. A new commit or a finished check may change that. ${STOP_NEXT}`;
+    : `Jig cannot start another round as things stand. Open the pull request on GitHub, push a new commit, or stop the rounds. ${STOP_NEXT}`;
 
 /** The two presses of this card, in the words of `HubActions`. */
 export const ROUND_PRESSES = {

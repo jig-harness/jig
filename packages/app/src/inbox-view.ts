@@ -21,9 +21,15 @@ import {
   stageOf,
   stageText,
 } from "./inbox-card.ts";
-import { InboxSettlement, mayPress, pressOf } from "./inbox-settle.ts";
+import {
+  InboxSettlement,
+  mayPress,
+  type Press,
+  pressOf,
+} from "./inbox-settle.ts";
 import { InboxMessages } from "./inbox-messages.ts";
 import {
+  kindOf,
   mergeWithheld,
   nextOf,
   titleOf,
@@ -35,6 +41,7 @@ import { answerRepo, type PersonalWrites } from "./personal-write.ts";
 import { prose, revealProse } from "./prose.ts";
 import { type HubPause, pauseText } from "./pause-words.ts";
 import { QuestionPanel } from "./question-panel.ts";
+import { ROUND_PENDING } from "./round-card.ts";
 import { relayHref } from "./routes.ts";
 import { SendPanel } from "./send-panel.ts";
 import { type SentAnswer, SentAnswers } from "./sent-answers.ts";
@@ -192,6 +199,7 @@ export class InboxView {
     opensFirst: false,
   };
   #item: ViewerInboxItem | undefined;
+  #over = false;
   /** The item that stands open without a choice, kept while it is here so
    * that an answer's receipt is not replaced by the next item. */
   #first: string | undefined;
@@ -471,7 +479,7 @@ export class InboxView {
                     entryRow(entry, this.#originOf(entry.item), {
                       opened: entry.item.inboxId === shown,
                       now,
-                      title: this.#titleOf(entry.item),
+                      title: this.#titleOf(entry),
                     }),
                   ),
                 )
@@ -501,6 +509,7 @@ export class InboxView {
       replaceWithFocus(this.detail, ...this.#card(item, reframed, standing));
     }
     this.#item = item;
+    this.#over = standing.over;
     paint(this.#top, chosen ? [this.#back] : []);
     if (entry) {
       paint(this.#stage, [stageText(entry.stage)]);
@@ -553,6 +562,38 @@ export class InboxView {
     );
   }
 
+  #cardTitle(
+    item: ViewerInboxItem,
+    withheld: keyof typeof mergeWithheld | undefined,
+  ): string {
+    if (withheld) return withheldTitleOf(item, withheld);
+    if (kindOf(item) === "round")
+      return titleOf(item, { ask: this.#canAskRound(item, this.#over) });
+    return titleOf(item);
+  }
+
+  #cardGuidance(
+    item: ViewerInboxItem,
+    press: Press | undefined,
+    may: boolean,
+    withheld: keyof typeof mergeWithheld | undefined,
+  ): string {
+    if (press && !may) return NO_ACCESS;
+    if (withheld) return mergeWithheld[withheld];
+    if (press === "Round" && this.#settlement?.pending(item))
+      return ROUND_PENDING;
+    return nextOf(item);
+  }
+
+  #syncRowTitle(item: ViewerInboxItem, shownTitle: string): void {
+    if (kindOf(item) !== "round") return;
+    const rowTitle = [
+      ...this.root.querySelectorAll<HTMLElement>(".inbox-row .record-title"),
+    ].find((node) => node.dataset.focus === item.inboxId);
+    if (rowTitle && rowTitle.textContent !== shownTitle)
+      rowTitle.textContent = shownTitle;
+  }
+
   /** The card's question and next step, in the words of the Hub's answer once
    * it is here. */
   #guide(): void {
@@ -565,9 +606,9 @@ export class InboxView {
       : this.#mayNotMerge(item)
         ? "stated"
         : undefined;
-    const title = withheld ? withheldTitleOf(item, withheld) : titleOf(item);
+    const shownTitle = revealProse(this.#cardTitle(item, withheld));
     paint(this.#ask, [
-      h("h2", "", revealProse(title)),
+      h("h2", "", shownTitle),
       ...(withheld ? [] : [h("p", "muted inbox-why", whyOf(item))]),
       ...(withheld === "facts"
         ? [
@@ -580,14 +621,26 @@ export class InboxView {
           ]
         : []),
     ]);
-    const allowed = withheld ? mergeWithheld[withheld] : nextOf(item);
-    const said = press && !may ? NO_ACCESS : allowed;
+    this.#syncRowTitle(item, shownTitle);
+    const said = this.#cardGuidance(item, press, may, withheld);
     if (this.#guidance.textContent !== said) this.#guidance.textContent = said;
   }
 
   #mayPress(item: ViewerInboxItem): boolean {
     const press = pressOf(item);
     return press !== undefined && mayPress(this.#state, press, item.repoId);
+  }
+
+  /** Whether this stopped-repair item can ask for one more round or a stop
+   * right now, both in the list and on its card. */
+  #canAskRound(item: ViewerInboxItem, over = false): boolean {
+    if (over || this.#state.kept) return false;
+    if (this.#pressed.has(item.inboxId)) return false;
+    if (this.#settlement?.pending(item)) return false;
+    if (!this.#mayPress(item)) return false;
+    if (this.#settlement && !this.#settlement.hasRow(this.#state, item))
+      return false;
+    return true;
   }
 
   /** A ready pull request whose Merge button can't come for this person. */
@@ -600,10 +653,13 @@ export class InboxView {
   }
 
   /** An item's line in the list, asking nothing a person may not do. */
-  #titleOf(item: ViewerInboxItem): string {
-    return this.#mayNotMerge(item)
-      ? withheldTitleOf(item, "stated")
-      : titleOf(item);
+  #titleOf({ item, stage }: Entry): string {
+    if (this.#mayNotMerge(item)) return withheldTitleOf(item, "stated");
+    if (kindOf(item) === "round")
+      return titleOf(item, {
+        ask: this.#canAskRound(item, stage === "Recorded" || stage === "Ended"),
+      });
+    return titleOf(item);
   }
 
   /** What settles an action: the press on this card, or where to go. */

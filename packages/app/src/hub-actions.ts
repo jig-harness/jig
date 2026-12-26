@@ -321,11 +321,18 @@ export class HubActions {
   #painted = "";
 
   readonly #recorded: Recorded | undefined;
+  readonly #onPaint: () => void;
 
-  /** `recorded` hears of each request the Hub has recorded. */
-  constructor(viewer: LiveViewer, recorded?: Recorded) {
+  /** `recorded` hears of each request the Hub has recorded, `painted` of each
+   * change of what stands here. */
+  constructor(
+    viewer: LiveViewer,
+    recorded?: Recorded,
+    painted: () => void = () => undefined,
+  ) {
     this.#viewer = viewer;
     this.#recorded = recorded;
+    this.#onPaint = painted;
     for (const [verb, label] of Object.entries(labels))
       this.#verb.append(choice(verb, label));
     for (const [scope, label] of Object.entries(scopes))
@@ -455,6 +462,13 @@ export class HubActions {
 
   get busy(): boolean {
     return this.#task.busy;
+  }
+
+  /** Whether a request for `key` is in flight, unconfirmed, or recorded
+   * and waiting to take effect. */
+  pendingFor(key: string): boolean {
+    const state = this.#intents.get(key)?.state;
+    return state === "sending" || state === "unknown" || state === "recorded";
   }
 
   dispose(): void {
@@ -661,7 +675,7 @@ export class HubActions {
     const nothing = this.#unnamed !== undefined;
     this.#submit.disabled = !live || this.#task.busy || waiting || nothing;
     const early = !this.#settles && this.#earlyRetry(this.#row?.workId);
-    this.#paintQuick((live || early) && !this.#task.busy && !waiting, early);
+    this.#syncQuick((live || early) && !this.#task.busy && !waiting, early);
     const { message, busy } = this.#task;
     const overtaken = this.#overtaken;
     const painted = JSON.stringify([live, busy, message, intent, overtaken]);
@@ -672,6 +686,7 @@ export class HubActions {
     if (overtaken) content.push(h("p", "", OTHER_COMMIT));
     if (intent) content.push(...this.#describeIntent(intent, live));
     replaceWithFocus(this.#status, ...content);
+    this.#onPaint();
   }
 
   /** Work shows that something holds it, on a Hub that does not say what. */
@@ -704,6 +719,23 @@ export class HubActions {
         : undefined;
     if (row && isRestOpen(row)) return REST_PRESS;
     return row && isSpent(row) ? RETRY_PRESS : undefined;
+  }
+
+  #pendingRound(): boolean {
+    return (
+      this.#settles?.verb === "round" && this.pendingFor(this.#settles.inboxId)
+    );
+  }
+
+  #syncQuick(ready: boolean, early: boolean): void {
+    if (this.#pendingRound()) {
+      if (this.#quickKey === "pending-round") return;
+      this.#quickKey = "pending-round";
+      this.#quick.hidden = true;
+      replaceWithFocus(this.#quick);
+      return;
+    }
+    this.#paintQuick(ready, early);
   }
 
   /** The buttons, or the question one of them asks before it sends. */

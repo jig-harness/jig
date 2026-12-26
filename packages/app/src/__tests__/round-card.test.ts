@@ -2,7 +2,9 @@
 // more round, a stop, and the way to GitHub.
 import { expect, test } from "bun:test";
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
-import { labelOf, titleOf, whyOf } from "../inbox-words.ts";
+import { labelOf, nextOf, titleOf, whyOf } from "../inbox-words.ts";
+import { ViewerRefusal } from "../protocol.ts";
+import { hello } from "./fixtures.ts";
 import { until, useDocument } from "./dom.ts";
 import { inbox, pull, publication } from "./inbox-fixture.ts";
 
@@ -256,4 +258,279 @@ test("who may not operate the work sees the card without the buttons", async () 
   expect(view.detail.textContent).toContain("Your access does not allow this");
   expect(buttons(view.detail)).toEqual([]);
   view.dispose();
+});
+
+test("every state of a stopped-repair card matches its title, words and buttons", async () => {
+  const listTitle = (root: HTMLElement) =>
+    root.querySelector(".inbox-row .record-title")?.textContent ?? "";
+  const cardTitle = (detail: HTMLElement) =>
+    detail.querySelector("h2")?.textContent ?? "";
+
+  // 1. A round can start: title asks only for the actions with buttons.
+  const canStart = await inbox(OPERATE, stopped, row);
+  const canStartTitle =
+    "Repairs stopped on “Export report”: one more round, or stop?";
+  expect(listTitle(canStart.view.root)).toBe(canStartTitle);
+  expect(cardTitle(canStart.view.detail)).toBe(canStartTitle);
+  expect(canStart.view.detail.textContent).toContain(
+    "One more round makes Jig",
+  );
+  expect(canStart.view.detail.textContent).toContain(
+    "Stop here ends the rounds",
+  );
+  expect(buttons(canStart.view.detail)).toEqual([
+    "One more round",
+    "Stop here",
+  ]);
+  expect(canStart.view.detail.textContent).not.toMatch(/take over/i);
+  canStart.view.dispose();
+
+  // 2. None can start: plain statement title, plain alternatives, only Stop here.
+  const noneItem = { ...stopped, occurrenceId: stopped.inboxId };
+  const none = await inbox(OPERATE, noneItem, row);
+  const plainTitle = "Repairs stopped on “Export report”";
+  expect(listTitle(none.view.root)).toBe(plainTitle);
+  expect(cardTitle(none.view.detail)).toBe(plainTitle);
+  expect(cardTitle(none.view.detail)).not.toContain("?");
+  const noneText = none.view.detail.textContent ?? "";
+  expect(noneText).toContain("cannot start another round");
+  expect(noneText).toContain("Open the pull request on GitHub");
+  expect(noneText).toContain("push a new commit");
+  expect(noneText).toContain("Stop here");
+  expect(noneText).not.toContain("One more round");
+  expect(noneText).not.toMatch(/take over/i);
+  expect(buttons(none.view.detail)).toEqual(["Stop here"]);
+  none.view.dispose();
+
+  // 3. Read only: sees what happened, no question, no buttons.
+  const readOnly = await inbox(["work.read"], stopped, row);
+  expect(listTitle(readOnly.view.root)).toBe(plainTitle);
+  expect(cardTitle(readOnly.view.detail)).toBe(plainTitle);
+  expect(cardTitle(readOnly.view.detail)).not.toContain("?");
+  const readText = readOnly.view.detail.textContent ?? "";
+  expect(readText).toContain("two in a row left the commit as it was");
+  expect(readText).toContain("Your access does not allow this");
+  expect(readText).not.toContain("One more round");
+  expect(readText).not.toContain("Stop here");
+  expect(readText).not.toMatch(/take over/i);
+  expect(buttons(readOnly.view.detail)).toEqual([]);
+  readOnly.view.dispose();
+
+  // 4. Answer pending: in flight, recorded while listed, and receipt after drop.
+  const pending = await inbox(OPERATE, stopped, row);
+  const reply = pending.holdReply();
+  await pending.press("One more round");
+  await pending.press("Ask for one round");
+  await until(() =>
+    (pending.view.detail.textContent ?? "").includes("sending…"),
+  );
+  expect(listTitle(pending.view.root)).toBe(plainTitle);
+  expect(cardTitle(pending.view.detail)).toBe(plainTitle);
+  expect(cardTitle(pending.view.detail)).not.toContain("?");
+  expect(pending.view.detail.textContent).toContain(
+    "Your request is waiting on Jig.",
+  );
+  expect(buttons(pending.view.detail)).toEqual([]);
+
+  reply();
+  await until(() =>
+    (pending.view.detail.textContent ?? "").includes("not applied it yet"),
+  );
+  expect(listTitle(pending.view.root)).toBe(plainTitle);
+  expect(cardTitle(pending.view.detail)).toBe(plainTitle);
+  expect(buttons(pending.view.detail)).toEqual(["Check outcome"]);
+
+  pending.set([], row);
+  await until(() =>
+    (pending.view.detail.textContent ?? "").includes("You · One more round"),
+  );
+  expect(listTitle(pending.view.root)).toBe(plainTitle);
+  expect(cardTitle(pending.view.detail)).toBe(plainTitle);
+  expect(buttons(pending.view.detail)).toEqual([]);
+  pending.view.dispose();
+
+  // Saved on device (unconfirmed) also asks no question and offers no buttons.
+  const kept = await inbox(OPERATE, stopped, row);
+  kept.set([stopped], row, { kept: true });
+  expect(listTitle(kept.view.root)).toBe(plainTitle);
+  expect(cardTitle(kept.view.detail)).toBe(plainTitle);
+  expect(buttons(kept.view.detail)).toEqual([]);
+  kept.view.dispose();
+});
+
+test("an unread card asks to read again only when a round can start for this person", async () => {
+  const unread: ViewerInboxItem = {
+    ...stopped,
+    summary:
+      "Jig could not read enough of it from GitHub since 2026-12-24T19:20:00Z — needs a person: PR #7 · Export report",
+  };
+  const none = await inbox(
+    OPERATE,
+    { ...unread, occurrenceId: unread.inboxId },
+    row,
+  );
+  expect(none.view.detail.querySelector("h2")?.textContent).toBe(
+    "Jig could not read “Export report” in full",
+  );
+  expect(
+    none.view.root.querySelector(".inbox-row .record-title")?.textContent,
+  ).toBe("Jig could not read “Export report” in full");
+  none.view.dispose();
+
+  const readOnly = await inbox(["work.read"], unread, row);
+  expect(readOnly.view.detail.querySelector("h2")?.textContent).toBe(
+    "Jig could not read “Export report” in full",
+  );
+  expect(buttons(readOnly.view.detail)).toEqual([]);
+  readOnly.view.dispose();
+});
+
+test("an item from an older Hub without newer fields shows a sensible card", async () => {
+  const { occurrenceId: _occ, ...olderItem } = stopped;
+  const { url: _url, reason: _reason, ...olderRow } = row;
+  const { view } = await inbox(OPERATE, olderItem, olderRow);
+  const title = view.detail.querySelector("h2")?.textContent ?? "";
+  expect(title).toBe("Repairs stopped on “Export report”");
+  expect(title).not.toContain("?");
+  const text = view.detail.textContent ?? "";
+  expect(text).toContain("two in a row left the commit as it was");
+  expect(text).toContain("Open the pull request on GitHub");
+  expect(text).toContain("push a new commit");
+  expect(text).not.toMatch(/take over/i);
+  expect(buttons(view.detail)).toEqual(["Stop here"]);
+  view.dispose();
+
+  const untitled: ViewerInboxItem = {
+    ...olderItem,
+    summary: "Two repair rounds made no progress: PR #7",
+  };
+  expect(titleOf(untitled)).toBe("Repairs stopped on PR #7");
+  expect(titleOf({ ...untitled, occurrenceId: ONE_MORE })).toBe(
+    "Repairs stopped on PR #7: one more round, or stop?",
+  );
+
+  const plain: ViewerInboxItem = {
+    ...olderItem,
+    summary: "Repair limit reached",
+  };
+  expect(titleOf(plain)).toBe("Repair limit reached");
+  expect(whyOf(plain)).toContain("used all the rounds");
+});
+
+test("a lost reply stays plain and a refusal returns the buttons and question", async () => {
+  const plainTitle = "Repairs stopped on “Export report”";
+  const askTitle =
+    "Repairs stopped on “Export report”: one more round, or stop?";
+
+  const lost = await inbox(OPERATE, stopped, row);
+  const replyLost = lost.holdReply();
+  await lost.press("One more round");
+  await lost.press("Ask for one round");
+  replyLost(new Error("offline"));
+  await until(() =>
+    (lost.view.detail.textContent ?? "").includes("Repeat the same request"),
+  );
+  expect(lost.view.detail.querySelector("h2")?.textContent).toBe(plainTitle);
+  expect(
+    lost.view.root.querySelector(".inbox-row .record-title")?.textContent,
+  ).toBe(plainTitle);
+  expect(buttons(lost.view.detail)).toEqual(["Repeat the same request"]);
+  lost.view.dispose();
+
+  const refused = await inbox(OPERATE, stopped, row);
+  const replyRefused = refused.holdReply();
+  await refused.press("One more round");
+  await refused.press("Ask for one round");
+  await until(() =>
+    (refused.view.detail.textContent ?? "").includes("sending…"),
+  );
+  expect(refused.view.detail.querySelector("h2")?.textContent).toBe(plainTitle);
+  replyRefused(new ViewerRefusal("hub-busy"));
+  await until(() =>
+    (refused.view.detail.textContent ?? "").includes("Jig was busy"),
+  );
+  expect(refused.view.detail.querySelector("h2")?.textContent).toBe(askTitle);
+  expect(
+    refused.view.root.querySelector(".inbox-row .record-title")?.textContent,
+  ).toBe(askTitle);
+  expect(buttons(refused.view.detail)).toEqual(["One more round", "Stop here"]);
+  refused.view.dispose();
+});
+
+test("stop pending, narrower repository access, and service principals ask no question", async () => {
+  const plainTitle = "Repairs stopped on “Export report”";
+
+  const stopping = await inbox(OPERATE, stopped, row);
+  const reply = stopping.holdReply();
+  await stopping.press("Stop here");
+  await stopping.press("Stop the rounds");
+  await until(() =>
+    (stopping.view.detail.textContent ?? "").includes("sending…"),
+  );
+  expect(stopping.view.detail.querySelector("h2")?.textContent).toBe(
+    plainTitle,
+  );
+  expect(buttons(stopping.view.detail)).toEqual([]);
+  reply();
+  await until(() =>
+    (stopping.view.detail.textContent ?? "").includes("blocks new work"),
+  );
+  expect(stopping.view.detail.querySelector("h2")?.textContent).toBe(
+    plainTitle,
+  );
+  expect(buttons(stopping.view.detail)).toEqual(["Check outcome"]);
+  stopping.view.dispose();
+
+  const otherRepo = await inbox(OPERATE, stopped, row);
+  otherRepo.set([stopped], row, {
+    authority: {
+      ...hello,
+      capabilities: [...OPERATE],
+      operateRepositories: [],
+    } as never,
+  });
+  expect(otherRepo.view.detail.querySelector("h2")?.textContent).toBe(
+    plainTitle,
+  );
+  expect(buttons(otherRepo.view.detail)).toEqual([]);
+  otherRepo.view.dispose();
+
+  const service = await inbox(OPERATE, stopped, row);
+  service.set([stopped], row, {
+    authority: {
+      ...hello,
+      principalKind: "service",
+      capabilities: [...OPERATE],
+    } as never,
+  });
+  expect(service.view.detail.querySelector("h2")?.textContent).toBe(plainTitle);
+  expect(buttons(service.view.detail)).toEqual([]);
+  service.view.dispose();
+});
+
+test("no stopped-repair reason asks to take over a pull request", () => {
+  for (const lead of [
+    "Two repair rounds made no progress",
+    "Repair limit reached — needs a person",
+    "Machines find it held or closed, Jig does not — needs a person",
+    "The checks did not finish in time — needs a person",
+    "The reviewer did not report in time — needs a person",
+    "Jig did not get enough evidence in time — needs a person",
+    "Jig could not read enough of it from GitHub since 2026-12-24T19:20:00Z — needs a person",
+    "Something newer",
+  ]) {
+    for (const occurrenceId of [ONE_MORE, stopped.inboxId, undefined]) {
+      const item: ViewerInboxItem = {
+        ...stopped,
+        summary: `${lead}: PR #7 · Export report`,
+        ...(occurrenceId === undefined ? {} : { occurrenceId }),
+      };
+      if (occurrenceId === undefined)
+        delete (item as { occurrenceId?: string }).occurrenceId;
+      for (const ask of [true, false]) {
+        const joined = `${titleOf(item, { ask })} ${whyOf(item)} ${nextOf(item)}`;
+        expect(joined).not.toMatch(/take over/i);
+      }
+    }
+  }
 });

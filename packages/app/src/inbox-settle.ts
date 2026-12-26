@@ -104,10 +104,13 @@ export class InboxSettlement {
     this.#publication = new PublicationReview(viewer, (workId) =>
       recorded(workId, "Publish"),
     );
-    this.#actions = new HubActions(viewer, (workId, verb, round) =>
-      round
-        ? recorded(workId, "Round", round)
-        : recorded(workId, verb === "release" ? "Release" : "Retry"),
+    this.#actions = new HubActions(
+      viewer,
+      (workId, verb, round) =>
+        round
+          ? recorded(workId, "Round", round)
+          : recorded(workId, verb === "release" ? "Release" : "Retry"),
+      answered,
     );
     this.#merge = new MergeActions(
       viewer,
@@ -137,6 +140,19 @@ export class InboxSettlement {
   /** Why no control comes for `press`, once the Hub has answered. */
   withheld(press: Press | undefined): Withheld | undefined {
     return press === "Merge" ? this.#merge.withheld : undefined;
+  }
+
+  /** Whether a request sent from this card still waits on the Hub. */
+  pending(item: ViewerInboxItem): boolean {
+    return pressOf(item) === "Round" && this.#actions.pendingFor(item.inboxId);
+  }
+
+  /** Whether the row that a card's buttons act on is loaded. */
+  hasRow(state: LiveState, item: ViewerInboxItem): boolean {
+    return (
+      state.view?.rows.has(item.workId) === true ||
+      this.#rowRead?.row?.workId === item.workId
+    );
   }
 
   /** A press on the open card waits for the Hub's reply. */
