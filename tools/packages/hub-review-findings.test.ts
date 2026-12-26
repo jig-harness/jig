@@ -486,6 +486,33 @@ const TEXTS: readonly (readonly [string, string, object])[] = [
     signed("Fine.", encoded([HIGH])),
     { reasons: ["findings"] },
   ],
+  // What the review reports itself blocks as a finding, which can be answered.
+  [
+    "a P1 line, a high one held",
+    signed("P1: the lock is never released", encoded([HIGH])),
+    { reasons: ["findings"] },
+  ],
+  [
+    "a P1 line, a high bullet",
+    signed(`P1: the lock is never released\n\n${bullet(HIGH)}`, E),
+    { reasons: ["findings"] },
+  ],
+  // This form was never read here, whatever else the review reports.
+  [
+    "a bold high line, a high one held",
+    signed("**High**: the lock is never released", encoded([HIGH])),
+    UNREADABLE,
+  ],
+  [
+    "a P1 line, a low one held",
+    signed("P1: the lock is never released", encoded([mildE])),
+    UNREADABLE,
+  ],
+  [
+    "an incomplete review, a high one held",
+    signed("Review incomplete", encoded([HIGH])),
+    UNREADABLE,
+  ],
   ["the end of another commit", signed("Fine.", E, OLD_HEAD), UNREADABLE],
   [
     "the end below an open fence",
@@ -642,6 +669,63 @@ test.each(TEXTS)("a submitted review, %s", async (_name, body, expected) => {
   await on.read({}, reviewed([], reviews(review("PRR_1", body)), REVIEWS));
   expect(judged(on)).toMatchObject(expected);
 });
+
+// The words of a severe finding above a whole record that holds none of it.
+test.each([
+  "**Critical**: the token is written to the log",
+  "**Critical:** the token is written to the log",
+  "High severity: the lock is never released",
+  "P1: data loss on restart",
+  "Review incomplete",
+  "## ⚠️ Review incomplete: the diff was cut",
+  "The review is incomplete because the diff was cut.",
+  "- [P0]: data loss on restart",
+  "1. **Critical** — the token is written to the log",
+  "> Critical issues: 2",
+  "P1: no lock is taken on restart",
+  "Critical: 0.5 s is too short for the lock",
+  "Critical:\n\n- the token is written to the log",
+  "Critical: none. High: the lock is never released",
+  "<!-- cut here\nP1: data loss on restart",
+  "> ```\n> an example\nP1: data loss on restart",
+  "<!--\n> ```\n> -->\n> P1: data loss on restart",
+])(
+  "a submitted review that says %j above its record is unreadable",
+  async (words) => {
+    await using on = await pullOnHub();
+    for (const body of [signed(words, E), signed(`Text.\n\n${words}`, E)]) {
+      await on.read({}, reviewed([], reviews(review("PRR_1", body)), REVIEWS));
+      expect(judged(on)).toMatchObject(UNREADABLE);
+    }
+  },
+);
+
+test.each([
+  "No critical findings.",
+  "This fixes a P1.",
+  "P1 fixed, and the critical path is shorter.",
+  "Critical: none",
+  "Critical: 0, High: 0, Medium: 2",
+  "**Critical findings:** none found.",
+  "High severity:\n\n- None.",
+  "High-level: the lock moves into the store.",
+  "Highlights: P1: and P2: are read alike.",
+  "`P1: data loss` is the form it reads.",
+  "```\nP1: data loss on restart\n```",
+  "> ```\n> P1: data loss on restart\n> ```",
+  "- Such as:\n\n  ```\n  P1: data loss on restart\n  ```",
+  "Such as:\n\n    P1: data loss on restart",
+  "Review incomplete drafts by hand.",
+  "The earlier review was marked as incomplete.",
+])(
+  "a submitted review that says %j above its record is ready",
+  async (words) => {
+    await using on = await pullOnHub();
+    const body = signed(words, E);
+    await on.read({}, reviewed([], reviews(review("PRR_1", body)), REVIEWS));
+    expect(judged(on)).toMatchObject(READY);
+  },
+);
 
 test("a reviewer with a format of its own is read in that format", async () => {
   await using on = await pullOnHub();

@@ -2425,7 +2425,10 @@ only in its summary, without a thread, counts like an open thread: the pull
 request is not ready and gets a round. The Hub takes it only from the
 reviewer's own account, reads it from the record or the finding lines in that
 summary, and never from prose. A summary that it cannot read keeps the pull
-request from being ready. The round gets the summary's text and answers in a
+request from being ready. So does a submitted review with a
+complete record when a line of its text says that the review is incomplete, or
+opens with a severe label (`Critical:`, `High severity:`, `P1:`) while neither
+the record nor a finding line holds anything severe. The round gets the summary's text and answers in a
 comment on the pull request. That answer ends the rounds for this summary, and
 does not make the pull request ready. The finding clears when a review of a
 newer head no longer has it, or when a person who can write to the repository
