@@ -48,7 +48,6 @@ import {
 import { ORDER_KINDS, repairProblem, verdictProblem } from "./orders.ts";
 import { cwdGitCommonDir, isCommitSha } from "./patch-check.ts";
 import { handInPatchProblem, readHandIn } from "./proposal.ts";
-import { PLACES_COMMAND, printPlaces } from "./place-probe.ts";
 import type { OrderName } from "./protocol.ts";
 import { stdio } from "./session.ts";
 import { outliveReaders } from "./stdout.ts";
@@ -356,7 +355,10 @@ const COMMANDS: Readonly<
   // Internal: stands by one attempt, and ends what is left of it when its harness is killed.
   [GUARD_COMMAND]: guardAttempt,
   // Internal: what `jig doctor` starts to ask which private places open.
-  [PLACES_COMMAND]: printPlaces,
+  "probe-places": async () => {
+    const { printPlaces } = await import("./place-probe.ts");
+    return printPlaces();
+  },
   gc: (args) => runHostCommand("gc", args),
   budget: (args) => runHostCommand("budget", args),
   // Internal: what an install or an upgrade has the program it installed do.

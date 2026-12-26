@@ -161,9 +161,10 @@ console.log(JSON.stringify(await passReachChecks(${JSON.stringify(record)}, ${JS
         const home = homeWith("unlisted");
         chmodSync(join(home, ".ssh"), 0o111);
         chmodSync(join(home, ".aws"), 0o000);
-        const of = await reach(home);
-        chmodSync(join(home, ".ssh"), 0o700);
-        chmodSync(join(home, ".aws"), 0o700);
+        const of = await reach(home).finally(() => {
+          for (const place of [".ssh", ".aws"])
+            chmodSync(join(home, place), 0o700);
+        });
         const detail = of("pass:claude-code:places")?.detail;
         expect(detail).toContain("denied: ~/.aws;");
         expect(detail).toContain(

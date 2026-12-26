@@ -91,7 +91,7 @@ function reported(
 function environmentCheck(id: string, env: Environment): DoctorCheck {
   const names = Object.keys(env)
     .filter((name) => env[name] && CREDENTIAL.test(name))
-    .sort((a, b) => a.localeCompare(b));
+    .sort((a, b) => (a < b ? -1 : 1));
   return names.length === 0
     ? check(
         id,

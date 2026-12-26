@@ -13,9 +13,6 @@ import { PRIVATE_IN_HOME } from "./private-places.ts";
 import { errorName, EXIT } from "./refusal.ts";
 import { selfCommand } from "./self.ts";
 
-/** The harness's internal command that asks after the places. */
-export const PLACES_COMMAND = "probe-places";
-
 /** What one probe found. Only a refusal the probe met itself is `denied`. */
 export type Reach =
   | { readonly is: "reachable" | "denied" | "absent" }
@@ -91,7 +88,7 @@ function answered([, is, why = ""]: readonly string[]): Reach | undefined {
 /** What the child says of each place. One it did not answer for in time is untested. */
 export async function placesReach(
   env: Environment,
-  command: readonly string[] = selfCommand([PLACES_COMMAND]),
+  command: readonly string[] = selfCommand(["probe-places"]),
   timeoutSec = 10,
 ): Promise<(readonly [place: string, reach: Reach])[]> {
   const ran = await run([...command], { env: { ...env }, timeoutSec });
