@@ -232,6 +232,8 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly workParentRef?: boolean;
   readonly workOutside?: boolean;
   readonly activeWork?: boolean;
+  /** Asks where the viewer may act, when that is not wherever they read. */
+  readonly operateRepositories?: boolean;
   /** The client takes a whole Inbox in place of the one it has. */
   readonly inboxReplaced?: boolean;
   readonly repoIcons?: boolean;

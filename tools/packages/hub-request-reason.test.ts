@@ -351,7 +351,7 @@ test("the request logic refuses an over-long reason before it reaches the store"
       grantExpiresAtMs: 2_000_000_000_000,
       scopeDigest: digestOf("scope"),
       repositories: ["sample/widgets"],
-      capabilities: ["work.operate"],
+      capabilities: ["work.read", "work.operate"],
       fleetScope: "none",
       teamIds: [],
       visibleHostIds: [],

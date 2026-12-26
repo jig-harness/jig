@@ -39,7 +39,7 @@ tailnet, and the machine's name in it (`tailscale status`).
    `front:alice@example.com`. To see which host runs an attempt, a result that
    waits for approval and the pull request it became, the scope needs
    `"fleetScope": "all"` and the capability `health.read` or `fleet.read`.
-   `work.operate` adds the Stop and Hold buttons.
+   `work.operate` beside `work.read` adds the Stop and Hold buttons.
 3. Write `front.json`. `frontSecretFile` is the Hub's file or a copy of it. Only
    the account that runs the front may read it.
 

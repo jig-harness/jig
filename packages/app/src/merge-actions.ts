@@ -3,6 +3,7 @@
 import type { MergeControl, MergeWishRequest } from "@jig/protocol/contract";
 import { h, link, replaceWithFocus, sourceLink } from "./dom.ts";
 import { namedHolds, UNNAMED_HOLDS } from "./hold-choice.ts";
+import { mayOperate } from "./hub-actions.ts";
 import { icon } from "./icons.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { mergeBranchQueue } from "./merge-branch-queue.ts";
@@ -359,7 +360,8 @@ export class MergeActions {
     return this.#state.authority?.capabilities.includes("work.merge") === true;
   }
 
-  get #canLift() {
+  /** Who may take back another person's request to merge. */
+  get #canCancel() {
     return (
       this.#state.authority?.capabilities.includes("work.operate") === true
     );
@@ -376,7 +378,7 @@ export class MergeActions {
 
   async #read(signal: AbortSignal): Promise<MergeControl | undefined> {
     const target = this.#target;
-    if (!target || !this.#live || (!this.#allowed && !this.#canLift))
+    if (!target || !this.#live || (!this.#allowed && !this.#canCancel))
       return undefined;
     const reply = await this.#viewer.merge(target.workId, signal);
     const matches = reply.items.filter(
@@ -402,7 +404,7 @@ export class MergeActions {
 
   async #refresh(): Promise<void> {
     if (!this.#target || !this.#live) return;
-    if (!this.#allowed && !this.#canLift) return;
+    if (!this.#allowed && !this.#canCancel) return;
     if (this.#reading) {
       this.#refreshAgain = true;
       return;
@@ -675,13 +677,13 @@ export class MergeActions {
     if (wish && ["merged", "verifying"].includes(wish.stage)) return [];
     if (
       wish &&
-      (this.#allowed || this.#canLift) &&
+      (this.#allowed || this.#canCancel) &&
       ["waiting", "checking", "sending"].includes(wish.stage)
     )
       return [
         this.#cancelWish(workId, wish.requestId, wish.mode === "when-ready"),
       ];
-    const releases = this.#canLift
+    const releases = mayOperate(this.#state, item.repoId)
       ? (item.releases ?? []).flatMap((release) => this.#releases(release))
       : [];
     return releases.length ? releases : this.#offer(item);
@@ -836,13 +838,14 @@ export class MergeActions {
       this.#state.phase === "live",
       !!this.#retry,
       this.#allowed,
-      this.#canLift,
+      this.#canCancel,
+      !!this.#target && mayOperate(this.#state, this.#target.repoId),
       this.#target?.url,
       this.#target?.unanswered,
     ]);
     if (key === this.#paintKey) return;
     this.#paintKey = key;
-    this.root.hidden = !this.#target || (!this.#allowed && !this.#canLift);
+    this.root.hidden = !this.#target || (!this.#allowed && !this.#canCancel);
     const item = this.#item;
     const waiting = this.#live && this.#target?.unanswered;
     const [title, message] = this.#status();

@@ -587,7 +587,7 @@ export class InboxView {
 
   #mayPress(item: ViewerInboxItem): boolean {
     const press = pressOf(item);
-    return press !== undefined && mayPress(this.#state, press);
+    return press !== undefined && mayPress(this.#state, press, item.repoId);
   }
 
   /** A ready pull request whose Merge button can't come for this person. */
@@ -595,7 +595,7 @@ export class InboxView {
     return (
       pressOf(item) === "Merge" &&
       this.#state.authority !== undefined &&
-      !mayPress(this.#state, "Merge")
+      !mayPress(this.#state, "Merge", item.repoId)
     );
   }
 
