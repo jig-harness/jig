@@ -197,7 +197,8 @@ statement is true.
 Leave out the sections that do not apply, but never "Unmet or unproven" when
 a criterion or the main promise is. Gap sub-issues belong to `REJECT` and
 hold only what the main promise needs; the other gaps stay proposed bugs and
-follow-ups. Each proposal is a numbered option for a person to approve: this skill never
+follow-ups. The script counts them as proposals in any accepting report, and a
+"Follow-ups" section of an earlier version's template too. Each proposal is a numbered option for a person to approve: this skill never
 files one ([ADR-0031](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
 Do not write a verdict marker or any of Jig's own markers
 (`epic-acceptance-verdict`, `jig-epic-acceptance`, `jig:epic-…`) into the

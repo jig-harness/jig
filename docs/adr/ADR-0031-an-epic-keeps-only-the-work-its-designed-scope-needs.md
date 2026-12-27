@@ -276,8 +276,9 @@ the delivered work against all of it. What changes is what blocks:
   promise unbuilt. At closure it moves out of the epic, linked back.
 
 **A person decides each proposal.** An epic closes on an accepting verdict only
-when every bug and follow-up its report names is either filed or declined by
-that person. An older verdict may still be used under the same rule while it
+when every bug, follow-up and gap sub-issue its report proposes, under any
+heading a released report template lists work under, is either filed or declined
+by that person. An older verdict may still be used under the same rule while it
 matches the epic, with a new confirmation. One that proposes work without
 naming it, or accepts with follow-ups without saying what they are, needs a
 new review.
@@ -285,11 +286,13 @@ new review.
 **The confirmation holds until each write.** The verdict and the confirmation
 are read again before each write to a child, and together with the epic, its
 children and, for a clean acceptance, its status pages before the epic is
-moved to done. After an interruption a child counts as moved only when it
-stands as the confirmation leaves it; a comment announcing the move proves
-nothing. The tracker offers no lock. A change between the last read and the
-write is not seen, and two runs at once can write twice; this record promises
-no more.
+moved to done. The standing list is read again before each write to it, and a
+closed one stops the closure. After an interruption a repeat finds each comment
+it wrote by a marker that names the confirmation, never by its text. A child
+counts as moved only when it stands as the confirmation leaves it; a comment
+announcing the move proves nothing. The tracker offers no lock. A change
+between the last read of each thing and the write is not seen, and two runs at
+once can write twice; this record promises no more.
 
 Two rules above are narrowed for closure alone. "Only work not yet started is
 proposed for a move" holds while an epic is under way, where moving started

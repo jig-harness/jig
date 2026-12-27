@@ -22,6 +22,14 @@ const AT = "2026-12-14T00:00:00.000Z";
 
 const NOTHING = "## Acceptance\n\nWorks.\n\n### Nothing proposed";
 
+/** What the report template of v0.430.0 to v0.442.6 lists work under, word for word. */
+const RELEASED_SECTIONS = `### Follow-ups
+- <tail, operator step or status-page entry, and who settles it>
+
+### Proposed gap sub-issues
+1. **<title>**: <scope>. Unmet: <criterion>. Evidence: <what is missing>.
+`;
+
 /** A finished epic: two completed children and one canceled. */
 function finished(options: Parameters<typeof world>[0] = {}) {
   const w = world(options);
@@ -293,7 +301,22 @@ describe("posting a verdict", () => {
         `${named}\n\n### Nothing proposed`,
         'under a "Nothing proposed" heading too',
       ],
+      [
+        "ACCEPT-WITH-FOLLOWUPS",
+        `${NOTHING}\n\n### Proposed gap sub-issues\n1. **Export loses a row**: x.`,
+        'under a "Nothing proposed" heading too',
+      ],
       ["ACCEPT", named, "record ACCEPT-WITH-FOLLOWUPS"],
+      [
+        "ACCEPT",
+        "## Report\n\n### Follow-ups\n- Export loses a row",
+        "record ACCEPT-WITH-FOLLOWUPS",
+      ],
+      [
+        "ACCEPT",
+        "## Report\n\n### Proposed gap sub-issues\n1. **Export loses a row**: x.",
+        "record ACCEPT-WITH-FOLLOWUPS",
+      ],
     ] as const;
     for (const [verdict, report, reason] of cases) {
       const w = finished();
@@ -302,6 +325,37 @@ describe("posting a verdict", () => {
     }
     await post(finished(), "ACCEPT-WITH-FOLLOWUPS", named);
     await post(finished(), "REJECT", section("Tidy the export."));
+  });
+
+  test("takes every section a released template lists work under for proposals", async () => {
+    const skill = await Bun.file(
+      new URL(
+        "../../../../plugin/skills/accept-epic/SKILL.md",
+        import.meta.url,
+      ),
+    ).text();
+    const current = /```markdown\n([\s\S]*?)```/.exec(skill)?.[1] ?? "";
+    const sections = (template: string) =>
+      template
+        .split(/^### /m)
+        .slice(1)
+        .map((section) => {
+          const { titles, unnamed } = reportProposals(`### ${section}`);
+          const heading = section.split("\n")[0];
+          return [heading, titles.length, unnamed.length];
+        });
+    expect(sections(RELEASED_SECTIONS)).toEqual([
+      ["Follow-ups", 0, 1],
+      ["Proposed gap sub-issues", 1, 0],
+    ]);
+    // A heading added to the template needs a decision here.
+    expect(sections(current)).toEqual([
+      ["Unmet or unproven", 0, 0],
+      ["Proposed bugs (high priority, outside the epic)", 1, 0],
+      ["Proposed follow-ups (bundled)", 1, 0],
+      ["Leaving the epic", 0, 0],
+      ["Proposed gap sub-issues", 1, 0],
+    ]);
   });
 
   test("reads the titles under the proposal headings and nothing else", () => {

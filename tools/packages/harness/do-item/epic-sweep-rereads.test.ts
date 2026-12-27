@@ -6,6 +6,7 @@ import {
 import type { issue } from "../../../../plugin/shared/__tests__/tracker/epic-acceptance-world.ts";
 import {
   afterWrites,
+  AT,
   around,
   confirm,
   confirmed,
@@ -165,6 +166,41 @@ describe("each write of a child", () => {
       });
 });
 
+describe("the standing list", () => {
+  const close = (w: World) =>
+    Object.assign(w.issues.get("#9") ?? {}, {
+      state: { name: "Done", type: "completed" },
+    });
+  test("closed while its comments are read gets no operator steps", async () => {
+    const w = withFollowups();
+    await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
+    const reply = await confirm(w, settleFollowups);
+    around(w, "issueComments", "after", (key) =>
+      key === "#9" ? close(w) : undefined,
+    );
+    await expect(settleFollowups(context(w), "#1", reply)).rejects.toThrow(
+      "must still name an open issue",
+    );
+    expect(w.actions).toEqual([]);
+  });
+
+  test("closed between two writes gets no person check, and the epic stays open", async () => {
+    for (const cut of [1, 2, 3]) {
+      const w = withFollowups();
+      await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
+      const reply = await confirm(w, settleFollowups);
+      afterWrites(w, (_method, _key, writes) =>
+        writes === cut ? close(w) : undefined,
+      );
+      await expect(settleFollowups(context(w), "#1", reply)).rejects.toThrow(
+        "must still name an open issue",
+      );
+      expect(w.actions).toEqual(["comment #9", "link #5 #1", "comment #5"]);
+      expect(w.epic.state.type).toBe("started");
+    }
+  });
+});
+
 describe("an interrupted settlement", () => {
   const interruptions: [string, Method, string][] = [
     ["before the first link", "relate", "#5"],
@@ -204,7 +240,7 @@ describe("an interrupted settlement", () => {
     ["ACCEPT", closeAccepted],
     ["ACCEPT-WITH-FOLLOWUPS", settleFollowups],
   ] as const)
-    test(`${verdict}: is finished after a cut behind any write, in the same order and once`, async () => {
+    test(`${verdict}: is finished after a cut behind any write, in the same order and once, also when a person ticked the steps or edited a note meanwhile`, async () => {
       const start = async () => {
         const w = verdict === "ACCEPT" ? finished() : withFollowups();
         if (verdict !== "ACCEPT") {
@@ -218,13 +254,26 @@ describe("an interrupted settlement", () => {
       await run(context(whole.w), "#1", whole.reply);
       const all = whole.w.actions;
       expect(all).toHaveLength(verdict === "ACCEPT" ? 2 : 17);
-      for (const cut of all.keys()) {
+      /** Tick the steps, and add a word behind every comment of a child. */
+      const edit = (w: World) => {
+        for (const key of ["#5", "#6", "#7", "#8", "#9"])
+          for (const comment of w.comments.get(key) ?? [])
+            Object.assign(comment, {
+              body: `Seen.\n${comment.body.replaceAll("- [ ]", "- [x]")} Thanks.`,
+              editedAt: AT,
+            });
+      };
+      const cuts = [...all.keys()].flatMap((cut) =>
+        [undefined, edit].map((meanwhile) => [cut, meanwhile] as const),
+      );
+      for (const [cut, meanwhile] of cuts) {
         const { w, reply } = await start();
         afterWrites(w, (_method, _key, writes) => {
           if (writes === cut + 1) throw new Error("cut");
         });
         await expect(run(context(w), "#1", reply)).rejects.toThrow("cut");
         expect(w.actions).toEqual(all.slice(0, cut + 1));
+        meanwhile?.(w);
         await run(context(w), "#1", reply);
         expect(w.actions).toEqual(all);
       }
@@ -246,6 +295,44 @@ describe("an interrupted settlement", () => {
       statusLeftovers: ['design/plan.md "61."'],
     });
     expect(count(w, "comment #1")).toBe(1);
+  });
+
+  test("takes no marker from somebody without write access for its own", async () => {
+    const whole = withFollowups();
+    await recordVerdict(whole, "ACCEPT-WITH-FOLLOWUPS");
+    const confirmation = await confirm(whole, settleFollowups);
+    await settleFollowups(context(whole), "#1", confirmation);
+    const w = withFollowups();
+    await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
+    const reply = await confirm(w, settleFollowups);
+    expect(reply).toBe(confirmation);
+    for (const key of ["#1", "#5", "#6", "#9"])
+      w.addComment(key, whole.comments.get(key)?.at(-1)?.body ?? "", {
+        trusted: false,
+        authorRepositoryWriter: false,
+      });
+    expect(await settleFollowups(context(w), "#1", reply)).toMatchObject({
+      closed: true,
+    });
+    expect(w.actions).toEqual(whole.actions);
+  });
+
+  test("a started child found in the backlog on a repeat needs a new review", async () => {
+    const w = withFollowups();
+    w.addChild("#7", "in_progress");
+    await recordVerdict(w, "ACCEPT-WITH-FOLLOWUPS");
+    const reply = await confirm(w, settleFollowups);
+    failOnce(w, "postComment", "#1");
+    await expect(settleFollowups(context(w), "#1", reply)).rejects.toThrow(
+      "transient",
+    );
+    Object.assign(w.issues.get("#7") ?? {}, {
+      state: { name: "Backlog", type: "backlog" },
+    });
+    await expect(settleFollowups(context(w), "#1", reply)).rejects.toThrow(
+      "approved tail #7 changed state",
+    );
+    expect(w.epic.state.type).toBe("started");
   });
 
   test("a move comment is no proof that this run moved the child", async () => {

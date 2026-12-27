@@ -269,7 +269,7 @@ function alreadyDone(read: AcceptanceRead): boolean {
  * closes, read everything again, and move it to done. `check` refuses what no
  * longer fits, on a read that `done` marks when someone else closed the epic;
  * false when that happened. The tracker has no lock: a change between the
- * last read and the write behind it is not seen, and two runs at once can
+ * last read of each thing and the write is not seen, and two runs at once can
  * each write.
  */
 async function closeOnVerdict(
@@ -511,23 +511,13 @@ function settleProblems(
 
 /** The epic as the verdict saw it, whatever an interrupted run of this confirmation already moved. */
 function reviewedSnapshot(
-  { tracker, personChecks }: AcceptedContext,
+  { tracker }: AcceptedContext,
   read: AcceptanceRead,
   verdict: VerifiedVerdict,
   replyUrl: string | undefined,
 ): Promise<AcceptanceSnapshot> {
   if (replyUrl === undefined) return Promise.resolve(read.snapshot);
-  const { children } = verdict.meta;
-  return beforeOwnMoves(tracker, read, children, replyUrl, () =>
-    readDestination(tracker, {
-      epic: read.epic,
-      personChecks,
-      personTails: children.personTails,
-      ordinaryTails: children.ordinaryTails,
-      openChildren: children.open,
-      operatorSteps: [],
-    }),
-  );
+  return beforeOwnMoves(tracker, read, verdict.meta.children, replyUrl);
 }
 
 /**

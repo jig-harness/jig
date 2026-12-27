@@ -343,19 +343,29 @@ type SweepTracker = RemainderTracker &
     "issueComments" | "postComment" | "relate" | "updateIssue" | "transition"
   >;
 
-/** Post a comment unless the issue has it or `check`, run directly before the write, answers null. */
+/** The marker of a comment written on this confirmation, about an epic and a child's state where it names them. */
+export function confirmationMarker(replyUrl: string, ...about: string[]) {
+  const digest = createHash("sha256").update(replyUrl).digest("hex");
+  return epicClosingMarker(digest, ...about);
+}
+
+/** Whether a writer's comment carries the marker, whatever else its text says by now. */
+export const carriesMarker = (comment: CommentFact, marker: string) =>
+  comment.trusted &&
+  comment.body.split("\n").some((line) => line.trim().startsWith(marker));
+
+/** Post a comment unless the issue has its marker or `check`, run directly before the write, answers null. */
 async function postOnce(
   tracker: SweepTracker,
   key: string,
   body: string,
+  marker: string,
   check: () => Promise<unknown>,
 ) {
   const { comments } = await tracker.issueComments(key);
-  if (
-    comments.some((comment) => comment.trusted && comment.body.trim() === body)
-  )
-    return;
-  if ((await check()) !== null) await tracker.postComment(key, body);
+  if (comments.some((comment) => carriesMarker(comment, marker))) return;
+  if ((await check()) !== null)
+    await tracker.postComment(key, `${body}\n\n${marker}`);
 }
 
 function epicRef(epic: Issue): string {
@@ -614,7 +624,7 @@ async function assertDestinationOpen(plan: SweepPlan) {
 }
 
 async function postOperatorSteps(plan: SweepPlan) {
-  const { tracker, input, destination } = plan;
+  const { tracker, input, key, destination } = plan;
   if (destination === null || input.operatorSteps.length === 0) return;
   const steps = input.operatorSteps.map(
     (step) => `- [ ] ${step.replace(/\s+/g, " ")}`,
@@ -625,16 +635,20 @@ async function postOperatorSteps(plan: SweepPlan) {
     [`Operator checks from epic ${epicRef(input.epic)}.`, "", ...steps].join(
       "\n",
     ),
-    () => authorized(plan),
+    confirmationMarker(input.replyUrl, key),
+    async () => {
+      await assertDestinationOpen(plan);
+      await authorized(plan);
+    },
   );
 }
 
 /**
  * The comment a moved child carries. On an accepting verdict it also names the
- * confirmation and the state the child had, which a repeat of an interrupted
- * settlement reads (`epic-settle-resume.ts`).
+ * confirmation and the state the child had; a repeat of an interrupted
+ * settlement reads both from its marker (`epic-settle-resume.ts`).
  */
-export function moveNote(input: {
+function moveNote(input: {
   epic: Issue;
   destination: Issue | null;
   settled?: { replyUrl: string; stateType: string };
@@ -650,13 +664,33 @@ export function moveNote(input: {
     : `${note} Confirmed in <${settled.replyUrl}>; its state was ${settled.stateType}.`;
 }
 
+/** Write the comment of a child that leaves, once for this confirmation. */
+function postMoveNote(
+  { tracker, input, key, destination }: SweepPlan,
+  issue: Issue,
+  kind: TailKind,
+  check: () => Promise<unknown>,
+) {
+  const { epic, replyUrl } = input;
+  const stateType = issue.state.type;
+  const settles = input.close === false;
+  const note = moveNote({
+    epic,
+    destination: kind === "person" ? destination : null,
+    ...(settles ? { settled: { replyUrl, stateType } } : {}),
+  });
+  const about = settles ? [key, stateType] : [key];
+  const marker = confirmationMarker(replyUrl, ...about);
+  return postOnce(tracker, issue.identifier, note, marker, check);
+}
+
 /**
  * Move one child out, reading the authorization and the child again directly
  * before each write: a rejection or a withdrawn confirmation may say the epic
  * still needs it.
  */
 async function applyMove(plan: SweepPlan, { child, kind, parent }: Move) {
-  const { tracker, input, key, destination } = plan;
+  const { tracker, input, key } = plan;
   /** The child, still approved and under `place`; null once it is closed. */
   const ready = async (place?: string | null): Promise<Issue | null> => {
     await authorized(plan);
@@ -677,19 +711,8 @@ async function applyMove(plan: SweepPlan, { child, kind, parent }: Move) {
       if ((await ready(key)) === null) return;
       await tracker.relate(child, "related", key);
     }
-    const note = moveNote({
-      epic: input.epic,
-      destination: kind === "person" ? destination : null,
-      ...(input.close === false
-        ? {
-            settled: {
-              replyUrl: input.replyUrl,
-              stateType: issue.state.type,
-            },
-          }
-        : {}),
-    });
-    await postOnce(tracker, child, note, () => ready(key));
+    await postMoveNote(plan, issue, kind, () => ready(key));
+    if (kind === "person") await assertDestinationOpen(plan);
     if ((await ready(key)) === null) return;
     await tracker.updateIssue(child, { parent });
   }
@@ -786,16 +809,8 @@ export async function recordClosing(
     notes: readonly string[];
   },
 ): Promise<void> {
-  const digest = createHash("sha256").update(input.replyUrl).digest("hex");
-  const marker = epicClosingMarker(digest);
-  if (
-    comments.some(
-      (comment) =>
-        comment.trusted &&
-        comment.body.split("\n").some((line) => line.trim() === marker),
-    )
-  )
-    return;
+  const marker = confirmationMarker(input.replyUrl);
+  if (comments.some((comment) => carriesMarker(comment, marker))) return;
   await tracker.postComment(
     input.key,
     [

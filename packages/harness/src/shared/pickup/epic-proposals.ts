@@ -1,6 +1,6 @@
 /**
  * The issues an accepting verdict's report proposes: the numbered, bold
- * titles under its "Proposed bugs" and "Proposed follow-ups" headings, or a
+ * titles under any heading a released report template lists work under, or a
  * "Nothing proposed" heading in their place, so a gap named anywhere else
  * never passes for an empty list. The poster refuses a proposal it cannot
  * name, and the settlement refuses to close an epic over one that is neither
@@ -15,7 +15,14 @@ import {
 import type { EpicVerdict } from "../epic-closure.ts";
 import type { ScopeAssessment } from "./epic-sweep-plan.ts";
 
-const SECTION = /^proposed (?:bugs|follow-ups)(?:\s|$)/;
+/** The headings, of this and every released report template, that list work. */
+const PROPOSAL_HEADINGS = [
+  "proposed bugs",
+  "proposed follow-ups",
+  "proposed gap sub-issues",
+  "follow-ups",
+];
+const SECTION = new RegExp(`^(?:${PROPOSAL_HEADINGS.join("|")})(?:\\s|$)`);
 const NOTHING = "nothing proposed";
 const TITLE = /^ {0,3}\d+[.)] +\*\*([^*]+)\*\*/;
 

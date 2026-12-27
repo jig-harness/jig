@@ -612,7 +612,7 @@
       "version": 0,
       "key": null,
       "writtenBy": "Jig",
-      "meaning": "Names, by digest, the confirmation an epic is being closed on. Repeating an interrupted closure finds its own comment by it, whatever the text says by then. It is no evidence that the epic closed."
+      "meaning": "Names, by digest, the confirmation an epic is being closed on; on a moved child or the standing list also the epic, and under a verdict the state the child had. Repeating an interrupted closure finds its own comments by it, whatever the text says by then. It is no evidence that the epic closed or the child moved."
     },
     {
       "kind": "active",

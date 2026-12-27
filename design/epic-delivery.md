@@ -398,8 +398,9 @@ each re-checked from fresh reads:
    children left are exactly the reviewed ones that did not move. Any other change leaves the epic open for a fresh acceptance
    pass. A plan/roadmap entry still present does not block: the closing
    comment names it for a pull request to remove. The epic is read once more
-   after that comment. The tracker has no lock, so a change between that read
-   and the close is not seen, and two runs at once can write twice.
+   after that comment. The tracker has no lock, so a change between the last
+   read of each thing and the close is not seen, and two runs at once can
+   write twice.
 
 #### Rejection flow and explicit re-run requests
 

@@ -599,16 +599,20 @@ describe("the follow-ups the verdict proposes", () => {
       closed: true,
       declined: [TITLE],
     });
-    const untitled = finished();
-    await recordVerdict(
-      untitled,
-      "ACCEPT",
-      {},
-      "## Proposed bugs\n\nExport loses a row.",
-    );
-    await expect(
-      closeAccepted(context(untitled), "#1", undefined),
-    ).rejects.toThrow("without a title");
+    for (const [report, reason] of [
+      ["## Proposed bugs\n\nExport loses a row.", "without a title"],
+      ["### Follow-ups\n- Export loses a row", "without a title"],
+      [
+        `### Proposed gap sub-issues\n1. **${TITLE}**: scope.`,
+        `the verdict proposes "${TITLE}"`,
+      ],
+    ] as const) {
+      const earlier = finished();
+      await recordVerdict(earlier, "ACCEPT", {}, report);
+      await expect(
+        closeAccepted(context(earlier), "#1", undefined),
+      ).rejects.toThrow(reason);
+    }
   });
 
   test("keep the epic open when one is canceled while the children move", async () => {

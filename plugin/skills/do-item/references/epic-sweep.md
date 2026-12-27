@@ -52,8 +52,10 @@ or `declined` when the person turned it down or filed it under another title
 answers. A verdict an earlier version recorded can still close the epic, with
 a newly printed confirmation line, when it still matches the epic and each
 proposal it names has an answer: that includes a clean `ACCEPT` whose report
-proposes work, which the poster refuses today. A report that proposes work
-without a title needs a fresh `/jig:accept-epic`, and so does an
+proposes work, which the poster refuses today. A proposal is each item under a
+heading that opens with "Proposed bugs", "Proposed follow-ups", "Proposed gap
+sub-issues" or, from earlier versions, "Follow-ups". A report that proposes work
+without a title (a plain bullet) needs a fresh `/jig:accept-epic`, and so does an
 `ACCEPT-WITH-FOLLOWUPS` whose report neither lists proposals nor says that
 nothing is proposed.
 
@@ -100,7 +102,9 @@ nothing is proposed.
      changed stops there, so a child may keep a link or a comment without
      having moved;
   2. records the epic's operator steps on the standing list once, and refuses
-     a checklist it cannot read;
+     a checklist it cannot read. The list is read again before each write to
+     it (these steps, and a person check moved there): when it was closed
+     meanwhile, the run stops before that write and the epic stays open;
   3. reads the epic again, records on it why it closes, reads it once more
      and closes it when the verdict, the confirmation and the filed
      follow-ups still stand, the epic's title, description, labels and state
@@ -116,7 +120,10 @@ nothing is proposed.
 
 When a run of either mode is interrupted, repeat it with the same `--reply`
 once it has ended. It does not write again what the first run finished: it
-finds its closing comment by a hidden marker, whatever the text says by then.
+finds each of its comments (the operator steps, the note on a child, the
+closing comment) by a hidden marker that names the confirmation, whatever the
+text says by then. A ticked step or an edited note is not written again; a
+comment whose marker was removed is.
 A child already outside the epic counts as moved only when it stands as the
 confirmation leaves it: under the confirmed destination, linked to the epic,
 and in its confirmed state or, where the closure puts it there, the backlog.
@@ -124,9 +131,9 @@ The comment on it proves no move, since it is written first; who moved it
 makes no difference. A child in any other state stops the repeat, and the
 epic needs a fresh `/jig:accept-epic`.
 
-A tracker has no lock, so two things stay open. A change made in the moment
-between the command's last read and the write that follows is not seen: look
-at the epic after it closed when others were working on it. And two runs
+A tracker has no lock, so two things stay open. A change made between the
+command's last read of each thing and the write is not seen: look at the epic
+after it closed when others were working on it. And two runs
 started together can each write the same comment, link or state: run one at a
 time. The closing comment is written before the last read, so it can stand on
 an epic that then stayed open; the epic's state says whether it closed.

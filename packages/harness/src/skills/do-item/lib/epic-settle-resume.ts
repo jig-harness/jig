@@ -1,11 +1,12 @@
 /**
  * Resume an interrupted `--settle-followups`. Each child it moves out carries
- * a comment naming the confirmation and the state the child had, so a repeat
- * of the same command can see the epic as the verdict did. The comment is
- * written before the move and so never proves it: the repeat goes on only
- * when the child itself stands as the confirmation leaves it
- * (`epic-sweep-tracker.ts`), whoever put it there. A child missing without
- * the comment stays missing, and the verdict no longer matches.
+ * a comment whose marker names the confirmation and the state the child had,
+ * so a repeat of the same command can see the epic as the verdict did,
+ * whatever a person made of the comment's text. The comment is written before
+ * the move and so never proves it: the repeat goes on only when the child
+ * itself stands as the confirmation leaves it (`epic-sweep-tracker.ts`),
+ * whoever put it there. A child missing without the comment stays missing, and
+ * the verdict no longer matches.
  */
 import {
   type ChildDisposition,
@@ -22,7 +23,7 @@ import type {
   Issue,
   Tracker,
 } from "../../../../../../plugin/shared/tracker/port.ts";
-import { moveNote } from "./epic-sweep-tracker.ts";
+import { carriesMarker, confirmationMarker } from "./epic-sweep-tracker.ts";
 
 /** The buckets of children a settlement moves, with the disposition each records. */
 const MOVED: readonly [
@@ -43,20 +44,19 @@ async function movedChild(
   key: string,
   disposition: ChildDisposition,
   replyUrl: string,
-  destination: Issue | null,
 ): Promise<AcceptanceChild | null> {
   const issue = await tracker.getIssue(key);
   if (issue === null) return null;
   const { comments } = await tracker.issueComments(key);
-  const notes = new Map(
-    OPEN_STATE_TYPES.map((stateType) => [
-      moveNote({ epic, destination, settled: { replyUrl, stateType } }),
-      stateType,
-    ]),
-  );
   const stateType = comments
-    .filter((comment) => comment.trusted)
-    .map((comment) => notes.get(comment.body.trim()))
+    .map((comment) =>
+      OPEN_STATE_TYPES.find((type) =>
+        carriesMarker(
+          comment,
+          confirmationMarker(replyUrl, epic.identifier, type),
+        ),
+      ),
+    )
     .findLast((type) => type !== undefined);
   return stateType === undefined
     ? null
@@ -80,7 +80,6 @@ export async function beforeOwnMoves(
   { epic, snapshot }: AcceptanceRead,
   recorded: EpicAcceptanceMetaPayload["children"],
   replyUrl: string,
-  destinationFor: () => Promise<Issue | null>,
 ): Promise<AcceptanceSnapshot> {
   const present = new Set(snapshot.childDetail.map((child) => child.key));
   const children = { ...snapshot.children };
@@ -88,16 +87,7 @@ export async function beforeOwnMoves(
   for (const [bucket, disposition] of MOVED) {
     for (const key of recorded[bucket]) {
       if (present.has(key)) continue;
-      const destination =
-        bucket === "personTails" ? await destinationFor() : null;
-      const child = await movedChild(
-        tracker,
-        epic,
-        key,
-        disposition,
-        replyUrl,
-        destination,
-      );
+      const child = await movedChild(tracker, epic, key, disposition, replyUrl);
       if (child === null) continue;
       childDetail.push(child);
       children[bucket] = [...children[bucket], key];

@@ -420,11 +420,11 @@ export const TRACKER: RecordKind[] = [
     name: "epic-closing",
     medium: "tracker",
     owner: "harness:shared/epic-closure.ts",
-    at: "a comment on an epic that the sweep closes on its verdict",
+    at: "a comment of the epic sweep: on an epic it closes on its verdict, on a child it moves out, or with operator steps on the standing person-checks list",
     markers: ["jig:epic-closing"],
     version: 0,
     meaning:
-      "Names, by digest, the confirmation an epic is being closed on. Repeating an interrupted closure finds its own comment by it, whatever the text says by then. It is no evidence that the epic closed.",
+      "Names, by digest, the confirmation an epic is being closed on; on a moved child or the standing list also the epic, and under a verdict the state the child had. Repeating an interrupted closure finds its own comments by it, whatever the text says by then. It is no evidence that the epic closed or the child moved.",
   },
   {
     name: "epic-acceptance-meta",
