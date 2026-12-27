@@ -103,15 +103,22 @@ export const secondsOf = (file: string) =>
   SECONDS[basename(file, ".test.ts").replace("hub-storage-", "")] ??
   DEFAULT_SECONDS;
 
-/** Deals the files into parts of about the same length: the slowest one first,
- * and each to the part that has the least so far. */
+/** Part 5 runs beside host-outage.test.ts (median 1.37x slower, 2026-12-27). */
+const HUB_POSTGRES_PART = 5;
+const HUB_POSTGRES_PART_MULTIPLIER = 1.4;
+
+const partMultiplier = (partNumber: number): number =>
+  partNumber === HUB_POSTGRES_PART ? HUB_POSTGRES_PART_MULTIPLIER : 1;
+
+/** Deals the longest files first, accounting for the busier runner in part 5. */
 export function dealt(files: readonly string[], count: number): string[][] {
   const parts = Array.from({ length: count }, (): string[] => []);
   const seconds = parts.map(() => 0);
   for (const file of files.toSorted((a, b) => secondsOf(b) - secondsOf(a))) {
     const least = seconds.indexOf(Math.min(...seconds));
     parts[least]?.push(file);
-    seconds[least] = (seconds[least] ?? 0) + secondsOf(file);
+    seconds[least] =
+      (seconds[least] ?? 0) + secondsOf(file) * partMultiplier(least + 1);
   }
   return parts;
 }
@@ -265,6 +272,31 @@ function timesOf(runs: readonly FileRun[]): string {
     .join("\n");
 }
 
+/** One-line part total comparing expected (with any part multiplier) to real
+ * seconds so a shifted shard layout or stale multiplier stands out. */
+export function timingSummary(
+  runs: readonly Pick<FileRun, "file" | "seconds">[],
+  wallSeconds: number,
+  options?: {
+    readonly expected?: (file: string) => number;
+    readonly part?: number;
+  },
+): string {
+  const expected = options?.expected ?? secondsOf;
+  const part = options?.part;
+  const factor = part === undefined ? 1 : partMultiplier(part);
+  const raw = runs.reduce((sum, { file }) => sum + expected(file), 0);
+  const weighted = raw * factor;
+  const real = runs.reduce((sum, { seconds }) => sum + seconds, 0);
+  const label = part === undefined ? "Total" : `Part ${part}`;
+  const expectedNote =
+    factor === 1
+      ? `${weighted.toFixed(1)} s`
+      : `${weighted.toFixed(1)} s (${raw.toFixed(1)} s x ${factor})`;
+  const ratioNote = raw > 0 ? `${(real / raw).toFixed(2)}x; ` : "";
+  return `${label}: expected ${expectedNote}, real ${real.toFixed(1)} s (${ratioNote}wall ${wallSeconds.toFixed(1)} s)`;
+}
+
 /** Warning lines for files that took far longer than `expected` predicts.
  * Exceeding both `SLOW_MULTIPLE` times the entry and `floor` seconds surfaces
  * a stale `SECONDS` entry before it hits the part deadline, without failing the
@@ -321,12 +353,19 @@ export async function runFiles(
   files: readonly string[],
   deadline: AbortSignal,
   together = TOGETHER,
-  slow?: {
+  options?: {
     readonly expected?: (file: string) => number;
     readonly floor?: number;
+    readonly part?: number;
   },
-): Promise<{ times: string; warnings: readonly string[]; problems: string }> {
+): Promise<{
+  times: string;
+  summary: string;
+  warnings: readonly string[];
+  problems: string;
+}> {
   const outputs = mkdtempSync(join(tmpdir(), "jig-storage-part-"));
+  const start = performance.now();
   try {
     const runs: FileRun[] = [];
     const waiting = files.entries();
@@ -340,9 +379,11 @@ export async function runFiles(
           );
       }),
     );
+    const wallSeconds = (performance.now() - start) / 1000;
     return {
       times: timesOf(runs),
-      warnings: slowWarnings(runs, slow?.expected, slow?.floor),
+      summary: timingSummary(runs, wallSeconds, options),
+      warnings: slowWarnings(runs, options?.expected, options?.floor),
       problems: problemsOf(runs),
     };
   } finally {
@@ -357,12 +398,14 @@ export async function runPart(testFile: string): Promise<void> {
   );
   const files = storageParts[part] ?? [];
   expect(files).not.toBeEmpty();
-  const { times, warnings, problems } = await runFiles(
+  const { times, summary, warnings, problems } = await runFiles(
     files,
     AbortSignal.timeout(CHILDREN_MS),
+    TOGETHER,
+    { part: part + 1 },
   );
   console.log(
-    `Storage tests on PostgreSQL, part ${part + 1}, ${CHILDREN_MS / 1000} s at most:\n${times}`,
+    `Storage tests on PostgreSQL, part ${part + 1}, ${CHILDREN_MS / 1000} s at most:\n${times}\n${summary}`,
   );
   for (const warning of warnings) {
     console.warn(warning);

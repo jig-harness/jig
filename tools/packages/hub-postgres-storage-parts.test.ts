@@ -16,6 +16,7 @@ import {
   slowWarnings,
   storageParts,
   summaryOf,
+  timingSummary,
 } from "./hub-postgres-storage-parts.ts";
 
 const design = join(import.meta.dir, "../design");
@@ -329,6 +330,62 @@ test("passes slowly", async () => {
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatch(
       /^warning: .*wrong-entry\.test\.ts took \d+\.\d s \(expected 0\.05 s; update SECONDS in tools\/packages\/hub-postgres-storage-parts\.ts\)$/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test("dealt accounts for the 1.4x part 5 runner factor while keeping five parts and every file once", () => {
+  const synthetic = Array.from(
+    { length: 20 },
+    (_, i) => `tools/design/hub-storage-synthetic-${i}.test.ts`,
+  );
+  const parts = dealt(synthetic, 5);
+  expect(parts).toHaveLength(5);
+  expect(parts.flat().sort()).toEqual(synthetic.toSorted());
+  expect(parts.map((part) => part.length)).toEqual([5, 4, 4, 4, 3]);
+
+  const rawSums = storageParts.map((part) =>
+    part.reduce((sum, file) => sum + secondsOf(file), 0),
+  );
+  expect(rawSums).toHaveLength(5);
+  for (const sum of rawSums.slice(0, 4)) expect(rawSums[4]).toBeLessThan(sum);
+});
+
+test("timingSummary reports expected and real seconds with any part multiplier", async () => {
+  const runs = [
+    { file: "tools/design/hub-storage-outbound.test.ts", seconds: 80.5 },
+    { file: "tools/design/hub-storage-clock.test.ts", seconds: 46.9 },
+  ];
+  expect(timingSummary(runs, 81.2, { part: 1 })).toBe(
+    "Part 1: expected 91.0 s, real 127.4 s (1.40x; wall 81.2 s)",
+  );
+  expect(timingSummary(runs, 81.2, { part: 5 })).toBe(
+    "Part 5: expected 127.4 s (91.0 s x 1.4), real 127.4 s (1.40x; wall 81.2 s)",
+  );
+  expect(timingSummary([], 0)).toBe(
+    "Total: expected 0.0 s, real 0.0 s (wall 0.0 s)",
+  );
+
+  const dir = mkdtempSync(join(tmpdir(), "jig-storage-parts-"));
+  try {
+    const file = join(dir, "timed.test.ts");
+    writeFileSync(
+      file,
+      `import { expect, test } from "bun:test";
+test("ok", () => expect(1).toBe(1));
+`,
+    );
+    const { summary, problems } = await runFiles(
+      [file],
+      new AbortController().signal,
+      1,
+      { expected: () => 1, part: 5 },
+    );
+    expect(problems).toBe("");
+    expect(summary).toMatch(
+      /^Part 5: expected 1\.4 s \(1\.0 s x 1\.4\), real \d+\.\d s \(\d+\.\d\dx; wall \d+\.\d s\)$/,
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
