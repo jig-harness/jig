@@ -109,20 +109,20 @@ export const threadsForOlderHost = (
     }),
   }));
 
-/** The threads, another merge, or too many for one read. Undefined for an
- * answer that does not say all of it. A complete empty list is evidence. */
+/** The threads, or that a complete answer leaves them out: it has too many for
+ * one read, or names another merge. Undefined for an answer that does not say
+ * all of it. A complete empty list is evidence. */
 export function followupThreadsOf(
   pull: Json,
   mergeSha: string,
-): FollowupThreads | "over-limit" | "other-merge" | undefined {
+): FollowupThreads | "left-out" | undefined {
   const oid = commitSha(object(pull.mergeCommit)?.oid);
   if (pull.merged !== true || !oid) return undefined;
   const connection = object(pull.reviewThreads);
   const total = count(connection?.totalCount, Number.MAX_SAFE_INTEGER);
   if (total === undefined) return undefined;
-  if (total > THREAD_LIMIT)
-    return oid === mergeSha ? "over-limit" : "other-merge";
+  if (total > THREAD_LIMIT) return "left-out";
   const threads = wholeList(members(connection, threadOf, THREAD_LIMIT));
   if (!threads || threads.length !== total) return undefined;
-  return oid === mergeSha ? [...threads] : "other-merge";
+  return oid === mergeSha ? [...threads] : "left-out";
 }

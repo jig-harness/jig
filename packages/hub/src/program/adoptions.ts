@@ -127,8 +127,6 @@ export function verifiedFollowupThreads(
       const { code, holdUntilAtMs } = threads.failure;
       throw unreadEvidence("the review threads", code, holdUntilAtMs, nowMs());
     }
-    if (threads.value === "other-merge")
-      throw new RequestRefusal("stale-revision");
     return threads.value;
   };
 }

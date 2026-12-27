@@ -591,9 +591,10 @@ test.skipIf(isSkipped).each(engines)(
         expect(tracker.writes - writes3).toBe(0);
       }
 
-      // 4) Complete thread reply naming another merge SHA is stale-revision at
-      // once, never asked again, with zero waits and zero writes even when the
-      // forge returns the original merge on the next read.
+      // 4) A complete thread reply naming another merge SHA leaves the threads
+      // out, as on release 44. The worker then sees changed evidence, so nothing
+      // waits and nothing is written, even when the forge returns the original
+      // merge on the next read.
       const otherMergeIssue = freshIssue();
       const writes4 = tracker.writes;
       const normalThreads = world.apis.answers.JigFollowupThreads;
@@ -652,7 +653,8 @@ test.skipIf(isSkipped).each(engines)(
         const failed = await world.event("finished", pullId(pull), 1);
         expect(failed).toMatchObject({
           state: "failed",
-          reason: expect.stringContaining("stale-revision"),
+          reason:
+            "stale-revision: the evidence changed while the work was done: threads",
         });
         await nextAgent();
         signalIsolatedAgent(suite);

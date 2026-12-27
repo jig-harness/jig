@@ -789,7 +789,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       if (value.partial || !threads) return unread("invalid-reply");
       return {
         ...answer,
-        value: threads === "over-limit" ? undefined : threads,
+        value: threads === "left-out" ? undefined : threads,
       };
     },
     subjectOf(partition, namespace) {

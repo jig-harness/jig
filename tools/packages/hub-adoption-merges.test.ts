@@ -572,19 +572,17 @@ test("review threads that GitHub answered only in part are unread, and not none"
       failure: { code: "not-found", retryMs: expect.any(Number) },
     });
   }
-  // A complete answer naming another merge is a change (stale-revision at once).
-  answers([], otherMerge);
-  expect(await read()).toMatchObject({ ok: true, value: "other-merge" });
-  const stale = await verified(String(REPO_ID), 7, MERGE, never).catch(
-    (error: unknown) => error,
-  );
-  expect(stale).toMatchObject({ failure: { code: "stale-revision" } });
-  expect(
-    (stale as { failure?: { retryMs?: number } }).failure?.retryMs,
-  ).toBeUndefined();
-  // Only a list that is too long to read goes on as unknown.
-  answers([], { reviewThreads: { ...list([], "more"), totalCount: 41 } });
-  expect(await read()).toMatchObject({ ok: true, value: undefined });
+  // A complete answer that names another merge, or that has too many threads,
+  // leaves them out, as release 44 does. Any refusal but `not-found` before a
+  // launch would end a host of release 42 or 44.
+  const tooMany = {
+    reviewThreads: { ...list([], "more"), totalCount: 41 },
+  };
+  for (const more of [otherMerge, tooMany, { ...otherMerge, ...tooMany }]) {
+    answers([], more);
+    expect(await read()).toMatchObject({ ok: true, value: undefined });
+    expect(await verified(String(REPO_ID), 7, MERGE, never)).toBeUndefined();
+  }
 });
 
 test("the host's read before launch asks the reserved share for the merge and its linked issue", async () => {

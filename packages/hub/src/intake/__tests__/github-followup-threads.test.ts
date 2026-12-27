@@ -82,7 +82,7 @@ test("a host of an older release sees in the text that it was cut", () => {
   expect(cut?.body.length).toBeLessThanOrEqual(2_048);
 });
 
-test("a complete answer for another merge is other-merge, while broken answers stay undefined", () => {
+test("a complete answer for another merge leaves the threads out, while broken answers stay undefined", () => {
   const other = "f".repeat(40);
   const base = {
     merged: true,
@@ -93,7 +93,7 @@ test("a complete answer for another merge is other-merge, while broken answers s
       nodes: [],
     },
   };
-  expect(followupThreadsOf(base, MERGE)).toBe("other-merge");
+  expect(followupThreadsOf(base, MERGE)).toBe("left-out");
   expect(
     followupThreadsOf(
       {
@@ -106,7 +106,7 @@ test("a complete answer for another merge is other-merge, while broken answers s
       },
       MERGE,
     ),
-  ).toBe("other-merge");
+  ).toBe("left-out");
   for (const broken of [
     { ...base, mergeCommit: { oid: "not-a-sha" } },
     { ...base, mergeCommit: null },
