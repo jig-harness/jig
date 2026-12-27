@@ -188,17 +188,39 @@ synchronous copy of the log. Every append, erasure and fence move is synced in
 the copy before the Hub acknowledges it, and a copy that cannot be written stops
 the Hub. A start refuses a log that is behind its copy, because the database and
 log may have been rolled back together. A copy that misses only the last entries
-is brought up to date by the start. When the copy is damaged, empty or no log at
-all and no damage was found in the log itself, the start refuses with
-`log-invalid` and names the copy. The Hub checks the log's format and SQLite
-structure, entries, payloads and evidence after the copy fails its own check.
-If `recoveryCopyPath` is right, stop the Hub and move the copy and its
-`-wal`, `-shm` and `-note` files away. If `recoveryCopyPath` is a symbolic
-link, move the link away too. Run `provision` to make a new copy from the log.
-Do this only if neither the database nor the log was put back from a backup
-or a snapshot. The Hub warns with `hub.recovery-copy` when the copy and the log
-share a file system. The copy covers a lost first disk, and
-`rebuild-log` makes the log again from it under a new recovery epoch.
+is brought up to date by the start.
+
+When the two files do not fit, the start checks both: SQLite's structure, the
+entries, payloads and evidence, and what each file tells of that the other one
+lacks. `provision` and `restore` do the same. Each refusal names the next step,
+and says so when that step can lose something:
+
+- **The log is whole and holds all that the copy tells of.** The copy is damaged,
+  lost something or was put back. The refusal is `log-invalid` or `log-replaced`
+  and names the copy. If `recoveryCopyPath` is right, stop the Hub and move the
+  copy and its `-wal`, `-shm` and `-note` files away. If `recoveryCopyPath` is a
+  symbolic link, move the link away too. Run `provision` to make a new copy from
+  the log. When the copy is damaged, do this only if neither the database nor the
+  log was put back from a backup or a snapshot.
+- **Otherwise, when the copy is whole and holds all that the log tells of,** follow
+  [After the recovery log is lost](#after-the-recovery-log-is-lost).
+- **One file is whole, but the other one tells of something that it lacks.** The
+  Hub cannot tell a change that nobody was told of, as a power cut leaves it, from
+  one that is lost. The refusal says what the way by hand can lose. From a whole
+  copy: move the log away and follow
+  [After the recovery log is lost](#after-the-recovery-log-is-lost). From a whole
+  log: move the copy away and run `provision`. Keep the files that you move away.
+- **Neither is whole and as the Hub left it.** The refusal says that neither file
+  can be made again from the other, and changes nothing. Keep both files. Put back
+  the directory of the log that the Hub used last, if it was only moved. Otherwise
+  [set up a new Hub](#after-the-recovery-log-is-lost).
+
+A start does not look for damage that both files share. The Hub warns with
+`hub.recovery-copy` when the copy and the log share a file system. The copy covers
+a lost first disk, and `rebuild-log` makes the log again from it under a new
+recovery epoch. It first checks the copy in the same way, and makes no log from a
+damaged one. With the log gone, nothing shows that a copy lost evidence, a purge
+mark or an authority advance.
 
 Keep these rules, because no database server enforces them:
 
@@ -3746,7 +3768,11 @@ reads Jira: it writes no label, comment or status there. Jira stays off until
   goes through the open issues and those changed in the last day as well, which
   finds a change that Jira's search showed late. It writes the time on the clock of the token's own Jira profile,
   as Jira reads it. A search only names issues: each changed one is then read
-  directly.
+  directly. A single issue that Jira cannot read does not open the site's
+  circuit breaker or stop the listing: the other issues go on, Health stays
+  `ok` and names how many issues could not be read, and after a direct issue
+  failure the Hub checks the site itself so a real outage still opens
+  the breaker.
 - **States and priorities.** The status categories To Do, In Progress and Done
   count as queued, in progress and done; a resolution such as "Won't Do" or
   "Duplicate" as cancelled. Jira's priorities Highest, High, Medium, Low and
@@ -4325,7 +4351,7 @@ repository (`sourceReads`, requested with `X-Jig-Source-Reads: 1`):
 
 | State | Meaning |
 | --- | --- |
-| `ok` | The last check and listings came through. Just after a restart it rests on the last whole scan until the first listing ends. |
+| `ok` | The last check and listings came through. Just after a restart it rests on the last whole scan until the first listing ends. When single Jira issues could not be read, `reason` names how many (for a viewer who sees every repository the source feeds). |
 | `waiting` | The source was never read whole. |
 | `failing` | The last check or listing did not come through, or the last scan of a source that nothing lists. The Hub tries again by itself. |
 | `refused` | The source refuses the Hub's token or key. The reason says what to replace. |

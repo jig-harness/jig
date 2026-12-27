@@ -31,7 +31,6 @@ import fileSchema from "./sqlite.sql" with { type: "text" };
 import {
   buildCopyFromSource,
   type CopySupport,
-  entriesAreWhole,
   reconcileCopyOnOpen,
   syncSqliteRecoveryCopyWith,
 } from "./sqlite-copy.ts";
@@ -41,21 +40,25 @@ import {
   placeDraft,
   settleDraft,
 } from "./sqlite-draft.ts";
-import { evidenceIsWhole } from "./sqlite-payloads.ts";
+import { holdsHistoryOf } from "./sqlite-history.ts";
 import {
   faultOf,
   identity,
   locate,
+  LossyWay,
   matchesNote,
   noteChanged,
   noteChanging,
   noteFile,
+  NoWholeLog,
+  PoorerCopy,
   RecoveryLogFault,
   rewriteWal,
   stamp,
   syncDirectory,
   UnusableCopy,
 } from "./sqlite-place.ts";
+import { isWhole } from "./sqlite-whole.ts";
 
 const LOG_APPLICATION_ID = 0x4a4c4f47; // JLOG
 const LOG_FORMAT_VERSION = 1;
@@ -184,7 +187,8 @@ function verifyHome(db: Database, path: string) {
   const home = db
     .query<{ path: string; file: string }, []>("SELECT path,file FROM log_home")
     .get();
-  if (!home) throw new RecoveryLogFault("log-invalid", path);
+  if (!home || !Number.isSafeInteger(countChanges(db)))
+    throw new RecoveryLogFault("log-invalid", path);
   if (home.path !== path) throw new RecoveryLogFault("log-moved", path);
   // A new log, which nobody has used.
   if (!existsSync(noteFile(path)) && countChanges(db) === 0) noteChanged(path);
@@ -275,48 +279,91 @@ function closeAll(closes: readonly (() => void)[]) {
     }
 }
 
-/** Whether a file is no log at all: SQLite says that it is damaged, it is empty
- * or of another format, or `holds` refuses what is in it. A file that cannot be
- * read just now throws. */
-function isUnusable(
-  path: string,
-  holds: (db: Database) => boolean = () => true,
-): boolean {
+/** Whether a file is no log at all or damaged. A file that cannot be read just
+ * now throws. */
+function isUnusable(path: string): boolean {
   try {
     using db = new Database(path, { readonly: true });
     db.run(LOCK_WAIT);
     db.run("BEGIN");
     verifyFormat(db, path);
-    const [found] = db.query("PRAGMA integrity_check(1)").values();
-    return found?.[0] !== "ok" || !holds(db);
+    return !isWhole(db, path);
   } catch (error) {
     if (faultOf(error, path).code === "log-invalid") return true;
     throw error;
   }
 }
 
-/** Why the copy of a log that opened was refused. An error of SQLite while the
- * two are compared does not say which of them it met. This checks the copy's
- * format and SQLite structure again. If the copy fails, it checks the log's
- * format and structure, entries, payloads and evidence before advising the
- * operator to make the copy again. */
-function faultBesideLog(
+/** Ask something of two files. One that cannot be read far enough tells of
+ * nothing. One whose format is damaged still tells of all that can be read. */
+function ask(
+  one: string,
+  other: string,
+  question: (one: Database, other: Database) => boolean,
+): boolean {
+  try {
+    using db = new Database(one, { readonly: true });
+    using beside = new Database(other, { readonly: true });
+    return question(db, beside);
+  } catch (error) {
+    if (faultOf(error, one).code === "log-invalid") return false;
+    throw error;
+  }
+}
+
+/** Whether one of the two files tells of anything that the other one lacks. */
+const tellsMore = (one: string, other: string) =>
+  ask(one, other, (db, beside) => !holdsHistoryOf(db, one, beside, other));
+
+/** Whether a copy counts more changes than its log, which never happens to the
+ * two files of one Hub. A copy that lost its count says nothing. */
+const countsMore = (copyPath: string, path: string) =>
+  ask(copyPath, path, (copy, log) => countChanges(copy) > countChanges(log));
+
+/** Whether a file opens as the Hub left it. A log is only made from such a copy. */
+function isAsLeft(path: string): boolean {
+  try {
+    connect(path).close();
+    return true;
+  } catch (error) {
+    const { code } = faultOf(error, path);
+    if (["log-invalid", "log-replaced", "log-moved"].includes(code))
+      return false;
+    throw error;
+  }
+}
+
+/** What a refusal of a log and its copy means for the operator. An error of
+ * SQLite while the two are compared does not say which of them it met, and a
+ * difference does not say which of them lost something. So this asks of each
+ * file whether it is whole and holds all that the other one tells of. Only then
+ * may the other one be made again from it without a word about what is lost. */
+function faultOfPair(
   fault: RecoveryLogFault,
   path: string,
-  copyPath: string,
+  copyGiven: string,
+  hasOpened: boolean,
 ): RecoveryLogFault {
-  if (fault.code !== "log-invalid" && fault.code !== "log-replaced")
+  if (!["log-invalid", "log-replaced", "log-behind-copy"].includes(fault.code))
     return fault;
   try {
-    return isUnusable(copyPath) &&
-      !isUnusable(
-        path,
-        (db) => entriesAreWhole(db, path) && evidenceIsWhole(db),
-      )
-      ? new UnusableCopy(copyPath, fault)
-      : fault;
-  } catch {
-    return fault; // Without both answers the first refusal stands.
+    const copyPath = locate(copyGiven);
+    if (copyPath === path) return fault;
+    const isCopyUnusable = isUnusable(copyPath);
+    const isLogWhole = hasOpened && !isUnusable(path);
+    if (isLogWhole && !tellsMore(copyPath, path) && !countsMore(copyPath, path))
+      return isCopyUnusable
+        ? new UnusableCopy(copyPath, fault)
+        : new PoorerCopy(copyPath, fault);
+    // Every refusal that stands here names `rebuild-log`.
+    if (!isCopyUnusable && isAsLeft(copyPath))
+      return tellsMore(path, copyPath) ? new LossyWay(fault, "copy") : fault;
+    return isLogWhole ? new LossyWay(fault, "log") : new NoWholeLog(fault);
+  } catch (error) {
+    // Without all answers no step is safe to name. Who runs the command again
+    // may get them. Without a copy the first refusal stands.
+    const met = faultOf(error, copyGiven);
+    return ["log-busy", "log-unavailable"].includes(met.code) ? met : fault;
   }
 }
 
@@ -336,17 +383,18 @@ function connectBoth(given: string, copyGiven: string | undefined) {
     };
   };
   let at = given;
-  let besideLog = (fault: RecoveryLogFault) => fault;
+  let path: string | undefined;
+  let hasOpened = false;
   try {
-    const path = locate(given);
+    path = locate(given);
     at = path;
     const log = open(path);
+    hasOpened = true;
     if (copyGiven === undefined) return { log, needsFold: false };
     at = copyGiven;
     const copyPath = locate(copyGiven);
     at = copyPath;
     if (copyPath === path) throw new RecoveryLogFault("log-replaced", copyPath);
-    besideLog = (fault) => faultBesideLog(fault, path, copyPath);
     const copy = open(copyPath);
     at = path;
     const { needsFold } = reconcileCopyOnOpen(log.db, copy.db, path, copyPath, {
@@ -356,7 +404,10 @@ function connectBoth(given: string, copyGiven: string | undefined) {
     return { log, copy, needsFold };
   } catch (error) {
     closeAll(closes);
-    throw besideLog(faultOf(error, at));
+    const fault = faultOf(error, at);
+    throw path === undefined || copyGiven === undefined
+      ? fault
+      : faultOfPair(fault, path, copyGiven, hasOpened);
   }
 }
 

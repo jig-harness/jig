@@ -8,7 +8,7 @@ import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
 import { basename, join } from "node:path";
-import type { Cut, Cuts, Outcome } from "./lost-flush-hub.ts";
+import type { Cut, Cuts } from "./lost-flush-hub.ts";
 
 // An import of `node:fs` would bind its names before they are replaced below.
 const fs: typeof import("node:fs") = createRequire(import.meta.url)("node:fs");
@@ -207,7 +207,8 @@ function step() {
   if (broken !== "hub") save(state(everLost, true));
 }
 
-const { NEW, nextStart, VIEWERS } = await import("./lost-flush-hub.ts");
+const { NEW, nextStart, reportOutcome, runStartCommand, VIEWERS } =
+  await import("./lost-flush-hub.ts");
 const logged: unknown[] = [];
 const addsCopy = command === "cuts-of-new-copy";
 const hub = await nextStart(
@@ -277,25 +278,6 @@ function saveCuts() {
   writeFileSync(at("cuts.json"), JSON.stringify(result));
 }
 
-/** Say what this start holds, or why it refused. */
-async function report(reason: "reconcile" | "restore") {
-  const outcome: Outcome = await hub.start(reason).then(
-    async (started) => {
-      await using _ = started;
-      return {
-        started: Object.fromEntries(
-          VIEWERS.map((viewer) => [viewer, started.revision(viewer)]),
-        ),
-      };
-    },
-    (error: { code?: string; message?: string }) => ({
-      refused: `${error.code}`,
-      message: `${error.message} ${JSON.stringify(logged)}`,
-    }),
-  );
-  writeFileSync(at("outcome.json"), JSON.stringify(outcome));
-}
-
 if (command === "cuts" || command === "cuts-lagging") {
   {
     await using _first = await meetWriteError();
@@ -325,12 +307,7 @@ if (command === "cuts" || command === "cuts-lagging") {
   await cutNextStart(command === "cuts-of-restore" ? "restore" : "reconcile");
 } else if (command === "start-refused") {
   refusing = true;
-  await report("reconcile");
-} else if (command === "remake-copy") {
-  hub.remakeCopy();
-  await report("reconcile");
-} else if (command === "start") await report("reconcile");
-else {
-  if (command === "rebuild-and-restore") await hub.rebuildLog();
-  await report("restore");
+  await reportOutcome(hub, directory, logged, "reconcile");
+} else {
+  await runStartCommand(hub, command, directory, logged);
 }
