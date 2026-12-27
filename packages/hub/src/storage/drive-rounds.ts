@@ -40,8 +40,8 @@ import {
 } from "./publication.ts";
 import {
   lastReadAtMs,
-  pullJudgment,
   readinessFacts,
+  recordedVerdict,
   wasSeenStoppedSince,
 } from "./pull-readiness.ts";
 import { failedCommitChecks } from "./source-checks.ts";
@@ -290,7 +290,7 @@ function isRoundHeld(
   db: Queries,
   workId: string,
   nowMs: number,
-  judgment: ReturnType<typeof pullJudgment>,
+  judgment: ReturnType<typeof recordedVerdict>,
   policy: PullReadinessFacts["policy"] | undefined,
   labels: readonly string[],
 ): boolean {
@@ -496,7 +496,7 @@ function roundFactsOf(
   const { headSha } = pull;
   const works = [workId, origin];
   const among = sql`p='work' AND work_id IN (SELECT value FROM json_each(${JSON.stringify(works)}))`;
-  const judgment = pullJudgment(db, item, nowMs);
+  const judgment = recordedVerdict(db, item, nowMs);
   const readAtMs = judgment?.checkedAtMs ?? 0;
   const { pullLabels, comparison } = item.families;
   // Without its labels nobody knows whether the pull request is held.
