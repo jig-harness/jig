@@ -3,6 +3,7 @@
 // request again, the pull requests of that owner that never had a full read
 // get theirs, the longest wait first. No request is added: each was due, and
 // is charged to the share its own loop would have used.
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import type { SourceTarget } from "../storage/index.ts";
 import type { FirstRead } from "../storage/pull-readiness.ts";
 import type { OnDefect } from "./defect.ts";
@@ -93,7 +94,7 @@ function createOwnerTurns<Repository extends FirstReadRepository>(
     const known = lists.get(partition);
     const age = nowMs() - (known?.atMs ?? 0);
     if (known?.heads === heads && age >= 0 && age < LIST_MS) return known.rows;
-    const rows = options.waiting(repository);
+    const rows = measureLoopWork(() => options.waiting(repository));
     lists.set(partition, { heads, atMs: nowMs(), rows });
     return rows;
   }
@@ -110,21 +111,23 @@ function createOwnerTurns<Repository extends FirstReadRepository>(
     const rows: FirstRead[] = [];
     for (const repository of repositories)
       rows.push(...(await listOf(repository)));
-    const known = new Set(rows.map(keyOf));
-    // A failed read's own hold hides it too, so its count is kept for longer.
-    for (const [key, { againAtMs }] of paused)
-      if (againAtMs <= nowMs() - LONGEST_MS && !known.has(key))
-        paused.delete(key);
-    return rows
-      .flatMap((row) => {
-        const lane = laneOf(row);
-        return lane &&
-          !begun.has(`${lane} ${keyOf(row)}`) &&
-          !isAhead(paused.get(keyOf(row))?.againAtMs)
-          ? [{ ...row, lane }]
-          : [];
-      })
-      .sort((a, b) => a.sinceMs - b.sinceMs);
+    return measureLoopWork(() => {
+      const known = new Set(rows.map(keyOf));
+      // A failed read's own hold hides it too, so its count is kept for longer.
+      for (const [key, { againAtMs }] of paused)
+        if (againAtMs <= nowMs() - LONGEST_MS && !known.has(key))
+          paused.delete(key);
+      return rows
+        .flatMap((row) => {
+          const lane = laneOf(row);
+          return lane &&
+            !begun.has(`${lane} ${keyOf(row)}`) &&
+            !isAhead(paused.get(keyOf(row))?.againAtMs)
+            ? [{ ...row, lane }]
+            : [];
+        })
+        .sort((a, b) => a.sinceMs - b.sinceMs);
+    });
   }
 
   /** The first in the queue, with those right behind it that one request can
@@ -232,13 +235,17 @@ function createOwnerTurns<Repository extends FirstReadRepository>(
     let answers = 0;
     while (!signal?.aborted) {
       // Every batch follows a new look, and so does the end of the turn.
-      const batch = batchOf(await look(begun));
+      const queue = await look(begun);
+      const batch = measureLoopWork(() => batchOf(queue));
       const [head] = batch;
       if (!head) break;
       if (answers >= TURN_READS) return { read, more: true };
       for (const row of batch) begun.add(`${row.lane} ${keyOf(row)}`);
-      for (const answer of await readBatch(batch, head, signal))
-        if (take(answer, head)) answers = read.push(answer.target);
+      const batchAnswers = await readBatch(batch, head, signal);
+      measureLoopWork(() => {
+        for (const answer of batchAnswers)
+          if (take(answer, head)) answers = read.push(answer.target);
+      });
     }
     return { read, more: false };
   };
