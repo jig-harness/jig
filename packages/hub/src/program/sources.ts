@@ -111,6 +111,7 @@ import { trackerBudget, trackerShares } from "./tracker-shares.ts";
 import {
   type CredentialChange,
   createCredentialRefusals,
+  JIRA_SIGN_IN,
   type SourceRefusals,
 } from "./credential-refusals.ts";
 import {
@@ -840,7 +841,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const standing = jiraStanding({
     budget: governed.budget,
     requestId: randomUUID,
-    onVerdict: refusals.of("jira"),
+    onVerdict: refusals.of(JIRA_SIGN_IN),
   });
   const mergeViews = mergeabilityViews();
   const mergeRepositories = new Map(

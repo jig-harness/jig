@@ -44,7 +44,7 @@ const granted = (db: Database) =>
 const alarm = (db: Database) =>
   db
     .query<{ incident: number; active: number }, []>(
-      "SELECT incident,active FROM push_token_alarm WHERE owner_id='tracker:jira'",
+      "SELECT incident,active FROM push_token_alarm WHERE owner_id='tracker:jira-sign-in'",
     )
     .get() ?? undefined;
 

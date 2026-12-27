@@ -159,7 +159,7 @@ export function breakerRegistry(
         ? [entry(activeJiraKey, jiraBase(config.jira))]
         : [],
   } satisfies Record<TypedSource["kind"], unknown>;
-  // No kind of source yet: only its sign-in sends requests.
+  // Beside a site's reads: the sign-in asks another address, also without one.
   const signIn = entry(JIRA_SIGN_IN_KEY, "https://auth.atlassian.com");
   const registry = createRegistry([...Object.values(byKind).flat(), signIn]);
   if (!registry.ok) throw new Refusal("invalid-configuration", registry);

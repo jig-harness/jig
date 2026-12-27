@@ -3758,7 +3758,8 @@ reads Jira: it writes no label, comment or status there. Jira stays off until
 
 - **The token file** has the form of the Hub's other token files: an OAuth
   access token on the first line and, when it ends by itself, its end on the
-  second. Only its owner may read it (mode `600`). The Hub sends it as `Bearer`
+  second. [Signing in to Jira](#signing-in-to-jira) keeps such a file. Only its
+  owner may read it (mode `600`). The Hub sends it as `Bearer`
   to `https://api.atlassian.com/ex/jira/<cloudId>` and nowhere else, and reads
   the file again for each request, so a new token needs no restart. The token
   needs the scopes `read:jira-work` and `read:jira-user`.
@@ -4376,6 +4377,11 @@ and owner) and once when it ends (`state: answered`). The refusal is kept in
 memory. After a restart an alarm raised before it neither clears nor repeats
 until GitHub answers again.
 
+The Jira sign-ins that this machine keeps have an alarm of their own
+([Signing in to Jira](#signing-in-to-jira)), logged with `source: jira-sign-in`
+and `action: read-sign-in-status`. A renewal that works does not end the alarm
+for a token that Jira refuses, nor the other way round.
+
 The key of a tracker beside GitHub, such as Linear, is told the same way: in the
 log, as `refused` under [Source reads](#source-reads) with what to do, and with
 one alarm and one all-clear through Web Push. They reach viewers with
@@ -4385,9 +4391,12 @@ any repository when a team goes to none.
 ### Signing in to Jira
 
 The Hub is to read Jira Cloud through a [3LO app](../../GLOSSARY.md#3lo-app)
-([design](../../design/hub-jira.md#signing-in)). The sign-in and its renewal
-work; `sources` does not take a Jira site yet, so nothing reads the token so
-far.
+([design](../../design/hub-jira.md#signing-in)). `sources.jira`
+([Reading issues from Jira Cloud](#reading-issues-from-jira-cloud)) reads the
+token that this sign-in keeps: its `tokenFile` is
+`/var/lib/jig-jira/<cloudId>-read/token`. Its `projects` and the `projects` of
+the sign-in below name the same ones; after a project's key was renamed, change
+both and consent again.
 
 An access token ends after about an hour. A new one costs the refresh token,
 which Atlassian replaces at every use. `renew-tokens` alone uses it. The Hub or
@@ -4431,7 +4440,10 @@ Set it up as root on the machine that keeps the sign-in: the Hub's for the
    ```
 
    Then delete the file it came from. Leave `/var/lib/jig-jira` out of copies and
-   backups: two machines that renew one sign-in end it for both.
+   backups: two machines that renew one sign-in end it for both, and a refresh
+   token from a copy that is older than ten minutes ends it too. After a restore
+   of the whole disk, run `consent-jira` again. The Hub's own backup does not
+   hold this folder.
 3. **The configuration**, in `/etc/jig/jira-read.json`. `projects` are the keys
    of the served projects, and `reader` is the number of the account that the
    Hub (for a write app, the dispatcher) runs as: `id -u <account>`:

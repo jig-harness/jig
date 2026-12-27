@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -329,6 +330,56 @@ test("an ended consent stops the attempts and is recorded once", async () => {
   expectSpawnExit(await hub.consent(), 0);
   expect(hub.record().endedAt).toBeUndefined();
   expect(hub.status().state).toBe("signed-in");
+  await expectSignedIn();
+}, 60_000);
+
+/** The disk goes back to an image from before the last renewal. */
+async function restoreOlderImage() {
+  const image = join(hub.root, "image");
+  cpSync(hub.folder, image, { recursive: true, preserveTimestamps: true });
+  hub.pass(LIFE_MS / 2);
+  expectSpawnExit(await hub.renew(), 0);
+  const last = hub.token();
+  return {
+    last,
+    restore() {
+      rmSync(hub.folder, { recursive: true });
+      cpSync(image, hub.folder, { recursive: true, preserveTimestamps: true });
+      expect(hub.token()).not.toBe(last);
+    },
+  };
+}
+
+test("an image that is restored within ten minutes of the renewal goes on", async () => {
+  const { restore } = await restoreOlderImage();
+  hub.pass(5 * MINUTE_MS);
+  restore();
+  const ran = await hub.renew();
+  expectSpawnExit(ran, 0);
+  expectNoSecret(ran);
+  expect(jira.isLive(hub.token())).toBe(true);
+  await expectSignedIn();
+}, 60_000);
+
+test("an older image that is restored later ends the consent, says so, and one new consent mends it", async () => {
+  const { restore } = await restoreOlderImage();
+  hub.pass(LIFE_MS / 4);
+  restore();
+  const { accountId } = hub.record();
+  const ran = await hub.renew();
+  expectSpawnExit(ran, 1);
+  expectNoSecret(ran);
+  expect(ran.stderr).toContain("jira-sign-in-ended");
+  // The used refresh token is sent once, and never again.
+  expect(hub.hasToken()).toBe(false);
+  expect(hub.status().state).toBe("ended");
+  const asked = jira.tokenRequests().length;
+  hub.pass(DAY_MS);
+  expectSpawnExit(await hub.renew(), 0);
+  expect(jira.tokenRequests()).toHaveLength(asked);
+  // The image still names the account, so no other one can take its place.
+  expect(accountId).toBe(HUB_ACCOUNT);
+  expectSpawnExit(await hub.consent(), 0);
   await expectSignedIn();
 }, 60_000);
 
