@@ -11,7 +11,7 @@ import {
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { openFirstRun, REPO, type FirstRun } from "./first-run-fixture.ts";
-import { openHostUnit } from "./first-run-host.ts";
+import { openHostUnit, type Item, workIdOf } from "./first-run-host.ts";
 import { homeEnv, installInto, type Suite } from "./harness/suite.ts";
 import {
   openHostForwarder,
@@ -95,19 +95,35 @@ const isAtWork = (host: Host) => {
   return working.size > 0;
 };
 
-/** Whether the Hub database holds an unconsumed, unexpired effect reservation. */
-export const hasOpenReservation = (
+interface ClockEffect {
+  readonly reservation: string;
+  readonly workId: string;
+  readonly status: "reserved" | "possibly-sent";
+}
+
+const clockEffects = (databasePath: string, nowMs: number): ClockEffect[] =>
+  existsSync(databasePath)
+    ? readHub(databasePath, (db) =>
+        db
+          .query<ClockEffect, [number]>(
+            `SELECT reservation, work_id AS workId, status
+               FROM effect WHERE p='work'
+                 AND (status='possibly-sent' OR (status='reserved' AND expires_ms > ?))`,
+          )
+          .all(nowMs),
+      )
+    : [];
+
+/** A consumed admission can still expire before the dispatcher sends its write. */
+export const hasEffectInFlight = (
   databasePath: string,
   nowMs: number,
+  reconciling?: ReadonlySet<string>,
 ): boolean =>
-  existsSync(databasePath) &&
-  readHub(databasePath, (db) =>
-    db
-      .query(
-        "SELECT 1 FROM effect WHERE p='work' AND status='reserved' AND expires_ms > ? LIMIT 1",
-      )
-      .values(nowMs),
-  ).length > 0;
+  clockEffects(databasePath, nowMs).some(
+    ({ reservation, status }) =>
+      status === "reserved" || !reconciling?.has(reservation),
+  );
 
 export interface StepWhileIdleOptions {
   readonly isBusy: () => boolean;
@@ -135,8 +151,7 @@ export async function stepWhileIdle<T>(
   });
   for (let advanced = 0; advanced < maxWaitMs; ) {
     // Step in 15 s increments (shorter than a 60 s reservation or offer TTL),
-    // and wait while any host is running an agent or the Hub holds an open
-    // effect reservation.
+    // and wait for live work to finish.
     await Promise.race([over, Bun.sleep(waitMs)]);
     if (isOver) break;
     if (isBusy()) continue;
@@ -155,10 +170,13 @@ export interface TwoHosts {
   readonly advance: (ms: number) => void;
   readonly now: () => number;
   /** Wait while a few minutes pass, so that what is tried again only after a
-   * minute is. They are fewer than a lease has. The clock never jumps while a
-   * host is running an agent or the Hub holds an open effect reservation, and
-   * each step stays below a reservation and offer TTL. */
-  readonly inMinutes: <T>(awaited: Promise<T>) => Promise<T>;
+   * minute is. Each step stays below a reservation and offer TTL. Use
+   * `reconciling` when the forge accepted a write before the host lost its
+   * connection to the Hub and needs time to retry reporting it. */
+  readonly inMinutes: <T>(
+    awaited: Promise<T>,
+    options?: { readonly reconciling: Item },
+  ) => Promise<T>;
   /** Run the Hub on its stored data during `walk`, then stop or kill it. */
   readonly serve: (
     walk: () => Promise<void>,
@@ -204,13 +222,28 @@ export const withTwoHosts = (
       },
       advance,
       now: clock.now,
-      inMinutes: (awaited) =>
-        stepWhileIdle(awaited, {
+      inMinutes: (awaited, options) => {
+        // Exempt only the already-sent writes of the named issue. A later
+        // admission, including one for the same issue, still holds the clock.
+        const reconciling = options && workIdOf(options.reconciling);
+        const existing =
+          reconciling === undefined
+            ? undefined
+            : new Set(
+                clockEffects(config.databasePath, clock.now())
+                  .filter(
+                    ({ workId, status }) =>
+                      workId === reconciling && status === "possibly-sent",
+                  )
+                  .map(({ reservation }) => reservation),
+              );
+        return stepWhileIdle(awaited, {
           isBusy: () =>
             hosts.some(isAtWork) ||
-            hasOpenReservation(config.databasePath, clock.now()),
+            hasEffectInFlight(config.databasePath, clock.now(), existing),
           advance,
-        }),
+        });
+      },
       serve: (walk, options) =>
         program.serve(
           async (listeners) => {
