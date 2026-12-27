@@ -4,14 +4,19 @@
 // host's user is in reach, and a command that fails says what it said last.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
+  closeSync,
+  constants,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
+  watch,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -27,6 +32,7 @@ import {
   type PreparationTurns,
   WORKSPACE,
 } from "../../packages/dispatcher/src/host/workspace.ts";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { unshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
 import { atMost } from "../../packages/dispatcher/src/turns.ts";
 import { git } from "../plugin/artifact.ts";
@@ -375,6 +381,37 @@ describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
     SLOW,
   );
 
+  /** Wait for `name` to appear in `dir` via filesystem events, bounded by `timeoutMs`. */
+  function waitForFile(dir: string, name: string, timeoutMs: number) {
+    const target = join(dir, name);
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    let settled = false;
+    let watcher: ReturnType<typeof watch> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (outcome: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      watcher?.close();
+      outcome();
+    };
+    if (existsSync(target)) {
+      settled = true;
+      resolve();
+    } else {
+      watcher = watch(dir, (_event, filename) => {
+        if (filename === name || existsSync(target)) finish(resolve);
+      });
+      watcher.on("error", (error) => finish(() => reject(error)));
+      timer = setTimeout(
+        () => finish(() => reject(new Error(`Timed out waiting for ${name}`))),
+        timeoutMs,
+      );
+      if (existsSync(target)) finish(resolve);
+    }
+    return { promise, close: () => finish(resolve) };
+  }
+
   test(
     "fetches in one clone while a fetch in another clone hangs",
     async () => {
@@ -382,18 +419,40 @@ describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
       firstOrigin.commit(configured(["touch base"]));
       const firstClone = join(scratch, "hanging-clone");
       git(scratch, ["clone", "-q", `file://${firstOrigin.clone}`, firstClone]);
-      const [asked, answer] = [
-        join(scratch, "clone-fetch-asked"),
-        join(scratch, "clone-fetch-answer"),
-      ];
+      const handshake = mkdtempSync(join(scratch, "clone-fetch-"));
+      const askedName = "asked";
+      const asked = join(handshake, askedName);
+      const answer = join(handshake, "answer");
+      expectSpawnExit(
+        Bun.spawnSync(["mkfifo", answer], { stdout: "pipe", stderr: "pipe" }),
+        0,
+        "mkfifo",
+      );
+      const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+      const uploadPack = join(handshake, "upload-pack");
+      writeFileSync(
+        uploadPack,
+        [
+          "#!/bin/sh",
+          'for repo in "$@"; do :; done',
+          'if [ -e "$repo/.git" ] || [ -f "$repo/HEAD" ]; then',
+          `  : > ${quote(asked)}`,
+          `  IFS= read -r _ < ${quote(answer)}`,
+          "fi",
+          'exec git-upload-pack "$@"',
+          "",
+        ].join("\n"),
+        { mode: 0o755 },
+      );
       git(firstOrigin.clone, [
         "config",
         "uploadpack.allowAnySHA1InWant",
         "true",
       ]);
       git(firstClone, [
-        ...["config", "remote.origin.uploadpack"],
-        `touch '${asked}'; while [ ! -e '${answer}' ]; do sleep 0.05; done; git-upload-pack`,
+        "config",
+        "remote.origin.uploadpack",
+        quote(uploadPack),
       ]);
       const firstMissing = firstOrigin.commit(configured(["touch first"]));
 
@@ -413,14 +472,48 @@ describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
       ]);
       const secondMissing = secondOrigin.commit(configured(["touch second"]));
 
+      // Keep the FIFO open read-write so releasing it in finally never blocks
+      // even if the first fetch fails before upload-pack opens it for reading.
+      const release = openSync(answer, constants.O_RDWR | constants.O_NONBLOCK);
+      const firstStop = new AbortController();
       let firstDone = false;
-      const hanging = attempt(firstClone)
-        .create({ sha: firstMissing, base: firstMissing }, never)
-        .then(() => {
-          firstDone = true;
-        });
+      let sawAsked = false;
+      let hanging:
+        | Promise<
+            | { readonly ok: true }
+            | { readonly ok: false; readonly error: unknown }
+          >
+        | undefined;
+      let hangingOutcome:
+        | { readonly ok: true }
+        | { readonly ok: false; readonly error: unknown }
+        | undefined;
       try {
-        while (!existsSync(asked)) await Bun.sleep(20);
+        const askedWait = waitForFile(handshake, askedName, 20_000);
+        try {
+          hanging = attempt(firstClone)
+            .create({ sha: firstMissing, base: firstMissing }, firstStop.signal)
+            .then(
+              () => {
+                firstDone = true;
+                return { ok: true as const };
+              },
+              (error: unknown) => ({ ok: false as const, error }),
+            );
+          const arrived = await Promise.race([
+            askedWait.promise.then(() => ({ kind: "asked" as const })),
+            hanging.then((outcome) => ({ kind: "ended" as const, outcome })),
+          ]);
+          if (arrived.kind === "ended") {
+            if (!arrived.outcome.ok) throw arrived.outcome.error;
+            throw new Error(
+              "The first fetch ended before upload-pack marked its request",
+            );
+          }
+          sawAsked = true;
+        } finally {
+          askedWait.close();
+        }
         const other = attempt(secondClone);
         await other.create(
           { sha: secondMissing, base: secondMissing },
@@ -429,9 +522,15 @@ describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
         expect(other.read("second")).toBe("");
         expect(firstDone).toBe(false);
       } finally {
-        writeFileSync(answer, "");
-        await hanging;
+        try {
+          writeSync(release, "\n");
+          if (!sawAsked) firstStop.abort();
+          if (hanging) hangingOutcome = await hanging;
+        } finally {
+          closeSync(release);
+        }
       }
+      if (hangingOutcome && !hangingOutcome.ok) throw hangingOutcome.error;
       expect(firstDone).toBe(true);
     },
     SLOW,
