@@ -35,6 +35,7 @@ import {
   type IssueSource,
   takeTurns,
 } from "./issue-offers.ts";
+import { adoptProvider } from "./adopt-provider.ts";
 import { connectProvider, SIGN_IN_LOG_EVENTS } from "./provider-sign-in.ts";
 import { providerRefusalFor } from "./provider-policy.ts";
 import {
@@ -308,10 +309,8 @@ async function serve(
     observeLoopPass("startup.admission", async () => {
       const settled = await authority.settleHubStart(hubDigest);
       if (!settled.ok) throw new Refusal("recovery-unavailable", settled);
-      // People whom a changed group mapping narrows get a new revision before
-      // anything they asked for under the wider one is served.
       const adopted = await namingDamagedRows(authority, logger, () =>
-        authority.adoptGroupGrants(config.oidc?.groupGrants ?? [], config.oidc),
+        adoptProvider(authority, config.oidc, pushStore),
       );
       if (!adopted.ok) throw new Refusal("recovery-unavailable", adopted);
       // A stop between a revocation and its last partition left work to finish.
