@@ -12,6 +12,8 @@ import { eventually } from "./dispatcher-host-fixture.ts";
 import {
   dealt,
   runFiles,
+  secondsOf,
+  slowWarnings,
   storageParts,
   summaryOf,
 } from "./hub-postgres-storage-parts.ts";
@@ -165,7 +167,7 @@ test("made up", () => Bun.sleep(300));
   }
 }, 60_000);
 
-test("summaryOf reads ANSI-coloured summaries and ignores earlier count-like lines", () => {
+test("summaryOf reads ANSI-coloured summaries, ignores earlier count-like lines, and tolerates trailing output", () => {
   const esc = String.fromCharCode(27);
   const colouredPass = [
     `${esc}[0m${esc}[32m 2 pass${esc}[0m`,
@@ -198,6 +200,18 @@ test("summaryOf reads ANSI-coloured summaries and ignores earlier count-like lin
     "Ran 2 tests across 1 file. [3.00ms]",
   ].join("\n");
   expect(summaryOf("noisy.test.ts", noisyPass)).toEqual({
+    tests: "2 pass",
+    problem: "",
+  });
+
+  const trailingOutput = [
+    " 2 pass",
+    " 0 fail",
+    "Ran 2 tests across 1 file. [3.00ms]",
+    "late descendant log line",
+    " 99 fail",
+  ].join("\n");
+  expect(summaryOf("trailing.test.ts", trailingOutput)).toEqual({
     tests: "2 pass",
     problem: "",
   });
@@ -236,4 +250,87 @@ test("summaryOf rejects failures, errors, todo-only and incomplete closing summa
     tests: "",
     problem: `incomplete.test.ts did not say how many tests it ran\n${incomplete}`,
   });
+
+  const incompleteWithTrailing =
+    "Ran 1 test across 1 file. [3.00ms]\nlate descendant log line\n";
+  expect(
+    summaryOf("incomplete-trailing.test.ts", incompleteWithTrailing),
+  ).toEqual({
+    tests: "",
+    problem: `incomplete-trailing.test.ts did not say how many tests it ran\n${incompleteWithTrailing}`,
+  });
 });
+
+test("slowWarnings flags files over 3x their expected seconds and over 30 s, and ignores boundaries", () => {
+  const unknown = "tools/design/hub-storage-added.test.ts";
+  const ownerDuty = "tools/design/hub-storage-owner-duty.test.ts";
+  const firstStart = "tools/design/hub-storage-first-start.test.ts";
+  const portions = "tools/design/hub-storage-measurement-portions.test.ts";
+
+  expect(secondsOf(unknown)).toBe(6);
+  expect(secondsOf(ownerDuty)).toBe(15);
+  expect(secondsOf(firstStart)).toBe(1);
+  expect(secondsOf(portions)).toBe(92);
+
+  // Exact boundaries and fast files below the 30 s floor stay quiet.
+  expect(
+    slowWarnings([
+      { file: unknown, seconds: 30.0 },
+      { file: ownerDuty, seconds: 45.0 },
+      { file: firstStart, seconds: 29.9 },
+      { file: portions, seconds: 92.2 },
+    ]),
+  ).toEqual([]);
+
+  // Crossing both > 3x and > 30 s emits warnings, slowest first.
+  expect(
+    slowWarnings([
+      { file: unknown, seconds: 30.1 },
+      { file: ownerDuty, seconds: 45.1 },
+    ]),
+  ).toEqual([
+    `warning: ${ownerDuty} took 45.1 s (expected 15 s; update SECONDS in tools/packages/hub-postgres-storage-parts.ts)`,
+    `warning: ${unknown} took 30.1 s (expected 6 s; update SECONDS in tools/packages/hub-postgres-storage-parts.ts)`,
+  ]);
+
+  // A stale/wrong entry for an otherwise passing file surfaces immediately.
+  const wrongEntry = () => 6;
+  expect(
+    slowWarnings(
+      [{ file: "tools/design/hub-storage-jira-keys.test.ts", seconds: 50.9 }],
+      wrongEntry,
+    ),
+  ).toEqual([
+    "warning: tools/design/hub-storage-jira-keys.test.ts took 50.9 s (expected 6 s; update SECONDS in tools/packages/hub-postgres-storage-parts.ts)",
+  ]);
+});
+
+test("runFiles reports a warning for a wrong table entry without failing the run", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-storage-parts-"));
+  try {
+    const slow = join(dir, "wrong-entry.test.ts");
+    writeFileSync(
+      slow,
+      `import { expect, test } from "bun:test";
+test("passes slowly", async () => {
+  await Bun.sleep(250);
+  expect(1).toBe(1);
+});
+`,
+    );
+    const { times, warnings, problems } = await runFiles(
+      [slow],
+      new AbortController().signal,
+      1,
+      { expected: () => 0.05, floor: 0.1 },
+    );
+    expect(problems).toBe("");
+    expect(times).toContain(`${slow} (1 pass)`);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(
+      /^warning: .*wrong-entry\.test\.ts took \d+\.\d s \(expected 0\.05 s; update SECONDS in tools\/packages\/hub-postgres-storage-parts\.ts\)$/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);

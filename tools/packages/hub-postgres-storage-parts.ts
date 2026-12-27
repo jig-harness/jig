@@ -31,34 +31,77 @@ const CHILDREN_MS = LIMIT_MS - 20_000;
 /** What to show of a file that the deadline ended: its last tests. */
 const LAST_LINES = 20;
 
-/** The seconds of the slowest ones with two others beside them, measured on
- * 2026-12-25. A file that is not here takes less than ten. */
+const DEFAULT_SECONDS = 6;
+/** Warn in the part report when a file exceeds both this multiple of its
+ * expected seconds and this floor, so stale table entries show up early
+ * without turning a run red. */
+const SLOW_MULTIPLE = 3;
+const SLOW_FLOOR_SECONDS = 30;
+
+/** Median seconds per file across the last eight main runs of `gates` with two
+ * others beside them, measured on 2026-12-27. Unmeasured files default to
+ * `DEFAULT_SECONDS`. */
 const SECONDS: Readonly<Record<string, number>> = {
-  "measurement-charges": 60,
-  "measurement-retention": 46,
-  "measurement-scope": 39,
-  "spend-cap": 35,
-  "approval-reads": 35,
-  "returned-dispatch": 32,
-  "measurement-lineage": 32,
-  outbound: 27,
-  clock: 26,
-  "measurement-portions": 25,
-  result: 22,
-  admission: 21,
-  "standing-waits": 20,
-  "effect-outcomes": 19,
-  inventory: 17,
-  quarantine: 16,
-  recovery: 14,
-  "asked-retries": 12,
-  adapter: 12,
-  "source-reads": 11,
-  "run-out": 11,
-  "owner-duty": 10,
+  "measurement-portions": 92,
+  "measurement-charges": 71,
+  "measurement-scope": 62,
+  outbound: 59,
+  "measurement-retention": 59,
+  "spend-cap": 54,
+  "jira-keys": 51,
+  result: 48,
+  "measurement-day-pages": 45,
+  "returned-dispatch": 38,
+  "jira-sick-site": 33,
+  clock: 32,
+  recovery: 28,
+  quarantine: 27,
+  "approval-reads": 27,
+  "measurement-lineage": 27,
+  "measurement-old-work": 27,
+  "standing-waits": 26,
+  "effect-outcomes": 21,
+  inventory: 19,
+  "run-out": 16,
+  "owner-duty": 15,
+  admission: 13,
+  "stop-follows": 10,
+  "source-reads": 10,
+  "source-items": 9,
+  shutdown: 8,
+  "gathered-reads": 8,
+  lapse: 8,
+  "sent-text": 8,
+  "viewer-groups": 8,
+  "round-waits": 7,
+  "gathered-crash": 7,
+  reply: 7,
+  "checkpoint-timing": 6,
+  "source-replay": 6,
+  "measurement-upkeep": 6,
+  measurement: 5,
+  "asked-retries": 5,
+  handover: 4,
+  "ended-work": 4,
+  "host-day": 4,
+  partitions: 4,
+  "source-instance": 4,
+  "gathered-waiting": 4,
+  "closed-pulls": 4,
+  failures: 4,
+  source: 3,
+  "disk-flush": 3,
+  adapter: 3,
+  "feed-admitted": 2,
+  "source-links": 2,
+  "report-trim-reads": 1,
+  "consume-reads": 1,
+  "first-start": 1,
 };
-const secondsOf = (file: string) =>
-  SECONDS[basename(file, ".test.ts").replace("hub-storage-", "")] ?? 6;
+
+export const secondsOf = (file: string) =>
+  SECONDS[basename(file, ".test.ts").replace("hub-storage-", "")] ??
+  DEFAULT_SECONDS;
 
 /** Deals the files into parts of about the same length: the slowest one first,
  * and each to the part that has the least so far. */
@@ -111,10 +154,13 @@ interface Summary {
   readonly problem: string;
 }
 
-/** Reads the `<count> <label>` block directly above Bun's closing `Ran` line. */
-function closingCounts(lines: readonly string[]): Map<string, number> {
+/** Reads the `<count> <label>` block directly above Bun's `Ran` line at `end`. */
+function closingCounts(
+  lines: readonly string[],
+  end: number,
+): Map<string, number> {
   const counts = new Map<string, number>();
-  for (let i = lines.length - 2; i >= 0; i--) {
+  for (let i = end - 1; i >= 0; i--) {
     const line = /^\s*(\d+) (\S.*?)\s*$/.exec(lines[i] ?? "");
     if (!line) break;
     const label = line[2];
@@ -149,17 +195,25 @@ function summaryProblem(
   return "";
 }
 
-/** Reads Bun's closing summary at the end of a file's output. A file that exits
- * zero before Bun prints its counts, runs no tests, or reports failures fails. */
+/** Reads Bun's closing summary from a file's output, scanning backward for the
+ * final `Ran` line so trailing output from a leftover descendant does not hide
+ * it. A file that exits zero without counts, runs no tests, or reports failures
+ * fails. */
 export function summaryOf(file: string, said: string): Summary {
   const lines = stripVTControlCharacters(said).trimEnd().split(/\r?\n/);
-  const ran = /^Ran (\d+) tests? across 1 file\./.exec(lines.at(-1) ?? "");
+  let end = lines.length - 1;
+  let ran: RegExpExecArray | null = null;
+  while (end >= 0) {
+    ran = /^Ran (\d+) tests? across 1 file\./.exec(lines[end] ?? "");
+    if (ran) break;
+    end--;
+  }
   if (!ran)
     return {
       tests: "",
       problem: `${file} did not say how many tests it ran\n${said}`,
     };
-  const counts = closingCounts(lines);
+  const counts = closingCounts(lines, end);
   return {
     tests: formatCounts(counts),
     problem: summaryProblem(file, said, Number(ran[1]), counts),
@@ -211,6 +265,27 @@ function timesOf(runs: readonly FileRun[]): string {
     .join("\n");
 }
 
+/** Warning lines for files that took far longer than `expected` predicts.
+ * Exceeding both `SLOW_MULTIPLE` times the entry and `floor` seconds surfaces
+ * a stale `SECONDS` entry before it hits the part deadline, without failing the
+ * run. */
+export function slowWarnings(
+  runs: readonly Pick<FileRun, "file" | "seconds">[],
+  expected: (file: string) => number = secondsOf,
+  floor = SLOW_FLOOR_SECONDS,
+): string[] {
+  return runs
+    .toSorted((a, b) => b.seconds - a.seconds)
+    .flatMap(({ file, seconds }) => {
+      const entry = expected(file);
+      return seconds > entry * SLOW_MULTIPLE && seconds > floor
+        ? [
+            `warning: ${file} took ${seconds.toFixed(1)} s (expected ${entry} s; update SECONDS in tools/packages/hub-postgres-storage-parts.ts)`,
+          ]
+        : [];
+    });
+}
+
 /** What went wrong, or nothing. A file that the deadline ended says nothing
  * about its tests, so it is not among those that failed. */
 function problemsOf(runs: readonly FileRun[]): string {
@@ -246,7 +321,11 @@ export async function runFiles(
   files: readonly string[],
   deadline: AbortSignal,
   together = TOGETHER,
-): Promise<{ times: string; problems: string }> {
+  slow?: {
+    readonly expected?: (file: string) => number;
+    readonly floor?: number;
+  },
+): Promise<{ times: string; warnings: readonly string[]; problems: string }> {
   const outputs = mkdtempSync(join(tmpdir(), "jig-storage-part-"));
   try {
     const runs: FileRun[] = [];
@@ -261,7 +340,11 @@ export async function runFiles(
           );
       }),
     );
-    return { times: timesOf(runs), problems: problemsOf(runs) };
+    return {
+      times: timesOf(runs),
+      warnings: slowWarnings(runs, slow?.expected, slow?.floor),
+      problems: problemsOf(runs),
+    };
   } finally {
     rmSync(outputs, { recursive: true, force: true });
   }
@@ -274,12 +357,16 @@ export async function runPart(testFile: string): Promise<void> {
   );
   const files = storageParts[part] ?? [];
   expect(files).not.toBeEmpty();
-  const { times, problems } = await runFiles(
+  const { times, warnings, problems } = await runFiles(
     files,
     AbortSignal.timeout(CHILDREN_MS),
   );
   console.log(
     `Storage tests on PostgreSQL, part ${part + 1}, ${CHILDREN_MS / 1000} s at most:\n${times}`,
   );
+  for (const warning of warnings) {
+    console.warn(warning);
+    if (process.env.GITHUB_ACTIONS) console.log(`::warning::${warning}`);
+  }
   if (problems) throw new HubFixtureError(problems);
 }
