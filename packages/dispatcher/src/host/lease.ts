@@ -84,8 +84,11 @@ const endOfUnstarted = (reason: unknown) =>
 export class HubReadCancelled extends ProgramFailed {
   readonly releaseReason: ReturnType<typeof endOfUnstarted>;
 
-  constructor(reason: unknown) {
-    super("The attempt ended before the Hub evidence arrived");
+  constructor(
+    reason: unknown,
+    message = "The attempt ended before the Hub evidence arrived",
+  ) {
+    super(message);
     this.releaseReason = endOfUnstarted(reason);
   }
 }
