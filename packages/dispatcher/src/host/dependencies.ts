@@ -222,6 +222,12 @@ function refusedRegistriesNote(refused: readonly string[]): string {
   return `; the registry gateway refused ${refused.join(", ")}${hint}`;
 }
 
+/** Why a setup may have met its time limit on a host that names a rate. */
+const pacedNote = (mibPerSecond: number | undefined): string =>
+  mibPerSecond === undefined
+    ? ""
+    : `; this host holds what its preparations write to about ${mibPerSecond} MiB each second (preparationMiBPerSecond in host.json), and the stops for that count`;
+
 /** Format the diagnostic for a setup step that did not succeed. */
 export function setupFailureMessage(failure: {
   readonly name: string;
@@ -230,12 +236,14 @@ export function setupFailureMessage(failure: {
   readonly programs: readonly string[];
   readonly refused: readonly string[];
   readonly timedOutMinutes?: number;
+  /** The rate the step was held to, when it was. */
+  readonly mibPerSecond?: number | undefined;
 }): string {
   const { name, code, said, programs, refused, timedOutMinutes } = failure;
   const lines = said && `\n${said}`;
   const blocked = refusedRegistriesNote(refused);
   if (timedOutMinutes !== undefined)
-    return `${name} still ran when the ${timedOutMinutes} minutes for the setup were over${blocked}${lines}`;
+    return `${name} still ran when the ${timedOutMinutes} minutes for the setup were over${pacedNote(failure.mibPerSecond)}${blocked}${lines}`;
   const missing = code === SHELL_NOT_FOUND && missingProgram(said);
   // A path is the repository's own, not a program of this host.
   const where = missing && !missing.includes("/");
@@ -303,6 +311,7 @@ export async function prepareWorkspace(
             programs,
             refused,
             timedOutMinutes: setup.minutes,
+            mibPerSecond: pace?.mibPerSecond,
           }),
         );
       if (code === 0) continue;

@@ -4,13 +4,12 @@
 // disk, then waits for seconds. systemd gives a person's units no controller
 // for input and output. So whatever prepares a workspace runs in a control
 // group of its own below the dispatcher's unit, and is stopped for a moment
-// whenever this host's preparations together are ahead of their rate.
+// whenever this host's preparations together are ahead of their rate. All of
+// it only where the host's file names a rate.
 import { mkdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isInUnit, ProgramFailed, startIn, unitGroup } from "./process.ts";
 
-/** The rate of a host whose file names none. */
-export const DEFAULT_MIB_PER_SECOND = 60;
 const MIB = 1024 * 1024;
 const LOOK_MS = 2;
 /** What may be written at once after a rest, in seconds of the rate. */
@@ -23,6 +22,8 @@ type Log = (event: string, details: object) => void;
 export interface PacedGroup extends Disposable {
   /** The command that runs `program` in this group from its first moment. */
   readonly within: (program: string, args: readonly string[]) => string[];
+  /** What all preparations of the host together are held to. */
+  readonly mibPerSecond: number;
 }
 
 /** Counts writes against a rate, and says how long to stop after them. */
@@ -101,7 +102,7 @@ export function writesOf(
 
 /** Stop and start a group so that `spend` allows what it writes, until the
  * answer is called. `failed` hears why some or all of it is not held. */
-function hold(
+export function hold(
   group: string,
   spend: ReturnType<typeof writeBudget>,
   failed: (error: unknown) => void,
@@ -163,6 +164,7 @@ export function pacedGroups(
       const letGo = hold(at, spend, unavailable);
       return {
         within: (program, args) => startIn(at, program, args),
+        mibPerSecond,
         [Symbol.dispose]() {
           letGo();
           remove(at);
@@ -189,13 +191,15 @@ function remove(group: string): void {
 
 let open: () => PacedGroup | undefined = () => undefined;
 
-/** Hold every later preparation of this process to one rate together. Call it
- * once the dispatcher has moved out of its unit's group (process.ts). */
+/** Hold every later preparation of this process to one rate together, or none
+ * without a rate. Call it once the dispatcher has moved out of its unit's group
+ * (process.ts). */
 export function pacePreparations(
-  mibPerSecond = DEFAULT_MIB_PER_SECOND,
+  mibPerSecond: number | undefined,
   log: Log,
 ): void {
-  if (isInUnit()) open = pacedGroups(unitGroup, mibPerSecond, log);
+  if (mibPerSecond !== undefined && isInUnit())
+    open = pacedGroups(unitGroup, mibPerSecond, log);
 }
 
 /** A group for one preparation, or nothing where this host has no rate. */

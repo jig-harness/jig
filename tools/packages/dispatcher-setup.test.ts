@@ -534,6 +534,26 @@ describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
   );
 
   test(
+    "names the host's rate when a setup held to it takes longer than it may",
+    async () => {
+      const root = mkdtempSync(join(scratch, "held-"));
+      const setup = { commands: ["sleep 30"], minutes: 1 / 60, lockfiles: [] };
+      const pace = {
+        within: (program: string, args: readonly string[]) => [
+          program,
+          ...args,
+        ],
+        mibPerSecond: 60,
+        [Symbol.dispose]: () => undefined,
+      };
+      await expect(
+        prepareWorkspace(root, root, setup, never, { pace }),
+      ).rejects.toThrow(/ were over; .* about 60 MiB each second .* count$/);
+    },
+    SLOW,
+  );
+
+  test(
     "leaves nothing, even of directories that nobody may write to",
     async () => {
       const locked = (at: string) =>

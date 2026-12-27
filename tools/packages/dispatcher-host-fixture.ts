@@ -444,6 +444,11 @@ export async function openExecutionHost(
       /** Kill the dispatcher alone. The rest is left to systemd. */
       kill: () =>
         userManager("kill", "--kill-whom=main", "--signal=KILL", unit),
+      /** Have the dispatcher read its file again, as `ExecReload` does. */
+      reload: () =>
+        userManager("kill", "--kill-whom=main", "--signal=HUP", unit),
+      /** Every event until now, as it was written. */
+      journal: () => readFileSync(output, "utf8"),
     };
   }
 

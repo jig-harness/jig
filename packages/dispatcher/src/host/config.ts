@@ -21,7 +21,6 @@ import type { HarnessRelease } from "./harness.ts";
 import type { MemorySettings } from "./memory.ts";
 import type { AgentLimits } from "./process.ts";
 import { isPausedBy } from "./pause.ts";
-import { DEFAULT_MIB_PER_SECOND } from "./write-pace.ts";
 
 const EFFORTS = ["low", "medium", "high", "max"] as const;
 type Effort = (typeof EFFORTS)[number];
@@ -52,7 +51,7 @@ const MOST_SLOTS = 200;
 /** Git has five minutes for a checkout (workspace.ts), and these let it write
  * about 3 GiB in them. */
 const LEAST_MIB_PER_SECOND = 10;
-/** More than any disk takes, so that a host can have no pace in effect. */
+/** More than any disk takes. */
 const MOST_MIB_PER_SECOND = 100_000;
 export const DEFAULT_INPUT_DAYS = 90;
 const MOST_INPUT_DAYS = 3_650;
@@ -126,7 +125,8 @@ export interface HostConfig {
    * time. The next attempt waits for its turn. One when the file says none. */
   readonly preparations?: number;
   /** How fast all preparations of this host together may write, in MiB each
-   * second (write-pace.ts). */
+   * second (write-pace.ts). As fast as the disk takes it when the file says
+   * none. */
   readonly preparationMiBPerSecond?: number;
   /** For how many days the input of a failed run is kept beside its cause. */
   readonly failureInputDays?: number;
@@ -727,15 +727,16 @@ export function parseHostConfig(value: unknown): HostConfig {
       config.preparations === undefined
         ? 1
         : count(config, "preparations", MOST_SLOTS),
-    preparationMiBPerSecond:
-      config.preparationMiBPerSecond === undefined
-        ? DEFAULT_MIB_PER_SECOND
-        : count(
+    ...(config.preparationMiBPerSecond === undefined
+      ? {}
+      : {
+          preparationMiBPerSecond: count(
             config,
             "preparationMiBPerSecond",
             MOST_MIB_PER_SECOND,
             LEAST_MIB_PER_SECOND,
           ),
+        }),
     failureInputDays:
       config.failureInputDays === undefined
         ? DEFAULT_INPUT_DAYS

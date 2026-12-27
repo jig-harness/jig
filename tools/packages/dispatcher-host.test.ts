@@ -14,11 +14,13 @@ import {
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { memoryScratchRoot } from "../design/memory-scratch.ts";
@@ -643,29 +645,91 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
     SLOW,
   );
 
-  test.skipIf(!hasUserManager)(
-    "a host prepares an attempt in the group that holds back its writes",
-    async () => {
-      planAgent(suite, PICKUP);
-      await using world = await openExecutionHost(suite, "paced");
+  /** Prepare one attempt of a real dispatcher that starts with `rate`, after a
+   * reload with each of `reloads`, which it refuses. Its Git notes the group it
+   * runs in, and a checkout writes 20 MiB more to a disk: the kernel counts no
+   * write to memory, where this suite may keep its files. */
+  const checkedOut = async (
+    name: string,
+    rate: number | undefined,
+    reloads: readonly (number | undefined)[],
+  ) => {
+    planAgent(suite, PICKUP);
+    await using world = await openExecutionHost(suite, name);
+    const disk = mkdtempSync(join(homedir(), ".jig-write-pace-test-"));
+    try {
       const git = world.path("noted-git");
       const calls = world.path("git-calls");
       writeFileSync(
         git,
-        `#!/bin/sh\necho "$(/bin/cat /proc/self/cgroup) $*" >> '${calls}'\nexec '${suite.git}' "$@"\n`,
+        `#!/bin/sh
+began=$(/bin/date +%s%N)
+case " $* " in *" worktree add "*)
+  i=0; while [ $i -lt 20 ]; do /bin/head -c 1048576 /dev/zero; i=$((i+1)); /bin/sleep 0.01; done > '${disk}/filled';;
+esac
+echo "$(( ($(/bin/date +%s%N) - began) / 1000000 )) $(/bin/cat /proc/self/cgroup) $*" >> '${calls}'
+exec '${suite.git}' "$@"
+`,
         { mode: 0o700 },
       );
-      world.configure({}, undefined, { git, preparationMiBPerSecond: 200 });
+      const configure = (preparationMiBPerSecond: number | undefined) =>
+        world.configure({}, undefined, {
+          git,
+          ...(preparationMiBPerSecond === undefined
+            ? {}
+            : { preparationMiBPerSecond }),
+        });
+      configure(rate);
       const unit = world.startUnit();
       await unit.event("following");
+      const refusals = () =>
+        unit.journal().split('"runner-settings-refused"').length - 1;
+      for (const [index, next] of reloads.entries()) {
+        configure(next);
+        expect(unit.reload()).toBe(true);
+        await eventually("the refusal of the reload", () => refusals() > index);
+      }
       await world.offer();
       await unit.event("released");
       expect(terminalOf(world)).toEqual(["released:completed"]);
-      const checkouts = readFileSync(calls, "utf8")
+      const noted = readFileSync(calls, "utf8")
+        .trim()
         .split("\n")
-        .filter((call) => call.includes(" worktree add "));
+        .map((line) => {
+          const [ms, group, ...args] = line.split(" ");
+          return { ms: Number(ms), group, args: args.join(" ") };
+        });
+      const checkouts = noted.filter(({ args }) =>
+        args.includes("worktree add "),
+      );
       expect(checkouts).toHaveLength(1);
-      expect(checkouts[0]).toMatch(/\/prepare-1 /);
+      return { checkout: checkouts[0], journal: unit.journal() };
+    } finally {
+      rmSync(disk, { recursive: true, force: true });
+    }
+  };
+
+  test.skipIf(!hasUserManager)(
+    "a host holds a checkout to the rate its file named at the start",
+    async () => {
+      const { checkout } = await checkedOut("paced", 10, [60, undefined]);
+      expect(checkout?.group).toEndWith("/prepare-1");
+      // Two seconds at the rate of 10, and a third of one at 60.
+      expect(checkout?.ms).toBeGreaterThan(1_000);
+    },
+    SLOW,
+  );
+
+  test.skipIf(!hasUserManager)(
+    "a host whose file names no rate prepares in the dispatcher's own group",
+    async () => {
+      const { checkout, journal } = await checkedOut(
+        "unpaced",
+        undefined,
+        [10],
+      );
+      expect(checkout?.group).toEndWith("/dispatcher");
+      expect(journal).not.toContain("preparation-pace");
     },
     SLOW,
   );

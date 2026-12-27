@@ -109,8 +109,9 @@ async function restarted(scratch: string) {
   process.kill(process.pid, "SIGKILL");
 }
 
-/** The checkout and the setup commands of an attempt are held back. */
-async function workspace(scratch: string) {
+/** A repository whose setup writes, and a Git that notes the group it runs in:
+ * a checkout this small ends before anyone could time it. */
+function repository(scratch: string) {
   const git = Bun.which("git", { PATH: "/usr/bin:/bin" });
   assert(git);
   const clone = join(scratch, "clone");
@@ -130,7 +131,6 @@ async function workspace(scratch: string) {
   const who = ["-c", "user.name=Jig", "-c", "user.email=jig@example"];
   inClone(...who, "commit", "-q", "-m", "base");
   const sha = inClone("rev-parse", "HEAD");
-  // A checkout this small ends before anyone could time it.
   const calls = join(scratch, "calls");
   const noted = join(scratch, "git");
   writeFileSync(
@@ -138,6 +138,26 @@ async function workspace(scratch: string) {
     `#!/bin/sh\necho "$(cat /proc/self/cgroup) $*" >> "${calls}"\nexec "${git}" "$@"\n`,
     { mode: 0o700 },
   );
+  /** The groups in which it checked something out. */
+  const checkouts = () =>
+    readFileSync(calls, "utf8")
+      .split("\n")
+      .filter((call) => call.includes(" worktree add "))
+      .map((call) => call.split(" ")[0]);
+  return { noted, clone, sha, checkouts };
+}
+
+/** The short checkout that only reads routing is held back too. */
+async function routing(scratch: string) {
+  const { noted, clone, sha, checkouts } = repository(scratch);
+  const attempt = attemptWorkspace(noted, clone, join(scratch, "routed"), []);
+  await attempt.checkout(sha, new AbortController().signal);
+  assert.match(checkouts().join(), /^[^,]*\/prepare-1$/, "it is in a group");
+}
+
+/** The checkout and the setup commands of an attempt are held back. */
+async function workspace(scratch: string) {
+  const { noted, clone, sha, checkouts } = repository(scratch);
   const root = join(scratch, "attempt");
   const attempt = attemptWorkspace(noted, clone, root, []);
   let checkedOutAt = 0;
@@ -145,16 +165,13 @@ async function workspace(scratch: string) {
     checkedOutAt = performance.now();
   });
   const ms = performance.now() - checkedOutAt;
-  const checkout = readFileSync(calls, "utf8")
-    .split("\n")
-    .find((call) => call.includes(" worktree add "));
-  assert.match(checkout ?? "", /\/prepare-1 /, "the checkout is in the group");
+  assert.match(checkouts().join(), /^[^,]*\/prepare-1$/, "it is in a group");
   const filled = statSync(join(root, WORKSPACE, "filled"));
   assert.equal(filled.size, WRITTEN * MIB);
   assert(ms >= TOGETHER_MS / 2, `the setup took ${ms} ms`);
 }
 
-const PROBES = { shared, ended, restarted, workspace };
+const PROBES = { shared, ended, restarted, routing, workspace };
 const [, , name = "", given] = process.argv;
 // The kernel counts no write to a file system in memory, as the folder for
 // temporary files may be. The home folder is on a disk, and private.

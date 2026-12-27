@@ -1502,7 +1502,7 @@ agent, with a number of slots:
 | `repositoryStages` | Kinds of work this runner serves in a repository, in place of `stages` there, for example `{"owner/name": ["repair"]}`. Each repository is one of the host's and of the runner's `repositories`. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
 | `preparations` | How many workspaces the host [prepares](#the-workspace-of-an-attempt) at once. Without it, one. |
-| `preparationMiBPerSecond` | About how fast all of the host's preparations together may write, from 10 to 100,000 MiB each second. Without it, [60](#how-fast-a-preparation-writes). |
+| `preparationMiBPerSecond` | About how fast all of the host's preparations together may write, from 10 to 100,000 MiB each second. Without it, [as fast as the disk takes it](#how-fast-a-preparation-writes). |
 
 A new attempt takes the next eligible runner by weight, or in list order when
 no runner names a weight. The host keeps the weighted turn across restarts.
@@ -1874,30 +1874,29 @@ that may not be there.
 
 ### How fast a preparation writes
 
-All preparations of a host together write about 60 MiB each second on average,
-the checkouts and the setup commands. When they are ahead of that, the
-dispatcher stops their processes for a moment. It looks every few milliseconds,
-so a short burst can be faster, and this is no strict limit. A small write
-beside them, such as the Hub's, then mostly finds the disk's queue short.
+A host prepares attempts as fast as its disk takes the writes, unless its
+configuration names a rate. **On a machine that also runs the Hub, set
+`"preparationMiBPerSecond": 60`** and restart the dispatcher. A lower rate helps
+when the Hub still reports slow writes while an attempt is prepared.
 
-**A large repository starts much later for it, from its first attempt on.** In
-our simulation, an install that writes 5 gigabytes took 87 seconds instead of 7.
-The time limit of the setup counts the stops too, so a repository whose setup
-writes more than about 15 gigabytes needs a longer
-`workspace.setup_timeout_minutes`.
+With a rate, all preparations of the host together write about that much each
+second on average, the checkouts and the setup commands. When they are ahead of
+it, the dispatcher stops their processes for a moment. It looks every few
+milliseconds, so a short burst can be faster, and this is no strict limit. A
+small write beside them, such as the Hub's, then mostly finds the disk's queue
+short.
 
-On a host that runs the Hub as well, keep the default, or name a lower rate when
-the Hub still reports slow writes while an attempt is prepared. On a host
-without a Hub, whose disk keeps up, name a higher one:
-`"preparationMiBPerSecond": 1000`.
+**A large repository starts much later with a rate, from its first attempt on.**
+In our simulation, an install that writes 5 gigabytes took 87 seconds at 60
+instead of 7. The time limit of the setup counts the stops too, so at 60 a
+repository whose setup writes more than about 15 gigabytes needs a longer
+`workspace.setup_timeout_minutes`. The message of a setup that ran out of time
+names the rate.
 
-**To switch the pace off again**, write `"preparationMiBPerSecond": 100000` in
-the host's configuration and restart the dispatcher. No disk is that fast, so
-nothing is held back any more. Taking the line out does not switch it off: the
-host then uses 60 again. The dispatcher reads the rate only when it starts, and
-refuses a reload while the file names another one. A dispatcher from before this
-setting does not start with a file that names it, so take the line out before
-you go back to one.
+**To switch the pace off again**, take the line out and restart the dispatcher.
+It reads the rate only when it starts, and refuses a reload while the file adds,
+changes or removes the line. A dispatcher from before this setting does not
+start with a file that names it, so take the line out before you go back to one.
 
 The pace needs no right beyond the unit's own `Delegate=yes`: it uses the freezer
 of control groups v2 (Linux 5.2 or later) and the kernel's count of what a

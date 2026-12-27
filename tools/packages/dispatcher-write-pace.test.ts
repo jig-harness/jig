@@ -1,13 +1,14 @@
 // How fast a host writes while it prepares workspaces: one rate for all its
 // preparations together, held by stopping their control groups for a moment.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { parseHostConfig } from "../../packages/dispatcher/src/host/config.ts";
 import { reloadedRunners } from "../../packages/dispatcher/src/host/runner-reload.ts";
 import {
+  hold,
   pacedGroups,
   writeBudget,
   writesOf,
@@ -36,6 +37,33 @@ describe("a budget of writes", () => {
     expect(spend(0, 1_000)).toBe(1_000);
     expect(spend(0, 5_000)).toBe(0);
   });
+});
+
+test("a group whose writes can no longer be read goes on", async () => {
+  const group = mkdtempSync(join(tmpdir(), "jig-write-hold-"));
+  try {
+    const frozen = () => readFileSync(join(group, "cgroup.freeze"), "utf8");
+    const failure = new Error("EIO");
+    const { promise, resolve } = Promise.withResolvers<unknown>();
+    let looks = 0;
+    const letGo = hold(
+      group,
+      () => {
+        looks += 1;
+        if (looks > 1) throw failure;
+        return 20;
+      },
+      resolve,
+    );
+    expect(frozen()).toBe("1");
+    expect(await promise).toBe(failure);
+    expect(frozen()).toBe("0");
+    letGo();
+    expect(frozen()).toBe("0");
+    expect(looks).toBe(2);
+  } finally {
+    rmSync(group, { recursive: true, force: true });
+  }
 });
 
 describe("what a group wrote", () => {
@@ -127,16 +155,21 @@ describe("the rate in the host's configuration", () => {
     });
   const rate = (value?: unknown) => settings(value).preparationMiBPerSecond;
 
-  test("is 60 MiB each second unless the file names another", () => {
-    expect(rate()).toBe(60);
+  test("is none unless the file names one", () => {
+    expect(settings()).not.toHaveProperty("preparationMiBPerSecond");
+    expect(rate(60)).toBe(60);
     expect(rate(200)).toBe(200);
     expect(rate(10)).toBe(10);
     expect(rate(100_000)).toBe(100_000);
   });
 
-  test("changes with a restart, and a reload that names another is refused", () => {
-    expect(reloadedRunners(settings(), settings(60))).toHaveLength(1);
-    expect(() => reloadedRunners(settings(), settings(100_000))).toThrow(
+  test.each([
+    ["adds", undefined, 60],
+    ["changes", 60, 200],
+    ["removes", 60, undefined],
+  ])("stays when a reload %s it, which is refused", (_, now, next) => {
+    expect(reloadedRunners(settings(now), settings(now))).toHaveLength(1);
+    expect(() => reloadedRunners(settings(now), settings(next))).toThrow(
       "can be reloaded",
     );
   });
@@ -151,7 +184,7 @@ describe("the rate in the host's configuration", () => {
 const probe = new URL("./dispatcher-write-pace-probe.ts", import.meta.url);
 
 describe.skipIf(!hasUserManager)("in a real unit", () => {
-  const hold = (
+  const runProbe = (
     name: string,
     properties = ["Delegate=yes", "Environment=JIG_DISPATCHER_UNIT=1"],
     scratch: string[] = [],
@@ -172,11 +205,15 @@ describe.skipIf(!hasUserManager)("in a real unit", () => {
   };
 
   test("two preparations at once share one rate", () => {
-    hold("shared");
+    runProbe("shared");
+  }, 25_000);
+
+  test("a checkout that only reads routing keeps to it", () => {
+    runProbe("routing");
   }, 25_000);
 
   test("a stopped program can be ended at once", () => {
-    hold("ended");
+    runProbe("ended");
   }, 25_000);
 
   test("a dispatcher killed while it holds a program leaves nothing stopped", () => {
@@ -186,7 +223,7 @@ describe.skipIf(!hasUserManager)("in a real unit", () => {
       // One restart and no more, so that a failure ends the unit too.
       const once = ["RestartSec=100ms", "StartLimitBurst=2"];
       const limits = [...once, "StartLimitIntervalSec=60"];
-      hold("restarted", [...unitProperties(), ...limits], [scratch]);
+      runProbe("restarted", [...unitProperties(), ...limits], [scratch]);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
@@ -195,7 +232,7 @@ describe.skipIf(!hasUserManager)("in a real unit", () => {
   test.skipIf(skipsIsolation("write pace"))(
     "the checkout and the setup of an attempt keep to it",
     () => {
-      hold("workspace");
+      runProbe("workspace");
     },
     25_000,
   );
