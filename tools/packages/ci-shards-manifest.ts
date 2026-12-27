@@ -9,7 +9,7 @@
  * - `repair-rounds`: `tools/packages/repair-rounds.test.ts`
  * - `repair-base`: `tools/packages/repair-base.test.ts` and the owners' first run
  * - `after-merge`: `tools/packages/after-merge.test.ts` and the PostgreSQL
- *   store's cases (~484s of tests)
+ *   store's cases (~640s of tests)
  * - `program`: the remaining walkthroughs and retry cases (~558s of tests),
  *   and every other PostgreSQL test file that no shard names
  * - `hub-postgres`: the Hub's database in PostgreSQL. It holds every

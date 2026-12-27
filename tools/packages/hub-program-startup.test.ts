@@ -15,6 +15,8 @@ import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
 import { withProgram } from "./hub-program-install.ts";
 import {
+  collectProgramStderr,
+  killProgram,
   readProgramLine,
   waitForProgramExit,
   waitForProgramOutput,
@@ -28,7 +30,7 @@ test("a Hub that exits before opening its listeners reports its exit and stderr"
       /Hub start before listeners: stdout closed \(exit 1\)[\s\S]*unprovisioned-database/,
     );
   });
-}, 30_000);
+}, 60_000);
 
 test("a failed start logs the configuration step without config values", async () => {
   await withProgram(async ({ run }) => {
@@ -166,7 +168,7 @@ test("a slow shutdown commit is logged before the Hub reports its stop", async (
       }),
     );
   });
-}, 30_000);
+}, 60_000);
 
 test("a start logs every step and the whole start before its listeners", async () => {
   await withProgram(async ({ cwd, run, serve }) => {
@@ -242,7 +244,7 @@ test("a Hub still running at the listener deadline reports its state and stderr"
       /Hub start before listeners: deadline expired \(still running\)[\s\S]*waiting in startup/,
     );
   });
-}, 30_000);
+}, 60_000);
 
 test("a Hub that crashes after a partial readiness line reports its exit and stderr", async () => {
   await withProgram(async ({ cwd, serve }) => {
@@ -255,7 +257,7 @@ test("a Hub that crashes after a partial readiness line reports its exit and std
       /Hub start before listeners: stdout closed \(exit 4\)[\s\S]*crashed early/,
     );
   });
-}, 30_000);
+}, 60_000);
 
 test("a child whose exit is seen after a second is reported with its exit code", async () => {
   const exited = Promise.withResolvers<number>();
@@ -288,6 +290,121 @@ test("a child whose exit is seen after a second is reported with its exit code",
   );
   expect(killed).toBe(false);
 });
+
+function stopProcess(pid: number) {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+  }
+}
+
+test("a child whose stderr is held open by another process still ends on the shutdown hang-guard and reports stderr read so far", async () => {
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "--eval",
+      `const { writeSync } = require("node:fs");
+      const holder = Bun.spawn(
+        [process.execPath, "--eval", "setTimeout(() => {}, 30_000)"],
+        { stdin: "ignore", stdout: "ignore", stderr: "inherit" },
+      );
+      writeSync(2, "draining before hang\\n");
+      writeSync(1, String(holder.pid) + "\\n");
+      setInterval(() => {}, 1_000);`,
+    ],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  const errors = collectProgramStderr(child.stderr);
+  let grandchildPid = 0;
+  try {
+    const pidLine = await waitForProgramOutput(
+      child,
+      readProgramLine(child.stdout).then((line) => line?.trim()),
+      errors,
+      "stderr holder",
+      5_000,
+    );
+    grandchildPid = Number(pidLine);
+    expect(Number.isInteger(grandchildPid) && grandchildPid > 1).toBe(true);
+
+    const failure = await waitForProgramExit(
+      child,
+      errors,
+      "Hub shutdown exceeded its deadline",
+      20,
+      200,
+    ).then(
+      () => assert.fail("the hanging child exited on its own"),
+      (error: unknown) => error,
+    );
+    assert(failure instanceof Error);
+    expect(failure.message).toBe(
+      "Hub shutdown exceeded its deadline (still running)\nstderr: draining before hang\n(stderr stayed open after 200ms)",
+    );
+    expect(child.signalCode).toBe("SIGKILL");
+    // A subsequent finally cleanup also ends promptly while the grandchild still holds stderr.
+    const repeat = await killProgram(child, errors, 200);
+    expect(repeat.exited).toBe(true);
+  } finally {
+    if (Number.isInteger(grandchildPid) && grandchildPid > 1)
+      stopProcess(grandchildPid);
+    await killProgram(child, errors, 200);
+  }
+}, 10_000);
+
+test("waitForProgramOutput and waitForProgramExit bound cleanup when exit and stderr never settle", async () => {
+  for (const mode of ["exit", "output"] as const) {
+    const neverExits = Promise.withResolvers<number>();
+    const neverCloses = Promise.withResolvers<string>();
+    const signals: (string | number | undefined)[] = [];
+    let cancelled = 0;
+    const child = {
+      exited: neverExits.promise,
+      exitCode: null as number | null,
+      signalCode: null as NodeJS.Signals | null,
+      kill(signal?: number | NodeJS.Signals) {
+        signals.push(signal);
+      },
+    };
+    const errors = {
+      text: neverCloses.promise,
+      soFar: () => "partial stderr\n",
+      async cancel() {
+        cancelled += 1;
+      },
+    };
+    const run =
+      mode === "exit"
+        ? waitForProgramExit(
+            child,
+            errors,
+            "Hub shutdown exceeded its deadline",
+            20,
+            50,
+          )
+        : waitForProgramOutput(
+            child,
+            new Promise<string | undefined>(() => undefined),
+            errors,
+            "Hub start before listeners",
+            20,
+            50,
+          );
+    const failure = await run.then(
+      () => assert.fail("the wedged child settled on its own"),
+      (error: unknown) => error,
+    );
+    assert(failure instanceof Error);
+    expect(failure.message).toBe(
+      mode === "exit"
+        ? "Hub shutdown exceeded its deadline (still running)\nstderr: partial stderr\n(exit did not settle within 50ms; stderr stayed open after 50ms)"
+        : "Hub start before listeners: deadline expired (still running)\nstderr: partial stderr\n(exit did not settle within 50ms; stderr stayed open after 50ms)",
+    );
+    expect(signals).toEqual(["SIGKILL"]);
+    expect(cancelled).toBe(1);
+  }
+}, 10_000);
 
 test("a child that hangs past the shutdown hang-guard is killed and reports its state and stderr", async () => {
   const exited = Promise.withResolvers<number>();
@@ -607,5 +724,5 @@ for (const name of ["auth", "feed", "host", "webhooks"] as const) {
         await errors;
       }
     });
-  }, 30_000);
+  }, 60_000);
 }

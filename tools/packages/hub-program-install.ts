@@ -26,6 +26,8 @@ import { installEnv } from "./artifact-check.ts";
 import { buildPackage } from "./build-package.ts";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
 import {
+  collectProgramStderr,
+  killProgram,
   readProgramLine,
   waitForProgramExit,
   waitForProgramOutput,
@@ -482,7 +484,7 @@ Object.defineProperty(performance, "now", { value: () => {
       stdout: "pipe",
       stderr: "pipe",
     });
-    const errors = child.stderr.text();
+    const errors = collectProgramStderr(child.stderr);
     try {
       const stdout = await waitForProgramOutput(
         child,
@@ -502,13 +504,13 @@ Object.defineProperty(performance, "now", { value: () => {
       using _listeners = primary ? exposeListeners(listeners) : undefined;
       await walk(listeners);
       if (options.fault) {
-        await options.fault(child, errors);
+        await options.fault(child, errors.text);
         return [];
       }
       if (options.crash) {
         child.kill("SIGKILL");
         await child.exited;
-        return logRows(await errors);
+        return logRows(await errors.text);
       }
       child.kill("SIGTERM");
       // The child enforces its own shutdown budget after receiving SIGTERM.
@@ -520,7 +522,7 @@ Object.defineProperty(performance, "now", { value: () => {
         "Hub shutdown exceeded its deadline",
         shutdownMs + 15_000,
       );
-      const stderr = await errors;
+      const stderr = await errors.text;
       expectSpawnExit({ exitCode, stdout, stderr }, 0, "stop");
       expect(stderr + stdout).not.toMatch(/PRIVATE KEY|postgres:\/\//);
       const logs = logRows(stderr);
@@ -536,10 +538,7 @@ Object.defineProperty(performance, "now", { value: () => {
       }
       return logs;
     } finally {
-      if (child.exitCode === null && child.signalCode === null)
-        child.kill("SIGKILL");
-      await child.exited;
-      await errors;
+      await killProgram(child, errors);
     }
   }
   /** The installed programs of one host that trusts this Hub's key. */
