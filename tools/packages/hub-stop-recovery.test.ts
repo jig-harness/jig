@@ -1,10 +1,11 @@
 // Scope: "When work stops" in the Hub's README names every way that an attempt
 // can end, a repair round can wait and a marked issue can wait. The recovery it
 // gives for each ending is what a Hub does, and so are the endings that reach
-// nobody.
+// nobody. The page has words of its own for every card about stopped rounds.
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
+import { roundsStopped } from "../../packages/app/src/round-card.ts";
 import { standingWaitOf } from "../../packages/app/src/standing-wait-card.ts";
 import {
   ROUND_WAIT_EXPIRED,
@@ -14,7 +15,11 @@ import {
   HELD_BACK,
   HELD_BACK_LENGTH,
 } from "../../packages/hub/src/adapters/viewer/held-back-text.ts";
-import { createInboxItems } from "../../packages/hub/src/adapters/viewer/inbox-items.ts";
+import {
+  createInboxItems,
+  ROUND_HANDOFFS,
+  roundEntries,
+} from "../../packages/hub/src/adapters/viewer/inbox-items.ts";
 import type { WaitReason } from "../../packages/hub/src/core/eligibility/index.ts";
 import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
 import type { RoundDecision } from "../../packages/hub/src/drives/round.ts";
@@ -148,6 +153,61 @@ test("everything that can hold a repair round back is listed and has its words",
     // The row has room for it beside what it says of its reads.
     expect(sentence.length).toBeLessThanOrEqual(HELD_BACK_LENGTH);
   }
+});
+
+/** Every decision that hands rounds to a person, with each reason that can hold
+ * them back beside it. */
+function* stoppedRounds() {
+  for (const reason of Object.keys(ROUND_HANDOFFS))
+    yield { decision: { kind: "person", reason }, heldBack: undefined };
+  const check = { name: "gates", app: null, sharedDeadlineAtMs: HOUR };
+  for (const waitingFor of Object.keys(ROUND_WAIT_EXPIRED)) {
+    // A wait for the base always has its check, and its card names it.
+    const isOnChecks = ["base-red", "unrelated-check"].includes(waitingFor);
+    const decision = {
+      kind: "person",
+      reason: "wait-expired",
+      waitingFor,
+      deadlineAtMs: HOUR,
+      baseBranch: "main",
+      checks: isOnChecks ? [check] : [],
+    };
+    for (const waitSinceMs of [undefined, 0])
+      for (const reason of [undefined, ...Object.keys(HELD_BACK)])
+        yield {
+          decision,
+          waitSinceMs,
+          heldBack: reason && { reason, sinceMs: 0 },
+        };
+  }
+}
+
+test("the page has words for every card about stopped rounds that the Hub can write", () => {
+  const cards = [...stoppedRounds()].flatMap(({ heldBack, ...repair }) =>
+    roundEntries(
+      {
+        workId: PULL_WORK,
+        open: true,
+        item: { kind: "pull", prNumber: 7, title: "Add a sample" },
+        changedAtMs: 0,
+        repair,
+        heldBack,
+      } as unknown as Parameters<typeof roundEntries>[0],
+      REPO,
+      false,
+    ).map(({ item }) => item),
+  );
+  const [first] = cards;
+  assert(first);
+  const noReason = roundsStopped({ ...first, summary: "Something newer" });
+  expect(noReason).toContain("no reason");
+  const wordless = cards.filter(
+    (card) => !standingWaitOf(card) && roundsStopped(card) === noReason,
+  );
+  expect([...new Set(wordless.map(({ summary }) => summary))]).toEqual([]);
+  expect(new Set(cards.map(({ summary }) => summary)).size).toBeGreaterThan(
+    Object.keys({ ...ROUND_HANDOFFS, ...ROUND_WAIT_EXPIRED }).length,
+  );
 });
 
 /** Whether the Hub's own input can lead the evaluator to each reason. It names

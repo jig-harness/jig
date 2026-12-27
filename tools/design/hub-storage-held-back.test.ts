@@ -75,6 +75,18 @@ function reasonOf(on: On, access = reader()): string {
   return row?.reason ?? "";
 }
 
+/** What the one card about the pull request says. */
+function cardOf(on: On): string | undefined {
+  const [card, ...others] = createInboxItems({
+    storage: on.hub(),
+    repositories: [{ repositoryId: "repository", repoId: REPO }],
+  })
+    .items(reader(), ["repository"], on.now())
+    .items.filter(({ workId }) => workId === WORK);
+  expect(others).toEqual([]);
+  return card?.summary;
+}
+
 function evidenceOf(f: Fixture): number {
   const order = f.db
     .query<{ evidence: number }, [string]>(
@@ -487,14 +499,7 @@ test("the Inbox names the update too, and a restart before a machine is back kee
     await readFor(on, BETWEEN, OLDER_CONFLICT);
   }
   expect(on.work()?.heldBack).toEqual(outdated);
-  const [card, ...others] = createInboxItems({
-    storage: on.hub(),
-    repositories: [{ repositoryId: "repository", repoId: REPO }],
-  })
-    .items(reader(), ["repository"], on.now())
-    .items.filter(({ workId }) => workId === WORK);
-  expect(others).toEqual([]);
-  expect(card?.summary).toContain("Every machine needs an update");
+  expect(cardOf(on)).toContain("Every machine needs an update");
 
   // The last read lapses, and the older wait for evidence takes nothing over.
   on.advance(HOUR);
@@ -504,13 +509,56 @@ test("the Inbox names the update too, and a restart before a machine is back kee
   expect(on.work()?.heldBack).toEqual(outdated);
 });
 
-test("a conflict with an older base says that its round is due while no machine is there", async () => {
+test("with no machine the row and the card of a conflict with an older base ask for one, until an old one is there for an hour", async () => {
   using f = recoveryFixture();
   using on = await setupPull(f, CLEAN);
   await on.ingest(OLDER_CONFLICT);
   const sinceMs = on.now();
   await readFor(on, HOUR, OLDER_CONFLICT);
   expect(on.work()?.heldBack).toEqual({ reason: "due", sinceMs });
+  expect(reasonOf(on)).toContain("has to free or connect one for it");
+  expect(cardOf(on)).toContain("No machine took the repair round that is due");
+
+  on.hostLooks(false);
+  await on.ingest(OLDER_CONFLICT);
+  const changedMs = on.now();
+  for (let time = 0; time < 36; time += 1) {
+    on.work();
+    await readFor(on, BETWEEN, OLDER_CONFLICT);
+  }
+  expect(on.work()?.heldBack).toEqual({
+    reason: "machines-outdated",
+    sinceMs: changedMs,
+  });
+});
+
+test("reads that are recorded together know the machines too", async () => {
+  using f = recoveryFixture();
+  using on = await setupPull(f, CLEAN);
+  on.hostLooks(false);
+  on.readTogether();
+  await on.ingest(OLDER_CONFLICT);
+  const sinceMs = on.now();
+  for (let time = 0; time < 36; time += 1) {
+    on.work();
+    await readFor(on, BETWEEN, OLDER_CONFLICT);
+  }
+  expect(on.work()?.heldBack).toEqual({ reason: "machines-outdated", sinceMs });
+});
+
+test("an attempt that runs is the reason also where every machine is too old for the conflict", async () => {
+  using f = recoveryFixture();
+  using on = await setupPull(f, CLEAN);
+  await on.ingest(TO_ANSWER);
+  await begin(on);
+  on.hostLooks(false);
+  await on.ingest(OLDER_CONFLICT);
+  const sinceMs = on.now();
+  for (let time = 0; time < 36; time += 1) {
+    on.work();
+    await readFor(on, BETWEEN, OLDER_CONFLICT);
+  }
+  expect(on.work()?.heldBack).toEqual({ reason: "working", sinceMs });
 });
 
 test("an old machine is not the reason where Jig cannot read the policy", async () => {

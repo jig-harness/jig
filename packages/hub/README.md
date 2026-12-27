@@ -2648,7 +2648,8 @@ The Inbox then shows a card that says why the rounds stopped and links to the
 pull request. So it does when a wait expired, or when machines keep finding the
 pull request held or closed. Where GitHub answered for an hour without the
 evidence a round needs, the card says that Jig could not read enough of the pull
-request and since when. A person whose grant allows `work.read` and
+request and since when. Where a conflict waits for a machine or for its update,
+the card says that instead. A person whose grant allows `work.read` and
 `work.operate` on the repository has two answers there, and a service has none:
 
 - **One more round** makes exactly one more round due at the head the card
@@ -3042,11 +3043,13 @@ What holds a round back for an hour or more, by this table or the one before,
 stands in Work and on the pull request's pages. One sentence says the reason,
 since when, and who can end it and how. The time counts from the read that first
 showed the reason, for one commit and one newest attempt, and it outlasts a
-restart. A hold or a stop is named so only where the pull request asks for
-something. Where the Hub knows why no machine may take the round, such as
-providers it cannot read from `.config/jig.yaml`, the sentence says that instead.
-A round that runs says that itself, and so does a pull request that Jig cannot
-read.
+restart. For up to an hour after the last change of the machines, such as one
+that leaves or an older one that connects, Work and the Inbox can still name
+missing evidence from GitHub where a conflict in fact waits for a machine. A
+hold or a stop is named so only where the pull request asks for something. Where
+the Hub knows why no machine may take the round, such as providers it cannot read
+from `.config/jig.yaml`, the sentence says that instead. A round that runs says
+that itself, and so does a pull request that Jig cannot read.
 
 ### The input of a failed run
 

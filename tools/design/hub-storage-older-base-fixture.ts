@@ -271,6 +271,7 @@ export async function setupPull(
       );
   };
 
+  let isTogether = false;
   const ingest = async (
     options: RawPullOptions,
     policy: string | null = policyText,
@@ -278,12 +279,13 @@ export async function setupPull(
   ) => {
     const raw = rawPull(options);
     const { facts, pullReadiness } = readFromRaw(raw, nowMs, policy, extra);
+    const read = readCommit(hub.captureSourceTarget(pull), facts.reads, {
+      pullReadiness,
+    });
     expect(
-      await hub.recordTrustedRead(
-        readCommit(hub.captureSourceTarget(pull), facts.reads, {
-          pullReadiness,
-        }),
-      ),
+      await (isTogether
+        ? hub.recordReadsTogether((reads) => reads.recordTrustedRead(read))
+        : hub.recordTrustedRead(read)),
     ).toEqual(accepted);
     return pullReadiness;
   };
@@ -374,6 +376,10 @@ export async function setupPull(
       return nowMs;
     },
     ingest,
+    /** From now on the reads are recorded as those of one pass are. */
+    readTogether() {
+      isTogether = true;
+    },
     baseMove: async (shaTag: string) =>
       expect(
         await hub.recordWebhookDelivery({

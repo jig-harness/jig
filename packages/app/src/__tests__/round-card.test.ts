@@ -71,6 +71,14 @@ test.each([
     "A machine refused this head and base as moved, and neither changed in time — needs a person",
     "machine found that this commit or its base had moved",
   ],
+  [
+    "Every machine needs an update before one can repair its conflict — needs a person",
+    "whoever runs one has to install it",
+  ],
+  [
+    "No machine took the repair round that is due — needs a person",
+    "has to free or connect one",
+  ],
   ["Something newer", "Jig recorded no reason"],
 ])("%s has a sentence of its own", (lead, said) => {
   expect(whyOf({ ...stopped, summary: `${lead}: PR #7 · Export` })).toContain(

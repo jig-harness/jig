@@ -37,6 +37,14 @@ const STOPPED: readonly (readonly [string, string])[] = [
     "Jig did not get enough evidence in time",
     "Jig could not read enough of this pull request from GitHub in time, so it cannot tell whether a repair is needed until it reads the pull request again.",
   ],
+  [
+    "Every machine needs an update",
+    "Jig starts no repair of this conflict because every machine needs an update first; whoever runs one has to install it.",
+  ],
+  [
+    "No machine took the repair round that is due",
+    "No machine has taken the repair round that is due; whoever runs the machines has to free or connect one for it.",
+  ],
 ];
 const NO_REASON = "The repair rounds stopped, and Jig recorded no reason.";
 

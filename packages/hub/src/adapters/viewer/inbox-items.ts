@@ -9,6 +9,7 @@ import type { EffectTarget, ViewerInboxItem } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { RoundDecision } from "../../drives/round.ts";
 import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
+import type { HeldReason } from "../../storage/held-back.ts";
 import { RESULT_AWAY_MS } from "../../storage/lapse.ts";
 import { prepareFrom } from "../../storage/prepare-items.ts";
 import { sharedCheckKey } from "../../storage/standing-waits.ts";
@@ -229,7 +230,9 @@ function questionEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   );
 }
 
-const ROUND_HANDOFFS: Record<
+/** The page has its own words for each summary of a card about stopped rounds,
+ * and knows it by how it begins: round-card.ts and standing-wait-card.ts. */
+export const ROUND_HANDOFFS: Record<
   Exclude<Extract<RoundDecision, { kind: "person" }>["reason"], "wait-expired">,
   string
 > = {
@@ -305,6 +308,13 @@ function withSharedCards(entries: readonly RankedItem[]): RankedItem[] {
 
 type ExpiredWait = Extract<RoundDecision, { readonly reason: "wait-expired" }>;
 
+/** What the machines keep back although Jig read the pull request. */
+const MACHINES_LACK: Partial<Record<HeldReason, string>> = {
+  due: "No machine took the repair round that is due",
+  "machines-outdated":
+    "Every machine needs an update before one can repair its conflict",
+};
+
 /** Which wait ended without a change, and the checks it waited for. A pull
  * request that Jig could not read says nothing about its repairs, so its card
  * says since when. */
@@ -312,8 +322,8 @@ function expiredText(
   { repair, heldBack }: WorkItem,
   expired: ExpiredWait,
 ): string {
-  if (heldBack?.reason === "machines-outdated")
-    return "Every machine needs an update before one can repair its conflict — needs a person";
+  const lacking = heldBack && MACHINES_LACK[heldBack.reason];
+  if (lacking) return `${lacking} — needs a person`;
   if (expired.waitingFor === "evidence" && repair?.waitSinceMs !== undefined)
     return `Jig could not read enough of it from GitHub since ${time(repair.waitSinceMs)} — needs a person`;
   const checks = "checks" in expired ? expired.checks : [];
@@ -326,7 +336,7 @@ const isBaseRed = (decision: RoundDecision): decision is SharedWait =>
   decision.waitingFor === "base-red" &&
   decision.checks.length > 0;
 
-function roundEntries(
+export function roundEntries(
   work: WorkItem,
   repoId: string,
   hostVisible: boolean,
