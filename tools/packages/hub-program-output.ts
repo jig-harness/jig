@@ -6,9 +6,25 @@ import { within } from "./hub-server-inbox.ts";
 // running after closing stdout "still running".
 const EXIT_GRACE_MS = 5_000;
 
+type ObservedChild = Pick<
+  Bun.Subprocess,
+  "exited" | "exitCode" | "signalCode" | "kill"
+>;
+
+function childState(child: Pick<ObservedChild, "exitCode" | "signalCode">) {
+  const { exitCode, signalCode } = child;
+  const running = exitCode === null && signalCode === null;
+  const state = running
+    ? "still running"
+    : signalCode === null
+      ? `exit ${exitCode}`
+      : `signal ${signalCode}`;
+  return { running, state };
+}
+
 /** Wait for a readiness line and keep the state from before fixture cleanup. */
 export async function waitForProgramOutput(
-  child: Pick<Bun.Subprocess, "exited" | "exitCode" | "signalCode" | "kill">,
+  child: ObservedChild,
   output: Promise<string | undefined>,
   errors: Promise<string>,
   label: string,
@@ -22,19 +38,31 @@ export async function waitForProgramOutput(
   // the child keeps running.
   if (line === null) await within(child.exited, EXIT_GRACE_MS);
 
-  const { exitCode, signalCode } = child;
-  const running = exitCode === null && signalCode === null;
-  const state = running
-    ? "still running"
-    : signalCode === null
-      ? `exit ${exitCode}`
-      : `signal ${signalCode}`;
+  const { running, state } = childState(child);
   if (running) child.kill("SIGKILL");
   await child.exited;
   const reason = line === null ? "stdout closed" : "deadline expired";
   const stderr = (await errors).trimEnd();
   throw new HubFixtureError(
     `${label}: ${reason} (${state})\nstderr: ${stderr || "(empty)"}`,
+  );
+}
+
+/** Wait for a stopped program to exit; on a hang, kill it and report stderr. */
+export async function waitForProgramExit(
+  child: ObservedChild,
+  errors: Promise<string>,
+  label: string,
+  timeoutMs: number,
+): Promise<number> {
+  const exitCode = await within(child.exited, timeoutMs);
+  if (exitCode !== undefined) return exitCode;
+  const { running, state } = childState(child);
+  if (running) child.kill("SIGKILL");
+  await child.exited;
+  const stderr = (await errors).trimEnd();
+  throw new HubFixtureError(
+    `${label} (${state})\nstderr: ${stderr || "(empty)"}`,
   );
 }
 

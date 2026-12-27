@@ -14,7 +14,11 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
 import { withProgram } from "./hub-program-install.ts";
-import { readProgramLine, waitForProgramOutput } from "./hub-program-output.ts";
+import {
+  readProgramLine,
+  waitForProgramExit,
+  waitForProgramOutput,
+} from "./hub-program-output.ts";
 
 const unexpectedReady = async () => assert.fail("Hub reported listeners");
 
@@ -282,6 +286,58 @@ test("a child whose exit is seen after a second is reported with its exit code",
   expect(failure.message).toBe(
     "Hub start before listeners: stdout closed (exit 4)\nstderr: crashed early",
   );
+  expect(killed).toBe(false);
+});
+
+test("a child that hangs past the shutdown hang-guard is killed and reports its state and stderr", async () => {
+  const exited = Promise.withResolvers<number>();
+  const stderr = Promise.withResolvers<string>();
+  const signals: (string | number | undefined)[] = [];
+  const child = {
+    exited: exited.promise,
+    exitCode: null as number | null,
+    signalCode: null as NodeJS.Signals | null,
+    kill(signal?: number | NodeJS.Signals) {
+      signals.push(signal);
+      child.signalCode = "SIGKILL";
+      exited.resolve(137);
+      stderr.resolve("still draining\n");
+    },
+  };
+  const failure = await waitForProgramExit(
+    child,
+    stderr.promise,
+    "Hub shutdown exceeded its deadline",
+    20,
+  ).then(
+    () => assert.fail("the hanging child exited on its own"),
+    (error: unknown) => error,
+  );
+  assert(failure instanceof Error);
+  expect(failure.message).toBe(
+    "Hub shutdown exceeded its deadline (still running)\nstderr: still draining",
+  );
+  expect(signals).toEqual(["SIGKILL"]);
+});
+
+test("a child that exits before the shutdown hang-guard returns its exit code without killing", async () => {
+  let killed = false;
+  const child = {
+    exited: Promise.resolve(137),
+    exitCode: 137 as number | null,
+    signalCode: "SIGKILL" as NodeJS.Signals | null,
+    kill() {
+      killed = true;
+    },
+  };
+  expect(
+    await waitForProgramExit(
+      child,
+      Promise.resolve("hub.shutdown-deadline\n"),
+      "Hub shutdown exceeded its deadline",
+      1_000,
+    ),
+  ).toBe(137);
   expect(killed).toBe(false);
 });
 
