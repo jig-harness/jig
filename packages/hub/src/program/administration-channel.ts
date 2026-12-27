@@ -50,6 +50,7 @@ function scopeIn(input: Input): HostScope {
 
 /** What the commands act on. */
 export type Operations = Administration & {
+  readonly hasJira?: boolean | undefined;
   readonly dispatch?: Dispatch;
   readonly takeOver?: TakeOver;
   readonly priorities?: PrioritiesCommand | undefined;
@@ -127,7 +128,9 @@ const commands: Readonly<
     const issue = numbered(named);
     if (!issue)
       throw new InvalidCommand(
-        "name the issue as <owner>/<repository>#<number>, or by its Linear key",
+        operations.hasJira
+          ? "name the issue as <owner>/<repository>#<number>, or by its tracker key"
+          : "name the issue as <owner>/<repository>#<number>, or by its Linear key",
       );
     return operations.dispatch(issue);
   },

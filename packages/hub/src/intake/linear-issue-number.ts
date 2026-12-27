@@ -21,8 +21,6 @@ export interface NumberedIssue {
   readonly teamKey: string;
   /** Absent when the team has no issue with this number. */
   readonly itemId?: string;
-  /** Upper-case key prefix from before a rename that resolved to `itemId`. */
-  readonly matchedPrefix?: string;
 }
 
 /** What the answer says, or undefined when it does not show the whole team. */

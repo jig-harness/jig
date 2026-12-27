@@ -389,6 +389,29 @@ function followupEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   };
 }
 
+/** A merge whose issue nobody could prove in time. Stop on the pull request
+ * says that a person has followed it up. */
+function unprovenEntry(work: WorkItem, repoId: string): RankedItem | undefined {
+  const { workId, followupAwaits: awaits } = work;
+  if (awaits?.againAtMs !== null || work.controls.includes("stop"))
+    return undefined;
+  const inboxId = inboxSubjectId("followup-manual", workId);
+  return {
+    rank: 2,
+    item: {
+      inboxId,
+      workId,
+      repoId,
+      occurrenceId: inboxId,
+      category: "budget-exhausted",
+      summary: clipSummary(
+        `Follow-up needs a person, ${awaits.key} is not known: ${itemName(work)}`,
+      ),
+      createdAtMs: Math.max(0, work.changedAtMs),
+    },
+  };
+}
+
 /** What an attempt still owes that only its host can say or do. A stop gives
  * up an unpublished result, but settles no write. An unknown write counts also
  * after the work was closed, because it still keeps other work waiting, and
@@ -755,6 +778,7 @@ export function createInboxItems({
       questionEntry(work, repoId),
       ...roundEntries(work, repoId, hostVisible),
       followupEntry(work, repoId),
+      unprovenEntry(work, repoId),
       // The card of a write with an unknown outcome comes first.
       escalatedWork.has(work.workId)
         ? undefined

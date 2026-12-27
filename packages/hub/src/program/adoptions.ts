@@ -206,6 +206,9 @@ export interface AdoptionOptions {
     | "mergeAuthors"
     | "mergedPullsToAdopt"
     | "mergesAwaitingIssue"
+    | "issuesOnceKeyed"
+    | "recordAwaitedIssue"
+    | "endAwaitedIssues"
     | "adoptMergedPull"
     | "listedMergeNeedsRead"
   >;

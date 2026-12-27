@@ -433,6 +433,34 @@ export function sourceItemOperations(db: Queries) {
       );
     },
 
+    /** The issues of a namespace that a trusted read ever showed under this
+     * key. Every read is kept, so this outlives a newer key and a restart. */
+    issuesOnceKeyed(
+      partition: string,
+      namespace: string,
+      issueKey: string,
+    ): readonly string[] {
+      const p = checkSourcePartition(partition);
+      const key = identifier(issueKey);
+      // The item ID follows the comma, the character before the hyphen.
+      const reads = observationEntity(
+        "trusted",
+        JSON.stringify([identifier(namespace)]).slice(0, -1),
+      );
+      return readQuery(() =>
+        db
+          .all<{ item: string }>(
+            sql`SELECT DISTINCT binding AS item FROM observation
+              WHERE p=${p} AND source='tracker'
+                AND event_id>=${`${reads},`} AND event_id<${`${reads}-`}
+                AND CASE WHEN instr(details,${key})>0
+                  THEN json_extract(details,'$.observation.issueKey') END=${key}
+              ORDER BY binding`,
+          )
+          .map(({ item }) => item),
+      );
+    },
+
     sourceLinks(partition: string, item: string): readonly SourceLink[] {
       const p = checkSourcePartition(partition);
       const key = identifier(item);

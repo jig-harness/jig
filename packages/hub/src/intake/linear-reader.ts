@@ -56,7 +56,6 @@ export interface LinearReader extends SourceReader {
     number: number,
     signal: AbortSignal,
     prefix?: string,
-    knownPrefix?: boolean,
   ) => Promise<NumberedIssue | undefined>;
   openIssues(
     teamId: string,

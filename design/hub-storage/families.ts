@@ -162,6 +162,15 @@ export const EVENT_FAMILIES = {
     writers: [],
     readers: ["OP-VIEW-02", "OP-VIEW-03"],
   },
+  "awaited-issue": {
+    name: "awaited-issue",
+    entity: "Merged pull, in its repository partition",
+    binding: "The pull",
+    body: "The key of an issue that Jira has not proven, the last result, and when the Hub asks again or null once a person follows up. Only the newest record is kept.",
+    bodyFields: ["key", "result", "againAtMs"],
+    writers: [],
+    readers: ["OP-VIEW-02", "OP-VIEW-03"],
+  },
   "round-standing-wait": {
     name: "round-standing-wait",
     entity: "Managed pull, in its repository partition",

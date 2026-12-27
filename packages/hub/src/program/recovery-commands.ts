@@ -196,7 +196,7 @@ async function rebuildLog(config: ProvisionConfig) {
       config.storage.instance.instanceId,
     );
   } catch (error) {
-    if (error instanceof RecoveryLogFault) throw Refusal.log(error);
+    if (error instanceof RecoveryLogFault) throw Refusal.rebuild(error);
     throw error;
   }
   if (!rebuilt.ok) throw new Refusal("recovery-unavailable", rebuilt);

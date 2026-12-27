@@ -5,6 +5,7 @@
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { WeightedLane } from "../../core/eligibility/index.ts";
 import type { WorkItem } from "../../storage/index.ts";
+import type { AwaitedResult } from "../../storage/awaited-record.ts";
 import {
   MAX_ROUNDS,
   type RepairPlace,
@@ -82,14 +83,31 @@ export function settledText({ settled, attempt }: WorkItem): string[] {
   ];
 }
 
+const AWAITED_RESULTS: Record<AwaitedResult, string> = {
+  absent: "Jira showed no such issue.",
+  unanswered: "Jira gave no usable answer.",
+  unconfirmed: "Jira did not confirm the issue that once had this key.",
+  elsewhere: "Jira has it, but not for this repository.",
+};
+
 /** Why nobody follows up the merge of a listed author yet. */
 export function awaitedIssueText({ followupAwaits }: WorkItem): string[] {
   if (!followupAwaits) return [];
-  const { key, unsure } = followupAwaits;
+  const { key, unsure, result, againAtMs } = followupAwaits;
+  const last = result === undefined ? [] : [AWAITED_RESULTS[result]];
+  if (againAtMs === null)
+    return [
+      `It names ${key}, and Jig could not tell in seven days which issue that is, so a person follows up.`,
+      ...last,
+    ];
   return [
     unsure
       ? `It names ${key}, which Jig has not read. If that is an issue of this repository, its follow-up waits for it.`
       : `Its follow-up waits for ${key}, which Jig has not read as an issue of this repository.`,
+    ...last,
+    ...(againAtMs === undefined
+      ? []
+      : [`It asks again after ${time(againAtMs)}.`]),
     "Unless Jig reads it within seven days of the merge, a person follows up.",
   ];
 }
@@ -118,8 +136,7 @@ export function restText(work: WorkItem): string[] {
       "Choose Dispatch to start it. With the pickup label it starts by itself.",
     ];
   // A later attempt that its host gave back unspent leaves the rest open too.
-  return (isSettled(work) || (order?.remaining ?? 0) > 0) &&
-    (settled.followup === "done" || settled.followup === "person")
+  return (isSettled(work) || (order?.remaining ?? 0) > 0) && settled.restOpen
     ? ["The rest of the issue is still open."]
     : [];
 }

@@ -510,10 +510,11 @@ test("a Jira project key with an underscore is parsed whole and awaited", async 
   expect(on.followups()).toEqual([]);
   expect(on.askedJira("/issue/PROJ_ONE-42")).toBe(1);
 
-  // Near-miss: a suffix fragment after an underscore is not the project key.
+  // A suffix fragment after an underscore is not the project key, and only
+  // Jira could say that it never was one.
   const nearMiss = PULL_WORK.replace(/\d+$/, "8");
   await on.seesPull(8, { ...botMerge(on.at(2)), title: "Do it (ONE-42)" });
-  expect(on.issueOf(nearMiss)).toBe(nearMiss.replace("pull:", "issue:"));
+  expect(on.issueOf(nearMiss)).toBeUndefined();
 });
 
 const underscoreCaseGroups = (prefix: string) =>
@@ -595,7 +596,7 @@ for (const projectKey of ["PROJ_ONE", "PROJ"]) {
           ...botMerge(on.at(1)),
           title: "Do it (ONE-56)",
         });
-        expect(on.issueOf(nearMiss)).toBe(nearMiss.replace("pull:", "issue:"));
+        expect(on.issueOf(nearMiss)).toBeUndefined();
       }
     });
   }

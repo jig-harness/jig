@@ -607,6 +607,32 @@ for (const [when, arrives] of [
       expect(await claimed(on)).toMatchObject({ attempt: 2 });
     });
 
+for (const unused of [false, true]) {
+  const capacity = unused ? "an unused attempt" : "a spent attempt";
+  test(`Work offers Retry after a closed publication and adopted merge with ${capacity}`, async () => {
+    await using on = await world(openAdoption(AUTHORS));
+    await on.look();
+    await firstPart(on);
+    on.scratch.advance(1_000);
+    await on.read({ more: { state: "CLOSED", updatedAt: on.at() } });
+    if (unused) {
+      await resume(on, "after-close");
+      await on.dispatch();
+      expect(await on.end(await claimed(on), "host-shutdown")).toMatchObject({
+        ok: true,
+      });
+    }
+    await mergedAgain(on);
+    await followedUp(on, SECOND_PULL);
+
+    const before = (await rowOf(on)).reason;
+    expect(before).toContain("Pull request #8 was merged as");
+    await resume(on, "after-adoption");
+    expect(before).toContain(RESUME);
+    expect((await rowOf(on)).reason).toContain(GRANTED);
+  });
+}
+
 test("a request for the rest leaves the offer of a newer merge's follow-up alone", async () => {
   await using on = await mergedByAuthor(AUTHORS);
   await followedUp(on);

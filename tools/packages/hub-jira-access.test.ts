@@ -230,3 +230,17 @@ test.each([403, 404])(
     expect(await site.issueNumbered(42)).toEqual({ teamKey: "PROJ" });
   },
 );
+
+for (const [label, headers] of [
+  ["Retry-After", { "retry-after": "30" }],
+  ["X-RateLimit-Remaining: 0", { "x-ratelimit-remaining": "0" }],
+] as const)
+  test(`a 403 site answer with ${label} is a spent quota, not a refused token`, async () => {
+    const site = await openReadable();
+    site.answers.set(
+      SEARCH,
+      () => new Response("{}", { status: 403, headers }),
+    );
+    expect(await site.sweep()).toBe(false);
+    expect(site.isReadable()).toBe(true);
+  });

@@ -2,6 +2,7 @@
 // once. `item-facts.ts` keeps the answers, and the single reads find them
 // there. A list on a database server costs one round trip for each statement,
 // so the number of statements must not follow the number of items.
+import { AWAITED_ISSUE } from "./awaited-record.ts";
 import { sql } from "drizzle-orm/sql";
 import type { Queries } from "./connection.ts";
 import {
@@ -44,6 +45,7 @@ const FAMILIES: readonly SourceEventFamily[] = [
   SETTLEMENT_FAMILY,
   STANDING_WAIT,
   TAKEOVER_FAMILY,
+  AWAITED_ISSUE,
 ];
 
 /** How many items are read together. More would hold the loop for longer. */

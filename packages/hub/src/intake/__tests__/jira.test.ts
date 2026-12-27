@@ -85,8 +85,10 @@ test("a priority counts by Jira's own name for it", () => {
     ),
   ).toEqual([1, 2, 3, 4, 4, 1]);
   expect(priorityOf(null)).toBeNull();
-  // A site's own name has no known place in the order.
-  expect(priorityOf({ name: "Expedite" })).toBeUndefined();
+  // A site's own name clears a previously stored rank; missing or blank says nothing.
+  expect(priorityOf({ name: "Expedite" })).toBeNull();
+  expect(priorityOf({})).toBeUndefined();
+  expect(priorityOf({ name: "   " })).toBeUndefined();
   expect("priority" in factsOf({}).observation).toBe(false);
 });
 
@@ -257,6 +259,102 @@ for (const [what, issue, project, expected] of [
     expect(await reader.issueNumbered("10003", 42, signal)).toBeUndefined();
   });
 
+test("single issue reads are isolated, and a fault checks the site", async () => {
+  const seen: { path: string; isolated: boolean | undefined }[] = [];
+  let profileFails = false;
+  const harness = createHarness();
+  const reader = createJiraReader({
+    ...CONTEXT,
+    key: TRACKER,
+    governed: harness,
+    siteRead: () => () => undefined,
+    requestId: randomUUID,
+    scope: {
+      async check() {
+        return { kind: "served", authorityGeneration: 1 };
+      },
+    },
+    async transport({ path, isolated }) {
+      seen.push({ path, isolated });
+      if (path === "/rest/api/3/myself")
+        return profileFails
+          ? { kind: "remote-failure", cause: "server-fault", exhausted: true }
+          : {
+              kind: "success",
+              value: { data: { timeZone: "UTC" } },
+            };
+      return {
+        kind: "remote-failure",
+        cause: "server-fault",
+        exhausted: !isolated,
+      };
+    },
+  });
+  const target = {
+    partition: "tracker:jira.example-cloud",
+    target: JSON.stringify(["10001", "20001"]),
+  };
+  const { signal } = new AbortController();
+  // A single-issue fault triggers a non-isolated site check; a healthy site stays closed.
+  const first = await reader.read(target, signal, "poll");
+  expect(first).toMatchObject({ ok: false, failure: { code: "server-fault" } });
+  expect(seen).toEqual([
+    { path: "/rest/api/3/issue/20001", isolated: true },
+    { path: "/rest/api/3/myself", isolated: undefined },
+  ]);
+
+  // When the site check also fails, it opens the breaker and returns breaker-open immediately.
+  profileFails = true;
+  const second = await reader.read(target, signal, "poll");
+  expect(second).toMatchObject({
+    ok: false,
+    failure: { code: "breaker-open" },
+  });
+});
+
+test("issue reads and numbered lookups do not fall back to the project across a binding change", async () => {
+  let generation = 1;
+  let projectReads = 0;
+  const reader = createJiraReader({
+    ...CONTEXT,
+    key: TRACKER,
+    governed: createHarness(),
+    siteRead: () => () => undefined,
+    requestId: randomUUID,
+    scope: {
+      async check() {
+        return { kind: "served", authorityGeneration: generation };
+      },
+    },
+    async transport({ path }) {
+      if (path === "/rest/api/3/project/10001") {
+        projectReads += 1;
+        return {
+          kind: "success",
+          value: { data: { id: "10001", key: "PROJ" } },
+        };
+      }
+      generation += 1;
+      return { kind: "refused", code: "access-missing" };
+    },
+  });
+  const { signal } = new AbortController();
+  const result = await reader.read(
+    {
+      partition: "tracker:jira.example-cloud",
+      target: JSON.stringify(["10001", "20042"]),
+    },
+    signal,
+    "poll",
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    failure: { code: "outside-scope" },
+  });
+  expect(await reader.issueNumbered("10001", 42, signal)).toBeUndefined();
+  expect(projectReads).toBe(0);
+});
+
 test("a credential refusal on an issue read never queries the project or reports absent", async () => {
   const asked: string[] = [];
   const reader = createJiraReader({
@@ -294,15 +392,11 @@ test("a credential refusal on an issue read never queries the project or reports
   ]);
 });
 
-test("numberedIssue queries requested prefix first, tracks matchedPrefix on alias, and falls back only for known prefixes", async () => {
-  const mkReader = (
-    answers: ReadonlyMap<
-      string,
-      | { readonly ok: object }
-      | { readonly code: "access-missing"; readonly credentialRefused?: true }
-    >,
-    asked: string[],
-  ) =>
+test("an issue number is asked under the exact key only, and never under the live key of the project", async () => {
+  type Answer =
+    | { readonly ok: object }
+    | { readonly code: "access-missing"; readonly credentialRefused?: true };
+  const mkReader = (answers: ReadonlyMap<string, Answer>, asked: string[]) =>
     createJiraReader({
       ...CONTEXT,
       key: TRACKER,
@@ -328,115 +422,57 @@ test("numberedIssue queries requested prefix first, tracks matchedPrefix on alia
     });
   const { signal } = new AbortController();
 
-  // 1. Requested current key NEW-42 hits directly (1 request) even when config is PROJ.
-  {
+  const LIVE = [
+    "/rest/api/3/project/10001",
+    { ok: { id: "10001", key: "NEW" } },
+  ] as const;
+  const NEW_42 = [
+    "/rest/api/3/issue/NEW-42",
+    { ok: inProject("10001", "NEW") },
+  ] as const;
+  const exact = "/rest/api/3/issue/PROJ-42";
+  for (const { answers, prefix = "PROJ", expected, requests } of [
+    // The current key, although the configuration has the earlier one.
+    {
+      answers: [NEW_42],
+      prefix: "NEW",
+      expected: { teamKey: "NEW", itemId: "20042" },
+      requests: ["/rest/api/3/issue/NEW-42"],
+    },
+    // An earlier key that Jira still resolves.
+    {
+      answers: [[exact, { ok: inProject("10001", "NEW") }]],
+      expected: { teamKey: "NEW", itemId: "20042" },
+      requests: [exact],
+    },
+    // An earlier key that Jira resolves no more: NEW-42 can be another issue.
+    {
+      answers: [LIVE, NEW_42],
+      expected: { teamKey: "NEW" },
+      requests: [exact, LIVE[0]],
+    },
+    // A key that is now in another project.
+    {
+      answers: [[exact, { ok: inProject("10002", "OTHER") }], LIVE, NEW_42],
+      expected: { teamKey: "NEW" },
+      requests: [exact, LIVE[0]],
+    },
+    // A refused token is no answer, and ends the question.
+    {
+      answers: [
+        [exact, { code: "access-missing", credentialRefused: true }],
+        LIVE,
+        NEW_42,
+      ],
+      expected: undefined,
+      requests: [exact],
+    },
+  ] as const) {
     const asked: string[] = [];
-    const reader = mkReader(
-      new Map([
-        ["/rest/api/3/issue/NEW-42", { ok: inProject("10001", "NEW") }],
-      ]),
-      asked,
+    const reader = mkReader(new Map<string, Answer>(answers), asked);
+    expect(await reader.issueNumbered("10001", 42, signal, prefix)).toEqual(
+      expected,
     );
-    expect(
-      await reader.issueNumbered("10001", 42, signal, "NEW", false),
-    ).toEqual({ teamKey: "NEW", itemId: "20042" });
-    expect(asked).toEqual(["/rest/api/3/issue/NEW-42"]);
-  }
-
-  // 2. Working alias PROJ-42 resolves to NEW with matchedPrefix: "PROJ" (1 request).
-  {
-    const asked: string[] = [];
-    const reader = mkReader(
-      new Map([
-        ["/rest/api/3/issue/PROJ-42", { ok: inProject("10001", "NEW") }],
-      ]),
-      asked,
-    );
-    expect(
-      await reader.issueNumbered("10001", 42, signal, "PROJ", true),
-    ).toEqual({ teamKey: "NEW", itemId: "20042", matchedPrefix: "PROJ" });
-    expect(asked).toEqual(["/rest/api/3/issue/PROJ-42"]);
-  }
-
-  // 3. Broken alias PROJ-42 with knownPrefix falls back to live key NEW-42 (3 requests).
-  {
-    const asked: string[] = [];
-    const reader = mkReader(
-      new Map([
-        ["/rest/api/3/project/10001", { ok: { id: "10001", key: "NEW" } }],
-        ["/rest/api/3/issue/NEW-42", { ok: inProject("10001", "NEW") }],
-      ]),
-      asked,
-    );
-    expect(
-      await reader.issueNumbered("10001", 42, signal, "PROJ", true),
-    ).toEqual({ teamKey: "NEW", itemId: "20042", matchedPrefix: "PROJ" });
-    expect(asked).toEqual([
-      "/rest/api/3/issue/PROJ-42",
-      "/rest/api/3/project/10001",
-      "/rest/api/3/issue/NEW-42",
-    ]);
-  }
-
-  // 4. Unknown prefix UTF-8 never falls back to NEW-8 even after rename (2 requests).
-  {
-    const asked: string[] = [];
-    const reader = mkReader(
-      new Map([
-        ["/rest/api/3/project/10001", { ok: { id: "10001", key: "NEW" } }],
-        ["/rest/api/3/issue/NEW-8", { ok: inProject("10001", "NEW") }],
-      ]),
-      asked,
-    );
-    expect(
-      await reader.issueNumbered("10001", 8, signal, "UTF", false),
-    ).toEqual({ teamKey: "NEW" });
-    expect(asked).toEqual([
-      "/rest/api/3/issue/UTF-8",
-      "/rest/api/3/project/10001",
-    ]);
-  }
-
-  // 5. Key moved to another project never falls back to NEW-42 (2 requests).
-  {
-    const asked: string[] = [];
-    const reader = mkReader(
-      new Map([
-        ["/rest/api/3/issue/PROJ-42", { ok: inProject("10002", "OTHER") }],
-        ["/rest/api/3/project/10001", { ok: { id: "10001", key: "NEW" } }],
-        ["/rest/api/3/issue/NEW-42", { ok: inProject("10001", "NEW") }],
-      ]),
-      asked,
-    );
-    expect(
-      await reader.issueNumbered("10001", 42, signal, "PROJ", true),
-    ).toEqual({ teamKey: "NEW" });
-    expect(asked).toEqual([
-      "/rest/api/3/issue/PROJ-42",
-      "/rest/api/3/project/10001",
-    ]);
-  }
-
-  // 6. Credential refusal (401) on fallback NEW-42 returns undefined instead of absent.
-  {
-    const asked: string[] = [];
-    const reader = mkReader(
-      new Map([
-        ["/rest/api/3/project/10001", { ok: { id: "10001", key: "NEW" } }],
-        [
-          "/rest/api/3/issue/NEW-42",
-          { code: "access-missing", credentialRefused: true },
-        ],
-      ]),
-      asked,
-    );
-    expect(
-      await reader.issueNumbered("10001", 42, signal, "PROJ", true),
-    ).toBeUndefined();
-    expect(asked).toEqual([
-      "/rest/api/3/issue/PROJ-42",
-      "/rest/api/3/project/10001",
-      "/rest/api/3/issue/NEW-42",
-    ]);
+    expect(asked).toEqual([...requests]);
   }
 });

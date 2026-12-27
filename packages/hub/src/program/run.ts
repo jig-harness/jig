@@ -606,6 +606,7 @@ async function serve(
           releases,
           bindings: intake?.bindings,
           rollout: createRolloutCommands(authority, rollout, hubDigest),
+          hasJira: issueSource?.jira !== undefined,
           dispatch: createDispatch({
             storage: authority,
             clock,

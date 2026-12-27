@@ -112,21 +112,37 @@ export function createRestTransport(given: RestTransportOptions): {
   });
   return {
     async send(call) {
-      const { path, query, deadline, budgetKey, priority, isolated, onSend } =
-        call;
+      const {
+        path,
+        query,
+        deadline,
+        budgetKey,
+        priority,
+        isolated,
+        isolateQuota,
+        singleAttempt,
+        onSend,
+      } = call;
       onSend?.(null);
       const url =
         call.destination === base ? addressOf(base, path, query) : undefined;
       if (url === undefined)
         return { kind: "refused", code: "invalid-reply", unsent: true };
+      const faults = isolated
+        ? singleAttempt
+          ? "isolate-once"
+          : "isolate-all"
+        : singleAttempt
+          ? "once"
+          : "retry";
       const answer = await quota.send(
         () =>
           sendRead(
             options,
             request(url, deadline, { budgetKey, priority, onSend }),
-            isolated ? "isolate-all" : "retry",
+            faults,
           ),
-        isolated,
+        isolateQuota,
       );
       return answer.kind === "success"
         ? { kind: "success", value: { data: answer.value.body } }

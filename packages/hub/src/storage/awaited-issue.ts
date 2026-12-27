@@ -2,6 +2,7 @@
 // Hub has not read it as an issue of the repository. The merge waits for it:
 // the pull request does not stand for itself then.
 import { sql } from "drizzle-orm/sql";
+import { type AwaitedRecord, awaitedRecord } from "./awaited-record.ts";
 import { once } from "./item-facts.ts";
 import { first, type Queries } from "./connection.ts";
 import { MERGE_LOOKBACK_MS, mergeAuthors } from "./merge-author-policy.ts";
@@ -16,6 +17,8 @@ const PREFIX_CHAR = /[A-Za-z0-9_]/;
 const STARTS_WITH_LETTER = /^[A-Z]/;
 /** A longer number, such as a date with a time, counts no issues. */
 const MAX_DIGITS = 9;
+/** Names of standards that are written like a key. */
+const STANDARDS = new Set(["AES", "CVE", "ISO", "RFC", "SHA", "UTF"]);
 
 /** What the keys of a repository's trackers begin with, as the trackers said it
  * at that moment. A tracker can change it, so any text that looks like a key
@@ -27,8 +30,11 @@ export interface TrackerKeys {
    * issues in removed tracker partitions (such as an archived Jira site) are
    * ignored. */
   readonly partitions?: readonly string[] | undefined;
-  /** Stored tracker items resolved from an earlier issue key (e.g. before a
-   * project rename) whose stored `issue_key` now carries the current prefix. */
+  /** Set when Jira serves the repository. A Jira project can have had any key
+   * before, so text that looks like a key waits until Jira proves its issue. */
+  readonly everyKey?: true | undefined;
+  /** The stored items that a key was proven to name, by the whole key. Their
+   * stored `issue_key` can be a newer one. */
   readonly aliases?:
     | Readonly<Record<string, readonly SourceItemRef[]>>
     | undefined;
@@ -181,6 +187,11 @@ export const hasKeyPrefix = (
 ) =>
   prefixes.includes(prefix) || hasPrefix(db, repositoryId, prefix, partitions);
 
+/** Whether text like a key names a standard or a version, as in `lib-4.17`. */
+const isOtherText = (key: string, text: string) =>
+  STANDARDS.has(keyParts(key).prefix) ||
+  new RegExp(String.raw`${key}\.\d`, "i").test(text);
+
 /** The first issue key that the pull request names and that no issue of the
  * repository has, although one of the repository's trackers writes such keys. */
 export function awaitedKey(
@@ -188,8 +199,9 @@ export function awaitedKey(
   { title, closedAtMs }: Pick<SourceItemView, "title" | "closedAtMs">,
   branch: string,
   repositoryId: string,
-  { prefixes, saidAtMs, partitions, aliases }: TrackerKeys = NO_TRACKER,
+  trackerKeys: TrackerKeys = NO_TRACKER,
 ): string | undefined {
+  const { prefixes, saidAtMs, partitions, aliases, everyKey } = trackerKeys;
   const saidBefore = closedAtMs !== null && closedAtMs > saidAtMs;
   const known = (prefix: string) =>
     hasKeyPrefix(db, repositoryId, prefix, prefixes, partitions);
@@ -197,7 +209,9 @@ export function awaitedKey(
     const { prefix, number } = keyParts(key);
     return (
       number.length <= MAX_DIGITS &&
-      (saidBefore || known(prefix)) &&
+      (saidBefore ||
+        known(prefix) ||
+        (everyKey && !isOtherText(key, `${title ?? ""} ${branch}`))) &&
       !issuesNamed(db, repositoryId, key, partitions, aliases).length
     );
   });
@@ -217,7 +231,7 @@ export function mergedByListed(
 }
 
 /** The key of an issue that a follow-up waits for. */
-export interface AwaitedIssue {
+export interface AwaitedIssue extends Partial<AwaitedRecord> {
   readonly key: string;
   /** The Hub knows no other issue whose key begins the same way, so only the
    * tracker can say whether the text is a key. */
@@ -233,10 +247,12 @@ export function followupAwaits(
   trackerKeys: TrackerKeys = NO_TRACKER,
 ): AwaitedIssue | undefined {
   const { repositoryId, closedAtMs } = item;
-  if (closedAtMs === null || closedAtMs < nowMs - MERGE_LOOKBACK_MS)
-    return undefined;
+  if (closedAtMs === null) return undefined;
   if (item.state !== "merged" || !repositoryId || takeoverOf(db, item))
     return undefined;
+  const record = trackerKeys.everyKey ? awaitedRecord(db, item) : undefined;
+  if (record?.againAtMs === null) return record;
+  if (closedAtMs < nowMs - MERGE_LOOKBACK_MS) return undefined;
   const facts = completeMergeRead(db, item, nowMs, true);
   if (!facts || !mergedByListed(db, item, facts.author)) return undefined;
   if (
@@ -248,6 +264,7 @@ export function followupAwaits(
   const key = awaitedKey(db, item, branch, repositoryId, trackerKeys);
   if (key === undefined) return undefined;
   const { prefix } = keyParts(key);
+  const last = record?.key === key ? record : { key };
   return hasKeyPrefix(
     db,
     repositoryId,
@@ -255,6 +272,6 @@ export function followupAwaits(
     trackerKeys.prefixes,
     trackerKeys.partitions,
   )
-    ? { key }
-    : { key, unsure: true };
+    ? last
+    : { ...last, unsure: true };
 }

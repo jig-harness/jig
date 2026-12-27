@@ -117,10 +117,10 @@ async function sweep(making: Making, root: string, disk: string) {
     );
     const second = await refusalOf(async () => {
       if (making === "rebuild") {
-        // Once the log has its name, a start goes on from it.
+        // Once the log has its name, the refusal names `provision`.
         const again = await refusalOf(() => make(making, directory));
-        if (again !== undefined && again !== "log-exists")
-          throw new FixtureRequestError(again);
+        if (again === "log-exists") await provision(directory);
+        else if (again !== undefined) throw new FixtureRequestError(again);
       } else await make(making, directory);
       const held = await append(logPath, copyPath);
       if (held !== entries + 1) throw new FixtureRequestError("lost-entries");

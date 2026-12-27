@@ -22,6 +22,7 @@ import {
   namedKeys,
   type TrackerKeys,
 } from "./awaited-issue.ts";
+import { awaitedRecordOperations } from "./awaited-record.ts";
 import { adoptedMergeWhole, followupMayLaunch } from "./followup.ts";
 import { newestConfirmation } from "./source-events.ts";
 import { blockingControls } from "./controls-in-force.ts";
@@ -549,7 +550,10 @@ export function takeOverOperations(
         ),
       }));
     });
+  const awaited = awaitedRecordOperations(mutate, read, now, held);
   return {
+    recordAwaitedIssue: awaited.recordAwaitedIssue,
+    endAwaitedIssues: awaited.endAwaitedIssues,
     configureMergeAuthors: policy.configureMergeAuthors,
     mergeAuthors: policy.mergeAuthors,
 
