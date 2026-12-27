@@ -52,8 +52,9 @@ const VERDICT_MARKER =
 
 export const EPIC_WAIVER_MARKER = "<!-- jig:epic-waiver -->";
 
-/** Opens the marker of the comment that says why the sweep closes an epic. */
-export const EPIC_CLOSING_MARKER = "jig:epic-closing";
+/** The marker of the comment that says why the sweep closes an epic, by the digest of its confirmation. */
+export const epicClosingMarker = (digest: string) =>
+  `<!-- jig:epic-closing ${digest} -->`;
 export const EPIC_ACCEPTANCE_META_MARKER = "jig-epic-acceptance";
 export const EPIC_ACCEPT_CLAIM_MARKER = "jig-epic-accept-claim";
 export const EPIC_ACCEPT_REQUEST_MARKER = "jig-epic-accept-request";

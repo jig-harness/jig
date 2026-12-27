@@ -1,8 +1,8 @@
 /** Governed tracker reads and writes for the on-demand epic closure sweep. */
 import { createHash } from "node:crypto";
 import {
-  EPIC_CLOSING_MARKER,
   EPIC_WAIVER_MARKER,
+  epicClosingMarker,
   hasEpicWaiver,
   newestEpicVerdict,
 } from "../../../shared/epic-closure.ts";
@@ -787,7 +787,7 @@ export async function recordClosing(
   },
 ): Promise<void> {
   const digest = createHash("sha256").update(input.replyUrl).digest("hex");
-  const marker = `<!-- ${EPIC_CLOSING_MARKER} ${digest} -->`;
+  const marker = epicClosingMarker(digest);
   if (
     comments.some(
       (comment) =>
