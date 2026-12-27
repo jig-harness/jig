@@ -1,6 +1,7 @@
 // Shared process runner and cut replay helpers for the lost-flush test files.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
+  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -62,8 +63,12 @@ export function useLostFlushRunner(): void {
     });
     const output = built.outputs[0];
     expect(
-      built.success && output !== undefined,
+      built.success,
       `failed to build lost-flush-start.ts: ${built.logs.map((l) => l.message).join("; ")}`,
+    ).toBe(true);
+    expect(
+      output !== undefined && existsSync(output.path),
+      `compiled lost-flush-start.ts file is missing: ${output?.path ?? "Bun.build produced no output"}`,
     ).toBe(true);
     if (output !== undefined) compiledStartPath = output.path;
   });
@@ -77,6 +82,14 @@ export function useLostFlushRunner(): void {
   });
 }
 
+function requireCompiledStartPath(command: Command): string {
+  expect(
+    compiledStartPath,
+    `compiled lost-flush-start.ts file is missing for '${command}' (call useLostFlushRunner() first)`,
+  ).toBeDefined();
+  return compiledStartPath ?? "";
+}
+
 /** SQLite shares its state in a process, so every start has one of its own. */
 export async function run<T>(
   command: Command,
@@ -84,10 +97,9 @@ export async function run<T>(
   setup: Setup,
 ): Promise<T> {
   const [copied, broken] = setup;
-  const program =
-    START_COMMANDS.has(command) && compiledStartPath !== undefined
-      ? compiledStartPath
-      : processProgram;
+  const program = START_COMMANDS.has(command)
+    ? requireCompiledStartPath(command)
+    : processProgram;
   const child = Bun.spawn(
     [
       process.execPath,

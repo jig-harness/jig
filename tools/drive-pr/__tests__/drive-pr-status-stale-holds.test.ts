@@ -163,7 +163,14 @@ describe("drive-status.ts stale holds — round currency", () => {
       "thread",
       "https://github.com/o/r/pull/999#discussion_r1",
     );
+    await holdIn(fx.stateDir, "staleFinding", "finding");
     await bumpRoundIn(fx.stateDir, HEAD);
+    await holdIn(
+      fx.stateDir,
+      "PRRT_current",
+      "thread",
+      "https://github.com/o/r/pull/999#discussion_r2",
+    );
     await holdIn(
       fx.stateDir,
       "PRRT_stale",
