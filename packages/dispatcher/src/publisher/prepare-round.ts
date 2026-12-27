@@ -166,8 +166,14 @@ export async function checkConflictOffer(
     signal,
     true,
   );
-  if (!(await git.hasConflict(round.branch, baseSha, round.merges, signal)))
-    throw new PublicationProblem("failed", NO_CONFLICT);
+  const conflicts = await git
+    .hasConflict(round.branch, baseSha, round.merges, signal)
+    .catch((error: Error) => {
+      if (error.message === BRANCH_MOVED) throw error;
+      // A look without an answer says nothing, so the round starts.
+      return true;
+    });
+  if (!conflicts) throw new PublicationProblem("failed", NO_CONFLICT);
 }
 
 /** A conflict preview names the paths edited by the agent and also shows the

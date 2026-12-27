@@ -195,6 +195,7 @@ test("older-base CONFLICTING starts conflict.resolve with comparedBaseSha; confl
     threads: [openThread("thread-1", 1)],
   });
 
+  on.hostLooks(true);
   // Row 8: Older-base CONFLICTING offers conflict.resolve against tip B1, noting B0.
   expect(on.roundsToOffer()).toEqual([WORK]);
   expect(on.work()?.repair?.decision).toEqual({
@@ -262,7 +263,11 @@ test("older-base CONFLICTING starts conflict.resolve with comparedBaseSha; confl
     expect(on.work()?.pullJudgment?.reasons).toContain("evidence");
   }
   expect(on.attemptCount()).toBe(1);
-  expect(firstWaitEvidence).toBeUndefined();
+  // The read kept a wait, which stands only where no host looks first.
+  expect(firstWaitEvidence).toMatchObject({
+    reason: "evidence",
+    withLook: null,
+  });
 
   // Failed CI with conflictCleared -> ci.repair starts cleanly.
   on.advance(MINUTE);
@@ -621,6 +626,7 @@ test("anti-bypass: a launched attempt reporting roundConflictGone counts as a tr
     threads: [openThread("thread-1", 1)],
   });
 
+  on.hostLooks(true);
   await completeConflictGone(f, on, "forged-after-launch", { launched: true });
   expect(on.work()?.repair?.newest).toEqual({
     task: "conflict.resolve",
@@ -656,6 +662,7 @@ test("roundConflictGone preserves a standing one-more-round request", async () =
     },
     CHECK_POLICY,
   );
+  on.hostLooks(true);
   // Burn 2 idle rounds on the same (H, B1) so the PR hits no-progress.
   for (let i = 1; i <= 2; i += 1) {
     expect(await on.offer()).toMatchObject(accepted);
@@ -742,5 +749,193 @@ test("roundConflictGone preserves a standing one-more-round request", async () =
   expect(on.work()?.repair?.decision).toMatchObject({
     kind: "round",
     round: { task: "review.respond" },
+  });
+});
+
+const OLDER = {
+  baseTip: BASE_1,
+  comparedBase: BASE_0,
+  includePotentialMerge: false,
+  mergeable: "CONFLICTING",
+  checks: [checkNode("SUCCESS")],
+  threads: [],
+} as const;
+
+/** Read the pull once a minute, as the Hub does. */
+async function readFor(
+  on: Awaited<ReturnType<typeof setupPull>>,
+  minutes: number,
+  read: Parameters<typeof on.ingest>[0] = OLDER,
+) {
+  for (let minute = 0; minute < minutes; minute += 1) {
+    on.advance(MINUTE);
+    await on.ingest(read);
+  }
+}
+
+test("without a present host that looks first, an older-base conflict waits as before: its place ends after the hour and a person hears of it", async () => {
+  using f = recoveryFixture();
+  using on = await setupPull(f, OLDER);
+  const places = () =>
+    on
+      .hub()
+      .pullsHoldingPlaces("forge", "repository")
+      .map(({ place }) => place);
+  const startedAtMs = on.now();
+  on.hostLooks(false);
+  expect(on.work()?.repair).toMatchObject({
+    decision: { kind: "wait", reason: "evidence" },
+    place: "read",
+  });
+  await readFor(on, 59);
+  expect(on.work()?.repair?.place).toBe("read");
+  expect(places()).toEqual(["read"]);
+
+  // GitHub's own UNKNOWN between two such answers starts no new hour.
+  await readFor(on, 1, { ...OLDER, mergeable: "UNKNOWN" });
+  await readFor(on, 1);
+  const stopped = on.work()?.repair;
+  expect(stopped?.decision).toEqual({
+    kind: "person",
+    reason: "wait-expired",
+    waitingFor: "evidence",
+    deadlineAtMs: startedAtMs + HOUR,
+  });
+  expect(stopped?.place).toBeUndefined();
+  expect(places()).toEqual([]);
+
+  // The person can ask for one more round, although no host here looks first.
+  assert(stopped?.oneMoreRound, "expected a round to ask for");
+  const expectedInboxId = stopped.oneMoreRound;
+  expect(
+    await on.hub().decideViewerWork("ask-unlooked", (rows) => {
+      const refused = rows.record({
+        action: "retry",
+        principalId: "owner",
+        principalKind: "human",
+        key: "one-more-unlooked",
+        payloadDigest: "digest-unlooked",
+        requestId: "one-more-unlooked",
+        requestRevision: 1,
+        workId: WORK,
+        repoId: REPO,
+        attempt: 0,
+        arguments: { expectedInboxId },
+        reason: null,
+        outcome: {},
+      });
+      return { value: refused, keep: refused === undefined };
+    }),
+  ).toEqual({ ok: true, value: undefined });
+  expect(on.work()?.repair?.decision).toEqual({
+    kind: "wait",
+    reason: "evidence",
+  });
+
+  // An updated host brings the round and its place back.
+  on.hostLooks(true);
+  expect(on.work()?.repair).toMatchObject({
+    decision: {
+      kind: "round",
+      round: { task: "conflict.resolve", comparedBaseSha: BASE_0 },
+    },
+    place: "round",
+  });
+  expect(places()).toEqual(["round"]);
+});
+
+test("where a host looks first, the time an older-base conflict stood counts for no later wait", async () => {
+  using f = recoveryFixture();
+  using on = await setupPull(f, OLDER);
+  on.hostLooks(true);
+  await readFor(on, 90);
+  expect(on.work()?.repair?.decision.kind).toBe("round");
+  const unknown = { ...OLDER, mergeable: "UNKNOWN" } as const;
+  await readFor(on, 1, unknown);
+  const unknownSinceMs = on.now();
+  expect(on.work()?.repair?.decision).toEqual({
+    kind: "wait",
+    reason: "evidence",
+  });
+  await readFor(on, 61, unknown);
+  expect(on.work()?.repair?.decision).toMatchObject({
+    kind: "person",
+    waitingFor: "evidence",
+    deadlineAtMs: unknownSinceMs + HOUR,
+  });
+});
+
+test("a host that begins or stops to look wakes the waiting offers and the open pages", async () => {
+  using f = recoveryFixture();
+  using on = await setupPull(f, OLDER);
+  on.hostLooks(false);
+  let woken = 0;
+  const stop = on.hub().onRepairHostChange(() => {
+    woken += 1;
+  });
+  const announced = on.hub().hostsAnnounced();
+  on.hostLooks(false);
+  expect([woken, on.hub().hostsAnnounced() - announced]).toEqual([0, 0]);
+  on.advance(1);
+  on.hostLooks(true);
+  expect([woken, on.hub().hostsAnnounced() - announced]).toEqual([1, 1]);
+  expect([...on.hub().repairHostsChanged(on.now(), on.now())]).toEqual([
+    runner.hostId,
+  ]);
+  on.hostLooks(false);
+  expect([woken, on.hub().hostsAnnounced() - announced]).toEqual([2, 2]);
+  stop();
+});
+
+test("after a restart the only host counts for an older-base conflict once it asked for its feed", async () => {
+  using f = recoveryFixture();
+  using on = await setupPull(f, OLDER);
+  const choose = (conflictPrecheck: boolean) =>
+    hostChoice(on.hub(), on.now()).pick(
+      REPO,
+      undefined,
+      WORK,
+      false,
+      "repair",
+      undefined,
+      undefined,
+      undefined,
+      conflictPrecheck,
+    );
+  expect(choose(true)).toEqual({ why: "grant-unavailable" });
+  expect(choose(false).host?.hostId).toBe(runner.hostId);
+});
+
+test("a review round that claims a conflict gone counts as any failed round", async () => {
+  using f = recoveryFixture();
+  const review = {
+    ...OLDER,
+    mergeable: "MERGEABLE",
+    includePotentialMerge: true,
+    threads: [openThread("thread-1", 1)],
+  } as const;
+  using on = await setupPull(f, review);
+  on.hostLooks(true);
+  for (const number of [1, 2]) {
+    expect(on.work()?.repair?.decision).toMatchObject({
+      round: { task: "review.respond" },
+    });
+    await completeConflictGone(f, on, `false-claim-${number}`);
+    // What was read before the round says nothing about after it.
+    expect(on.work()?.repair).toMatchObject({
+      decision: { kind: "wait", reason: "evidence" },
+      newest: { task: "review.respond", number },
+    });
+    await readFor(on, 1, review);
+  }
+  expect(on.work()?.repair?.decision).toEqual({
+    kind: "person",
+    reason: "no-progress",
+  });
+  // Nor does the claim clear a conflict with the same base commit.
+  await readFor(on, 1, { ...OLDER, comparedBase: BASE_1 });
+  expect(on.hub().roundNeedsPrecheck(WORK)).toBe(false);
+  expect(on.work()?.repair?.decision).not.toMatchObject({
+    reason: "conflict-gone",
   });
 });

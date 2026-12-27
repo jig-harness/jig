@@ -415,6 +415,7 @@ test("draft, hold, reviewer missing, checks running, nothing to do, and older-ba
   expect(on.work()?.repair?.decision).toEqual({ kind: "none" });
 
   // Older-base CONFLICTING starts conflict.resolve carrying comparedBaseSha (part 1b).
+  on.hostLooks(true);
   on.advance(MINUTE);
   await on.ingest({
     isDraft: false,

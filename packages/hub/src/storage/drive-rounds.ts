@@ -67,6 +67,7 @@ import { RELEASED_BEFORE_START } from "./unstarted.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 import { askedOneMoreRoundAt, oneMoreRoundId } from "./one-more-round.ts";
 import {
+  clearedConflict,
   observedPlaceWait,
   recordPlaceWait,
   roundWaitHandoff,
@@ -434,9 +435,9 @@ function decideWithRequest(
   found: NonNullable<ReturnType<typeof roundOnFacts>>,
   nowMs: number,
 ): Standing {
-  const { ref, managed, facts, rounds, decision: decided } = found;
+  const { ref, managed, facts, rounds, looks, decision: decided } = found;
   const { headSha } = facts.pull;
-  const standing = roundWaitHandoff(db, ref, headSha, decided, nowMs);
+  const standing = roundWaitHandoff(db, ref, headSha, decided, nowMs, looks);
   const { decision, since } = standing;
   if (decision.kind !== "person") return standing;
   const oneMoreRound = oneMoreRoundId(workId, headSha, newestAttemptOf(rounds));
@@ -493,13 +494,18 @@ function knownOfAny(
     : undefined;
 }
 
+const withoutEarlier = ({
+  earlierComparison: _,
+  ...tip
+}: PullReadinessFacts): PullReadinessFacts => tip;
+
 function roundFactsOf(
   db: Queries,
   workId: string,
   ref: SourceItemRef,
   managed: NonNullable<ReturnType<typeof managedComparison>>,
   counted: readonly EarlierRound[],
-  rounds: readonly EarlierRound[],
+  looks: () => boolean,
   nowMs: number,
 ) {
   const { item, pull, origin } = managed;
@@ -517,17 +523,14 @@ function roundFactsOf(
     !publisherBasePending(db, item.partition, item.approval?.baseRef) &&
     !changedSince(db, workId, readAtMs, headSha, nowMs);
   const read = isWhole && readinessFacts(db, item, nowMs);
-  const readiness = read ? reviewEvidenceAt(read, nowMs) : undefined;
-  const compared = conflictBase(readiness, pull.baseSha);
-  const cleared =
-    compared !== undefined &&
-    rounds.some(
-      ({ conflictGone, round: r }) =>
-        conflictGone &&
-        r.headSha === pull.headSha &&
-        (r.comparedBaseSha ?? r.baseSha) === compared &&
-        (!r.baseBranch || r.baseBranch === pull.baseBranch),
-    );
+  const current = read ? reviewEvidenceAt(read, nowMs) : undefined;
+  const compared = conflictBase(current, pull.baseSha);
+  const cleared = clearedConflict(db, workId, headSha, compared);
+  // Where no host looks whether an older conflict is real, it says nothing.
+  const readiness =
+    current?.earlierComparison && compared && !cleared && !looks()
+      ? withoutEarlier(current)
+      : current;
   const bound = counted.map(({ round, unrelatedChecks }) => ({
     ...round,
     ...(unrelatedChecks.length ? { unrelatedChecks } : {}),
@@ -602,7 +605,7 @@ function roundOnFacts(
   db: Queries,
   workId: string,
   nowMs: number,
-  { assumed, openings }: RoundStateOptions = {},
+  { assumed, openings, served }: RoundStateOptions = {},
 ) {
   const ref = sourceItemOf(workId);
   if (!ref || !workId.startsWith("pull:")) return undefined;
@@ -610,9 +613,11 @@ function roundOnFacts(
   if (!managed) return undefined;
   const rounds = earlierRounds(db, workId);
   const counted = countedRounds(rounds);
-  const found = roundFactsOf(db, workId, ref, managed, counted, rounds, nowMs);
+  const { repo } = managed.pull;
+  const looks = () => served?.(db, repo, "repair", nowMs, true) ?? true;
+  const found = roundFactsOf(db, workId, ref, managed, counted, looks, nowMs);
   const decision = decideRound(db, ref, found.facts, rounds);
-  return { ref, managed, rounds, counted, ...found, decision };
+  return { ref, managed, rounds, counted, looks, ...found, decision };
 }
 
 /** Where the rounds of a pull request stand, or undefined when it is not one

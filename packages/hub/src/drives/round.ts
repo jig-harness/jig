@@ -172,8 +172,6 @@ function unfinished(
     : undefined;
 }
 
-/** A conflict can be repaired before checks exist. Otherwise wait for the
- * head's evidence and checks even when no review point or failure is known yet. */
 /** The base commit GitHub's CONFLICTING answer compared against, if any. */
 export function conflictBase(r: PullReadinessFacts | undefined, tip: string) {
   if (r?.mergeable === "CONFLICTING") return tip;
@@ -186,6 +184,8 @@ const isMergeable = (r: PullReadinessFacts | undefined) =>
   (r?.mergeable === "UNKNOWN" &&
     r.earlierComparison?.mergeable === "MERGEABLE");
 
+/** A conflict can be repaired before checks exist. Otherwise wait for the
+ * head's evidence and checks even when no review point or failure is known yet. */
 export function roundReadiness(
   readiness: PullReadinessFacts | undefined,
   isDraft: boolean,

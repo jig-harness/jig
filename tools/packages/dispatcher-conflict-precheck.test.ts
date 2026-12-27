@@ -286,7 +286,7 @@ async function openPrecheckWorld(options?: {
     });
   }
 
-  async function offerAndTake() {
+  const askFeed = () =>
     on.hub.hub.feedAsked(
       enrolled.hostId,
       true,
@@ -295,6 +295,9 @@ async function openPrecheckWorld(options?: {
       false,
       true,
     );
+
+  async function offerAndTake() {
+    askFeed();
     const offered = await on.hub.hub.offerRound({
       hostId: enrolled.hostId,
       boot: enrolledHost.state.current().incarnation,
@@ -325,6 +328,7 @@ async function openPrecheckWorld(options?: {
     harness,
     workDir,
     readConflict,
+    askFeed,
     offerAndTake,
     work: () => on.hub.hub.workItem(ROUND, [String(REPO_ID)]),
     restartHost() {
@@ -393,9 +397,47 @@ test("git.hasConflict checks real bare git merges (conflict, clean diverged, anc
   }
 });
 
+test("git.hasConflict finds a conflict that the branch's merge attributes hide, and one that only they make", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-has-conflict-"));
+  const forge = openForge(join(dir, "forge"), REPO, TOKEN);
+  try {
+    const lines = Array.from({ length: 30 }, (_, at) => `line ${at}`);
+    const having = (at: number, text: string) =>
+      `${lines.with(at, text).join("\n")}\n`;
+    forge.commit("main", having(0, "line 0"), "LIST.md");
+    forge.fork("topic", "pr change\n");
+    forge.commit("topic", "The sample.\n", "README.md");
+    forge.commit("topic", having(2, "pr"), "LIST.md");
+    const git = gitRepository(
+      join(dir, "pub"),
+      REPO,
+      {
+        committer: { name: "Jig", email: "jig@example.test" },
+        forge: { api: `${forge.server}/api/v3`, git: forge.server },
+      },
+      () => TOKEN,
+    );
+    const look = async (attributes: string, base: string) => {
+      const head = forge.commit("topic", attributes, ".gitattributes");
+      await git.prepare("main", base, "moved");
+      const signal = AbortSignal.timeout(10_000);
+      return await git.hasConflict("topic", head, base, signal);
+    };
+    const apart = forge.commit("main", having(27, "base"), "LIST.md");
+    expect(await look("LIST.md text\n", apart)).toBe(false);
+    expect(await look("LIST.md -merge\n", apart)).toBe(true);
+    const same = forge.commit("main", having(2, "base"), "LIST.md");
+    expect(await look("LIST.md merge=union\n", same)).toBe(true);
+  } finally {
+    forge.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("Rows 9 & 10: real dispatcher precheck finds older-base conflict gone (0 launches, 0 pushes, 0 tries) and immediately queues review.respond", async () => {
   await using w = await openPrecheckWorld();
   await w.readConflict(w.base1Clean, w.base0, { "thread-1": 1 });
+  w.askFeed();
   expect(w.work()?.repair?.decision).toMatchObject({
     kind: "round",
     round: {

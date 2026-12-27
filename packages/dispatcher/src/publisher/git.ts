@@ -471,7 +471,9 @@ export function gitRepository(
       }
     },
 
-    /** Report whether merging `base` into `head` on `branch` still conflicts. */
+    /** Report whether merging `base` into `head` on `branch` still conflicts,
+     * with the branch's merge attributes or without them: the forge may not
+     * read them, and the round's own checkout does. */
     async hasConflict(
       branch: string,
       head: string,
@@ -487,13 +489,15 @@ export function gitRepository(
           throw new Unanswered("The pull request branch could not be fetched");
         if ((await done(["rev-parse", ref])) !== head)
           throw new PublicationProblem("failed", MOVED);
-        const { code, stdout } = await git([
-          `--attr-source=${head}`,
-          ...["merge-tree", "--write-tree", "--no-messages", head, base],
-        ]);
-        if (code > 1 || !SHA.test(stdout.split("\n", 1)[0] ?? ""))
-          throw person("git-merge-failed");
-        return code === 1;
+        const merge = ["merge-tree", "--write-tree", "--no-messages"];
+        for (const attributes of [[], [`--attr-source=${head}`]]) {
+          const args = [...attributes, ...merge, head, base];
+          const { code, stdout } = await git(args, {}, LOCAL_MS, "", sig);
+          if (code > 1 || !SHA.test(stdout.split("\n", 1)[0] ?? ""))
+            throw person("git-merge-failed");
+          if (code === 1) return true;
+        }
+        return false;
       } finally {
         await git(["update-ref", "-d", ref]);
       }

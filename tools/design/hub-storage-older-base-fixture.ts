@@ -253,6 +253,19 @@ export async function setupPull(
   let hub: RecoveredHubStorage = await open(configured, { now });
   await offerToRunner(hub, runner, expiresAtMs);
   let offers = 0;
+  let looks: boolean | undefined;
+  /** The host asks for its feed, once a test said whether it looks first. */
+  const askFeed = () => {
+    if (looks !== undefined)
+      hub.feedAsked(
+        runner.hostId,
+        true,
+        false,
+        runner.grantRevision,
+        false,
+        looks,
+      );
+  };
 
   const ingest = async (
     options: RawPullOptions,
@@ -370,7 +383,16 @@ export async function setupPull(
         }),
       ).toMatchObject({ ok: true }),
     roundsToOffer: () => hub.roundsToOffer("forge", "repository"),
-    work: () => hub.workItem(WORK, ["repository"]),
+    /** From now on the host is present whenever Work is read, and looks before
+     * a launch whether a conflict is real, or never does. */
+    hostLooks(does: boolean) {
+      looks = does;
+      askFeed();
+    },
+    work: () => {
+      askFeed();
+      return hub.workItem(WORK, ["repository"]);
+    },
     offer,
     claim,
     latestPullReadinessBody,

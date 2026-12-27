@@ -23,6 +23,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { roundOfAttempt } from "./drive-rounds.ts";
 import { issueStop } from "./edited-issue.ts";
 import { followupOfAttempt } from "./followup.ts";
 import { recordSpend, type SpendCaps } from "./launch-spend.ts";
@@ -292,8 +293,15 @@ function failureReason(
   return round ? { gaveNoReason: true } : {};
 }
 
-/** Close the attempt. An effect that may still act keeps the attempt's targets
- * until it is settled, so no other attempt can act on them meanwhile. */
+/** The result without a claim that is not its attempt's to make: only a round
+ * that resolves a conflict can find it gone. */
+function ownClaims(tx: Queries, result: TerminalResult): TerminalResult {
+  if (!("roundConflictGone" in result)) return result;
+  const { roundConflictGone: _, ...rest } = result;
+  const round = roundOfAttempt(tx, result.workId, result.attempt);
+  return round?.task === "conflict.resolve" ? result : rest;
+}
+
 function roundRefusalOf(result: TerminalResult) {
   const out: Record<string, true | string> = {};
   if ("roundComparisonMoved" in result && result.roundComparisonMoved)
@@ -305,15 +313,18 @@ function roundRefusalOf(result: TerminalResult) {
   return out;
 }
 
+/** Close the attempt. An effect that may still act keeps the attempt's targets
+ * until it is settled, so no other attempt can act on them meanwhile. */
 function closeAttempt(
   tx: Queries,
   opId: string,
-  result: TerminalResult,
+  reported: TerminalResult,
   nowMs: number,
   previous: string | null,
   pickupLabels: readonly string[],
   unasked?: Unasked,
 ) {
+  const result = ownClaims(tx, reported);
   const { workId, attempt, outcome } = result;
   const checkoutPrefix = "stale-revision: the workspace ";
   const checkoutRefusal =

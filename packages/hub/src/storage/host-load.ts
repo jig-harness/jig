@@ -71,6 +71,8 @@ export type RepairServing = (
   repo: string,
   stage: HostStage | undefined,
   nowMs: number,
+  /** Only a host that checks before a launch whether a conflict is real. */
+  prechecks?: boolean,
 ) => boolean;
 
 export type RepairHostsChanged = (
@@ -85,14 +87,25 @@ export interface RepairPresence {
 
 export type RepairContact = Pick<
   ReturnType<typeof hostLoadOperations>,
-  "feedAskedAt" | "takesOverPulls" | "repairHostsChanged"
+  "feedAskedAt" | "takesOverPulls" | "prechecksConflicts" | "repairHostsChanged"
 >;
+
+/** Whether the host asked for work lately and carries on a taken-over pull. */
+const isPresent = (
+  contact: RepairContact,
+  { hostId, grantRevision }: Host,
+  nowMs: number,
+  prechecks: boolean,
+): boolean =>
+  recentHostFeed(contact.feedAskedAt(hostId), nowMs) &&
+  contact.takesOverPulls(hostId, grantRevision) &&
+  (!prechecks || contact.prechecksConflicts(hostId));
 
 /** A taken-over pull needs a recent feed from a host with a current grant and
  * the capability to carry it on. A temporarily full host can still serve it. */
 export function repairPresence(contact: RepairContact): RepairPresence {
   return {
-    serves: (db, repo, stage, nowMs) => {
+    serves: (db, repo, stage, nowMs, prechecks = false) => {
       const allowed = repoProviderPolicy(db, repo);
       if (allowed === "unread") return false;
       return readEnrollments(db).some(
@@ -100,8 +113,7 @@ export function repairPresence(contact: RepairContact): RepairPresence {
           host.role === "dispatcher" &&
           host.status === "active" &&
           host.scope.repositories.includes(repo.toLowerCase()) &&
-          recentHostFeed(contact.feedAskedAt(host.hostId), nowMs) &&
-          contact.takesOverPulls(host.hostId, host.grantRevision) &&
+          isPresent(contact, host, nowMs, prechecks) &&
           hostGrantMatches(db, "work", {
             hostId: host.hostId,
             boot: host.boot,
@@ -335,7 +347,7 @@ export function hostLoadOperations(read: Queries, now: () => number) {
       setFlag(carries, hostId, carriesQuestions);
       setFlag(carriesFollowups, hostId, carriesFollowupQuestions);
       setFlag(prechecks, hostId, prechecksConflicts);
-      if (changed || (takesOverPulls && !wasPresent)) {
+      if (changed || precheckChanged || (takesOverPulls && !wasPresent)) {
         takeoverChangedAt.set(hostId, nowMs);
         for (const wake of repairListeners) wake();
       }
