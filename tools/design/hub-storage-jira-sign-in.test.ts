@@ -23,7 +23,18 @@ async function startHub(
   clock: ReturnType<typeof createScriptedClock>,
 ) {
   const started = await startOutbound(f, clock);
-  const registry = breakerRegistry({ registries: [], checkpointKeys: [] });
+  const registry = breakerRegistry({
+    registries: [],
+    checkpointKeys: [],
+    jira: {
+      tokenFile: "/run/secrets/jira",
+      webhookSecretFiles: [],
+      callsPerHour: 100,
+      cloudId: "11111111-2222-4333-8444-555555555555",
+      site: "https://example.atlassian.net",
+      projects: [],
+    },
+  });
   const verdicts: string[] = [];
   const standing = jiraStanding({
     budget: createWindowBudget({
@@ -32,6 +43,7 @@ async function startHub(
       perHour: { [JIRA_SIGN_IN_KEY]: JIRA_SIGN_IN_PER_HOUR },
       grant: recoveredBlocks({ storage: started.hub, registry, clock }),
     }),
+    hasSite: true,
     requestId: uniqueRequestId,
     onVerdict: (verdict) => verdicts.push(verdict),
   });

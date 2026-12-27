@@ -6,6 +6,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { JIRA_SIGN_IN_PER_HOUR } from "../../packages/hub/src/program/jira-standing.ts";
 import { trackerCredentials } from "../../packages/hub/src/program/tracker-credentials.ts";
 import { ingestTokenAlarms } from "../../packages/hub/src/push/token-alarms.ts";
 import { buildPackage } from "./build-package.ts";
@@ -16,7 +17,7 @@ import {
   openJiraHub,
   PROJECT_ID,
 } from "./hub-jira-fixture.ts";
-import { REPO, REPO_ID } from "./hub-linear-fixture.ts";
+import { openLinearHub, REPO, REPO_ID } from "./hub-linear-fixture.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 import { atlassian, jiraSignIn, LIFE_MS } from "./jira-sign-in-fixture.ts";
 
@@ -99,6 +100,23 @@ test("a token that Jira still takes does not end the alarm for a sign-in that ne
     "tracker:jira": false,
     "tracker:jira-sign-in": false,
   });
+});
+
+test("a Hub that reads no Jira site counts no request of a sign-in, and still tells of one", async () => {
+  const env = await openLinearHub();
+  try {
+    const { intake } = env;
+    // More than the hour of a Hub with a site grants.
+    for (let asked = 0; asked <= JIRA_SIGN_IN_PER_HOUR; asked += 1)
+      expect(await intake.jiraStanding.request()).toEqual({});
+    expect(env.defects).toEqual([]);
+    intake.jiraStanding.tell({ needsPerson: true });
+    expect(intake.sourceHealth([REPO_ID]).sourceReads).toContainEqual(
+      expect.objectContaining({ name: "sign-in", state: "refused" }),
+    );
+  } finally {
+    await env.close();
+  }
 });
 
 test("each alarm has a name of its own", async () => {

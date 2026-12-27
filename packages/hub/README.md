@@ -4462,9 +4462,9 @@ Set it up as root on the machine that keeps the sign-in: the Hub's for the
    }
    ```
 
-   `hub` is for the machine of a running Hub that has `sources`. Each renewal
-   then takes its requests from that Hub's hourly budget for Jira sign-ins,
-   240, and the Hub shows when the sign-in needs you. Leave it out on another
+   `hub` is for the machine of a running Hub that has `sources`. The Hub then
+   shows when the sign-in needs you and, once it has `sources.jira`, each
+   renewal takes its requests from its hourly budget for Jira sign-ins, 240. Leave it out on another
    machine: the status file and the journal say it there.
 4. **The consent:**
    `bun --no-env-file --no-install /usr/local/lib/jig-renew-tokens/main.js consent-jira /etc/jig/jira-read.json`

@@ -33,6 +33,9 @@ const CARD: SourceRead = {
 
 export interface JiraStandingOptions {
   readonly budget: OutboundBudget;
+  /** Whether the Hub reads a Jira site. Without one it has no key to count by,
+   * and the pace of the renewals bounds them alone. */
+  readonly hasSite: boolean;
   readonly requestId: () => string;
   /** Hears whether any of the sign-ins needs a person. */
   readonly onVerdict: (verdict: CredentialVerdict) => void;
@@ -40,6 +43,7 @@ export interface JiraStandingOptions {
 
 export function jiraStanding({
   budget,
+  hasSite,
   requestId,
   onVerdict,
 }: JiraStandingOptions) {
@@ -47,6 +51,7 @@ export function jiraStanding({
   return {
     /** One request to Atlassian, charged before it is sent. */
     async request(): Promise<object> {
+      if (!hasSite) return {};
       const reserved = await budget.reserve({
         key: JIRA_SIGN_IN_KEY,
         kind: "call",

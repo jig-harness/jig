@@ -7,7 +7,7 @@ import {
 } from "../core/breaker-registry.ts";
 import { GITHUB_READS } from "./github-source-budget.ts";
 import { Refusal } from "./failure.ts";
-import { JIRA_SIGN_IN_KEY } from "./jira-standing.ts";
+import { JIRA_SIGN_IN_KEY, JIRA_SIGN_IN_PER_HOUR } from "./jira-standing.ts";
 import { ownerKeys } from "./source-owners.ts";
 import { trackerBudget, trackerShares } from "./tracker-shares.ts";
 import {
@@ -64,14 +64,17 @@ export const jiraHealthKeys = (config: Pick<SourcesConfig, "jira">) =>
     ? { jira: jiraKey(config.jira), legacyKeys: jiraLegacyKeys(config) }
     : {};
 
-/** Jira budget shares and legacy key mapping for governance. */
+/** Jira budget shares, with the sign-in's own hourly number beside them, and
+ * legacy key mapping for governance. */
 export function jiraGovernance(config: Pick<SourcesConfig, "jira">) {
   const site = config.jira;
   const budget = site && trackerBudget(jiraKeys(site), trackerShares(site));
   return {
     legacyKeys: jiraLegacyKeys(config),
     parents: budget?.parents ?? [],
-    perHour: budget?.perHour ?? {},
+    perHour: budget
+      ? { ...budget.perHour, [JIRA_SIGN_IN_KEY]: JIRA_SIGN_IN_PER_HOUR }
+      : {},
   };
 }
 
@@ -156,12 +159,13 @@ export function breakerRegistry(
     linear: [entry(KEYS.linear, GRAPHQL_URL.linear)],
     jira:
       config.jira && activeJiraKey
-        ? [entry(activeJiraKey, jiraBase(config.jira))]
+        ? [
+            entry(activeJiraKey, jiraBase(config.jira)),
+            entry(JIRA_SIGN_IN_KEY, "https://auth.atlassian.com"),
+          ]
         : [],
   } satisfies Record<TypedSource["kind"], unknown>;
-  // Beside a site's reads: the sign-in asks another address, also without one.
-  const signIn = entry(JIRA_SIGN_IN_KEY, "https://auth.atlassian.com");
-  const registry = createRegistry([...Object.values(byKind).flat(), signIn]);
+  const registry = createRegistry(Object.values(byKind).flat());
   if (!registry.ok) throw new Refusal("invalid-configuration", registry);
   checkDeclaredKeys(declared, registry.value, activeJiraKey, onWarning);
   return registry.value;

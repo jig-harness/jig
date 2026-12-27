@@ -10,6 +10,7 @@ import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { administrationSocket } from "../../packages/hub/src/program/administration-channel.ts";
 import { pushStorePath } from "../../packages/hub/src/push/store.ts";
 import { initVapidKeyFile } from "../../packages/hub/src/push/vapid.ts";
+import { jiraConfig } from "./hub-jira-fixture.ts";
 import { withProgram } from "./hub-program-install.ts";
 import { sendRequest } from "./hub-server-wire.ts";
 import {
@@ -25,6 +26,7 @@ import {
   HUB_ACCOUNT,
   jiraSignIn,
   LIFE_MS,
+  SITE,
 } from "./jira-sign-in-fixture.ts";
 
 const VIEWER = "front:alice@example.com";
@@ -58,11 +60,15 @@ test("the renewals use the Hub's budget, and a sign-in that needs a person shows
       fetch: (request) => jira.answer(request),
     });
     await using apis = await openSources(config.instanceId);
-    const overrides = { sources: withoutRegistry(cwd), ...logIn(config) };
+    const hub = jiraSignIn(cwd, jira, server.url.href);
+    const sources = {
+      ...withoutRegistry(cwd),
+      jira: { ...jiraConfig(hub.tokenFile), cloudId: SITE },
+    };
+    const overrides = { sources, ...logIn(config) };
     initVapidKeyFile(config.signingKeyFile);
     run("provision", overrides);
 
-    const hub = jiraSignIn(cwd, jira, server.url.href);
     // The command reads the Hub's configuration, which the Hub started with.
     hub.configure({ hub: join(realpathSync(cwd), "config.json") });
     expectSpawnExit(await hub.consent(), 0);
@@ -122,7 +128,8 @@ test("the renewals use the Hub's budget, and a sign-in that needs a person shows
           const { sourceReads = [] } = JSON.parse(answer.bytes.toString())
             .payload.health;
           return sourceReads.filter(
-            ({ source }: { source: string }) => source === "jira",
+            ({ source, name }: Record<"source" | "name", string>) =>
+              source === "jira" && name === "sign-in",
           );
         }
 

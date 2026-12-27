@@ -98,12 +98,7 @@ import {
   PROBE_LEASE_MS,
 } from "./source-breakers.ts";
 import { createDeliveryTimes } from "./delivery-times.ts";
-import {
-  JIRA_SIGN_IN_KEY,
-  JIRA_SIGN_IN_PER_HOUR,
-  type JiraStanding,
-  jiraStanding,
-} from "./jira-standing.ts";
+import { type JiraStanding, jiraStanding } from "./jira-standing.ts";
 import { sourceHealth } from "./source-health.ts";
 import { createSourceReads } from "./source-reads.ts";
 import { buildJiraSource } from "./jira-source.ts";
@@ -261,7 +256,6 @@ export function governance({
         [KEYS.deliveries]: 600,
         ...linear.perHour,
         ...jira.perHour,
-        [JIRA_SIGN_IN_KEY]: JIRA_SIGN_IN_PER_HOUR,
       },
     }),
   };
@@ -840,6 +834,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
 
   const standing = jiraStanding({
     budget: governed.budget,
+    hasSite: config.jira !== undefined,
     requestId: randomUUID,
     onVerdict: refusals.of(JIRA_SIGN_IN),
   });
