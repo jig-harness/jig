@@ -569,6 +569,9 @@ Object.defineProperty(performance, "now", { value: () => {
 
 /** The shortest timer that a moved clock can end. */
 const MOVED_TIMER_MS = 5_000;
+/** How long the Hub waits for one write to PostgreSQL. */
+const DATABASE_LIMIT_MS = 5_000;
+const SPARES_DATABASE = "spares-database";
 
 /** The wall clock of the installed programs, set from outside them: a preload
  * shifts what each one reads by the offset in a file, or stops it at the time
@@ -597,7 +600,19 @@ function controlledClock(cwd: string) {
     join(cwd, "clock.js"),
     `const { existsSync, readFileSync } = require("node:fs");
 const real = Date.now;
-const setting = () => readFileSync(${JSON.stringify(file)}, "utf8");
+const moved = ${JSON.stringify(moved)};
+const spares =
+  existsSync(moved) && readFileSync(moved, "utf8") === ${JSON.stringify(SPARES_DATABASE)};
+let shown;
+const setting = () => {
+  if (shown !== undefined) return shown;
+  const text = readFileSync(${JSON.stringify(file)}, "utf8");
+  if (spares) {
+    shown = text;
+    setImmediate(() => { shown = undefined; });
+  }
+  return text;
+};
 const read = () => {
   const text = setting();
   return text.startsWith("=") ? Number(text.slice(1)) : real() + Number(text);
@@ -616,10 +631,11 @@ Object.defineProperty(performance, "now", { value: () => {
 } });
 Temporal.Now.instant = () => Temporal.Instant.fromEpochMilliseconds(read());
 Date.now = read;
-if (existsSync(${JSON.stringify(moved)})) {
+if (existsSync(moved)) {
   const wait = globalThis.setTimeout;
   globalThis.setTimeout = Object.assign((run, ms, ...rest) => {
-    if (!(ms >= ${MOVED_TIMER_MS})) return wait(run, ms, ...rest);
+    if (!(ms >= ${MOVED_TIMER_MS}) || (spares && ms === ${DATABASE_LIMIT_MS}))
+      return wait(run, ms, ...rest);
     const due = performance.now() + ms;
     const timer = setInterval(() => {
       if (performance.now() < due) return;
@@ -638,6 +654,11 @@ if (existsSync(${JSON.stringify(moved)})) {
     /** Programs that start from now on also end a long timer once a forward
      * offset has moved the clock past it. */
     movesTimers: () => writeFileSync(moved, ""),
+    /** As `movesTimers`, but no step ends a database write that is under way:
+     * its limit stays on real time, and a program sees a step only between two
+     * turns of its event loop, as the Hub blocks while it waits for PostgreSQL.
+     * A step beside a write would otherwise pause the Hub. */
+    movesTimersBesideWrites: () => writeFileSync(moved, SPARES_DATABASE),
     now: () => now(),
   };
 }

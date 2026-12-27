@@ -139,7 +139,7 @@ export async function withMerges(
   await withProgram(async (program: Program) => {
     const { config, clock, cwd } = program;
     Object.assign(config, storeIn(cwd));
-    if (moveClock) clock.movesTimers();
+    if (moveClock) clock.movesTimersBesideWrites();
     await using world = await openFirstRun(
       suite,
       program,
