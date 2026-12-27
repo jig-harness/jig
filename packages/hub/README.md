@@ -1502,7 +1502,7 @@ agent, with a number of slots:
 | `repositoryStages` | Kinds of work this runner serves in a repository, in place of `stages` there, for example `{"owner/name": ["repair"]}`. Each repository is one of the host's and of the runner's `repositories`. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
 | `preparations` | How many workspaces the host [prepares](#the-workspace-of-an-attempt) at once. Without it, one. |
-| `preparationMiBPerSecond` | About how fast all of the host's preparations together may write, from 10 to 100,000 MiB each second. Without it, [as fast as the disk takes it](#how-fast-a-preparation-writes). |
+| `preparationMiBPerSecond` | About how fast all of the host's preparations together may write, from 10 to 100,000 MiB each second. Without it, [as fast as the disk takes it](#how-fast-a-preparation-writes). Git has five minutes for a checkout: at 10, two checkouts of 2 GiB at once both run out of time. At 60, the advised rate, about 17 GiB fit, all preparations together. |
 
 A new attempt takes the next eligible runner by weight, or in list order when
 no runner names a weight. The host keeps the weighted turn across restarts.

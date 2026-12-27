@@ -48,8 +48,9 @@ type Kind = keyof typeof KINDS;
 const isKind = (value: unknown): value is Kind =>
   typeof value === "string" && Object.hasOwn(KINDS, value);
 const MOST_SLOTS = 200;
-/** Git has five minutes for a checkout (workspace.ts), and these let it write
- * about 3 GiB in them. */
+/** Git has five minutes for a checkout (workspace.ts), and these let all of a
+ * host's preparations together write about 3 GiB in them. So two checkouts of
+ * 2 GiB at once both run out of time. At 60 it is about 17 GiB. */
 const LEAST_MIB_PER_SECOND = 10;
 /** More than any disk takes. */
 const MOST_MIB_PER_SECOND = 100_000;
