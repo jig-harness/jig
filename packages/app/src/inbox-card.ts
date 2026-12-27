@@ -5,11 +5,11 @@ import type {
   ViewerInboxItem,
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
-import { h, link, sourceLink, timestamp, words } from "./dom.ts";
+import { h, link, notice, sourceLink, timestamp, words } from "./dom.ts";
 import { age } from "./health-model.ts";
 import { icon } from "./icons.ts";
 import { prose, proseLine, revealProse } from "./prose.ts";
-import { recordLinks } from "./record-presentation.ts";
+import { recordId, recordLinks } from "./record-presentation.ts";
 import { asksHub, holdsWork } from "./hub-question.ts";
 import { kindOf, labelOf, refOf, refusalOf, titleOf } from "./inbox-words.ts";
 import { type RepoIcons, repoName } from "./repo.ts";
@@ -340,6 +340,25 @@ export function answerReceipt(
       : []),
     next,
   ]);
+}
+
+/** An address whose item left the Inbox. Where its pull request is still there,
+ * what the Hub reports of it now: so a reload, or another person, learns what
+ * came of an answer that somebody gave here. */
+export function leftCard(row: ViewerRowUpdate | undefined): HTMLElement[] {
+  const gone = notice(
+    "This item is no longer in your Inbox. It was settled, or newer evidence replaced it.",
+  );
+  if (!row?.reason) return [gone];
+  const open = link("Open work", relayHref("work", row.workId), "open-work");
+  open.append(icon("arrow", 15));
+  open.dataset.focus = "open-work";
+  return [
+    gone,
+    h("p", "muted inbox-now", "Jig reports now"),
+    h("p", "inbox-reported", revealProse(row.reason)),
+    h("div", "inbox-line", h("span", "", recordId(row)), open),
+  ];
 }
 
 /** What a person pressed here and that the Hub has recorded it, then what the

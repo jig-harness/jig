@@ -20,10 +20,12 @@ export function launchOptions() {
   return { executablePath: chromium.executablePath(), headless: true };
 }
 
-/** Send the page's request to the Hub as Alice, and return the Hub's reply. */
+/** Send the page's request to the Hub as Alice, or as who these headers name,
+ * and return the Hub's reply. */
 export async function forwardAsAlice(
   route: Route,
   hub: Pick<TestHub, "listeners">,
+  viewer: Readonly<Record<string, string>> = asAlice,
 ): Promise<Response> {
   const request = route.request();
   const url = new URL(request.url());
@@ -32,7 +34,7 @@ export async function forwardAsAlice(
     : hub.listeners.auth;
   const headers = {
     ...(await request.allHeaders()),
-    ...asAlice,
+    ...viewer,
     host: url.host,
   };
   const payload = request.postData();
@@ -51,9 +53,13 @@ export async function forwardAsAlice(
   });
 }
 
-export function routeAsAlice(page: Page, hub: Pick<TestHub, "listeners">) {
+export function routeAsAlice(
+  page: Page,
+  hub: Pick<TestHub, "listeners">,
+  viewer?: Readonly<Record<string, string>>,
+) {
   return page.route(`${ORIGIN}/**`, async (route) => {
-    const response = await forwardAsAlice(route, hub);
+    const response = await forwardAsAlice(route, hub, viewer);
     await route.fulfill({
       status: response.status,
       headers: Object.fromEntries(response.headers),

@@ -732,6 +732,9 @@ export class WorkDetail {
         h("h2", "", row.title ?? recordId(row)),
         mergeIdentity(row),
         mergeStanding(row, ready, state.now),
+        ready || !row.reason || unansweredMerge(row)
+          ? undefined
+          : reasonText(row.reason),
         this.#merge.root,
         ready ? mergeProof(row, approved) : undefined,
         ready && approved ? undefined : approval,

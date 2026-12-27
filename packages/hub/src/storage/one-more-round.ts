@@ -8,6 +8,7 @@
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
+import { once } from "./item-facts.ts";
 import { horizons } from "./measurement/periods.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { MAY_PROVE_UNSTARTED } from "./unstarted.ts";
@@ -27,8 +28,9 @@ export const asksOneMoreRound = (named: unknown): named is string =>
 
 const named = sql`json_extract(r.arguments,'$.args.expectedInboxId')`;
 /** A request for one more round that no stop has ended. */
-const standing = sql`r.p='work' AND r.action='retry' AND r.disposition IS NULL
+const asksRound = sql`r.p='work' AND r.action='retry'
   AND r.target LIKE 'pull:%' AND ${named} LIKE ${`${PREFIX}:%`}`;
+const standing = sql`${asksRound} AND r.disposition IS NULL`;
 
 /** When a person last asked for one of these rounds. Another head that the Hub
  * saw since then ends the request for good, and so does the end of the pull
@@ -59,6 +61,69 @@ export function askedOneMoreRoundAt(
         AND (c.head<>${headSha} OR c.state IN ('closed','merged')) LIMIT 1`,
   );
   return ended ? undefined : askedAtMs;
+}
+
+/** The newest request for one more round of each pull request. */
+interface AskedRound {
+  /** What it names: the commit and the newest attempt shown then. */
+  readonly named: string;
+  readonly attempt: number;
+  readonly atMs: number;
+  /** A stop ended it. */
+  readonly isStopped: boolean;
+}
+
+export const newestAskedRound = (
+  db: Queries,
+  workId: string,
+): AskedRound | undefined =>
+  once(
+    db,
+    ["asked-rounds"],
+    () =>
+      new Map(
+        db
+          .all<{
+            work: string;
+            named: string;
+            attempt: bigint | null;
+            at: bigint;
+            stopped: bigint;
+          }>(
+            sql`SELECT r.target AS work,${named} AS named,
+                CAST(json_extract(r.arguments,'$.attempt') AS INTEGER) AS attempt,
+                CAST(json_extract(r.arguments,'$.recordedAtMs') AS INTEGER) AS at,
+                r.disposition IS NOT NULL AS stopped
+              FROM control_request AS r WHERE ${asksRound} ORDER BY at,r.request_id`,
+          )
+          .map(({ work, named, attempt, at, stopped }) => [
+            work,
+            {
+              named,
+              attempt: Number(attempt ?? 0),
+              atMs: storedInteger(at, "one more round request time"),
+              isStopped: Number(stopped) === 1,
+            },
+          ]),
+      ),
+  ).get(workId);
+
+/** Where the one more round stands that a person asked for: it runs or ended,
+ * what it waits for first, or what came before it. With `waits` the decision
+ * says what it waits for. */
+export interface AskedRoundView {
+  readonly atMs: number;
+  readonly state:
+    | "started"
+    | "ended"
+    | "read"
+    | "machine"
+    | "other-attempt"
+    | "held"
+    | "waits"
+    | "not-needed"
+    | "new-commit"
+    | "stopped";
 }
 
 /** End each request that a stop now in force reaches, whoever placed it and

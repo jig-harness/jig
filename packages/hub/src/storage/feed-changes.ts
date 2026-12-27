@@ -7,6 +7,7 @@ import { sql } from "drizzle-orm/sql";
 import { READINESS_ATTEMPT } from "./readiness-attempt.ts";
 import { REPO_PROVIDER_POLICY } from "./repo-provider-policy.ts";
 import { REPAIR_PLACE_WAIT } from "./round-waits.ts";
+import { ROUND_HELD_BACK } from "./held-back.ts";
 import { STANDING_WAIT } from "./standing-waits.ts";
 import { ATTEMPT_CONTACT } from "./attempt-contact.ts";
 import { first, type Queries } from "./connection.ts";
@@ -110,6 +111,7 @@ const ROW_EVENTS: ReadonlySet<string> = new Set([
   "pull-settlement",
   "mergeability-attempt",
   REPAIR_PLACE_WAIT,
+  ROUND_HELD_BACK,
   STANDING_WAIT,
 ]);
 

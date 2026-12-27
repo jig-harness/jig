@@ -2675,6 +2675,10 @@ request and since when. A person whose grant allows `work.read` and
   a change from outside ends has no button: the failed check also fails on the
   base branch, it is outside the change, or a machine refused the head and base
   as moved. Any other card has it only while one more round could start.
+  Work and the pull request's pages say for a day what came of the press: the
+  round waits for a read or for a machine, has started or has ended, or what
+  came before it. Whoever may read the pull request sees it, also after a
+  reload.
 - **Stop here** stops the pull request. The Hub starts no more work on it and
   does not merge it. Work shows the stop, and a person releases it there. The
   release alone starts no round beyond the limits, also when somebody had asked
@@ -3021,6 +3025,25 @@ While Jig cannot read it, the round stays with Jig and nobody is told. When its
 reads have failed for ten minutes, Work says so and Health lists the pull
 request. The next full read decides, and a wait other than `evidence` that it
 finds unchanged since an hour or more before reaches a person at once.
+
+### What else can hold a repair round back
+
+| Reason | What ends it | Recovery |
+| --- | --- | --- |
+| `due` | A machine takes the round that is due | goes on |
+| `stop` | A person releases the stop in Work | a person |
+| `hold` | A person releases the hold in Work, or it ends by itself | goes on |
+| `hold-label` | A person takes the hold label off the pull request | a person |
+| `hold-policy` | A person repairs the hold labels in `.config/jig.yaml` | a person |
+| `other-base` | A person sets the old base branch of the pull request again | a person |
+
+What holds a round back for an hour or more, by this table or the one before,
+stands in Work and on the pull request's pages. One sentence says the reason,
+since when, and who can end it and how. The time counts from the read that first
+showed the reason, for one commit and one newest attempt, and it outlasts a
+restart. A hold or a stop is named so only where the pull request asks for
+something. A round that runs says that itself, and so does a pull request that
+Jig cannot read.
 
 ### The input of a failed run
 

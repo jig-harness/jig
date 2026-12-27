@@ -8,9 +8,14 @@ import { Database } from "bun:sqlite";
 import type { ViewerSnapshotReply } from "../../packages/protocol/src/contract/entry.ts";
 import type { PullReadinessFacts } from "../../packages/hub/src/core/pull-readiness.ts";
 import type { PushRuntimeConfig } from "../../packages/hub/src/push/runtime.ts";
+import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import { sourceItemOf } from "../../packages/hub/src/storage/index.ts";
 import type { LeaseRelease } from "../../packages/hub/src/storage/lease.ts";
-import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
+import {
+  enrollmentScratch,
+  ORIGIN,
+  type TestHub,
+} from "./hub-enrollment-fixture.ts";
 import {
   askSnapshot,
   enrollHost,
@@ -71,7 +76,11 @@ export async function snapshot(hub: TestHub) {
 }
 
 /** A pull request whose check stays red, on a Hub with one host. */
-export async function redPull(sendRaw?: PushRuntimeConfig["sendRaw"]) {
+export async function redPull(
+  sendRaw?: PushRuntimeConfig["sendRaw"],
+  /** Serves the dashboard from this folder, built with this digest. */
+  relay?: { readonly dir: string; readonly digest: string },
+) {
   const scratch = enrollmentScratch();
   const asked: string[] = [];
   const hub = await openWork(scratch, {
@@ -80,6 +89,12 @@ export async function redPull(sendRaw?: PushRuntimeConfig["sendRaw"]) {
         asked.push(`${repo}#${pull}${again ? " now" : ""}`);
       },
     },
+    ...(relay
+      ? {
+          relay: loadRelay(relay.dir, relay.digest),
+          dashboardOrigin: ORIGIN,
+        }
+      : {}),
     ...(sendRaw
       ? {
           push: {
@@ -234,8 +249,11 @@ export async function redPull(sendRaw?: PushRuntimeConfig["sendRaw"]) {
 }
 
 /** The same after two rounds that left the commit as it was. */
-export async function handedOff(summary?: string) {
-  const on = await redPull();
+export async function handedOff(
+  summary?: string,
+  relay?: Parameters<typeof redPull>[1],
+) {
+  const on = await redPull(undefined, relay);
   for (let round = 0; round < 2; round += 1) {
     await on.read();
     expect(await on.offer()).toMatchObject({ ok: true, changed: true });

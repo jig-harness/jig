@@ -10,6 +10,10 @@ import {
   ROUND_WAIT_EXPIRED,
   ROUND_WAITS,
 } from "../../packages/hub/src/adapters/viewer/attempt-facts.ts";
+import {
+  HELD_BACK,
+  HELD_BACK_LENGTH,
+} from "../../packages/hub/src/adapters/viewer/held-back-text.ts";
 import { createInboxItems } from "../../packages/hub/src/adapters/viewer/inbox-items.ts";
 import type { WaitReason } from "../../packages/hub/src/core/eligibility/index.ts";
 import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
@@ -75,6 +79,7 @@ function rowsAfter(lead: string): ReadonlyMap<string, readonly string[]> {
 const before = rowsAfter("These endings came before an agent started:");
 const after = rowsAfter("These came after its launch was recorded:");
 const roundWaits = rowsAfter("### What a repair round can wait for");
+const heldBack = rowsAfter("### What else can hold a repair round back");
 const pickupWaits = rowsAfter("### What a marked issue can wait for");
 
 /** The reasons with which a host gives back a lease on work. The other form of
@@ -126,6 +131,23 @@ test("every reason that a repair round does not start for is listed", () => {
   expect(withRecovery("an hour, then a person").sort()).toEqual(
     Object.keys(ROUND_WAIT_EXPIRED).sort(),
   );
+});
+
+test("everything that can hold a repair round back is listed and has its words", () => {
+  const since = "2026-12-27 10:12 UTC";
+  const listed = [...roundWaits.keys(), ...heldBack.keys()];
+  expect(Object.keys(HELD_BACK).sort()).toEqual(
+    listed.filter((reason) => reason !== "wait-expired").sort(),
+  );
+  const said = Object.values(HELD_BACK).flatMap((words) =>
+    [true, false].map((mayAsk) => words(since, mayAsk)),
+  );
+  for (const sentence of said) {
+    expect(sentence.toLowerCase()).toContain(`since ${since}`.toLowerCase());
+    expect(sentence).toMatch(/person|whoever|somebody|by itself/);
+    // The row has room for it beside what it says of its reads.
+    expect(sentence.length).toBeLessThanOrEqual(HELD_BACK_LENGTH);
+  }
 });
 
 /** Whether the Hub's own input can lead the evaluator to each reason. It names

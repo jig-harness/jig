@@ -4,7 +4,6 @@ import { reviewerHold } from "./reviewer-health.ts";
 // Scope: what the database knows of the repair rounds of one pull request that
 // the Hub's own work opened or that an owner handed over. A round is an attempt
 // on the pull request itself, so its attempt number is the number of the round.
-import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import type {
   PullReadinessFacts,
   ReviewPoint,
@@ -26,7 +25,6 @@ import {
 import { type SQL, sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { publisherBasePending } from "./base-mergeability.ts";
-import { blockingControls } from "./controls-in-force.ts";
 import { stageOfRound } from "./host-stages.ts";
 import type { RepairServing } from "./host-load.ts";
 import { holdsWork } from "./lapse.ts";
@@ -39,6 +37,7 @@ import {
   openedPullNumber,
   opensPull,
   opensPullInRepo,
+  type SharedPullOpenings,
 } from "./publication.ts";
 import {
   lastReadAtMs,
@@ -65,7 +64,20 @@ import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { RELEASED_BEFORE_START } from "./unstarted.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
-import { askedOneMoreRoundAt, oneMoreRoundId } from "./one-more-round.ts";
+import {
+  type HeldBack,
+  heldBackAt,
+  type Holding,
+  hasHoldLabel,
+  holdOf,
+  recordHeldBack,
+} from "./held-back.ts";
+import {
+  type AskedRoundView,
+  askedOneMoreRoundAt,
+  newestAskedRound,
+  oneMoreRoundId,
+} from "./one-more-round.ts";
 import {
   clearedConflict,
   observedPlaceWait,
@@ -73,6 +85,9 @@ import {
   roundWaitHandoff,
 } from "./round-waits.ts";
 import { recordStandingWait, standingHandoff } from "./standing-waits.ts";
+
+/** How long a row says what came of a request for one more round. */
+const DAY_MS = 86_400_000;
 
 /** An effect that may still act, or whose end only a person can say. */
 const UNSETTLED = sql.raw(
@@ -278,39 +293,6 @@ function openings(
   );
 }
 
-function isHeld(db: Queries, workId: string, nowMs: number) {
-  if (repoHoldLabels(db, pullRepositoryId(workId)) === null) return true;
-  const order = lacks(db, workId, "order")
-    ? undefined
-    : first<{ target: string }>(
-        db,
-        sql`SELECT target FROM work_order WHERE p='work' AND work_id=${workId}`,
-      );
-  const target = order?.target ?? workId;
-  return blockingControls(db, workId, target, nowMs).length > 0;
-}
-
-const hasHoldLabel = (
-  policy: PullReadinessFacts["policy"] | undefined,
-  labels: readonly string[],
-): boolean =>
-  policy != null && matchedHoldLabel(labels, policy.holdLabels) !== undefined;
-
-function isRoundHeld(
-  db: Queries,
-  workId: string,
-  nowMs: number,
-  judgment: ReturnType<typeof recordedVerdict>,
-  policy: PullReadinessFacts["policy"] | undefined,
-  labels: readonly string[],
-): boolean {
-  return (
-    isHeld(db, workId, nowMs) ||
-    (judgment?.reasons.includes("hold") ?? false) ||
-    hasHoldLabel(policy, labels)
-  );
-}
-
 /** Whether a round of this pull request began or acted after the last read of
  * it. What was read may then be what the round changed: the next one would
  * start from a head that Jig itself moved, or one that a push was just refused
@@ -432,7 +414,7 @@ type Standing = ReturnType<typeof roundWaitHandoff> & {
 function decideWithRequest(
   db: Queries,
   workId: string,
-  found: NonNullable<ReturnType<typeof roundOnFacts>>,
+  found: FoundRound,
   nowMs: number,
 ): Standing {
   const { ref, managed, facts, rounds, looks, decision: decided } = found;
@@ -536,18 +518,19 @@ function roundFactsOf(
     ...(unrelatedChecks.length ? { unrelatedChecks } : {}),
   }));
   let baseFailedChecks: ReturnType<typeof failedCommitChecks> | undefined;
+  const hold = holdOf(
+    db,
+    workId,
+    nowMs,
+    judgment,
+    readiness?.policy,
+    item.labels,
+  );
   const facts: RoundFacts = {
     pull,
     isOpen: item.state === "open",
     isDraft: item.isDraft === true,
-    held: isRoundHeld(
-      db,
-      workId,
-      nowMs,
-      judgment,
-      readiness?.policy,
-      item.labels,
-    ),
+    held: hold !== undefined,
     elsewhere: heldElsewhere(db, workId, item, nowMs, false),
     working:
       knownOfAny(db, works, "openAttempt") ??
@@ -567,7 +550,7 @@ function roundFactsOf(
     answered: answeredPoints(db, workId),
     rounds: bound,
   };
-  return { facts, read, bound };
+  return { facts, read, bound, hold };
 }
 
 function placeOfRound(
@@ -596,6 +579,7 @@ function placeOfRound(
 interface RoundStateOptions {
   readonly assumed?: Takeover;
   readonly openings?: readonly Opening[] | undefined;
+  readonly opened?: SharedPullOpenings | undefined;
   readonly served?: RepairServing | undefined;
 }
 
@@ -620,6 +604,73 @@ function roundOnFacts(
   return { ref, managed, rounds, counted, looks, ...found, decision };
 }
 
+type FoundRound = NonNullable<ReturnType<typeof roundOnFacts>>;
+
+/** The decision once a wait of it may have reached a person. A wait that only
+ * a change from outside ends takes no request for a round. */
+function standingOf(
+  db: Queries,
+  workId: string,
+  found: FoundRound,
+  nowMs: number,
+): Standing {
+  const { ref, managed, decision } = found;
+  const expired = standingHandoff(db, ref, managed.pull, decision, nowMs);
+  return expired
+    ? { decision: expired }
+    : decideWithRequest(db, workId, found, nowMs);
+}
+
+/** What holds a round back by this decision. */
+function holdingOf(
+  db: Queries,
+  { ref, facts, rounds, hold }: FoundRound,
+  { decision, since, waitSinceMs }: Standing,
+): Holding | undefined {
+  if (!facts.isOpen) return undefined;
+  const at = {
+    headSha: facts.pull.headSha,
+    attempt: newestAttemptOf(rounds),
+  };
+  if (hold) {
+    const free = decideRound(db, ref, { ...facts, held: false }, rounds);
+    if (free.kind === "none") return undefined;
+    const isUnread = free.kind === "wait" && free.reason === "evidence";
+    return { ...at, reason: hold, ...(isUnread ? { isUnread } : {}) };
+  }
+  if (decision.kind === "none") return undefined;
+  if (decision.kind === "round") return { ...at, reason: "due" };
+  return decision.reason === "wait-expired"
+    ? {
+        ...at,
+        reason: decision.waitingFor,
+        sinceMs: waitSinceMs ?? decision.deadlineAtMs - REPAIR_READ_BOUND_MS,
+      }
+    : { ...at, reason: decision.reason, sinceMs: since };
+}
+
+/** What holds the rounds back of a pull request that now targets another base
+ * branch than the one it was opened or taken over for. */
+function otherBase(
+  db: Queries,
+  workId: string,
+  ref: SourceItemRef,
+  opened?: SharedPullOpenings,
+): Holding | undefined {
+  const item = sourceItemOperations(db).sourceItem(ref.partition, ref.item);
+  const base = item?.approval?.baseRef;
+  return item?.state === "open" &&
+    item.headSha &&
+    base &&
+    !matchesOpeningBase(db, ref, base, opened)
+    ? {
+        reason: "other-base",
+        headSha: item.headSha,
+        attempt: newestAttemptOf(earlierRounds(db, workId)),
+      }
+    : undefined;
+}
+
 /** Where the rounds of a pull request stand, or undefined when it is not one
  * that this Hub looks after. With `assumed`, as if it had been taken over. */
 export function roundState(
@@ -629,15 +680,18 @@ export function roundState(
   options: RoundStateOptions = {},
 ) {
   const found = roundOnFacts(db, workId, nowMs, options);
-  if (!found) return undefined;
-  const { served } = options;
+  return found && stateOfRounds(db, workId, nowMs, options, found);
+}
+
+function stateOfRounds(
+  db: Queries,
+  workId: string,
+  nowMs: number,
+  { served }: RoundStateOptions,
+  found: FoundRound,
+  waiting = standingOf(db, workId, found, nowMs),
+) {
   const { ref, managed, rounds, counted, facts, read, bound } = found;
-  const { pull } = managed;
-  const expired = standingHandoff(db, ref, pull, found.decision, nowMs);
-  // A wait that only a change from outside ends takes no request for a round.
-  const waiting: Standing = expired
-    ? { decision: expired }
-    : decideWithRequest(db, workId, found, nowMs);
   const { decision, since, ...asks } = waiting;
   const task = counted.at(-1)?.round.task;
   const newest = task && { task, number: roundsLike(task, bound) };
@@ -681,9 +735,16 @@ export function observePlaceAfterRead(
 ): void {
   const workId = workIdOf(ref);
   if (!workId) return;
-  recordStandingWait(db, ref, roundOnFacts(db, workId, nowMs), nowMs);
+  const found = roundOnFacts(db, workId, nowMs);
+  recordStandingWait(db, ref, found, nowMs);
+  const waiting = found && standingOf(db, workId, found, nowMs);
+  const holding =
+    found && waiting
+      ? holdingOf(db, found, waiting)
+      : otherBase(db, workId, ref);
+  recordHeldBack(db, ref, holding, nowMs);
   if (!takeoverOf(db, ref)) return;
-  const state = roundState(db, workId, nowMs);
+  const state = found && stateOfRounds(db, workId, nowMs, {}, found, waiting);
   recordPlaceWait(db, ref, state?.waitToRecord ?? null, nowMs);
 }
 
@@ -699,10 +760,63 @@ export interface RoundView {
   readonly reviewExpiresAtMs?: number;
   /** Why a taken-over pull request holds one of the bounded repair places. */
   readonly place?: RepairPlace;
+  readonly asked?: AskedRoundView;
   /** What the newest of them does, and its number among those of its kind. */
   readonly newest?: {
     readonly task: DriveRound["task"];
     readonly number: number;
+  };
+}
+
+export interface PullRounds {
+  /** Only for a pull request that the Hub's own work opened. */
+  readonly repair?: RoundView;
+  /** What has held its next repair round back for an hour or more. */
+  readonly heldBack?: HeldBack;
+}
+
+/** What keeps a request for one more round of the present commit waiting. */
+function waitingRequest(
+  db: Queries,
+  { managed, facts, hold }: FoundRound,
+  { decision }: Standing,
+  askedAtMs: number,
+): AskedRoundView["state"] {
+  if (hold) return "held";
+  if (facts.working) return "other-attempt";
+  if (lastReadAtMs(db, managed.item) <= askedAtMs) return "read";
+  if (decision.kind === "round") return "machine";
+  return decision.kind === "none" ? "not-needed" : "waits";
+}
+
+/** What came of the newest request for one more round, for a day. */
+function askedRoundOf(
+  db: Queries,
+  workId: string,
+  found: FoundRound,
+  waiting: Standing,
+  nowMs: number,
+): AskedRoundView | undefined {
+  const { facts, rounds } = found;
+  const asked = newestAskedRound(db, workId);
+  if (!asked || !facts.isOpen || nowMs - asked.atMs >= DAY_MS) return undefined;
+  const { atMs } = asked;
+  const isFor = (headSha: string) =>
+    asked.named === oneMoreRoundId(workId, headSha, asked.attempt);
+  const first = rounds.find(
+    ({ attempt, releasedBeforeStart }) =>
+      attempt > asked.attempt && !releasedBeforeStart,
+  );
+  if (first && isFor(first.round.headSha))
+    return first === rounds.at(-1)
+      ? { atMs, state: facts.working ? "started" : "ended" }
+      : undefined;
+  if (asked.isStopped) return { atMs, state: "stopped" };
+  return {
+    atMs,
+    state: isFor(facts.pull.headSha)
+      ? waitingRequest(db, found, waiting, atMs)
+      : "new-commit",
   };
 }
 
@@ -716,24 +830,38 @@ export function roundView(
   newest:
     | { readonly attempt: { number: number; terminal: unknown } }
     | undefined,
-): RoundView | undefined {
-  const state = roundState(db, workId, nowMs, options);
-  if (state) {
+): PullRounds {
+  const found = roundOnFacts(db, workId, nowMs, options);
+  if (found) {
+    const waiting = standingOf(db, workId, found, nowMs);
     const {
-      ref: _ref,
+      ref,
       waitToRecord: _waitToRecord,
       newestAttempt: _newestAttempt,
       ...view
-    } = state;
-    return view;
+    } = stateOfRounds(db, workId, nowMs, options, found, waiting);
+    const heldBack = heldBackAt(db, ref, holdingOf(db, found, waiting), nowMs);
+    const asked = askedRoundOf(db, workId, found, waiting, nowMs);
+    return {
+      repair: { ...view, ...(asked ? { asked } : {}) },
+      ...(heldBack ? { heldBack } : {}),
+    };
   }
-  return newest?.attempt.terminal === null && takeoverOfWork(db, workId)
-    ? {
-        rounds: newest.attempt.number,
-        decision: { kind: "wait", reason: "working" },
-        place: "attempt",
-      }
-    : undefined;
+  if (newest?.attempt.terminal === null)
+    return takeoverOfWork(db, workId)
+      ? {
+          repair: {
+            rounds: newest.attempt.number,
+            decision: { kind: "wait", reason: "working" },
+            place: "attempt",
+          },
+        }
+      : {};
+  const ref = workId.startsWith("pull:") ? sourceItemOf(workId) : undefined;
+  const heldBack =
+    ref &&
+    heldBackAt(db, ref, otherBase(db, workId, ref, options.opened), nowMs);
+  return heldBack ? { heldBack } : {};
 }
 
 /** Whether the earlier line keeps the Hub from a pull request that was taken

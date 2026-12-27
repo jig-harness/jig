@@ -83,6 +83,7 @@ export interface RawPullOptions {
   readonly head?: string | null;
   readonly headTip?: string | null;
   readonly baseTip?: string | null;
+  readonly baseName?: string;
   readonly comparedBase?: string | null;
   readonly comparedHead?: string | null;
   readonly includePotentialMerge?: boolean;
@@ -103,6 +104,7 @@ export function rawPull(options: RawPullOptions = {}) {
     head = HEAD,
     headTip = head,
     baseTip = BASE_1,
+    baseName = "main",
     comparedBase = BASE_0,
     comparedHead = head,
     includePotentialMerge = true,
@@ -132,7 +134,7 @@ export function rawPull(options: RawPullOptions = {}) {
     headRefName: "change",
     headRepository: { databaseId: "repository" },
     baseRefOid: comparedBase,
-    baseRefName: "main",
+    baseRefName: baseName,
     baseRef: baseTip === null ? null : { target: { oid: baseTip } },
     ...(includePotentialMerge
       ? { potentialMergeCommit: { parents: { nodes: parents } } }

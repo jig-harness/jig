@@ -56,3 +56,6 @@
 .round-spark { width: 72%; max-width: 95px; margin-inline-start: 5px; vertical-align: middle; }
 .round-bar { fill: var(--accent); opacity: 0.78; }
 .round-bar.zero { opacity: 0.3; }
+:is(.merge-id, .merge-origin) + .reason {
+  margin-block: 10px;
+}

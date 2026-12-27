@@ -191,11 +191,11 @@ export const ROUND_WAIT_EXPIRED: Record<RepairReadWait | StandingWait, string> =
   };
 
 /** Why a pull request gets no repair round now, although something asks for
- * one. */
-export function repairText({ repair }: WorkItem): string[] {
+ * one. `isSaid` leaves that out where another sentence says it. */
+export function repairText({ repair }: WorkItem, isSaid = false): string[] {
   const decision = repair?.decision;
   const text =
-    decision && "reason" in decision
+    !isSaid && decision && "reason" in decision
       ? decision.reason === "wait-expired"
         ? `${ROUND_WAIT_EXPIRED[decision.waitingFor]}, so a person takes over.`
         : ROUND_WAITS[decision.reason]
@@ -212,6 +212,9 @@ export function repairText({ repair }: WorkItem): string[] {
 
 export const time = (atMs: number) =>
   Temporal.Instant.fromEpochMilliseconds(atMs).toString();
+
+export const minute = (atMs: number) =>
+  `${time(atMs).slice(0, 16).replace("T", " ")} UTC`;
 
 type GapReason = NonNullable<WorkItem["failedRead"]>["reason"];
 const READ_FAILURES: Partial<Record<GapReason, string>> = {
