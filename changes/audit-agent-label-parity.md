@@ -2,10 +2,12 @@
 release: patch
 ---
 
-### Fixed
+### Added
 
-- The `/jig:audit` configuration check (`config-fit`) now reports mismatches
-  between `do_item.agents.labels` and `do_item.agents.catalog` and the label
-  taxonomy's agent family (`agent:` labels): a routing entry naming a label
-  the taxonomy lacks, a catalog agent whose label the taxonomy lacks, and a
-  taxonomy agent label with no `do_item.agents.labels` entry.
+- The `/jig:audit` configuration check (`config-fit`) compares
+  `do_item.agents.labels` with the label taxonomy and reports differences as
+  `taxonomy:do_item.agents.labels`: a routed label the taxonomy does not
+  define and, where the routing uses the taxonomy's `agent:` labels, one of
+  them that neither `do_item.agents.labels` nor
+  `do_item.agents.codearea_areas` routes. Labels compare as routing compares
+  them, ignoring case and surrounding white space.

@@ -28,6 +28,7 @@ import {
   FACETS,
   type Facet,
 } from "../../../../../../plugin/shared/tracker/port.ts";
+import { fold } from "../../../../../../plugin/shared/tracker/facets/values.ts";
 import { load } from "../../../../../../plugin/shared/yaml.ts";
 import {
   taxonomyAt,
@@ -384,70 +385,79 @@ function typeCopyFindings(
   ];
 }
 
+/** The taxonomy with every label folded, to compare as the rule matchers compare labels. */
+function foldedTaxonomy(taxonomy: Taxonomy): Taxonomy {
+  const folded = (labels: Set<string>) => new Set([...labels].map(fold));
+  return {
+    ...taxonomy,
+    types: folded(taxonomy.types),
+    flags: folded(taxonomy.flags),
+    labels: folded(taxonomy.labels),
+    groupLabels: folded(taxonomy.groupLabels),
+    categories: taxonomy.categories.map((c) => ({
+      ...c,
+      prefix: c.prefix.toLowerCase(),
+      labels: c.labels.map(fold),
+      open: c.open && new RegExp(c.open.source, "i"),
+    })),
+  };
+}
+
 /**
- * Parity between the routing that maps issue labels to agents
- * (`do_item.agents.labels`) and the taxonomy's agent family (the category
- * whose prefix is `agent:`, else the one whose id is `agent`).
+ * The labels `do_item.agents.labels` routes to agents, against the taxonomy.
  *
- * A routing key the taxonomy does not declare in that family can never be
- * carried by an issue it files; a label of the family left out of
- * `do_item.agents.labels` routes nothing to its agent; and an agent named in
- * `do_item.agents.catalog` must have its `<prefix><name>` label declared in
- * the family. Each mismatch names the side that lacks the label.
+ * A key may be any tracker label, so it passes when the taxonomy defines it
+ * anywhere. The reverse is asked only of a repository that routes by the
+ * taxonomy's agent family (the category whose prefix is `agent:`, else the
+ * one whose id is `agent`), which a key carrying the family's prefix shows:
+ * each closed label of the family must then be routed, here or to an area by
+ * `do_item.agents.codearea_areas`. Labels compare as routing compares them,
+ * ignoring case and surrounding white space.
+ *
+ * `do_item.agents.catalog` is not checked: its keys are the change-area
+ * catalog's `agent` values, not labels. A field of the wrong shape is the
+ * schema check's to report.
  */
 function agentLabelFindings(
   config: Record<string, unknown>,
   taxonomy: Taxonomy,
   path: string,
 ): Finding[] {
-  const family =
-    taxonomy.categories.find((c) => c.prefix === "agent:") ??
-    taxonomy.categories.find((c) => c.id === "agent");
-  const rawLabels = at(config, "do_item.agents.labels");
-  const rawCatalog = at(config, "do_item.agents.catalog");
-  const configured = isMapping(rawLabels) ? Object.keys(rawLabels) : [];
-  const catalog = isMapping(rawCatalog) ? Object.keys(rawCatalog) : [];
-  if (family === undefined && configured.length === 0 && catalog.length === 0)
-    return [];
-  const prefix = family?.prefix ?? "agent:";
-  const inFamily = (label: string) => {
-    if (family === undefined) return false;
-    if (family.labels.includes(label)) return true;
-    if (!label.startsWith(prefix)) return false;
-    const slug = label.slice(prefix.length);
-    return slug !== "" && (family.open?.test(slug) ?? false);
+  const keys = (field: string) => {
+    const value = at(config, field);
+    return isMapping(value) ? Object.keys(value) : [];
   };
-  const findings: Finding[] = [];
-  const onlyConfig = configured.filter((label) => !inFamily(label));
-  const onlyTaxonomy = (family?.labels ?? []).filter(
-    (label) => !configured.includes(label),
+  const configured = keys("do_item.agents.labels");
+  const vocabulary = foldedTaxonomy(taxonomy);
+  const undeclared = configured.filter(
+    (label) => !defined(fold(label), vocabulary),
   );
-  if (onlyConfig.length || onlyTaxonomy.length) {
-    const sides = [
-      onlyConfig.length ? `not in ${path}: ${onlyConfig.join(", ")}` : "",
-      onlyTaxonomy.length
-        ? `missing from do_item.agents.labels: ${onlyTaxonomy.join(", ")}`
-        : "",
-    ].filter(Boolean);
-    findings.push({
+  const family =
+    taxonomy.categories.find((c) => fold(c.prefix) === "agent:") ??
+    taxonomy.categories.find((c) => fold(c.id) === "agent");
+  const routesByFamily =
+    family !== undefined &&
+    configured.some((label) => fold(label).startsWith(fold(family.prefix)));
+  const routed = new Set(
+    [...configured, ...keys("do_item.agents.codearea_areas")].map(fold),
+  );
+  const unrouted = routesByFamily
+    ? family.labels.filter((label) => !routed.has(fold(label)))
+    : [];
+  if (!undeclared.length && !unrouted.length) return [];
+  const sides = [
+    undeclared.length ? `not in ${path}: ${undeclared.join(", ")}` : "",
+    unrouted.length
+      ? `agent labels missing from do_item.agents.labels: ${unrouted.join(", ")}`
+      : "",
+  ].filter(Boolean);
+  return [
+    {
       id: "taxonomy:do_item.agents.labels",
       severity: "warning",
-      message: `do_item.agents.labels differs from the agent labels in ${path} (${sides.join("; ")})`,
-    });
-  }
-  const unknownCatalog = catalog
-    .map((key) => ({
-      key,
-      label: key.startsWith(prefix) ? key : `${prefix}${key}`,
-    }))
-    .filter(({ label }) => !inFamily(label));
-  if (unknownCatalog.length)
-    findings.push({
-      id: "taxonomy:do_item.agents.catalog",
-      severity: "warning",
-      message: `do_item.agents.catalog names ${unknownCatalog.map((c) => c.key).join(", ")}, whose agent labels ${unknownCatalog.map((c) => c.label).join(", ")} ${path} does not declare`,
-    });
-  return findings;
+      message: `do_item.agents.labels differs from the labels in ${path} (${sides.join("; ")})`,
+    },
+  ];
 }
 
 /** Exact field-store match for a configured Jira `field_labels` key (no case-folding). */

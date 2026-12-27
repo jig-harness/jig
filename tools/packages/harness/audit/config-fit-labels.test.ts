@@ -244,113 +244,118 @@ categories:
 });
 
 describe("agent routing labels against the label taxonomy", () => {
-  const taxonomy = `version: 1
+  const base = `version: 1
 types:
   - id: feature
 statuses:
   - id: todo
-categories:
-  - id: agent
+`;
+  const agentFamily = `  - id: agent
     prefix: "agent:"
     labels:
       - id: backend
       - id: frontend
       - id: devops
 `;
-  const matchingConfig = `do_item:
-  agents:
-    catalog:
-      backend: Backend Agent
-      frontend: Frontend Agent
+  const areaFamily = `  - id: area
+    prefix: "area:"
     labels:
-      agent:backend: Backend Agent
-      agent:frontend: Frontend Agent
+      - id: web
 `;
-  const agentIds = (files: Record<string, string>) =>
-    ids(fit(files).report).filter((id) => id.startsWith("taxonomy:do_item"));
+  const taxonomy = `${base}categories:\n${agentFamily}${areaFamily}`;
+  const agents = (fields: Record<string, Record<string, string>>) =>
+    JSON.stringify({ do_item: { agents: fields } });
+  /** The message of each finding about `do_item`, by id. */
+  const findings = (config: string, labels = taxonomy) =>
+    Object.fromEntries(
+      fit({ ".config/jig.yaml": config, "label-taxonomy.yaml": labels })
+        .report.findings.filter((f) => f.id.startsWith("taxonomy:do_item"))
+        .map((f) => [f.id, f.message]),
+    );
+  const differs = (sides: string) => ({
+    "taxonomy:do_item.agents.labels": `do_item.agents.labels differs from the labels in label-taxonomy.yaml (${sides})`,
+  });
+  const allRouted = {
+    "agent:backend": "backend-dev",
+    "agent:frontend": "frontend-dev",
+    "agent:devops": "ops",
+  };
 
-  test("a configuration matching the taxonomy reports nothing", () => {
+  test("routing every agent label reports nothing", () => {
+    expect(findings(agents({ labels: allRouted }))).toEqual({});
+  });
+
+  test("labels compare as routing does, ignoring case and surrounding space", () => {
+    const labels = {
+      "Agent:Backend": "backend-dev",
+      " agent:frontend ": "frontend-dev",
+      "AGENT:DEVOPS": "ops",
+      "Area:Web": "frontend-dev",
+      Feature: "backend-dev",
+    };
+    expect(findings(agents({ labels }))).toEqual({});
+  });
+
+  test("any label the taxonomy defines may route, with or without an agent family", () => {
+    const labels = { feature: "backend-dev", "area:web": "frontend-dev" };
+    expect(findings(agents({ labels }))).toEqual({});
     expect(
-      agentIds({
-        ".config/jig.yaml": `${matchingConfig}      agent:devops: DevOps Agent\n`,
-        "label-taxonomy.yaml": taxonomy,
-      }),
-    ).toEqual([]);
+      findings(agents({ labels }), `${base}categories:\n${areaFamily}`),
+    ).toEqual({});
   });
 
-  test("a taxonomy agent label with no routing entry is reported, naming the missing side", () => {
-    const report = fit({
-      ".config/jig.yaml": matchingConfig,
-      "label-taxonomy.yaml": taxonomy,
-    }).report;
-    const message =
-      report.findings.find((f) => f.id === "taxonomy:do_item.agents.labels")
-        ?.message ?? "";
-    expect(message).toContain(
-      "missing from do_item.agents.labels: agent:devops",
+  test("a routing label the taxonomy lacks is reported, with or without an agent family", () => {
+    const labels = { ...allRouted, "agent:docs": "writer", frontend: "web" };
+    expect(findings(agents({ labels }))).toEqual(
+      differs("not in label-taxonomy.yaml: agent:docs, frontend"),
     );
-    expect(message).toContain("label-taxonomy.yaml");
-  });
-
-  test("a routing entry naming a label the taxonomy lacks is reported, naming both sides", () => {
-    const report = fit({
-      ".config/jig.yaml": `${matchingConfig}      agent:docs: Documentation Agent\n`,
-      "label-taxonomy.yaml": taxonomy,
-    }).report;
-    const message =
-      report.findings.find((f) => f.id === "taxonomy:do_item.agents.labels")
-        ?.message ?? "";
-    expect(message).toContain("not in label-taxonomy.yaml: agent:docs");
-    expect(message).toContain(
-      "missing from do_item.agents.labels: agent:devops",
+    expect(findings(agents({ labels: { frontend: "web" } }), base)).toEqual(
+      differs("not in label-taxonomy.yaml: frontend"),
     );
   });
 
-  test("a catalog agent whose label the taxonomy lacks is reported", () => {
-    const report = fit({
-      ".config/jig.yaml": `do_item:
-  agents:
-    catalog:
-      docs: Documentation Agent
-    labels:
-      agent:backend: Backend Agent
-      agent:frontend: Frontend Agent
-      agent:devops: DevOps Agent
-`,
-      "label-taxonomy.yaml": taxonomy,
-    }).report;
-    const message =
-      report.findings.find((f) => f.id === "taxonomy:do_item.agents.catalog")
-        ?.message ?? "";
-    expect(message).toContain("docs");
-    expect(message).toContain("agent:docs");
-    expect(message).toContain("label-taxonomy.yaml");
+  test("an unrouted agent label is reported where others of its family are routed", () => {
+    const labels = { "agent:backend": "backend-dev", "agent:docs": "writer" };
+    expect(findings(agents({ labels }))).toEqual(
+      differs(
+        "not in label-taxonomy.yaml: agent:docs; agent labels missing from do_item.agents.labels: agent:frontend, agent:devops",
+      ),
+    );
   });
 
-  test("an open agent category accepts a matching configured label", () => {
-    const openTaxonomy = `version: 1
-types:
-  - id: feature
-statuses:
-  - id: todo
-categories:
+  test("an agent label mapped to a change area is routed", () => {
+    const labels = {
+      "agent:backend": "backend-dev",
+      "agent:frontend": "frontend-dev",
+    };
+    expect(
+      findings(
+        agents({ labels, codearea_areas: { "Agent:DevOps": "platform" } }),
+      ),
+    ).toEqual({});
+  });
+
+  test("a repository that routes by no agent label reports nothing", () => {
+    expect(findings("do_item: {}\n")).toEqual({});
+    expect(findings(agents({ codearea_areas: { "area:web": "web" } }))).toEqual(
+      {},
+    );
+  });
+
+  test("catalog keys are change-area agent names, not labels", () => {
+    const catalog = { api: "backend-dev", "agent:api": "backend-dev" };
+    expect(findings(agents({ catalog }))).toEqual({});
+  });
+
+  test("an open agent category accepts only a label its pattern matches", () => {
+    const open = `${base}categories:
   - id: agent
     prefix: "agent:"
     open: "[a-z]+"
-    labels:
-      - id: backend
 `;
-    const report = fit({
-      ".config/jig.yaml": `do_item:
-  agents:
-    labels:
-      agent:backend: Backend Agent
-      agent:custom: Custom Agent
-`,
-      "label-taxonomy.yaml": openTaxonomy,
-    }).report;
-    expect(
-      report.findings.filter((f) => f.id.startsWith("taxonomy:do_item")),
-    ).toEqual([]);
+    const labels = { "agent:custom": "custom", "agent:v2": "custom" };
+    expect(findings(agents({ labels }), open)).toEqual(
+      differs("not in label-taxonomy.yaml: agent:v2"),
+    );
   });
 });

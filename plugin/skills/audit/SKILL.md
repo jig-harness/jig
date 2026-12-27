@@ -112,18 +112,19 @@ limits the pool (one estimate request each; the transport may resend one after a
 `unchecked:issue_tracker.pool_scope`, naming the bound), recent integration-branch commit subjects that do not follow
 `pull_requests.title_pattern` (an inference about pull request titles that holds
 for squash merges; merge or rebase merging leaves other subjects), a base `pull_requests.base_rules`
-names that the repository lacks, declared values the
-repository contradicts, tracker labels that the label taxonomy
-(`issue_tracker.taxonomy`, or `label-taxonomy.yaml` when that is unset) does
-not define, a `review.taxonomy.types` that differs from that taxonomy
-(`taxonomy:<field>`), `do_item.agents.labels` or `do_item.agents.catalog` out of parity with its agent labels, a repository that keeps issue facets on its tracker and runs no weekly sweep for issues filed without them
-(`suggestion:issue_tracker.sweep`), a comment-only scheduled sweep without
-`--position <file>` to reach issues past the read cap
+names that the repository lacks, declared values the repository contradicts, tracker
+labels that the label taxonomy (`issue_tracker.taxonomy`, or `label-taxonomy.yaml`
+when that is unset) does not define, a `review.taxonomy.types` that differs from
+that taxonomy, a label `do_item.agents.labels` routes that it does not define, or an
+`agent:` label of its left unrouted where others are routed (`taxonomy:<field>`), a
+repository that keeps issue facets on its tracker and runs no weekly sweep for
+issues filed without them (`suggestion:issue_tracker.sweep`), a comment-only
+scheduled sweep without `--position <file>` to reach issues past the read cap
 (`suggestion:issue_tracker.sweep.position`), workflow steps that open pull requests
-(`peter-evans/create-pull-request`, `gh pr create`) without an `automation:`
-label (`suggestion:automation-labels`), and settings its shape suggests. Each finding has an id
-(`config/<id>`). Exit 1 means at least one error; it is a finding, not a reason
-to stop. Without network access or `gh`, add `--offline`; the forge and
+(`peter-evans/create-pull-request`, `gh pr create`) without an `automation:` label
+(`suggestion:automation-labels`), and settings its shape suggests. Each finding has
+an id (`config/<id>`). Exit 1 means at least one error; it is a finding, not a
+reason to stop. Without network access or `gh`, add `--offline`; the forge and
 tracker questions are then reported as unchecked, never as passing.
 
 It judges the repository's file alone: the user file (`~/.jig/jig.yaml`) and
