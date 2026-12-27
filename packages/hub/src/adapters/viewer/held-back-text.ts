@@ -52,6 +52,8 @@ export const HELD_BACK: Readonly<
     `Machines find this held or closed on GitHub, but Jig does not; since ${since} a person has to push a commit.`,
   due: (since) =>
     `A repair round is due since ${since}; whoever runs the machines has to free or connect one for it.`,
+  "machines-outdated": (since) =>
+    `Every machine has needed an update for this conflict since ${since}; whoever runs one has to install it.`,
   stop: (since) =>
     `A stop has held the next repair round back since ${since}; a person can release it in Work.`,
   hold: (since) =>
@@ -75,17 +77,42 @@ const ASKED: Readonly<Record<AskedRoundView["state"], string>> = {
   "not-needed":
     "is not needed: Jig read the pull request again and found nothing to repair",
   "new-commit": "did not start, because a new commit came first",
+  unstarted: "ended without a start",
   stopped: "did not start, because a stop came first",
 };
 
 /** Where the one more round stands that a person asked for. */
 export function askedRoundText({ repair }: WorkItem): string[] {
   const asked = repair?.asked;
-  return asked
-    ? [
-        `One more round, asked for at ${minute(asked.atMs)}, ${ASKED[asked.state]}.`,
-      ]
-    : [];
+  if (!asked) return [];
+  const again =
+    asked.state === "unstarted" && repair.oneMoreRound !== undefined
+      ? "; a person can ask again"
+      : "";
+  return [
+    `One more round, asked for at ${minute(asked.atMs)}, ${ASKED[asked.state]}${again}.`,
+  ];
+}
+
+/** Why no machine may take the work now, where its order says so. */
+const refusalOf = ({ attempt, offeredUntilMs, order }: WorkItem) =>
+  attempt?.terminal !== null && offeredUntilMs === undefined
+    ? order?.baseRefusal
+    : undefined;
+
+/** The same for a round that is due. What holds it back then is this and no
+ * missing machine. */
+function heldBackCause(work: WorkItem): string | undefined {
+  const { heldBack, repair } = work;
+  const isDue =
+    heldBack?.reason === "due" || heldBack?.reason === "machines-outdated";
+  return isDue && repair?.asked?.state !== "read" ? refusalOf(work) : undefined;
+}
+
+/** The refusal by itself, unless it stands with what holds the round back. */
+export function refusalText(work: WorkItem): string[] {
+  const refusal = heldBackCause(work) ? undefined : refusalOf(work);
+  return refusal ? [refusal] : [];
 }
 
 /** What has held the next round back for an hour or more. The line of an
@@ -100,6 +127,8 @@ export function heldBackText(work: WorkItem, nowMs: number): string[] {
   )
     return [];
   const { reason, sinceMs } = heldBack;
+  const cause = heldBackCause(work);
+  if (cause) return [`${cause} Repairs have waited since ${minute(sinceMs)}.`];
   return [
     HELD_BACK[reason](minute(sinceMs), repair?.oneMoreRound !== undefined),
   ];

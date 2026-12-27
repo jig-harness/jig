@@ -63,7 +63,7 @@ export function askedOneMoreRoundAt(
   return ended ? undefined : askedAtMs;
 }
 
-/** The newest request for one more round of each pull request. */
+/** The newest request for one more round of a pull request. */
 interface AskedRound {
   /** What it names: the commit and the newest attempt shown then. */
   readonly named: string;
@@ -94,7 +94,8 @@ export const newestAskedRound = (
                 CAST(json_extract(r.arguments,'$.attempt') AS INTEGER) AS attempt,
                 CAST(json_extract(r.arguments,'$.recordedAtMs') AS INTEGER) AS at,
                 r.disposition IS NOT NULL AS stopped
-              FROM control_request AS r WHERE ${asksRound} ORDER BY at,r.request_id`,
+              FROM control_request AS r WHERE ${asksRound}
+              ${db.pinned ? sql`` : sql`AND r.target=${workId}`} ORDER BY at,r.request_id`,
           )
           .map(({ work, named, attempt, at, stopped }) => [
             work,
@@ -110,7 +111,8 @@ export const newestAskedRound = (
 
 /** Where the one more round stands that a person asked for: it runs or ended,
  * what it waits for first, or what came before it. With `waits` the decision
- * says what it waits for. */
+ * says what it waits for. With `unstarted` it ended, and only another request
+ * starts one. */
 export interface AskedRoundView {
   readonly atMs: number;
   readonly state:
@@ -123,6 +125,7 @@ export interface AskedRoundView {
     | "waits"
     | "not-needed"
     | "new-commit"
+    | "unstarted"
     | "stopped";
 }
 

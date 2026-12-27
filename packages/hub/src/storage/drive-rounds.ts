@@ -406,6 +406,24 @@ type Standing = ReturnType<typeof roundWaitHandoff> & {
   readonly waitSinceMs?: number;
 };
 
+/** When a person asked for the one more round that still stands. */
+const standingRequestAt = (
+  db: Queries,
+  workId: string,
+  { ref, facts, rounds }: FoundRound,
+  nowMs: number,
+): number | undefined =>
+  askedOneMoreRoundAt(
+    db,
+    ref,
+    workId,
+    facts.pull.headSha,
+    attemptsAskedAfter(rounds).map((attempt) =>
+      oneMoreRoundId(workId, facts.pull.headSha, attempt),
+    ),
+    nowMs,
+  );
+
 /** The decision, and what a request for one more round names where a person can
  * ask for one: the rounds stopped, and one more could start. Such a request
  * waits for a read of the pull request that began after it. While reads fail no
@@ -423,16 +441,7 @@ function decideWithRequest(
   const { decision, since } = standing;
   if (decision.kind !== "person") return standing;
   const oneMoreRound = oneMoreRoundId(workId, headSha, newestAttemptOf(rounds));
-  const askedAtMs = askedOneMoreRoundAt(
-    db,
-    ref,
-    workId,
-    headSha,
-    attemptsAskedAfter(rounds).map((attempt) =>
-      oneMoreRoundId(workId, headSha, attempt),
-    ),
-    nowMs,
-  );
+  const askedAtMs = standingRequestAt(db, workId, found, nowMs);
   const readByMs =
     askedAtMs === undefined ? 0 : askedAtMs + REPAIR_READ_BOUND_MS;
   if (decision.reason === "wait-expired")
@@ -481,6 +490,18 @@ const withoutEarlier = ({
   ...tip
 }: PullReadinessFacts): PullReadinessFacts => tip;
 
+/** Where no host looks whether an older conflict is real, it says nothing. A
+ * conflict round would be due if one looked. */
+function afterLook(
+  current: PullReadinessFacts | undefined,
+  isConflict: boolean,
+  looks: () => boolean,
+) {
+  return current?.earlierComparison && isConflict && !looks()
+    ? { readiness: withoutEarlier(current), awaitsLook: !!current.policy }
+    : { readiness: current, awaitsLook: false };
+}
+
 function roundFactsOf(
   db: Queries,
   workId: string,
@@ -508,11 +529,11 @@ function roundFactsOf(
   const current = read ? reviewEvidenceAt(read, nowMs) : undefined;
   const compared = conflictBase(current, pull.baseSha);
   const cleared = clearedConflict(db, workId, headSha, compared);
-  // Where no host looks whether an older conflict is real, it says nothing.
-  const readiness =
-    current?.earlierComparison && compared && !cleared && !looks()
-      ? withoutEarlier(current)
-      : current;
+  const { readiness, awaitsLook } = afterLook(
+    current,
+    !!compared && !cleared,
+    looks,
+  );
   const bound = counted.map(({ round, unrelatedChecks }) => ({
     ...round,
     ...(unrelatedChecks.length ? { unrelatedChecks } : {}),
@@ -550,7 +571,7 @@ function roundFactsOf(
     answered: answeredPoints(db, workId),
     rounds: bound,
   };
-  return { facts, read, bound, hold };
+  return { facts, read, bound, hold, awaitsLook };
 }
 
 function placeOfRound(
@@ -601,7 +622,17 @@ function roundOnFacts(
   const looks = () => served?.(db, repo, "repair", nowMs, true) ?? true;
   const found = roundFactsOf(db, workId, ref, managed, counted, looks, nowMs);
   const decision = decideRound(db, ref, found.facts, rounds);
-  return { ref, managed, rounds, counted, looks, ...found, decision };
+  const hasOlderHost = () => served?.(db, repo, "repair", nowMs) ?? false;
+  return {
+    ref,
+    managed,
+    rounds,
+    counted,
+    looks,
+    hasOlderHost,
+    ...found,
+    decision,
+  };
 }
 
 type FoundRound = NonNullable<ReturnType<typeof roundOnFacts>>;
@@ -621,10 +652,13 @@ function standingOf(
     : decideWithRequest(db, workId, found, nowMs);
 }
 
+const waitedFor = (decision: Extract<RoundDecision, { reason: string }>) =>
+  decision.reason === "wait-expired" ? decision.waitingFor : decision.reason;
+
 /** What holds a round back by this decision. */
 function holdingOf(
   db: Queries,
-  { ref, facts, rounds, hold }: FoundRound,
+  { ref, facts, rounds, hold, awaitsLook, hasOlderHost }: FoundRound,
   { decision, since, waitSinceMs }: Standing,
 ): Holding | undefined {
   if (!facts.isOpen) return undefined;
@@ -635,11 +669,16 @@ function holdingOf(
   if (hold) {
     const free = decideRound(db, ref, { ...facts, held: false }, rounds);
     if (free.kind === "none") return undefined;
-    const isUnread = free.kind === "wait" && free.reason === "evidence";
+    const isUnread =
+      free.kind === "wait" && free.reason === "evidence" && !awaitsLook;
     return { ...at, reason: hold, ...(isUnread ? { isUnread } : {}) };
   }
   if (decision.kind === "none") return undefined;
   if (decision.kind === "round") return { ...at, reason: "due" };
+  if (awaitsLook && waitedFor(decision) === "evidence")
+    return hasOlderHost()
+      ? { ...at, reason: "machines-outdated" }
+      : { ...at, reason: "due", isWithoutHost: true };
   return decision.reason === "wait-expired"
     ? {
         ...at,
@@ -732,10 +771,11 @@ export function observePlaceAfterRead(
   db: Queries,
   ref: SourceItemRef,
   nowMs: number,
+  served?: RepairServing,
 ): void {
   const workId = workIdOf(ref);
   if (!workId) return;
-  const found = roundOnFacts(db, workId, nowMs);
+  const found = roundOnFacts(db, workId, nowMs, { served });
   recordStandingWait(db, ref, found, nowMs);
   const waiting = found && standingOf(db, workId, found, nowMs);
   const holding =
@@ -775,13 +815,19 @@ export interface PullRounds {
   readonly heldBack?: HeldBack;
 }
 
-/** What keeps a request for one more round of the present commit waiting. */
+/** What keeps a request for one more round of the present commit waiting, or
+ * that it ended without a start. */
 function waitingRequest(
   db: Queries,
-  { managed, facts, hold }: FoundRound,
+  workId: string,
+  found: FoundRound,
   { decision }: Standing,
   askedAtMs: number,
+  nowMs: number,
 ): AskedRoundView["state"] {
+  const { managed, facts, hold } = found;
+  if (standingRequestAt(db, workId, found, nowMs) === undefined)
+    return "unstarted";
   if (hold) return "held";
   if (facts.working) return "other-attempt";
   if (lastReadAtMs(db, managed.item) <= askedAtMs) return "read";
@@ -815,7 +861,7 @@ function askedRoundOf(
   return {
     atMs,
     state: isFor(facts.pull.headSha)
-      ? waitingRequest(db, found, waiting, atMs)
+      ? waitingRequest(db, workId, found, waiting, atMs, nowMs)
       : "new-commit",
   };
 }

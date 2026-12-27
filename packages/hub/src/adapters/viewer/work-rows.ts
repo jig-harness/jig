@@ -53,6 +53,7 @@ import {
   askedRoundText,
   heldBackText,
   redBaseSince,
+  refusalText,
 } from "./held-back-text.ts";
 import type { TrackerKeys } from "../../storage/awaited-issue.ts";
 import type { WorkRepository } from "../../storage/work-repositories.ts";
@@ -137,8 +138,6 @@ function idleText(
 ): string[] {
   const { attempt, offeredUntilMs, order, item } = work;
   const idle = attempt?.terminal !== null;
-  const baseRefusal =
-    idle && offeredUntilMs === undefined ? order?.baseRefusal : undefined;
   const exhausted =
     idle &&
     !isSettled(work) &&
@@ -152,7 +151,7 @@ function idleText(
     : "No offer is open";
   const stage = order?.waitingStage;
   return [
-    ...(baseRefusal ? [baseRefusal] : []),
+    ...refusalText(work),
     ...(exhausted ? ["No attempts remain."] : []),
     ...(unoffered
       ? [

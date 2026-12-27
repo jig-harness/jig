@@ -308,7 +308,12 @@ type ExpiredWait = Extract<RoundDecision, { readonly reason: "wait-expired" }>;
 /** Which wait ended without a change, and the checks it waited for. A pull
  * request that Jig could not read says nothing about its repairs, so its card
  * says since when. */
-function expiredText({ repair }: WorkItem, expired: ExpiredWait): string {
+function expiredText(
+  { repair, heldBack }: WorkItem,
+  expired: ExpiredWait,
+): string {
+  if (heldBack?.reason === "machines-outdated")
+    return "Every machine needs an update before one can repair its conflict — needs a person";
   if (expired.waitingFor === "evidence" && repair?.waitSinceMs !== undefined)
     return `Jig could not read enough of it from GitHub since ${time(repair.waitSinceMs)} — needs a person`;
   const checks = "checks" in expired ? expired.checks : [];

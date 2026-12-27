@@ -24,6 +24,7 @@ import {
   unchanged,
 } from "./connection.ts";
 import { observePlaceAfterRead } from "./drive-rounds.ts";
+import type { RepairServing } from "./host-load.ts";
 import { completeDeliveryRefresh } from "./delivery-receipts.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { checksReported } from "./measurement/checks.ts";
@@ -372,6 +373,7 @@ function commitRead(
   input: TrustedReadCommit,
   entities: ReadonlySet<string>,
   now: (() => number) | undefined,
+  served: RepairServing | undefined,
 ) {
   const { captured, coverage, reads, links = [], sourceUpdatedAtMs } = input;
   const { partition, target, watermark } = captured;
@@ -437,6 +439,7 @@ function commitRead(
       tx,
       { partition, item: target },
       now?.() ?? observedAtMs,
+      served,
     );
 }
 
@@ -709,6 +712,8 @@ export function sourceReadOperations<Result>(
   db: Queries,
   mutate: Mutate<Result>,
   now?: () => number,
+  /** Which hosts are there, so a read keeps the reason that Work shows. */
+  served?: RepairServing,
 ) {
   const firstPages = new Map<string, RefreshPage>();
   return {
@@ -754,7 +759,7 @@ export function sourceReadOperations<Result>(
             overtakenEpicWork(tx, read)
           )
             return refuse("stale-evidence");
-          commitRead(tx, read, entities, now);
+          commitRead(tx, read, entities, now, served);
           return changed;
         },
       );

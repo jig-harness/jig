@@ -20,8 +20,8 @@ export const ROUND_HELD_BACK = "round-held-back";
 /** What keeps every round of a pull request back, whatever its state. */
 export type HoldCause = "stop" | "hold" | "hold-label" | "hold-policy";
 
-/** A decision's reason, that no machine took a round that is due, a hold on the
- * pull request, or a base branch other than the one it was opened for. An
+/** A decision's reason, that no machine took a round that is due or that each
+ * is too old for it, a hold on the pull request, or a base branch other than the one it was opened for. An
  * expired wait keeps the name of the wait. */
 export type HeldReason =
   | Exclude<
@@ -29,6 +29,7 @@ export type HeldReason =
       "wait-expired"
     >
   | "due"
+  | "machines-outdated"
   | HoldCause
   | "other-base";
 
@@ -44,6 +45,8 @@ export interface Holding {
   readonly sinceMs?: number | undefined;
   /** No current read says whether a round would start without the hold. */
   readonly isUnread?: boolean;
+  /** No host is there to say whether it is too old, as after a restart. */
+  readonly isWithoutHost?: boolean;
   readonly headSha: string;
   readonly attempt: number;
 }
@@ -118,11 +121,12 @@ function keptFor(
 /** The reason that this one goes on with. A gap between two whole reads ends
  * none of the reasons that a read had shown, until it is an hour long itself. */
 function goesOnWith(
-  { reason, sinceMs }: Holding,
+  { reason, sinceMs, isWithoutHost }: Holding,
   kept: HeldBack | undefined,
   nowMs: number,
 ) {
   if (!kept || kept.reason === reason) return kept;
+  if (isWithoutHost && kept.reason === "machines-outdated") return kept;
   const isGap =
     reason === "evidence" &&
     (sinceMs === undefined ||
