@@ -7,6 +7,7 @@ import { isUnread, RequestLimited } from "./request-limit.ts";
 import type { Offer } from "./slot.ts";
 
 const isFollowup = ({ target }: Offer) => target.targetKind === "followup";
+const UNCONFIRMED = "the dispatcher did not confirm the evidence in time";
 
 /** Read evidence for the launch of an offer. A follow-up waits when nobody
  * answered, or the answer is damaged. */
@@ -28,32 +29,15 @@ export const readFor =
     }
   };
 
-/** All reads of one look. The harness waits five seconds for its answer, as on
- * release 44, so no confirmed snapshot carries evidence older than four. */
-export const LOOK_MS = 4_000;
-
-/** Looks at the evidence of a running attempt, each time until `over` ends it,
- * and remembers why the last look got no answer. */
-export function lastLook<T>(
-  read: (over: AbortSignal) => Promise<T>,
-  /** Until the run's own deadline, after which an answer helps nobody. */
-  leftMs: () => number,
-  now: () => number = () => performance.now(),
-) {
+/** Looks at the evidence of a running attempt, and remembers why the last look
+ * got no answer. */
+export function lastLook<T>(offer: Offer, read: () => Promise<T>) {
   let unread: RequestLimited | undefined;
   return {
     async refresh(): Promise<T> {
       unread = undefined;
       try {
-        const ms = Math.max(0, Math.min(LOOK_MS, Math.ceil(leftMs())));
-        const started = now();
-        const over = AbortSignal.timeout(ms);
-        const result = await read(over);
-        if (over.aborted || now() - started > ms)
-          throw new RequestLimited(
-            "The last look at the evidence took too long",
-          );
-        return result;
+        return await read();
       } catch (error) {
         if (error instanceof RequestLimited) unread = error;
         throw error;
@@ -61,12 +45,11 @@ export function lastLook<T>(
     },
     /** The work did not fail when its evidence outlasted the run's deadline. */
     throwIfUnread(answer: Answer): void {
-      if (
-        unread &&
-        answer.kind === "refused" &&
-        answer.code === "dependency-unavailable"
-      )
-        throw unread;
+      if (answer.kind !== "refused" || answer.code !== "dependency-unavailable")
+        return;
+      if (unread) throw unread;
+      if (isFollowup(offer) && answer.reason === UNCONFIRMED)
+        throw new RequestLimited(answer.reason);
     },
   };
 }

@@ -635,28 +635,20 @@ const DYNAMIC_CASE_PATTERNS: ReadonlyArray<[RegExp, string]> = [
     '"a result whose evidence cannot be read waits for the request budget and lands once, also when the Hub dies meanwhile (%s)"',
   ],
   [
-    /^a result lands once when the last look at its evidence is slow in all, also when the Hub is silent for twelve seconds \((?:SQLite|PostgreSQL)\)$/,
-    '"a result lands once when the last look at its evidence is slow in all, also when the Hub is silent for twelve seconds (%s)"',
+    /^a result lands once when gh takes one second a call, and when the Hub is silent for twelve seconds \((?:SQLite|PostgreSQL)\)$/,
+    '"a result lands once when gh takes one second a call, and when the Hub is silent for twelve seconds (%s)"',
   ],
   [
     /^two results that wait on one host at the same time land once each \((?:SQLite|PostgreSQL)\)$/,
     '"two results that wait on one host at the same time land once each (%s)"',
   ],
   [
-    /^a result whose evidence changed while it could not be read is refused, and the next follow-up sees the change \((?:SQLite|PostgreSQL)\)$/,
-    '"a result whose evidence changed while it could not be read is refused, and the next follow-up sees the change (%s)"',
+    /^a result whose evidence changed while unread, during the look, or while the Hub is silent is refused \((?:SQLite|PostgreSQL)\)$/,
+    '"a result whose evidence changed while unread, during the look, or while the Hub is silent is refused (%s)"',
   ],
   [
     /^a follow-up whose host is killed on the last try gets it once more, and not for ever \((?:SQLite|PostgreSQL)\)$/,
     '"a follow-up whose host is killed on the last try gets it once more, and not for ever (%s)"',
-  ],
-  [
-    /^a hold, edit or close while the Hub is silent during the last look is refused, and nothing is written \((?:SQLite|PostgreSQL)\)$/,
-    '"a hold, edit or close while the Hub is silent during the last look is refused, and nothing is written (%s)"',
-  ],
-  [
-    /^a hold, edit or close between the host's slow gh calls during the last look is refused, and nothing is written \((?:SQLite|PostgreSQL)\)$/,
-    `"a hold, edit or close between the host's slow gh calls during the last look is refused, and nothing is written (%s)"`,
   ],
 ];
 

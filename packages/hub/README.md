@@ -2815,16 +2815,19 @@ that one merge gets by itself with an agent. Twelve attempts in a row that end
 before an agent starts also bring a person.
 
 A finished follow-up waits while its evidence cannot be read, for example
-because the request budget is spent. The host asks again when the budget is back,
-at most ten times. It spreads these looks over the time up to the attempt's own
-deadline, and the attempt keeps its place on the host meanwhile. One look takes
-4 seconds at most, and the worker waits 5; one that takes longer counts as not
-read, like one that failed. The issue itself is read last after the Hub and the
-other reads settle, so a hold, edit or close made meanwhile is seen. The Hub then writes the result once. It
-refuses the result when the evidence did change, and that costs the try. When
-the deadline comes first, the result is lost and the follow-up is offered again
-after the wait. Update the Hub and its hosts for all of this: with an older one
-on either side a finished result can still be lost.
+because the request budget is spent. Each single look stays unchanged: the same
+reads in the same order, four seconds for each call and five seconds for the
+worker's wait. When a look ends unread—a call over four seconds, a spent
+budget, an unreachable Hub, unreadable threads, or no answer within five
+seconds—the worker keeps its finished result, drops any late answer by its
+question's ID, and asks again up to ten times across the time left before the
+attempt's deadline, keeping its place on the host meanwhile. The Hub then
+writes the result once. Evidence that did change (stale revision, hold, or
+close) is still refused and never asked again. When the evidence stays unread
+until the deadline or after ten looks—including a source that stays slower than
+five seconds in all for the rest of the run—the result is lost and the
+follow-up is offered again after the wait. Update the Hub and its hosts for all
+of this: with an older one on either side a finished result can still be lost.
 
 When a request limit of Linear or GitHub keeps the agent from starting, the
 host gives the attempt back at once and names the time when the limit ends. The

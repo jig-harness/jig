@@ -57,9 +57,10 @@ export function openTracker(forge: Forge, repo: string) {
   const state = {
     /** What happens after a comment is there and before the forge says so. */
     afterComment: (() => undefined) as () => Promise<void> | void,
-    /** What happens after an issue is filed, and after one is closed. */
+    /** What happens after an issue is filed, after one is closed, or after a pull is read. */
     afterFiling: (() => undefined) as () => Promise<void> | void,
     afterClose: (() => undefined) as () => Promise<void> | void,
+    afterPullRead: undefined as (() => Promise<void> | void) | undefined,
     /** How many requests wrote something. */
     writes: 0,
     /** What the description of every pull request says. */
@@ -67,12 +68,12 @@ export function openTracker(forge: Forge, repo: string) {
     followupThreads: undefined as object | undefined,
   };
 
-  function shownPull(number: number) {
+  async function shownPull(number: number) {
     const pull = pullOf(number);
     if (!pull) return Response.json({}, { status: 404 });
     const end = ends.get(number);
     const isMerged = end?.state === "MERGED";
-    return Response.json({
+    const response = Response.json({
       number,
       title: pull.title,
       body: state.pullText,
@@ -88,6 +89,8 @@ export function openTracker(forge: Forge, repo: string) {
       },
       base: { ref: pull.base, sha: forge.baseSha },
     });
+    await state.afterPullRead?.();
+    return response;
   }
 
   async function write(request: Request, issue: Issue | undefined) {
@@ -119,7 +122,7 @@ export function openTracker(forge: Forge, repo: string) {
 
   forge.tracker = async (request, path) => {
     const [, kind, number, part] = path.split("/");
-    if (kind === "pulls" && number) return shownPull(Number(number));
+    if (kind === "pulls" && number) return await shownPull(Number(number));
     if (kind !== "issues") return undefined;
     const issue = issues.find((one) => one.number === Number(number));
     if (number && !issue) return Response.json({}, { status: 404 });

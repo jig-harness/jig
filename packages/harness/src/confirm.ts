@@ -15,9 +15,7 @@ import { readSnapshot } from "./snapshot.ts";
 import { now } from "./time.ts";
 import { cancelled, type Ending } from "./watch.ts";
 
-/** Longer than the dispatcher takes for one look at the evidence. Matches
- * release 44 so a confirmed snapshot cannot outlive five seconds. */
-export const REFRESH_MS = 5_000;
+const REFRESH_MS = 5_000;
 const LEAST_WAIT_MS = 1_000;
 const MAX_LOOKS = 10;
 

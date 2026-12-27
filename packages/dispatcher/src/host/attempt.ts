@@ -80,7 +80,7 @@ import {
   type Slots,
   type WorkspacePreparation,
 } from "./slot.ts";
-import { LOOK_MS, lastLook, readFor, stoppedEnd } from "./unread.ts";
+import { lastLook, readFor, stoppedEnd } from "./unread.ts";
 import type { Measured } from "./usage.ts";
 import { usageRequest } from "./usage.ts";
 import {
@@ -95,6 +95,8 @@ import {
 } from "./workspace.ts";
 
 const READ_MS = 20_000;
+/** The harness waits five seconds for its answer. */
+const REFRESH_MS = 4_000;
 const RETRY_MS = 5_000;
 const READ_TRIES = 3;
 
@@ -769,17 +771,16 @@ export function hostAttempts(
     let reads = 0;
     const fitted = fitting();
     let description: string | undefined;
-    /** `look` ends the reads for an attempt that runs. */
-    const read = async (timeoutMs: number, look?: AbortSignal) => {
+    const read = async (timeoutMs: number, isRunning = false) => {
       reads += 1;
       const name = String(reads);
       const evidence = (bounded: AbortSignal) =>
-        assignment.read(bounded, timeoutMs, look !== undefined);
+        assignment.read(bounded, timeoutMs, isRunning);
       const said =
-        look || offer.target.targetKind === "pickup"
-          ? await evidence(look ?? signal)
+        isRunning || offer.target.targetKind === "pickup"
+          ? await evidence(signal)
           : await readFromHub(claimed, evidence, signal);
-      const told = await fitted(said, look ?? signal);
+      const told = await fitted(said, signal);
       description ??= said.tracker?.body;
       return workspace.freeze(name, offer, grant, told, clock.now());
     };
@@ -843,9 +844,8 @@ export function hostAttempts(
         signal,
       );
     const look = lastLook(
-      async (over) =>
-        (await read(LOOK_MS, AbortSignal.any([signal, over]))).delivery,
-      () => order.payload.execution.deadlineAtMs - clock.now(),
+      offer,
+      async () => (await read(REFRESH_MS, true)).delivery,
     );
     const answer: Answer =
       signal.aborted || (mismatch && !mismatch.toolUnavailable)

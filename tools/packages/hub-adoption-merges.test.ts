@@ -438,7 +438,7 @@ test.each([
     () => issueAnswer({ labels: list([{ name: "jig:hold" }]) }),
     "stale-revision",
   ],
-  ["cannot be read", () => forbiddenIssue, "dependency-unavailable"],
+  ["cannot be read", () => forbiddenIssue, "not-found"],
 ] as const)(
   "the host's read before launch refuses when the linked issue %s after the claim",
   async (_, issue, code) => {
@@ -471,7 +471,10 @@ test.each([
     on.reads.answer("JigIssue", issue);
     await expect(
       readThreads(String(REPO_ID), 7, MERGE, never),
-    ).rejects.toMatchObject({ failure: { code } });
+    ).rejects.toMatchObject({
+      failure:
+        code === "not-found" ? { code, retryMs: expect.any(Number) } : { code },
+    });
     expect(threadReads).toBe(1);
     expect(await on.reserveLaunch(lease)).toMatchObject({
       code: "stale-evidence",

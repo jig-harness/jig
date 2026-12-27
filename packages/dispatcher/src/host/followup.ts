@@ -10,7 +10,7 @@ import {
   matchedHoldLabel,
 } from "@jig/protocol/hold-labels";
 import { FOLLOWUP_COMMENTS } from "@jig/protocol/snapshot-comments";
-import { type HostHub, mayAnswerLater } from "./hub.ts";
+import type { HostHub } from "./hub.ts";
 import { linearWorkOf } from "./linear-claim.ts";
 import { marksOf } from "../publisher/marks.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
@@ -134,46 +134,10 @@ const answered = (value: unknown): readonly Json[] => {
 
 /** What the follow-up works from, or an error that says why it cannot start. */
 export async function readMerge(
-  config: FollowupReader,
-  repo: string,
-  target: FollowupTarget,
-  limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
-  readLinear?: ReadLinearIssue,
-  holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
-  now: () => number = Date.now,
-): Promise<Evidence> {
-  return await readMergeWithHook(
-    config,
-    repo,
-    target,
-    limits,
-    readLinear,
-    holdLabels,
-    now,
-  );
-}
-
-async function readMergeWithHook(
-  config: FollowupReader,
-  repo: string,
-  target: FollowupTarget,
-  limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
-  readLinear: ReadLinearIssue | undefined,
-  holdLabels: readonly string[],
-  now: () => number,
-  beforeFinalRead?: () => Promise<void>,
+  ...asked: Parameters<typeof read>
 ): Promise<Evidence> {
   try {
-    return await read(
-      config,
-      repo,
-      target,
-      limits,
-      readLinear,
-      holdLabels,
-      now,
-      beforeFinalRead,
-    );
+    return await read(...asked);
   } catch (error) {
     // An answer that is no JSON, or that says no time.
     if (error instanceof SyntaxError || error instanceof RangeError)
@@ -190,7 +154,6 @@ async function read(
   readLinear?: ReadLinearIssue,
   holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
   now: () => number = Date.now,
-  beforeFinalRead?: () => Promise<void>,
 ): Promise<Evidence> {
   const print = (args: GhArgs) => readGitHub(gh, args, limits, now);
   const ask = async (
@@ -223,7 +186,6 @@ async function read(
       throw new ProgramFailed(
         "This host is not configured to read Linear issues",
       );
-    await beforeFinalRead?.();
     const issue = await readLinear(issueWorkId as string, repo, limits, {
       openOnly: false,
     });
@@ -251,14 +213,14 @@ async function read(
     throw new ProgramFailed("The forge does not show the merge of the offer");
   // A pull request taken over without an issue is its own issue.
   const itself = takenOver && itemId === String(prNumber);
-  const { labels, comments: counted } = await readIssue(
-    gh,
-    repo,
-    itemId,
-    limits,
-    itself,
-    { includeHeaders: true, run: print },
-  );
+  const {
+    issue,
+    labels,
+    comments: counted,
+  } = await readIssue(gh, repo, itemId, limits, itself, {
+    includeHeaders: true,
+    run: print,
+  });
   requireUnheld(labels, holdLabels, itself);
   const mergedAt = Temporal.Instant.from(text(pull.merged_at));
   // The last page may hold only a few of them, so the one before it counts too.
@@ -286,14 +248,6 @@ async function read(
     key,
     (nodeIds) => ownIssues(repo, nodeIds, limits),
   );
-  await beforeFinalRead?.();
-  // Last, after the Hub and all earlier reads settled: what a person changed
-  // meanwhile on the issue.
-  const latest = await readIssue(gh, repo, itemId, limits, itself, {
-    includeHeaders: true,
-    run: print,
-  });
-  requireUnheld(latest.labels, holdLabels, itself);
   return {
     pr: {
       prNumber,
@@ -305,7 +259,7 @@ async function read(
       title: clip(text(title), TITLE_LIMIT),
       body: clip(text(body), BODY_LIMIT, CUT),
     },
-    tracker: { ...latest.issue, comments },
+    tracker: { ...issue, comments },
     followup: {
       mergeSha,
       owedArms,
@@ -314,105 +268,33 @@ async function read(
   };
 }
 
-/** Read the Hub's review evidence, turning unread refusals into waits. */
-const askWorld = (world: () => ReturnType<HostHub["world"]>) =>
-  world().catch((error: unknown) => {
-    if (!(error instanceof HubRefusal)) throw error;
-    const isMissing = error.code === "not-found";
-    // The Hub could not read it either, and says when to ask again.
-    if (
-      error.code === "dependency-unavailable" ||
-      (isMissing && error.retryMs !== undefined)
-    )
-      throw new RequestLimited(error.message, error.retryMs);
-    // Older Hubs can still serve the tracker arm.
-    if (isMissing) return undefined;
-    throw error;
-  });
-
-const isStaleHubRefusal = (error: unknown) =>
-  error instanceof HubRefusal && error.code === "stale-revision";
-
-/** The host reads review evidence through the Hub's budgeted GitHub reader in
- * parallel with its earlier reads, then reads the issue itself strictly last. */
+/** The host reads review evidence through the Hub's budgeted GitHub reader. */
 async function readMergeWithThreads(
-  world: (signal: AbortSignal) => ReturnType<HostHub["world"]>,
+  world: () => ReturnType<HostHub["world"]>,
   evidenceRevision: number,
-  isRunning: boolean,
-  ...[
+  ...[config, repo, target, limits, readLinear, holdLabels, now]: Parameters<
+    typeof readMerge
+  >
+): Promise<Evidence> {
+  const merged = await readMerge(
     config,
     repo,
     target,
     limits,
     readLinear,
-    holdLabels = DEFAULT_HOLD_LABELS,
-    now = Date.now,
-  ]: Parameters<typeof readMerge>
-): Promise<Evidence> {
-  const phase1 = new AbortController();
-  const shared = AbortSignal.any([limits.signal, phase1.signal]);
-  const sharedLimits = { signal: shared, timeoutMs: limits.timeoutMs };
-  let cancelledByMerge = false;
-  let hubAborted: unknown;
-  const asked = Promise.allSettled([
-    askWorld(() => world(shared)).catch((error: unknown) => {
-      if (
-        !cancelledByMerge &&
-        (isStaleHubRefusal(error) ||
-          (isRunning &&
-            (error instanceof RequestLimited || mayAnswerLater(error))))
-      ) {
-        hubAborted = error;
-        phase1.abort(error);
-      }
-      throw error;
-    }),
-  ]);
-  let settledWorld:
-    | PromiseSettledResult<Awaited<ReturnType<HostHub["world"]>> | undefined>
-    | undefined;
-  const waitWorld = async () => {
-    [settledWorld] = await asked;
-    if (settledWorld.status === "rejected") {
-      const { reason } = settledWorld;
-      if (
-        isRunning ||
-        isStaleHubRefusal(reason) ||
-        mayAnswerLater(reason) ||
-        limits.signal.aborted
-      )
-        throw reason;
-    }
-  };
-  let merged: Evidence;
-  try {
-    merged = await readMergeWithHook(
-      config,
-      repo,
-      target,
-      sharedLimits,
-      readLinear,
-      holdLabels,
-      now,
-      waitWorld,
-    );
-  } catch (error) {
-    cancelledByMerge = true;
-    phase1.abort();
-    const [hubResult] = await asked;
-    if (hubResult.status === "rejected") {
-      const { reason } = hubResult;
-      if (
-        isStaleHubRefusal(reason) ||
-        (isRunning && hubAborted !== undefined && hubAborted === reason)
-      )
-        throw reason;
+    holdLabels,
+    now,
+  );
+  const review = await world().catch((error: unknown) => {
+    // Older Hubs can still serve the tracker arm.
+    if (error instanceof HubRefusal && error.code === "not-found") {
+      // The Hub could not read it either, and says when to ask again.
+      if (error.retryMs !== undefined)
+        throw new RequestLimited(error.message, error.retryMs);
+      return undefined;
     }
     throw error;
-  }
-  if (!settledWorld) [settledWorld] = await asked;
-  if (settledWorld.status === "rejected") throw settledWorld.reason;
-  const review = settledWorld.value;
+  });
   if (
     review &&
     (review.repo !== repo || review.evidenceRevision !== evidenceRevision)
@@ -452,13 +334,12 @@ export function readFollowupEvidence(
         { signal, timeoutMs },
         (holdLabels, remaining) =>
           readMergeWithThreads(
-            (worldSignal) =>
+            () =>
               hub.world(workId, true, {
-                signal: worldSignal,
+                signal: remaining.signal,
                 deadlineMs: remaining.timeoutMs,
               }),
             evidenceRevision,
-            isRunning,
             config,
             repo,
             target,

@@ -6,11 +6,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { marksOf } from "../publisher/marks.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
-import { type FollowupTarget, readMerge } from "./followup.ts";
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import {
+  type FollowupTarget,
+  readFollowupEvidence,
+  readMerge,
+} from "./followup.ts";
 import { IssueIneligible } from "./issue.ts";
 import { RequestLimited, untilReadable } from "./request-limit.ts";
 import type { Offer } from "./slot.ts";
-import { readFor } from "./unread.ts";
+import { lastLook, readFor } from "./unread.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "jig-followup-read-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -347,3 +352,110 @@ test.each([
     ).rejects.not.toBeInstanceOf(RequestLimited);
   },
 );
+
+test("not-found with retryMs from the Hub waits as unread, while plain not-found stays compatible with older Hubs", async () => {
+  const gh = join(scratch, "gh-hub-refusal");
+  const target: FollowupTarget = {
+    targetKind: "followup",
+    prNumber: 41,
+    mergeSha: MERGE,
+    owedArms: ["tracker"],
+    issueWorkId: "issue:org-1:team-1:lin-42",
+  };
+  writeFileSync(
+    gh,
+    `#!/bin/sh
+echo '{"merged":true,"merge_commit_sha":"${MERGE}","merged_at":"${AT}","title":"Fix","body":"","head":{"ref":"jig/issue-lin-42-1","sha":"${"b".repeat(40)}"},"base":{"sha":"${"c".repeat(40)}"}}'
+`,
+    { mode: 0o755 },
+  );
+  const readLinear = async () => ({
+    sourceInstanceId: "org-1",
+    itemId: "lin-42",
+    state: "Open",
+    labels: [],
+    title: "Linear issue",
+    body: "Details",
+  });
+  const withHolds = async <T>(
+    _repo: string,
+    _baseSha: string,
+    limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
+    run: (
+      holdLabels: readonly string[],
+      remaining: { readonly signal: AbortSignal; readonly timeoutMs: number },
+    ) => Promise<T>,
+  ) => run([], limits);
+  const evidenceWith = (world: () => Promise<never>) =>
+    readFollowupEvidence(
+      { gh, state: scratch, ownIssues: async () => new Set() },
+      { world },
+      "pull:github:1:41",
+      1,
+      REPO,
+      target,
+      readLinear,
+      withHolds,
+      Date.now,
+    );
+  const limited = evidenceWith(() =>
+    Promise.reject(
+      new HubRefusal(
+        "not-found",
+        "The Hub could not read the merge and its issue: quota-wait",
+        45_000,
+      ),
+    ),
+  );
+  for (const isRunning of [false, true]) {
+    const error = await limited(
+      AbortSignal.timeout(5_000),
+      5_000,
+      isRunning,
+    ).catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(RequestLimited);
+    expect((error as RequestLimited).waitMs).toBe(45_000);
+  }
+  const older = evidenceWith(() =>
+    Promise.reject(new HubRefusal("not-found", "missing")),
+  );
+  const evidence = await older(AbortSignal.timeout(5_000), 5_000, false);
+  expect(evidence.threads).toBeUndefined();
+});
+
+test("lastLook remembers an unread refresh and a follow-up refresh timeout, but not a stale or hard refusal", async () => {
+  const offer = (targetKind: string) =>
+    ({ target: { targetKind } }) as unknown as Offer;
+  const timedOut = {
+    kind: "refused" as const,
+    code: "dependency-unavailable",
+    reason: "the dispatcher did not confirm the evidence in time",
+  };
+  const fromLimit = lastLook(offer("followup"), async () => {
+    throw new RequestLimited("quota-wait", 90_000);
+  });
+  await expect(fromLimit.refresh()).rejects.toBeInstanceOf(RequestLimited);
+  expect(() => fromLimit.throwIfUnread(timedOut)).toThrow(RequestLimited);
+  expect(() =>
+    fromLimit.throwIfUnread({
+      kind: "refused",
+      code: "stale-revision",
+      reason: "held",
+    }),
+  ).not.toThrow();
+
+  const slowFollowup = lastLook(offer("followup"), async () => "late");
+  expect(await slowFollowup.refresh()).toBe("late");
+  expect(() => slowFollowup.throwIfUnread(timedOut)).toThrow(RequestLimited);
+  expect(() =>
+    slowFollowup.throwIfUnread({
+      kind: "refused",
+      code: "dependency-unavailable",
+      reason: "the dispatcher could not refresh the evidence (404)",
+    }),
+  ).not.toThrow();
+
+  const slowPickup = lastLook(offer("pickup"), async () => "late");
+  expect(await slowPickup.refresh()).toBe("late");
+  expect(() => slowPickup.throwIfUnread(timedOut)).not.toThrow();
+});

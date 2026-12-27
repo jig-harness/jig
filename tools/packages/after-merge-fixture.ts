@@ -1,6 +1,7 @@
 // Scope: an installed Hub, enrolled dispatcher and loopback forge whose pull
 // requests a person merges or closes, and the agent that follows a merge up.
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { isRecord } from "../../plugin/shared/guards.ts";
 import { openTracker, type Tracker } from "./after-merge-forge.ts";
 import { eventually, hasUserManager } from "./dispatcher-host-fixture.ts";
@@ -105,6 +106,10 @@ export function planFollowup(
 
 export interface Merges extends FirstRun {
   readonly tracker: Tracker;
+  /** The shared wall clock of Hub, host and harness. */
+  now(): number;
+  /** Move the shared wall clock forward in safe steps below the Hub's time-trust skew limit. */
+  advance(ms: number): Promise<void>;
   /** Take an issue to its draft pull request, and return its number. */
   publish(issue: number): Promise<number>;
   /** Tell the Hub of a pull request, and wait until Work says `text` of it. */
@@ -129,10 +134,12 @@ export async function withMerges(
   /** Where the Hub keeps its own database, when not in a file. */
   storeIn: (directory: string) => object = () => ({}),
   slots = 1,
+  moveClock = false,
 ) {
   await withProgram(async (program: Program) => {
     const { config, clock, cwd } = program;
     Object.assign(config, storeIn(cwd));
+    if (moveClock) clock.movesTimers();
     await using world = await openFirstRun(
       suite,
       program,
@@ -140,7 +147,48 @@ export async function withMerges(
       undefined,
       slots,
     );
+    if (moveClock) {
+      const harnessClock = join(cwd, "harness-clock.js");
+      writeFileSync(
+        harnessClock,
+        `delete process.env.BUN_OPTIONS;
+require(${JSON.stringify(join(cwd, "clock.js"))});
+const movedWait = globalThis.setTimeout;
+globalThis.setTimeout = Object.assign((run, ms, ...rest) => {
+  if (!(ms >= 1_000 && ms < 5_000)) return movedWait(run, ms, ...rest);
+  const due = performance.now() + ms;
+  const timer = setInterval(() => {
+    if (performance.now() < due) return;
+    clearInterval(timer);
+    run(...rest);
+  }, 50);
+  return timer;
+}, movedWait);
+`,
+      );
+      appendFileSync(
+        join(cwd, "renews-sooner.js"),
+        `process.env.BUN_OPTIONS = "--preload=" + ${JSON.stringify(harnessClock)};
+const realAbortTimeout = AbortSignal.timeout.bind(AbortSignal);
+AbortSignal.timeout = (ms) => {
+  if (!(ms >= 4_000)) return realAbortTimeout(ms);
+  const controller = new AbortController();
+  const due = performance.now() + ms;
+  const timer = setInterval(() => {
+    if (performance.now() < due) return;
+    clearInterval(timer);
+    controller.abort(
+      new DOMException("The operation timed out.", "TimeoutError"),
+    );
+  }, 50);
+  timer.unref?.();
+  return controller.signal;
+};
+`,
+      );
+    }
     const { forge, apis, sources } = world;
+    if (moveClock) Object.assign(sources.github, { callsPerHour: 5_000 });
     if (baseBranch !== "main") {
       forge.fork(baseBranch, "The integration branch.\n");
       for (const repo of sources.github.repositories)
@@ -160,8 +208,22 @@ export async function withMerges(
         const row = isRecord(payload) ? payload.row : undefined;
         return isRecord(row) && String(row.reason).includes(text) && row;
       });
+    let offsetMs = 0;
     const merges: Merges = Object.assign(world, {
       tracker,
+      now: () => clock.now(),
+      async advance(ms: number) {
+        // Keep each step below Hub TimeTrust's 5 s acceptedSkewMs so wallMs()
+        // and monotonicMs() straddling a write can never trip time-untrusted.
+        const maxStep = 3_500;
+        for (let left = ms; left > 0; ) {
+          const step = Math.min(maxStep, left);
+          offsetMs += step;
+          clock.set(offsetMs);
+          left -= step;
+          if (left > 0) await Bun.sleep(25);
+        }
+      },
       says,
       async told(pull: number, text: string) {
         await world.tellOfPull(pull);
@@ -186,7 +248,8 @@ export async function withMerges(
           { proposedBranch: "main" },
         );
         await world.dispatch(issue);
-        world.approve(await world.waiting(issue, "approval"));
+        if ((publisher as { readonly approval?: boolean }).approval !== false)
+          world.approve(await world.waiting(issue, "approval"));
         await world.event("released", issue);
         return forge.pulls.at(-1)?.number ?? 0;
       },
@@ -201,7 +264,7 @@ export async function withMerges(
         program.serve(
           async (listeners) => {
             world.hubIsAt(listeners);
-            clock.set(0);
+            clock.set(offsetMs);
             if (!isEnrolled) {
               await world.enroll();
               world.startUnit();
@@ -254,13 +317,19 @@ export function reviewThreads() {
 const now = () => Temporal.Now.instant().epochMilliseconds;
 
 /** GitHub refuses each of the Hub's queries until its request budget is back. */
-export function spendBudget({ apis }: Pick<Merges, "apis">, seconds: number) {
-  const resetAtMs = Math.ceil(now() / 1_000 + seconds) * 1_000;
+export function spendBudget(
+  {
+    apis,
+    now: clockNow = now,
+  }: Pick<Merges, "apis"> & { readonly now?: () => number },
+  seconds: number,
+) {
+  const resetAtMs = Math.ceil(clockNow() / 1_000 + seconds) * 1_000;
   let refusals = 0;
   apis.state.app = async (request) => {
     if (
       new URL(request.url).pathname !== "/api.github.com/graphql" ||
-      now() >= resetAtMs
+      clockNow() >= resetAtMs
     )
       return undefined;
     refusals += 1;

@@ -64,16 +64,19 @@ const MAX_WAIT_MS = 24 * 60 * 60_000;
 const UNKNOWN_WAIT_MS = 30_000;
 
 /** The refusal of evidence that could not be read, which says nothing of whether
- * it changed. It names the cause, and always how long to wait. */
+ * it changed. It names the cause, and always how long to wait. A new host waits
+ * by the time; hosts up to release 44 look only at `not-found` so they stay up
+ * (any other refusal before a launch ends their process and the agents beside
+ * it). For an unread taken-over merge, the coverage gap still keeps the Hub
+ * from admitting the launch. */
 const unreadEvidence = (
-  code: "dependency-unavailable" | "not-found",
   what: string,
   cause: string,
   holdUntilAtMs: number | null,
   nowMs: number,
 ) =>
   new RequestRefusal(
-    code,
+    "not-found",
     holdUntilAtMs === null
       ? UNKNOWN_WAIT_MS
       : Math.min(MAX_WAIT_MS, Math.max(0, Math.ceil(holdUntilAtMs - nowMs))),
@@ -111,7 +114,6 @@ export function verifiedFollowupThreads(
       );
       if (result.kind === "unread" || result.kind === "refused")
         throw unreadEvidence(
-          "dependency-unavailable",
           "the merge and its issue",
           result.kind === "unread" ? result.reason : result.code,
           result.kind === "unread" ? result.holdUntilAtMs : null,
@@ -123,16 +125,7 @@ export function verifiedFollowupThreads(
     const threads = await read(repositoryId, number, mergeSha, signal);
     if (threads.ok) return threads.value;
     const { code, holdUntilAtMs } = threads.failure;
-    // A host waits by the time in it. Hosts up to release 44 look only at the
-    // code, and go on without the threads as before. Any other refusal before
-    // a launch would end their process, and the agents beside it.
-    throw unreadEvidence(
-      "not-found",
-      "the review threads",
-      code,
-      holdUntilAtMs,
-      nowMs(),
-    );
+    throw unreadEvidence("the review threads", code, holdUntilAtMs, nowMs());
   };
 }
 

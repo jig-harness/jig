@@ -259,8 +259,8 @@ available for a result without a preview.
 - **Allowed effects:** Feeds local worker snapshot file; facts gating a write are still rechecked at the source before `OP-EFF-02`
 - **Transport / Route & Proof:** `POST /v1/read` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`world.snapshot`)
 - **Limits, Timeouts & Retries:** Response max 1 MiB; p95 target 500 ms; 2s deadline; max 30 read-throughs/minute per host; safe idempotent retry
-- **Unread evidence:** For a follow-up, `stale-revision` says that the merge or its issue changed or is held. `dependency-unavailable` says that the Hub could not read them now, and `not-found` with `retryMs` that it could not read the review threads. The reason names the cause, and `retryMs` says when to ask again. A host that knows only `not-found` goes on without the threads
-- **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `grant-stale`, `not-found`, `unknown-target`, `stale-recovery-epoch`, `incarnation-fenced`, `rate-limited`, `stale-revision`, `dependency-unavailable`, `recovery-paused`, `hub-busy`, `internal-defect`
+- **Unread evidence:** For a follow-up, `stale-revision` says that the merge or its issue changed or is held, and `not-found` with `retryMs` says that the Hub could not read the merge, its issue, or the review threads. The reason names the cause, and `retryMs` says when to ask again. A host that knows only `not-found` goes on without the threads
+- **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `grant-stale`, `not-found`, `unknown-target`, `stale-recovery-epoch`, `incarnation-fenced`, `rate-limited`, `stale-revision`, `recovery-paused`, `hub-busy`, `internal-defect`
 
 **Levels of trust.** A host adds `authorTrust: true` to its request to get
 `authorTrust` and `clipped` with each comment of a merge's review threads
@@ -807,7 +807,7 @@ nothing else. No arm is settled and nothing is published by that attempt.
 - **Allowed effects:** Keeps worker evidence current without exposing hub or forge credentials to the worker
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON request/reply
 - **Unread evidence:** When nobody could read the evidence now, the dispatcher answers with the error `dependency-unavailable` and `retryMs`. The harness keeps its finished proposal, waits and asks again. It spreads its calls over the time up to the attempt's deadline. A call without an answer in time counts as unread too, and a late answer to an earlier call is dropped. When the Hub says that the evidence changed, the error is `stale-revision`, and the harness refuses the proposal.
-- **Limits, Timeouts & Retries:** Max 10 refresh calls per attempt; 5s deadline, and the dispatcher ends its reads after 4s
+- **Limits, Timeouts & Retries:** Max 10 refresh calls per attempt; 5s deadline
 - **Coded failure modes:** `invalid-request`, `outside-scope`, `stale-revision`, `dependency-unavailable`, `deadline-passed`
 
 ### `OP-WORK-09` — `local.unmanaged.run` (`v: 1`)
