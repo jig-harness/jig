@@ -62,6 +62,29 @@ describe("turns of at most a number", () => {
     expect(after).toBeDefined();
   });
 
+  test("let one that goes ahead leave its own line when stopped, without dropping the rest", async () => {
+    const take = atMost(1);
+    const first = await take(never);
+    const stop = new AbortController();
+    const repair = take(stop.signal, true);
+    let gotPickup: Disposable | undefined;
+    const pickup = take(never, false).then((turn) => {
+      gotPickup = turn;
+      return turn;
+    });
+    stop.abort(new Error("stopped"));
+    await expect(repair).rejects.toThrow("stopped");
+    first[Symbol.dispose]();
+    await Promise.race([
+      pickup,
+      settled().then(() => {
+        throw new Error("The waiting pickup never got the next turn");
+      }),
+    ]);
+    expect(gotPickup).toBeDefined();
+    gotPickup?.[Symbol.dispose]();
+  });
+
   test("give those that go ahead their turns first, in order", async () => {
     const take = atMost(1);
     const first = await take(never);

@@ -376,6 +376,68 @@ describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
   );
 
   test(
+    "fetches in one clone while a fetch in another clone hangs",
+    async () => {
+      const firstOrigin = repository();
+      firstOrigin.commit(configured(["touch base"]));
+      const firstClone = join(scratch, "hanging-clone");
+      git(scratch, ["clone", "-q", `file://${firstOrigin.clone}`, firstClone]);
+      const [asked, answer] = [
+        join(scratch, "clone-fetch-asked"),
+        join(scratch, "clone-fetch-answer"),
+      ];
+      git(firstOrigin.clone, [
+        "config",
+        "uploadpack.allowAnySHA1InWant",
+        "true",
+      ]);
+      git(firstClone, [
+        ...["config", "remote.origin.uploadpack"],
+        `touch '${asked}'; while [ ! -e '${answer}' ]; do sleep 0.05; done; git-upload-pack`,
+      ]);
+      const firstMissing = firstOrigin.commit(configured(["touch first"]));
+
+      const secondOrigin = repository();
+      secondOrigin.commit(configured(["touch base"]));
+      const secondClone = join(scratch, "free-clone");
+      git(scratch, [
+        "clone",
+        "-q",
+        `file://${secondOrigin.clone}`,
+        secondClone,
+      ]);
+      git(secondOrigin.clone, [
+        "config",
+        "uploadpack.allowAnySHA1InWant",
+        "true",
+      ]);
+      const secondMissing = secondOrigin.commit(configured(["touch second"]));
+
+      let firstDone = false;
+      const hanging = attempt(firstClone)
+        .create({ sha: firstMissing, base: firstMissing }, never)
+        .then(() => {
+          firstDone = true;
+        });
+      try {
+        while (!existsSync(asked)) await Bun.sleep(20);
+        const other = attempt(secondClone);
+        await other.create(
+          { sha: secondMissing, base: secondMissing },
+          AbortSignal.timeout(10_000),
+        );
+        expect(other.read("second")).toBe("");
+        expect(firstDone).toBe(false);
+      } finally {
+        writeFileSync(answer, "");
+        await hanging;
+      }
+      expect(firstDone).toBe(true);
+    },
+    SLOW,
+  );
+
+  test(
     "finds nothing of the host's user and cannot move its repository",
     async () => {
       const secret = join(scratch, "token");

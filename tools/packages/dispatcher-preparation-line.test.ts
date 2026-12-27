@@ -16,6 +16,7 @@ import {
   runHost,
 } from "../../packages/dispatcher/src/host/loop.ts";
 import type { Offer } from "../../packages/dispatcher/src/host/slot.ts";
+import { git } from "../plugin/artifact.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { type FeedEvents, makeLoopHarness } from "./dispatcher-loop-fixture.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
@@ -28,7 +29,10 @@ const REPAIR = "7";
 const isSkipped = skipsIsolation("the preparation line");
 
 /** A host with four places, whose setups each last until they are let go. */
-async function openLine(more: Partial<LoopPorts> = {}) {
+async function openLine(
+  more: Partial<LoopPorts> = {},
+  options: { readonly repairHeadSha?: string } = {},
+) {
   const local = await openPullWorld({
     jigYaml:
       "workspace:\n  setup: ['touch begun; while [ ! -e go ]; do sleep 0.02; done']\n",
@@ -60,6 +64,7 @@ async function openLine(more: Partial<LoopPorts> = {}) {
   };
   const host = makeLoopHarness(config, clock);
   const claims: string[] = [];
+  const ended: string[] = [];
   const releases: Record<string, string> = {};
   const lease = (workId: string) => workId.padStart(32, "0");
   const treeOf = (workId: string, file: string) =>
@@ -78,7 +83,7 @@ async function openLine(more: Partial<LoopPorts> = {}) {
             targetKind: "pr-branch",
             prNumber: 7,
             branch: "topic",
-            headSha: repo.headSha,
+            headSha: options.repairHeadSha ?? repo.headSha,
             baseSha: repo.baseSha,
           },
         }
@@ -146,6 +151,15 @@ async function openLine(more: Partial<LoopPorts> = {}) {
         exited: async () => undefined,
         recover: async () => undefined,
       },
+      log: (event, details) => {
+        if (
+          (event === "released" || event === "left-to-lapse") &&
+          details &&
+          "workId" in details &&
+          typeof details.workId === "string"
+        )
+          ended.push(details.workId);
+      },
       ...more,
       hub,
     },
@@ -159,7 +173,9 @@ async function openLine(more: Partial<LoopPorts> = {}) {
         !existsSync(treeOf(workId, "go")),
     );
   return {
+    repo,
     claims,
+    ended,
     releases,
     preparing,
     async offer(...workIds: string[]) {
@@ -248,6 +264,20 @@ test.skipIf(isSkipped)(
     } finally {
       answer.resolve(undefined);
     }
+  },
+  SLOW,
+);
+
+test.skipIf(isSkipped)(
+  "a refused fetch ends as a failure and not as a stop",
+  async () => {
+    const missingSha = "a".repeat(40);
+    await using line = await openLine({}, { repairHeadSha: missingSha });
+    git(line.repo.clone, ["config", "remote.origin.uploadpack", "false"]);
+    await line.offer(REPAIR);
+    await line.claimed(1);
+    await eventually("the attempt ends", () => line.ended.includes(REPAIR));
+    expect(line.releases[REPAIR]).toBe("refused-before-launch");
   },
   SLOW,
 );
