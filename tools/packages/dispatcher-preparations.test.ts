@@ -62,12 +62,31 @@ describe("turns of at most a number", () => {
     expect(after).toBeDefined();
   });
 
-  test("refuse one that is stopped already, when it would wait", async () => {
+  test("give those that go ahead their turns first, in order", async () => {
     const take = atMost(1);
+    const first = await take(never);
+    const got: string[] = [];
+    const wait = async (name: string, goesAhead: boolean) => {
+      using _turn = await take(never, goesAhead);
+      got.push(name);
+    };
+    const all = [
+      wait("pickup 1", false),
+      wait("repair 1", true),
+      wait("pickup 2", false),
+      wait("repair 2", true),
+    ];
+    first[Symbol.dispose]();
+    await Promise.all(all);
+    expect(got).toEqual(["repair 1", "repair 2", "pickup 1", "pickup 2"]);
+  });
+
+  test("refuse one that is stopped already, free or not", async () => {
+    const take = atMost(1);
+    const late = () => take(AbortSignal.abort(new Error("late")));
+    await expect(late()).rejects.toThrow("late");
     await take(never);
-    await expect(take(AbortSignal.abort(new Error("late")))).rejects.toThrow(
-      "late",
-    );
+    await expect(late()).rejects.toThrow("late");
   });
 
   test("give a turn back once, however often it is disposed", async () => {

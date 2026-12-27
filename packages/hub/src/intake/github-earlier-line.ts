@@ -7,6 +7,7 @@ import {
   earlierLineOf,
   vouchedComments,
 } from "@jig/protocol/earlier-line";
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import type { PullFollowupRecords } from "../core/pull-readiness.ts";
 import { ok } from "../core/outcome.ts";
@@ -91,7 +92,7 @@ async function provenRecords(
   pull: Json,
   comments: readonly AuthoredComment[],
 ): Promise<ReadOutcome<PullFollowupRecords>> {
-  if (!isMerged(pull)) return ok(unasked(comments));
+  if (!isMerged(pull)) return measureLoopWork(() => ok(unasked(comments)));
   let failure: ReturnType<typeof unread> | undefined;
   const judged = await vouchedComments(comments, isMarked, async (login) => {
     const answer = await readPermission(pages, repositoryId, login);
@@ -99,13 +100,16 @@ async function provenRecords(
     failure ??= answer;
     return undefined;
   });
-  const records = recordsOf(judged.comments);
-  const isOpen =
-    !records.followedUp &&
-    (records.followupUnproven || records.publisherReportUnproven);
-  return judged.isUnread && isOpen
-    ? (failure ?? unread("incomplete-read"))
-    : ok(records);
+  // The questions above are a wait. Only what follows them is loop work.
+  return measureLoopWork(() => {
+    const records = recordsOf(judged.comments);
+    const isOpen =
+      !records.followedUp &&
+      (records.followupUnproven || records.publisherReportUnproven);
+    return judged.isUnread && isOpen
+      ? (failure ?? unread("incomplete-read"))
+      : ok(records);
+  });
 }
 
 /** What the earlier line recorded on this pull request, or null when it has too
@@ -130,23 +134,27 @@ export async function readEarlierLine(
       variables: { ...address, number, cursor },
     });
     if (!answer.ok) return answer;
-    const repository = object(object(answer.value.data)?.repository);
-    const found = object(repository?.pullRequest);
-    const next = nextCursor(found?.comments);
-    const more = commentsOf(found?.comments);
-    if (
-      answerErrors(answer.value).length ||
-      // The name may belong to another repository by now.
-      stableId(repository?.databaseId) !== repositoryId ||
-      found?.number !== number ||
-      !more ||
-      next === undefined
-    )
-      return unread("incomplete-read");
-    comments.push(...more);
-    if (next === null)
+    const step = measureLoopWork(() => {
+      const repository = object(object(answer.value.data)?.repository);
+      const found = object(repository?.pullRequest);
+      const next = nextCursor(found?.comments);
+      const more = commentsOf(found?.comments);
+      if (
+        answerErrors(answer.value).length ||
+        // The name may belong to another repository by now.
+        stableId(repository?.databaseId) !== repositoryId ||
+        found?.number !== number ||
+        !more ||
+        next === undefined
+      )
+        return unread("incomplete-read");
+      comments.push(...more);
+      return next;
+    });
+    if (step === null)
       return await provenRecords(pages, repositoryId, pull, comments);
-    cursor = next;
+    if (typeof step !== "string") return step;
+    cursor = step;
   }
   return ok(null);
 }
