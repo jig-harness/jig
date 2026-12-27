@@ -10,9 +10,13 @@ import {
   recoveryFixture,
   runner,
 } from "../design/hub-storage-recovery-fixture.ts";
+import { botMerge, openAdoption } from "./hub-adoption-fixture.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
+import { LINEAR_PARTITION, REPO_ID, TEAM } from "./hub-intake-fixture.ts";
+import { success } from "./hub-read-fixture.ts";
+import { PULL_WORK } from "./hub-takeover-fixture.ts";
 import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
-import { openWork, SECRETS, WIDGETS } from "./hub-work-fixture.ts";
+import { openWork, SECRETS, storeWork, WIDGETS } from "./hub-work-fixture.ts";
 import {
   manageListedPulls,
   seedWorkList,
@@ -127,3 +131,65 @@ test("a list of 1,000 open pull requests stays near the statements counted for A
   expect(first).toBeLessThan(165);
   expect(await page()).toBeLessThan(10);
 }, 60_000);
+
+/** Merges of a listed author that the Hub has not read whole. The Hub's own
+ * work opened them, or somebody else did. */
+function addMerges(
+  hub: Parameters<typeof storeWork>[0],
+  first: number,
+  count: number,
+  isOpenedHere: boolean,
+) {
+  storeWork(hub, (db) => {
+    db.exec("PRAGMA wal_autocheckpoint=0");
+    db.transaction(() => {
+      for (let number = first; number < first + count; number++) {
+        db.run(
+          `INSERT INTO source_item (p,item,source_kind,source_state,repo,pr_number,
+            family_revision,evidence_rev,title,author,closed_ms,presence)
+          SELECT p,json_array('pull',?1),source_kind,source_state,repo,?1,
+            family_revision,evidence_rev,title,author,closed_ms,presence
+          FROM source_item WHERE pr_number=7`,
+          [number],
+        );
+        if (isOpenedHere)
+          db.run(
+            `INSERT INTO effect VALUES ('work',?1,?2,1,printf('%032d',?3),
+              'forge.write','{"action":"pr-open"}','digest',1,'confirmed-applied',
+              json_object('appliedProof',json_object('forgeRecordId',?4)),1)`,
+            [
+              `opened-${number}`,
+              `${PULL_WORK.replace("pull:", "issue:")}${number}`,
+              number,
+              String(number),
+            ],
+          );
+      }
+    })();
+  });
+}
+
+test("a look at the merges of listed authors judges each one once", async () => {
+  using statements = countStatements();
+  await using on = await openAdoption(undefined, false, String(REPO_ID));
+  expect((await on.store().addPartition(LINEAR_PARTITION)).ok).toBe(true);
+  await on.look();
+  // One merge waits for an issue that Linear does not show.
+  on.reads.answer("JigLinearIssueNumber", () =>
+    success({ team: { id: TEAM, key: "ENG", issues: { nodes: [] } } }),
+  );
+  await on.sees({ more: { ...botMerge(on.at(1)), title: "Do it (ENG-42)" } });
+  expect(on.told).toEqual([`${PULL_WORK} issue-unread`]);
+  const look = () => statements.during(on.look);
+
+  addMerges(on.hub, 100, 1, true);
+  const alone = await look();
+  expect(alone).toBeGreaterThan(0);
+  // Which pull requests the Hub opened is one read for all of them.
+  addMerges(on.hub, 200, 40, true);
+  expect(await look()).toBe(alone);
+  // Any other merge costs a few reads of its own, once.
+  addMerges(on.hub, 300, 40, false);
+  expect(await look()).toBeLessThanOrEqual(alone + 40 * 6);
+  expect(on.told).toEqual([`${PULL_WORK} issue-unread`]);
+});
