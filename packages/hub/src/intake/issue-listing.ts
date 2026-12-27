@@ -1,7 +1,6 @@
 // Scope: the open issues of one repository, listed in bounded, governed reads.
 // An issue that no delivery ever named becomes known this way, and so does a
 // change whose delivery was lost.
-import { measureLoopWork, observeLoopPass } from "../adapters/loop-stalls.ts";
 import type {
   CapturedTarget,
   CoverageGapReason,
@@ -97,18 +96,14 @@ export function createPullLister(options: {
     done: Set<string>,
     signal: AbortSignal,
   ) {
-    const firstRead = await readAllFirst(options.readFirst, partition, signal);
-    return measureLoopWork(() => {
-      for (const read of firstRead) done.add(read);
-      return next.filter(({ target }) => !done.has(target));
-    });
+    for (const read of await readAllFirst(options.readFirst, partition, signal))
+      done.add(read);
+    return next.filter(({ target }) => !done.has(target));
   }
 
   return {
     async list(repositoryId, signal) {
-      const due = observeLoopPass("source-pulls.targets", () =>
-        options.targets(repositoryId),
-      );
+      const due = options.targets(repositoryId);
       const targets = due.slice(0, PULL_POLL_LIMIT);
       let read = 0;
       const done = new Set<string>();
@@ -120,19 +115,12 @@ export function createPullLister(options: {
         const next = targets.slice(index, index + PULL_BATCH_SIZE);
         const first = next[0];
         if (!first) break;
-        const batch = await observeLoopPass("source-pulls.first-reads", () =>
-          unread(next, first.partition, done, signal),
-        );
+        const batch = await unread(next, first.partition, done, signal);
         read += next.length - batch.length;
-        const results = await observeLoopPass("source-pulls.refresh", () =>
-          refresher.refreshBatch(
-            batch,
-            (idle) =>
-              observeLoopPass("source-pulls.read", () =>
-                reader.readPulls(repositoryId, idle, signal),
-              ),
-            signal,
-          ),
+        const results = await refresher.refreshBatch(
+          batch,
+          (idle) => reader.readPulls(repositoryId, idle, signal),
+          signal,
         );
         for (const result of results) {
           if (result.kind === "refused")
@@ -142,14 +130,12 @@ export function createPullLister(options: {
               cause: result.code,
             });
           if (result.kind === "unread" && ENDS_PASS.includes(result.reason)) {
-            await observeLoopPass("source-pulls.skipped-readiness", () =>
-              refresher.recordSkippedReadiness(
-                due
-                  .slice(index + next.length)
-                  .filter(({ target }) => !done.has(target)),
-                result.reason,
-                result.holdUntilAtMs,
-              ),
+            await refresher.recordSkippedReadiness(
+              due
+                .slice(index + next.length)
+                .filter(({ target }) => !done.has(target)),
+              result.reason,
+              result.holdUntilAtMs,
             );
             return { read, holdUntilAtMs: result.holdUntilAtMs, short: true };
           }

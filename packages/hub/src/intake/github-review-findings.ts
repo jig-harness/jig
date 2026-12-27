@@ -8,7 +8,6 @@ import type {
   ReviewFinding,
   ReviewPoint,
 } from "../core/pull-readiness.ts";
-import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { object } from "../server/wire.ts";
 import {
   type BodyFinding,
@@ -516,13 +515,8 @@ async function unanswered(
   pull: Json,
   permission: ReviewPermission,
 ): Promise<readonly Held[]> {
-  const { answers, actors } = measureLoopWork(() => {
-    const matching = answersIn(pull).filter((one) => held.some(one.answers));
-    return {
-      answers: matching,
-      actors: new Map(matching.map(({ actor }) => [actor.login, actor])),
-    };
-  });
+  const answers = answersIn(pull).filter((one) => held.some(one.answers));
+  const actors = new Map(answers.map(({ actor }) => [actor.login, actor]));
   // Each pull's permission reads are few. Start farther along at the next
   // refresh, so that comments of others cannot keep a writer's answer unread.
   const start = permission.startAt(actors.size);
@@ -530,13 +524,11 @@ async function unanswered(
   const writers = new Set<unknown>();
   for (const actor of [...inTurn.slice(start), ...inTurn.slice(0, start)])
     if ((await permission.read(actor)) !== undefined) writers.add(actor.login);
-  return measureLoopWork(() =>
-    held.filter(
-      (one) =>
-        !answers.some(
-          (answer) => writers.has(answer.actor.login) && answer.answers(one),
-        ),
-    ),
+  return held.filter(
+    (one) =>
+      !answers.some(
+        (answer) => writers.has(answer.actor.login) && answer.answers(one),
+      ),
   );
 }
 
@@ -564,14 +556,12 @@ export async function withSummaryFindings<
 ): Promise<T & Pick<PullReadinessFacts, "reviewFindings">> {
   const { policy, reviewedHead, points } = readiness;
   if (!policy?.reviewWitness || !reviewedHead) return readiness;
-  const severe = measureLoopWork(() =>
-    severeInSummary(pull, threads, timeline, policy),
-  );
+  const severe = severeInSummary(pull, threads, timeline, policy);
   if (!severe) return { ...readiness, reviewFindings: null };
   const held = await unanswered(severe, pull, permission);
-  return measureLoopWork(() => ({
+  return {
     ...readiness,
     reviewFindings: held.slice(0, MAX_FINDINGS).map(({ finding }) => finding),
     points: withPoints(points, held),
-  }));
+  };
 }

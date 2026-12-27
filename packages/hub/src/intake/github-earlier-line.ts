@@ -5,7 +5,6 @@ import {
   earlierLineOf,
   isVouched,
 } from "@jig/protocol/earlier-line";
-import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import type { PullFollowupRecords } from "../core/pull-readiness.ts";
 import { ok } from "../core/outcome.ts";
@@ -78,12 +77,9 @@ export async function readEarlierLine(
   pull: Json,
 ): Promise<ReadOutcome<PullFollowupRecords | null>> {
   const first = object(pull.witnessComments);
-  const initial = measureLoopWork(() => {
-    const known = commentsOf(first);
-    return known ? recordsOf(known) : undefined;
-  });
-  if (!initial) return unread("incomplete-read");
-  const line = initial;
+  const known = commentsOf(first);
+  if (!known) return unread("incomplete-read");
+  const line = recordsOf(known);
   if (
     object(first?.pageInfo)?.hasNextPage === false &&
     !needsCommentPermissions(line)
@@ -99,27 +95,22 @@ export async function readEarlierLine(
       variables: { ...address, number, cursor },
     });
     if (!answer.ok) return answer;
-    const step = measureLoopWork(() => {
-      const repository = object(object(answer.value.data)?.repository);
-      const found = object(repository?.pullRequest);
-      const next = nextCursor(found?.comments);
-      const more = commentsOf(found?.comments);
-      if (
-        answerErrors(answer.value).length ||
-        // The name may belong to another repository by now.
-        stableId(repository?.databaseId) !== repositoryId ||
-        found?.number !== number ||
-        !more ||
-        next === undefined
-      )
-        return { kind: "done" as const, outcome: unread("incomplete-read") };
-      comments.push(...more);
-      if (next === null)
-        return { kind: "done" as const, outcome: ok(recordsOf(comments)) };
-      return { kind: "next" as const, cursor: next };
-    });
-    if (step.kind === "done") return step.outcome;
-    cursor = step.cursor;
+    const repository = object(object(answer.value.data)?.repository);
+    const found = object(repository?.pullRequest);
+    const next = nextCursor(found?.comments);
+    const more = commentsOf(found?.comments);
+    if (
+      answerErrors(answer.value).length ||
+      // The name may belong to another repository by now.
+      stableId(repository?.databaseId) !== repositoryId ||
+      found?.number !== number ||
+      !more ||
+      next === undefined
+    )
+      return unread("incomplete-read");
+    comments.push(...more);
+    if (next === null) return ok(recordsOf(comments));
+    cursor = next;
   }
   return ok(null);
 }
