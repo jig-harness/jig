@@ -3,6 +3,8 @@
 - A dispatcher still claims work at once and prepares one workspace after the
   other. A repair round that waits for its turn now goes before pickups and
   follow-ups that wait.
+  While repair rounds keep coming, new issues can wait a long time for their
+  workspace.
   This does not lower how much is written to the disk in a short time:
   one install still follows right after the other.
   **Consumer action:** none.
