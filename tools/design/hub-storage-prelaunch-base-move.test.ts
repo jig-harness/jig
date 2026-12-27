@@ -396,6 +396,10 @@ async function openWorld(f: ReturnType<typeof recoveryFixture>) {
       return hub;
     },
     now,
+    /** Time passes and nothing is read. */
+    pass: (ms: number) => {
+      nowMs += ms;
+    },
     read,
     claimNext,
     reserveAndConsumeLaunch,
@@ -785,4 +789,90 @@ test("a pending base move from a Hub merge holds back a pull request's first rep
     points: [point],
   });
   expect(on.due()).toEqual([workIdOf(7), workIdOf(8)]);
+});
+
+test("a round that reports a moved base after a push or forge write counts as a try although no launch is recorded", async () => {
+  using f = recoveryFixture();
+  using on = await openWorld(f);
+  for (const [number, kind, status] of [
+    [7, "git.push", "confirmed-applied"],
+    [8, "forge.write", "possibly-sent"],
+  ] as const) {
+    await on.read(number, { base: sha("1") });
+    const claimed = await on.claimNext(number);
+    f.db
+      .query(
+        `INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
+         VALUES ('work',?,?,?,?,?,'{}','digest',?,?,'{}',?)`,
+      )
+      .run(
+        `write-${number}`,
+        claimed.workId,
+        claimed.attempt,
+        String(number).repeat(32),
+        kind,
+        on.now() + MINUTE,
+        status,
+        on.now(),
+      );
+    expect(await on.reportMoved(claimed)).toMatchObject({ ok: true });
+    await on.read(number, { base: sha("2") });
+    const work = on.work(number);
+    expect(work?.attempt?.terminal).toBe("failed");
+    expect(work?.attempt?.releasedBeforeStart).toBeUndefined();
+    expect(work?.repair?.newest).toEqual({
+      task: "conflict.resolve",
+      number: 1,
+    });
+  }
+});
+
+test("a pending base move from a Hub merge also holds back a pull request's later repair round", async () => {
+  using f = recoveryFixture();
+  using on = await openWorld(f);
+  // An agent worked in the first round of #7. A host gave that of #8 back
+  // because it found the pull request held, so no agent and no counted try
+  // stand between the pull request and its next round.
+  await on.read(7, { base: sha("1") });
+  await on.launchAndFail(await on.claimNext(7));
+  await on.read(8, { base: sha("1") });
+  const { workId, attempt, leaseId } = await on.claimNext(8);
+  expect(
+    await on.hub.releaseLease({
+      hostId: runner.hostId,
+      workId,
+      attempt,
+      leaseId,
+      authorityGeneration: 1,
+      reason: "source-ineligible",
+      nowMs: on.now(),
+      id: "release-8",
+      idempotencyKey: "release-8",
+    }),
+  ).toMatchObject({ ok: true });
+  on.pass(6 * MINUTE);
+  for (const number of [7, 8]) await on.read(number, { base: sha("2") });
+  const both = [workIdOf(7), workIdOf(8)];
+  expect(on.due()).toEqual(both);
+
+  const { partition } = pull;
+  const move = JSON.stringify({ version: 1, ref: "main" });
+  f.db
+    .query(
+      "INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body) VALUES ('work','publisher-base-move',?,1,?,?,?)",
+    )
+    .run(partition, partition, on.now(), move);
+  expect(on.due()).toEqual([]);
+  for (const number of [7, 8])
+    expect(on.work(number)?.repair?.decision).toEqual({
+      kind: "wait",
+      reason: "evidence",
+    });
+
+  expect(await on.hub.reconcilePublishedBaseMoves(partition)).toMatchObject({
+    ok: true,
+    changed: true,
+  });
+  for (const number of [7, 8]) await on.read(number, { base: sha("3") });
+  expect(on.due()).toEqual(both);
 });
