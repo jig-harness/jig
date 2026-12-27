@@ -2818,8 +2818,9 @@ A finished follow-up waits while its evidence cannot be read, for example
 because the request budget is spent. The host asks again when the budget is back,
 at most ten times. It spreads these looks over the time up to the attempt's own
 deadline, and the attempt keeps its place on the host meanwhile. One look takes
-35 seconds at most; one that takes longer counts as not read, like one that
-failed. The Hub then writes the result once. It
+4 seconds at most, and the worker waits 5; one that takes longer counts as not
+read, like one that failed. The issue itself is read last after the Hub and the
+other reads settle, so a hold, edit or close made meanwhile is seen. The Hub then writes the result once. It
 refuses the result when the evidence did change, and that costs the try. When
 the deadline comes first, the result is lost and the follow-up is offered again
 after the wait. Update the Hub and its hosts for all of this: with an older one

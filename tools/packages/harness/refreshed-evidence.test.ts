@@ -7,7 +7,16 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { confirm, waitAfter } from "../../../packages/harness/src/confirm.ts";
+import { RequestLimited } from "../../../packages/dispatcher/src/host/request-limit.ts";
+import {
+  LOOK_MS,
+  lastLook,
+} from "../../../packages/dispatcher/src/host/unread.ts";
+import {
+  confirm,
+  REFRESH_MS,
+  waitAfter,
+} from "../../../packages/harness/src/confirm.ts";
 import { staleFacts } from "../../../packages/harness/src/evidence.ts";
 import { Inbox } from "../../../packages/harness/src/inbox.ts";
 import type {
@@ -263,11 +272,39 @@ describe("evidence that is refreshed before a proposal", () => {
         waits.push(waitMs);
         leftMs -= waitMs;
       }
-      // The last look has its own forty seconds.
-      expect(leftMs).toBe(40_000);
+      // The last look has its own five seconds.
+      expect(leftMs).toBe(REFRESH_MS);
       expect(waits.toSorted((a, b) => a - b)).toEqual(waits);
     },
   );
+
+  test("the host's look limit stays below the worker's wait and ends a slow look as unread", async () => {
+    expect(LOOK_MS).toBeLessThan(REFRESH_MS);
+    expect(LOOK_MS).toBeLessThanOrEqual(4_000);
+    expect(REFRESH_MS).toBeLessThanOrEqual(5_000);
+
+    let tick = 10_000;
+    const overdue = lastLook(
+      async () => {
+        tick += LOOK_MS + 1;
+        return "stale";
+      },
+      () => 60_000,
+      () => tick,
+    );
+    await expect(overdue.refresh()).rejects.toBeInstanceOf(RequestLimited);
+
+    const short = lastLook(
+      async (over) => {
+        await new Promise((resolve) =>
+          over.addEventListener("abort", resolve, { once: true }),
+        );
+        throw new RequestLimited("timed out");
+      },
+      () => 50,
+    );
+    await expect(short.refresh()).rejects.toBeInstanceOf(RequestLimited);
+  });
 
   test("an answer to a question that nobody asked ends the session", async () => {
     expect(

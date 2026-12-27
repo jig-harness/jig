@@ -28,8 +28,9 @@ export const readFor =
     }
   };
 
-/** All reads of one look. The harness waits 40 seconds for its answer. */
-const LOOK_MS = 35_000;
+/** All reads of one look. The harness waits five seconds for its answer, as on
+ * release 44, so no confirmed snapshot carries evidence older than four. */
+export const LOOK_MS = 4_000;
 
 /** Looks at the evidence of a running attempt, each time until `over` ends it,
  * and remembers why the last look got no answer. */
@@ -37,6 +38,7 @@ export function lastLook<T>(
   read: (over: AbortSignal) => Promise<T>,
   /** Until the run's own deadline, after which an answer helps nobody. */
   leftMs: () => number,
+  now: () => number = () => performance.now(),
 ) {
   let unread: RequestLimited | undefined;
   return {
@@ -44,7 +46,14 @@ export function lastLook<T>(
       unread = undefined;
       try {
         const ms = Math.max(0, Math.min(LOOK_MS, Math.ceil(leftMs())));
-        return await read(AbortSignal.timeout(ms));
+        const started = now();
+        const over = AbortSignal.timeout(ms);
+        const result = await read(over);
+        if (over.aborted || now() - started > ms)
+          throw new RequestLimited(
+            "The last look at the evidence took too long",
+          );
+        return result;
       } catch (error) {
         if (error instanceof RequestLimited) unread = error;
         throw error;

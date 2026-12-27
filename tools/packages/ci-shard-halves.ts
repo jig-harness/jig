@@ -34,8 +34,10 @@ const splitFiles: Readonly<
       "two results that wait on one host at the same time land once each (PostgreSQL)",
       "a result whose evidence changed while it could not be read is refused, and the next follow-up sees the change (PostgreSQL)",
       "a follow-up whose host is killed on the last try gets it once more, and not for ever (PostgreSQL)",
+      "a hold, edit or close while the Hub is silent during the last look is refused, and nothing is written (PostgreSQL)",
+      "a hold, edit or close between the host's slow gh calls during the last look is refused, and nothing is written (PostgreSQL)",
     ],
-    seconds: [265, 270],
+    seconds: [370, 380],
   },
   "tools/packages/repair-base.test.ts": {
     names: [

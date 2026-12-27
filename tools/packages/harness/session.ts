@@ -506,6 +506,18 @@ export class Dispatcher {
     return frame?.payload.code;
   }
 
+  /** Reads a first refresh, a fresh retry refresh, and a refusal after at least `leastMs`. */
+  async retriedRefusal(leastMs: number) {
+    const first = await this.next();
+    if (first?.kind !== "worker.evidence.refresh")
+      throw new Defect(`expected first refresh, got ${first?.kind}`);
+    const sinceMs = performance.now();
+    const second = await this.next();
+    if (second?.kind !== "worker.evidence.refresh" || second.id === first.id)
+      throw new Defect("expected a second refresh with a fresh id");
+    return this.refusal(Math.max(0, leastMs - (performance.now() - sinceMs)));
+  }
+
   /** The next frame, or undefined when the program closed its output. */
   async next(waitMs = WAIT_MS): Promise<Message | undefined> {
     const line = await Promise.race([

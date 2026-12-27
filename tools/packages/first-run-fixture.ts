@@ -142,19 +142,32 @@ export async function openFirstRun(
   const gh = at("gh");
   const env = at("gh.env");
   const slowGh = at("gh-slow");
+  const ghAfter = at("gh-after");
   writeFileSync(
     gh,
     `#!/bin/sh
 /usr/bin/env >> '${env}'
-[ ! -e '${slowGh}' ] || /bin/sleep 0.4
+[ ! -e '${slowGh}' ] || /bin/sleep "$(/bin/cat '${slowGh}')"
 for last; do :; done
+status=0
 case "$2 $last" in
-  graphql*) exec /bin/cat '${cwd}/threads.json' ;;
-  *"/logs") exec /bin/cat '${cwd}/job.log' ;;
+  graphql*) /bin/cat '${cwd}/threads.json' || status=$? ;;
+  *"/logs") /bin/cat '${cwd}/job.log' || status=$? ;;
   *"/pulls/"*|*"/comments?"*|*"/issues?"*)
-    exec /usr/bin/curl -sf -H 'Authorization: Bearer ${FORGE_TOKEN}' "${forge.server}/api/v3/$last" ;;
+    /usr/bin/curl -sf -H 'Authorization: Bearer ${FORGE_TOKEN}' "${forge.server}/api/v3/$last" || status=$? ;;
+  *) /bin/cat "${cwd}/issue-\${last##*/}.json" || status=$? ;;
 esac
-exec /bin/cat "${cwd}/issue-\${last##*/}.json"
+if [ -f '${ghAfter}' ]; then
+  { read -r pat; read -r src; read -r dst; read -r next_slow; } < '${ghAfter}'
+  case "$last" in
+    *"$pat"*)
+      /bin/rm -f '${ghAfter}'
+      /bin/mv -f "$src" "$dst"
+      [ -z "$next_slow" ] || printf '%s' "$next_slow" > '${slowGh}'
+      ;;
+  esac
+fi
+exit "$status"
 `,
   );
   chmodSync(gh, 0o755);
@@ -570,11 +583,45 @@ globalThis.setTimeout = Object.assign(
     holdExitReport: () => writeFileSync(exitReport, ""),
     releaseExitReport: () => rmSync(exitReport, { force: true }),
     exitReportWaiting: () => existsSync(`${exitReport}.waiting`),
-    /** Each call of the host's gh takes 0.4 seconds longer until released. */
-    slowGh() {
-      writeFileSync(slowGh, "");
+    /** Each call of the host's gh takes `seconds` longer until released. */
+    slowGh(seconds = 0.4) {
+      writeFileSync(slowGh, String(seconds));
       return {
         [Symbol.dispose]: () => rmSync(slowGh, { force: true }),
+      };
+    },
+    /** Change the issue file that the host's gh reads, without telling the Hub. */
+    editIssue(issue: number, edit: object) {
+      const file = at(`issue-${issue}.json`);
+      writeFileSync(
+        file,
+        JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), ...edit }),
+      );
+    },
+    /** Replace the issue file once, right after a gh call whose path matches `match`. */
+    changeIssueAfterGh(
+      match: string,
+      issue: number,
+      edit: object,
+      nextSlowSeconds?: number,
+    ) {
+      const dst = at(`issue-${issue}.json`);
+      const src = at(`issue-${issue}.next.json`);
+      writeFileSync(
+        src,
+        JSON.stringify({ ...JSON.parse(readFileSync(dst, "utf8")), ...edit }),
+      );
+      writeFileSync(
+        ghAfter,
+        `${match}\n${src}\n${dst}\n${nextSlowSeconds ?? ""}\n`,
+      );
+      return {
+        fired: () => !existsSync(ghAfter),
+        [Symbol.dispose]: () => {
+          rmSync(ghAfter, { force: true });
+          rmSync(src, { force: true });
+          if (nextSlowSeconds !== undefined) rmSync(slowGh, { force: true });
+        },
       };
     },
     /** Hold world reads until their real request deadlines or until released. */

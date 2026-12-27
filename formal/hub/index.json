@@ -2729,11 +2729,11 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "bf8f7bf118f4ac1c1a4307bcdfa30ae9d780cab7113c8f65c70c963f091c1699",
+      "specSha256": "49fc32addb354f751cba46ff87542183104c1617d3f42bcb0b65bf7ad71855e2",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Local boundary, telemetry or removed route: no multi-step authority; the matrix requires subprocess and hostile-input tests, not a model.",
-      "unchangedReason": "The section now says what the dispatcher answers when the evidence could not be read, that the harness spreads its calls over the time left and drops a late answer to an earlier one, and how long a call may take. The operation has no model."
+      "unchangedReason": "The section restores the 5s worker wait and 4s dispatcher look limit so confirmed evidence does not age past release 44 while keeping unread retries. The operation has no model."
     },
     {
       "id": "OP-WORK-09",

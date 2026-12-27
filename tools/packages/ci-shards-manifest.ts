@@ -284,6 +284,10 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "a follow-up whose host is killed on the last try gets it once more, and not for ever (SQLite)",
             "a follow-up whose host is killed on the last try gets it once more, and not for ever (PostgreSQL)",
             "a stop of the host before the launch, and a budget that comes back after the run's own deadline, cost no try",
+            "a hold, edit or close while the Hub is silent during the last look is refused, and nothing is written (SQLite)",
+            "a hold, edit or close while the Hub is silent during the last look is refused, and nothing is written (PostgreSQL)",
+            "a hold, edit or close between the host's slow gh calls during the last look is refused, and nothing is written (SQLite)",
+            "a hold, edit or close between the host's slow gh calls during the last look is refused, and nothing is written (PostgreSQL)",
           ],
           "tools/packages/host-outage.test.ts": [
             "an issue whose host is away past its lease gets one draft, from the host that took it over",

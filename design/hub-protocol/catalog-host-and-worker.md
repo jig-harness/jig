@@ -807,7 +807,7 @@ nothing else. No arm is settled and nothing is published by that attempt.
 - **Allowed effects:** Keeps worker evidence current without exposing hub or forge credentials to the worker
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON request/reply
 - **Unread evidence:** When nobody could read the evidence now, the dispatcher answers with the error `dependency-unavailable` and `retryMs`. The harness keeps its finished proposal, waits and asks again. It spreads its calls over the time up to the attempt's deadline. A call without an answer in time counts as unread too, and a late answer to an earlier call is dropped. When the Hub says that the evidence changed, the error is `stale-revision`, and the harness refuses the proposal.
-- **Limits, Timeouts & Retries:** Max 10 refresh calls per attempt; 40s deadline, and the dispatcher ends its reads after 35s
+- **Limits, Timeouts & Retries:** Max 10 refresh calls per attempt; 5s deadline, and the dispatcher ends its reads after 4s
 - **Coded failure modes:** `invalid-request`, `outside-scope`, `stale-revision`, `dependency-unavailable`, `deadline-passed`
 
 ### `OP-WORK-09` — `local.unmanaged.run` (`v: 1`)

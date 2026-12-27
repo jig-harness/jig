@@ -80,7 +80,7 @@ import {
   type Slots,
   type WorkspacePreparation,
 } from "./slot.ts";
-import { lastLook, readFor, stoppedEnd } from "./unread.ts";
+import { LOOK_MS, lastLook, readFor, stoppedEnd } from "./unread.ts";
 import type { Measured } from "./usage.ts";
 import { usageRequest } from "./usage.ts";
 import {
@@ -779,7 +779,7 @@ export function hostAttempts(
         look || offer.target.targetKind === "pickup"
           ? await evidence(look ?? signal)
           : await readFromHub(claimed, evidence, signal);
-      const told = await fitted(said, signal);
+      const told = await fitted(said, look ?? signal);
       description ??= said.tracker?.body;
       return workspace.freeze(name, offer, grant, told, clock.now());
     };
@@ -844,7 +844,7 @@ export function hostAttempts(
       );
     const look = lastLook(
       async (over) =>
-        (await read(READ_MS, AbortSignal.any([signal, over]))).delivery,
+        (await read(LOOK_MS, AbortSignal.any([signal, over]))).delivery,
       () => order.payload.execution.deadlineAtMs - clock.now(),
     );
     const answer: Answer =

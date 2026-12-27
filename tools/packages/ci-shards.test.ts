@@ -650,6 +650,14 @@ const DYNAMIC_CASE_PATTERNS: ReadonlyArray<[RegExp, string]> = [
     /^a follow-up whose host is killed on the last try gets it once more, and not for ever \((?:SQLite|PostgreSQL)\)$/,
     '"a follow-up whose host is killed on the last try gets it once more, and not for ever (%s)"',
   ],
+  [
+    /^a hold, edit or close while the Hub is silent during the last look is refused, and nothing is written \((?:SQLite|PostgreSQL)\)$/,
+    '"a hold, edit or close while the Hub is silent during the last look is refused, and nothing is written (%s)"',
+  ],
+  [
+    /^a hold, edit or close between the host's slow gh calls during the last look is refused, and nothing is written \((?:SQLite|PostgreSQL)\)$/,
+    `"a hold, edit or close between the host's slow gh calls during the last look is refused, and nothing is written (%s)"`,
+  ],
 ];
 
 test("checkpoint and retry phases exist explicitly and every required case matches its own test file", () => {

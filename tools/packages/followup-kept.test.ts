@@ -375,3 +375,140 @@ test.skipIf(isSkipped)(
   },
   SLOW,
 );
+
+/** End a second attempt that started on an edited or closed issue without
+ * writing anything, so later cases in the same serve block start idle. */
+async function stopSecondAttempt(
+  world: Merges,
+  pull: number,
+  issue: number,
+  ends: Ends,
+  expectedText: string,
+) {
+  await nextAgent();
+  expect(await ends(pull)).toEqual(["failed", null]);
+  expect(world.tracker.writes).toBe(0);
+  expect(world.snapshots().join()).toContain(expectedText);
+  world.editIssue(issue, { labels: [{ name: "jig:hold" }] });
+  signalIsolatedAgent(suite);
+  await world.event("released", pullId(pull), 3);
+  expect(await ends(pull)).toEqual([
+    "failed",
+    "failed",
+    "released:source-ineligible",
+  ]);
+  expect(world.tracker.writes).toBe(0);
+}
+
+test.skipIf(isSkipped).each(engines)(
+  "a hold, edit or close while the Hub is silent during the last look is refused, and nothing is written (%s)",
+  async (engine) => {
+    await stores[engine](async (world, serve, ends) => {
+      await serve(async () => {
+        for (const [issue, hubMs, edit, seen] of [
+          [12, 12_000, { labels: [{ name: "jig:hold" }] }, ""],
+          [
+            13,
+            1_500,
+            { body: "Edited while Hub was silent." },
+            "Edited while Hub was silent.",
+          ],
+          [14, 1_500, { state: "closed" }, '"itemId":"14","state":"closed"'],
+        ] as const) {
+          const { pull, mergeSha } = await underWay(world, issue);
+          if (seen) planSuccess(mergeSha, issue);
+          {
+            using held = world.holdHubReads();
+            signalIsolatedAgent(suite);
+            await eventually("the last look", () => held.attempts() > 0);
+            world.editIssue(issue, edit);
+            await Bun.sleep(hubMs);
+          }
+          if (!seen) {
+            await world.event("released", pullId(pull), 2);
+            expect(await ends(pull)).toEqual([
+              "failed",
+              "released:source-ineligible",
+            ]);
+            expect(agentsFor(world, pull)).toBe(1);
+            expect(world.tracker.writes).toBe(0);
+          } else {
+            await stopSecondAttempt(world, pull, issue, ends, seen);
+          }
+        }
+      });
+    });
+  },
+  SLOW,
+);
+
+test.skipIf(isSkipped).each(engines)(
+  "a hold, edit or close between the host's slow gh calls during the last look is refused, and nothing is written (%s)",
+  async (engine) => {
+    await stores[engine](async (world, serve, ends) => {
+      await serve(async () => {
+        // 1) Very slow gh (6 s per call) triggered after the first issue read.
+        const slow = await underWay(world, 12);
+        {
+          using trap = world.changeIssueAfterGh(
+            "issues/12",
+            12,
+            { labels: [{ name: "jig:hold" }] },
+            6,
+          );
+          signalIsolatedAgent(suite);
+          await eventually("the hold after issue #1", () => trap.fired());
+          await Bun.sleep(5_000);
+        }
+        await world.event("released", pullId(slow.pull), 2);
+        expect(await ends(slow.pull)).toEqual([
+          "failed",
+          "released:source-ineligible",
+        ]);
+        expect(agentsFor(world, slow.pull)).toBe(1);
+        expect(world.tracker.writes).toBe(0);
+
+        // 2) Slow gh that fits inside one look (0.5 s/call), with a hold, edit
+        // or close placed between every pair of host gh reads.
+        for (const [issue, after, edit, seen] of [
+          [13, "issues/13", { labels: [{ name: "jig:hold" }] }, ""],
+          [
+            14,
+            "comments?",
+            { body: "Edited between comments and filed." },
+            "Edited between comments and filed.",
+          ],
+          [
+            15,
+            "issues?",
+            { state: "closed" },
+            '"itemId":"15","state":"closed"',
+          ],
+          [16, "pulls/", { labels: [{ name: "jig:hold" }] }, ""],
+        ] as const) {
+          const { pull, mergeSha } = await underWay(world, issue);
+          if (seen) planSuccess(mergeSha, issue);
+          {
+            using _gh = world.slowGh(0.5);
+            using trap = world.changeIssueAfterGh(after, issue, edit);
+            signalIsolatedAgent(suite);
+            if (!seen) {
+              await world.event("released", pullId(pull), 2);
+              expect(trap.fired()).toBe(true);
+              expect(await ends(pull)).toEqual([
+                "failed",
+                "released:source-ineligible",
+              ]);
+              expect(agentsFor(world, pull)).toBe(1);
+              expect(world.tracker.writes).toBe(0);
+            } else {
+              await stopSecondAttempt(world, pull, issue, ends, seen);
+              expect(trap.fired()).toBe(true);
+            }
+          }
+        }
+      });
+    });
+  },
+  SLOW,
+);
