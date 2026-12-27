@@ -557,17 +557,21 @@ small fake Jira server whose requests and answers are checked against
 Atlassian's published OpenAPI description of the version 3 API, test every
 step. A fake authorization server replaces refresh tokens as Atlassian does,
 with the 10 minutes, so the renewal's table above is tested row by row.
-Before the first team, a Jira Cloud site of Jig's own on the Free plan, with
-one account made for the Hub, a read app and a write app for each of two
-dispatchers, proves what fakes cannot: the
-claim race, transitions, how soon history shows a write, how far search lags,
-that a used refresh token is accepted again within the 10 minutes, that a
-code with a wrong PKCE proof is refused, and that a callback on a private address
-is accepted. It also shows what Atlassian really sends where the renewal decides
-by it: the status and the word after a consent has ended, the scopes in both
+Before the first team, a Jira Cloud site of Jig's own, with one account made
+for the Hub, a read app and a write app for each of two dispatchers, proves
+what fakes cannot: the claim race, transitions, how soon history shows a
+write, how far search lags, that a used refresh token is accepted again
+within the 10 minutes, that a code with a wrong PKCE proof is refused,
+and that a callback on a private address is accepted. It also shows what
+Atlassian really sends where the renewal decides by it: the status and the word after a consent has ended, the scopes in both
 token answers and in the site's entry, what `mypermissions` answers without a
 project, the fields of each page of the project list, and how soon a role that
-was taken away binds a token that is out. For the service account it proves
+was taken away binds a token that is out. Jira's Free plan is enough for the
+read app only: on it everybody with access to Jira administers every project,
+no role can be given, and the sign-in refuses a write app whose account
+administers a project. So the write apps, on this site and on a customer's,
+need a trial or a paid plan, and so does the proof about a role that was taken
+away. For the service account it proves
 whether one can be assigned issues, whether the issue's history tells it from
 a person, and whether each kind of credential reports its scopes. Atlassian's
 pages do not say whether the Free plan offers service accounts or whether one
