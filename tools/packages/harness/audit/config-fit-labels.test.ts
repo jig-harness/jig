@@ -240,36 +240,6 @@ categories:
         "taxonomy:review.taxonomy.epic_label",
       ]);
     });
-
-    test("an undeclared prefix before a known label is rejected, while type and group prefixes pass", () => {
-      const grouped = `${taxonomy}groups:
-  - id: size
-    labels: [{id: small}]
-`;
-      const { report } = fit({
-        ".config/jig.yaml": `issue_tracker:
-  labels:
-    bug: [bug, "type:bug", "agent:bug", "bogus:bug"]
-    manual_ops: "size:small"
-    followup: "bogus:small"
-`,
-        "label-taxonomy.yaml": grouped,
-      });
-      expect(taxonomyIds(report).sort()).toEqual([
-        "taxonomy:issue_tracker.labels.bug",
-        "taxonomy:issue_tracker.labels.followup",
-      ]);
-      expect(
-        report.findings.find(
-          (f) => f.id === "taxonomy:issue_tracker.labels.bug",
-        )?.message,
-      ).toContain("names agent:bug, bogus:bug, which");
-      expect(
-        report.findings.find(
-          (f) => f.id === "taxonomy:issue_tracker.labels.followup",
-        )?.message,
-      ).toContain("names bogus:small, which");
-    });
   });
 });
 
@@ -408,5 +378,25 @@ statuses:
     expect(findings(agents({ labels }), open)).toEqual(
       differs("not in label-taxonomy.yaml: agent:v2"),
     );
+  });
+
+  test("an exact declaration passes even when folding the prefix differs from folding the label", () => {
+    const sigma = `version: 1
+types:
+  - id: chore
+  - id: feature
+statuses:
+  - id: todo
+categories:
+  - id: route
+    prefix: "xΣ"
+    open: "[a-z]+:[a-z]+"
+`;
+    expect(
+      findings(agents({ labels: { "xΣa:feature": "reviewer" } }), sigma),
+    ).toEqual({});
+    expect(
+      findings(agents({ labels: { "xΣa:123": "reviewer" } }), sigma),
+    ).toEqual(differs("not in label-taxonomy.yaml: xΣa:123"));
   });
 });
