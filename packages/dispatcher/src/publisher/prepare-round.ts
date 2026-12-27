@@ -13,6 +13,7 @@ import {
   type ChangedFile,
   type gitRepository,
   MOVED as BRANCH_MOVED,
+  NO_CONFLICT,
 } from "./git.ts";
 import { person, PublicationProblem, Unanswered } from "./problem.ts";
 import {
@@ -165,6 +166,8 @@ export async function checkConflictOffer(
     signal,
     true,
   );
+  if (!(await git.hasConflict(round.branch, baseSha, round.merges, signal)))
+    throw new PublicationProblem("failed", NO_CONFLICT);
 }
 
 /** A conflict preview names the paths edited by the agent and also shows the

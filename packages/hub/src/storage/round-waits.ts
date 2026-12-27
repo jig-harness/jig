@@ -5,6 +5,7 @@ import { sql } from "drizzle-orm/sql";
 import { headChecks, type PullReadinessFacts } from "../core/pull-readiness.ts";
 import {
   awaitsReviewWitness,
+  conflictBase,
   outstandingRoundWork,
   type RepairReadWait,
   reviewEvidenceAt,
@@ -13,7 +14,7 @@ import {
   REPAIR_READ_BOUND_MS,
   roundReadiness,
 } from "../drives/round.ts";
-import type { Queries } from "./connection.ts";
+import { first, type Queries } from "./connection.ts";
 import { answeredPoints } from "./publication.ts";
 import {
   failedReadinessSince,
@@ -24,6 +25,7 @@ import {
 import { canonicalJson } from "./records.ts";
 import { appendEvent, latestEvent } from "./source-events.ts";
 import type { SourceItemRef, TrustedRead } from "./source-model.ts";
+import { RELEASED_BEFORE_START } from "./unstarted.ts";
 import { workIdOf } from "./work-id.ts";
 
 type Pull = Extract<TrustedRead, { kind: "forge" }>["observation"];
@@ -81,17 +83,37 @@ function evidenceOf(pull: Pull, facts: PullReadinessFacts, complete: boolean) {
   return createHash("sha256").update(evidence).digest("hex");
 }
 
+function clearedConflict(
+  db: Queries,
+  workId: string | undefined,
+  pull: Pull,
+  readiness: PullReadinessFacts | undefined,
+) {
+  const base = workId && pull.baseSha && conflictBase(readiness, pull.baseSha);
+  if (!base) return false;
+  const ref = pull.approvalEvidence?.baseRef;
+  const same = ref
+    ? sql`AND (json_extract(o.payload,'$.round.baseBranch') IS NULL OR json_extract(o.payload,'$.round.baseBranch')=${ref})`
+    : sql``;
+  return !!first(
+    db,
+    sql`SELECT 1 FROM attempt_recovery AS r JOIN attempt AS a USING (p,work_id,attempt_no) JOIN offer AS o USING (p,offer_id) WHERE r.p='work' AND r.work_id=${workId} AND json_extract(a.proposal,'$.roundConflictGone') IS 1 AND ${RELEASED_BEFORE_START} AND json_extract(o.payload,'$.round.headSha')=${pull.headSha} AND coalesce(json_extract(o.payload,'$.round.comparedBaseSha'),json_extract(o.payload,'$.round.baseSha'))=${base} ${same} LIMIT 1`,
+  );
+}
+
 function reasonOfRead(
   db: Queries,
   ref: SourceItemRef,
   readiness: PullReadinessFacts | undefined,
-  isDraft: boolean,
+  pull: Pull,
 ): RepairReadWait | undefined {
-  const read = roundReadiness(readiness, isDraft);
+  const isDraft = pull.isDraft === true;
+  const workId = workIdOf(ref);
+  const cleared = clearedConflict(db, workId, pull, readiness);
+  const read = roundReadiness(readiness, isDraft, cleared);
   if (read.kind === "wait") return read.reason;
   if (read.kind === "conflict" || !awaitsReviewWitness(readiness, isDraft))
     return undefined;
-  const workId = workIdOf(ref);
   if (!workId) return undefined;
   const { points, failed } = outstandingRoundWork(
     read,
@@ -112,7 +134,7 @@ export function roundWaitOfRead(
     db,
     ref,
     complete ? reviewEvidenceAt(facts, pull.observedAtMs) : undefined,
-    pull.isDraft === true,
+    pull,
   );
   if (!reason) return undefined;
   const prior = latestEvent(db, ref.partition, PULL_READINESS, ref.item);

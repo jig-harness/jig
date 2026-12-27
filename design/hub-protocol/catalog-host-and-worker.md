@@ -75,6 +75,11 @@ answered follow-up is offered to no other host. A follow-up asks at most twice
 in all, and its answers stay in later offers when a try fails. Repair rounds
 ask nothing.
 
+A dispatcher that checks whether a reported conflict still merges with conflicts
+before launching an agent says so with `conflictPrecheck: true`, under the same
+rule for an older Hub. The Hub offers a conflict round read against an older
+base commit only to a host that says `conflictPrecheck: true`.
+
 ### `OP-HOST-02` — `host.ack` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
@@ -190,6 +195,11 @@ attempt as `failed` and keeps its words: from a host that does not pass the
 isolation check of `OP-VIEW-19`, the third in a row (of a follow-up: the third), for work other than an
 issue or the follow-up of a merge, or after a publication began. A follow-up's
 question does not end with its issue.
+
+A repair round refused before launch because the host's own merge check found no
+conflict sets `roundConflictGone: true` on a terminal `failed` result. An older
+Hub refuses that field with `invalid-request`, and the dispatcher falls back to
+`roundComparisonMoved: true`.
 
 A dispatcher that has seen the Hub accept the new status fields can include
 `executionMeta.place` in a proposal. It chooses the result payload before

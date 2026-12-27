@@ -261,8 +261,8 @@ const DECLINE =
  * a round whose comparison moved, or a question the Hub did not take. */
 const keptElsewhere = (result: TerminalResult, unasked: Unasked | undefined) =>
   !!unasked ||
-  ("roundComparisonMoved" in result &&
-    !!result.roundComparisonMoved &&
+  ((("roundComparisonMoved" in result && !!result.roundComparisonMoved) ||
+    ("roundConflictGone" in result && !!result.roundConflictGone)) &&
     !!result.summary &&
     result.workId.startsWith("pull:"));
 
@@ -294,6 +294,17 @@ function failureReason(
 
 /** Close the attempt. An effect that may still act keeps the attempt's targets
  * until it is settled, so no other attempt can act on them meanwhile. */
+function roundRefusalOf(result: TerminalResult) {
+  const out: Record<string, true | string> = {};
+  if ("roundComparisonMoved" in result && result.roundComparisonMoved)
+    out.roundComparisonMoved = true;
+  if ("roundConflictGone" in result && result.roundConflictGone)
+    out.roundConflictGone = true;
+  if (Object.keys(out).length && result.summary)
+    out.roundRefusal = oneLine(result.summary);
+  return out;
+}
+
 function closeAttempt(
   tx: Queries,
   opId: string,
@@ -309,22 +320,14 @@ function closeAttempt(
     outcome === "failed" && result.summary?.startsWith(checkoutPrefix)
       ? oneLine(result.summary.slice("stale-revision: ".length))
       : undefined;
-  const roundComparisonMoved =
-    outcome === "failed" &&
-    "roundComparisonMoved" in result &&
-    result.roundComparisonMoved &&
-    workId.startsWith("pull:");
   const followupSummary = summaryOfFollowup(tx, result);
   const { refusal, ...agentRefusal } = namedRefusal(tx, result, pickupLabels);
   const details = {
     ...agentRefusal,
     ...(checkoutRefusal ? { checkoutRefusal } : {}),
     ...failureReason(tx, result, unasked),
-    ...(roundComparisonMoved
-      ? {
-          roundComparisonMoved: true,
-          ...(result.summary ? { roundRefusal: oneLine(result.summary) } : {}),
-        }
+    ...(outcome === "failed" && workId.startsWith("pull:")
+      ? roundRefusalOf(result)
       : {}),
     ...(followupSummary ? { followupSummary } : {}),
     ...unasked,

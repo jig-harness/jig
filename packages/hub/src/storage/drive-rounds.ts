@@ -10,6 +10,7 @@ import type {
   ReviewPoint,
 } from "../core/pull-readiness.ts";
 import {
+  conflictBase,
   type DriveRound,
   nextRound,
   REPAIR_READ_BOUND_MS,
@@ -97,7 +98,7 @@ function countedRounds(
     run = [];
   };
   for (const round of rounds) {
-    if (round.ineligible || round.unfunded) continue;
+    if (round.ineligible || isFreeRound(round)) continue;
     if (round.releasedBeforeStart) {
       run.push(round);
       continue;
@@ -143,7 +144,7 @@ function attemptsAskedAfter(
   for (const [index, round] of [...rounds.entries()].reverse()) {
     if (!round.releasedBeforeStart) break;
     if (round.ineligible) refused += 1;
-    else if (!round.unfunded) unstarted += 1;
+    else if (!isFreeRound(round)) unstarted += 1;
     if (unstarted >= FREE_UNSTARTED_ROUNDS || refused >= MAX_SOURCE_REFUSALS)
       break;
     attempts.push(rounds[index - 1]?.attempt ?? 0);
@@ -151,12 +152,16 @@ function attemptsAskedAfter(
   return attempts;
 }
 
+const isFreeRound = (r: EarlierRound) => r.unfunded || r.conflictGone;
+
 interface EarlierRound {
   readonly attempt: number;
   readonly grantedAtMs: number;
   readonly round: DriveRound;
   readonly unrelatedChecks: readonly string[];
   readonly comparisonRefused: boolean;
+  /** Pre-launch merge-tree confirmed the reported conflict is gone. */
+  readonly conflictGone: boolean;
   /** A release before its agent started, so it was no round at all. */
   readonly releasedBeforeStart: boolean;
   /** Such a release because GitHub showed the pull held or closed. */
@@ -186,6 +191,7 @@ function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
       granted_ms: bigint;
       round: string;
       moved: bigint | null;
+      gone: bigint | null;
       unrelated: string | null;
       unstarted: bigint;
       ineligible: bigint;
@@ -193,6 +199,7 @@ function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
     }>(
       sql`SELECT r.attempt_no,a.granted_ms,json_extract(o.payload,'$.round') AS round,
         json_extract(a.proposal,'$.roundComparisonMoved') AS moved,
+        json_extract(a.proposal,'$.roundConflictGone') AS gone,
         json_extract(a.proposal,'$.unrelatedChecks') AS unrelated,
         ${RELEASED_BEFORE_START} AS unstarted,
         (a.terminal='released:source-ineligible') AS ineligible,
@@ -209,6 +216,7 @@ function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
       round: parseStoredJson(row.round) as DriveRound,
       unrelatedChecks: storedUnrelatedChecks(row.unrelated),
       comparisonRefused: Number(row.moved) === 1,
+      conflictGone: row.unstarted === 1n && Number(row.gone) === 1,
       releasedBeforeStart: row.unstarted === 1n,
       ineligible: row.unstarted === 1n && row.ineligible === 1n,
       unfunded: row.unstarted === 1n && row.unfunded === 1n,
@@ -327,11 +335,12 @@ function changedSince(
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND (consumed_ms>=${readAtMs}
       OR (effect_kind='git.push' AND json_extract(target_body,'$.expectedHeadSha')=${headSha}
         AND ${madeEffect}))
-      UNION ALL SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId} AND granted_ms>=${readAtMs}
+      UNION ALL SELECT 1 FROM attempt AS a WHERE a.p='work' AND a.work_id=${workId} AND a.granted_ms>=${readAtMs}
+        AND NOT (json_extract(a.proposal,'$.roundConflictGone') IS 1 AND ${RELEASED_BEFORE_START})
         AND NOT EXISTS (
           SELECT 1 FROM event_record e
           WHERE e.p='work' AND e.family='source-ineligible'
-            AND e.entity=attempt.work_id AND e.revision=attempt.attempt_no
+            AND e.entity=a.work_id AND e.revision=a.attempt_no
         ) LIMIT 1`,
   );
 }
@@ -490,6 +499,7 @@ function roundFactsOf(
   ref: SourceItemRef,
   managed: NonNullable<ReturnType<typeof managedComparison>>,
   counted: readonly EarlierRound[],
+  rounds: readonly EarlierRound[],
   nowMs: number,
 ) {
   const { item, pull, origin } = managed;
@@ -508,6 +518,16 @@ function roundFactsOf(
     !changedSince(db, workId, readAtMs, headSha, nowMs);
   const read = isWhole && readinessFacts(db, item, nowMs);
   const readiness = read ? reviewEvidenceAt(read, nowMs) : undefined;
+  const compared = conflictBase(readiness, pull.baseSha);
+  const cleared =
+    compared !== undefined &&
+    rounds.some(
+      ({ conflictGone, round: r }) =>
+        conflictGone &&
+        r.headSha === pull.headSha &&
+        (r.comparedBaseSha ?? r.baseSha) === compared &&
+        (!r.baseBranch || r.baseBranch === pull.baseBranch),
+    );
   const bound = counted.map(({ round, unrelatedChecks }) => ({
     ...round,
     ...(unrelatedChecks.length ? { unrelatedChecks } : {}),
@@ -536,6 +556,7 @@ function roundFactsOf(
       knownOfAny(db, works, "unsettled") ??
       !!first(db, sql`SELECT 1 FROM effect WHERE ${among} AND ${holdsWork}`),
     ...(readiness ? { readiness } : {}),
+    ...(cleared ? { conflictCleared: true as const } : {}),
     get baseFailedChecks() {
       baseFailedChecks ??= failedCommitChecks(db, ref.partition, pull.baseSha);
       return baseFailedChecks;
@@ -589,7 +610,7 @@ function roundOnFacts(
   if (!managed) return undefined;
   const rounds = earlierRounds(db, workId);
   const counted = countedRounds(rounds);
-  const found = roundFactsOf(db, workId, ref, managed, counted, nowMs);
+  const found = roundFactsOf(db, workId, ref, managed, counted, rounds, nowMs);
   const decision = decideRound(db, ref, found.facts, rounds);
   return { ref, managed, rounds, counted, ...found, decision };
 }

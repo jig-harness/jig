@@ -77,14 +77,19 @@ function unrelatedCheck(item: ViewerInboxItem): WaitWords {
 }
 
 const REFUSED = "A machine refused this head and base as moved";
+const CONFLICT_GONE =
+  "GitHub reported a conflict on this head and base, but Jig found none";
 
-function refusedComparison(item: ViewerInboxItem): WaitWords {
+function refusedComparison(item: ViewerInboxItem, gone = false): WaitWords {
   const { ref, name } = workIn(item);
+  const lead = gone
+    ? "GitHub still reports a conflict on this commit and its base, but a machine found none and started no repair, and neither changed since."
+    : "A machine found that this commit or its base had moved and started no repair, and Jig has seen neither change since.";
   return {
-    label: "Commit or base moved",
+    label: gone ? "Conflict not reproduced" : "Commit or base moved",
     ref,
     title: `Check ${name} on GitHub?`,
-    why: `A machine found that this commit or its base had moved and started no repair, and Jig has seen neither change since. ${blameless("pull request itself")} ${ENDS} when the pull request gets a new commit or its base branch moves.`,
+    why: `${lead} ${blameless("pull request itself")} ${ENDS} when the pull request gets a new commit or its base branch moves.`,
     next: nextOf(
       item,
       "Look at the pull request on GitHub, and push a new commit if it needs one.",
@@ -98,7 +103,10 @@ export function standingWaitOf(item: ViewerInboxItem): WaitWords | undefined {
   if (isSharedWait(item)) return redBase(item);
   if (!item.inboxId.startsWith("round:")) return undefined;
   if (item.summary.startsWith(UNRELATED)) return unrelatedCheck(item);
-  return item.summary.startsWith(REFUSED) ? refusedComparison(item) : undefined;
+  const gone = item.summary.startsWith(CONFLICT_GONE);
+  return gone || item.summary.startsWith(REFUSED)
+    ? refusedComparison(item, gone)
+    : undefined;
 }
 
 /** Whether one card speaks for every pull request that waits for the check. */

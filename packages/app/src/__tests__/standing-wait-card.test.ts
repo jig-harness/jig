@@ -35,6 +35,10 @@ const refused = card(
   "round:y",
   "A machine refused this head and base as moved, and neither changed in time — needs a person: PR #7 · Export report",
 );
+const conflictGone = card(
+  "round:z",
+  "GitHub reported a conflict on this head and base, but Jig found none, and neither changed in time — needs a person: PR #7 · Export report",
+);
 const buttons = (root: HTMLElement) =>
   [...root.querySelectorAll<HTMLElement>("button")]
     .filter((one) => !one.closest("[hidden]"))
@@ -75,6 +79,17 @@ test.each([
     ],
     shows: ["Stop here"],
   },
+  {
+    wait: "conflict gone",
+    item: conflictGone,
+    said: [
+      "PR #7 / Conflict not reproduced",
+      "Check “Export report” on GitHub?",
+      "nothing is wrong with the pull request itself",
+      "when the pull request gets a new commit or its base branch moves",
+    ],
+    shows: ["Stop here"],
+  },
 ])(
   "the card of a $wait says what waits and what ends it",
   async ({ item, said, shows }) => {
@@ -88,7 +103,7 @@ test.each([
   },
 );
 
-test.each([unrelated, refused, redBase])(
+test.each([unrelated, refused, conflictGone, redBase])(
   "who may not operate the work still reads what ends the wait: $summary",
   async (item) => {
     const { view } = await inbox(["work.read"], item, row);

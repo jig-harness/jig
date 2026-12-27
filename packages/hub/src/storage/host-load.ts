@@ -230,6 +230,9 @@ export function hostLoadOperations(read: Queries, now: () => number) {
   };
   const carries = new Set<string>();
   const carriesFollowups = new Set<string>();
+  const prechecks = new Set<string>();
+  const setFlag = (set: Set<string>, id: string, on: boolean) =>
+    on ? set.add(id) : set.delete(id);
   let announced = 0;
   return {
     /** Each host's load, read at one moment. */
@@ -318,19 +321,20 @@ export function hostLoadOperations(read: Queries, now: () => number) {
       carriesQuestions = false,
       grantRevision = 0,
       carriesFollowupQuestions = false,
+      prechecksConflicts = false,
     ): void {
       const nowMs = safeInteger(now(), "Hub clock");
       const revision = takesOverPulls ? grantRevision : undefined;
       const changed = takesOver.get(hostId) !== revision;
+      const precheckChanged = prechecks.has(hostId) !== prechecksConflicts;
       const wasPresent = recentHostFeed(askedAt.get(hostId), nowMs);
-      if (!wasPresent || changed) announced += 1;
+      if (!wasPresent || changed || precheckChanged) announced += 1;
       askedAt.set(hostId, nowMs);
       if (revision !== undefined) takesOver.set(hostId, revision);
       else takesOver.delete(hostId);
-      if (carriesQuestions) carries.add(hostId);
-      else carries.delete(hostId);
-      if (carriesFollowupQuestions) carriesFollowups.add(hostId);
-      else carriesFollowups.delete(hostId);
+      setFlag(carries, hostId, carriesQuestions);
+      setFlag(carriesFollowups, hostId, carriesFollowupQuestions);
+      setFlag(prechecks, hostId, prechecksConflicts);
       if (changed || (takesOverPulls && !wasPresent)) {
         takeoverChangedAt.set(hostId, nowMs);
         for (const wake of repairListeners) wake();
@@ -359,6 +363,9 @@ export function hostLoadOperations(read: Queries, now: () => number) {
      * by its last request. Of a pull request only the follow-up asks. */
     carriesQuestions: (hostId: string, workId: string): boolean =>
       (workId.startsWith("pull:") ? carriesFollowups : carries).has(hostId),
+
+    /** Whether the host advertised pre-launch conflict checks in its last feed. */
+    prechecksConflicts: (hostId: string): boolean => prechecks.has(hostId),
 
     /** When the host last asked for its feed since this Hub started. */
     feedAskedAt: (hostId: string): number | undefined => askedAt.get(hostId),

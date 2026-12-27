@@ -7,6 +7,7 @@ export function startRounds(options: PullOfferOptions) {
     pass: "rounds",
     due: storage.roundsToOffer,
     stage: (workId) => storage.roundStage?.(workId) ?? "repair",
+    conflictPrecheck: (workId) => storage.roundNeedsPrecheck?.(workId) ?? false,
     offer: storage.offerRound,
   });
 }

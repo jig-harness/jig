@@ -114,9 +114,9 @@ test("a Hub that refuses to hear of taken-over work is asked again later", async
     feed: ({ message }) => {
       const { id, payload } = message as { id: string; payload: object };
       // A Hub this old knows nothing newer than taking over either.
-      const says = ["followupPickupLabel", "takenOverPulls"].filter(
-        (name) => name in payload,
-      );
+      const says = "conflictPrecheck,followupPickupLabel,takenOverPulls"
+        .split(",")
+        .filter((name) => name in payload);
       heard.push(says.join());
       if (failure && (says.length > 0 || failure !== "invalid-request"))
         throw new RequestRefusal(failure);
@@ -147,12 +147,13 @@ test("a Hub that refuses to hear of taken-over work is asked again later", async
     await client.feed(null, AbortSignal.timeout(10_000));
     return [...heard];
   };
-  const all = "followupPickupLabel,takenOverPulls";
-  expect(await poll()).toEqual([all, "takenOverPulls", ""]);
+  const older = "followupPickupLabel,takenOverPulls";
+  const all = `conflictPrecheck,${older}`;
+  expect(await poll()).toEqual([all, older, "takenOverPulls", ""]);
   expect(await poll()).toEqual([""]);
   // A newer Hub may have taken its place without a failed request.
   scratch.advance(600_000);
-  expect(await poll()).toEqual([all, "takenOverPulls", ""]);
+  expect(await poll()).toEqual([all, older, "takenOverPulls", ""]);
   failure = undefined;
   expect(await poll()).toEqual([""]);
   // Or after one.
