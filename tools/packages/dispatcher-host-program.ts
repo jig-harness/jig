@@ -27,7 +27,7 @@ const config = readHostConfig(file);
 const { state, instance: instanceId } = config;
 const { hostId } = openEnrollmentState(state, instanceId).current();
 
-await follow(config, (hub, { now }) => {
+const written: Parameters<typeof follow>[1] = (hub, { now }) => {
   /** When the loop recovers, nothing of an earlier process runs any more. The
    * ledger asks of this process's own launch too, and that one may run. In the
    * unit the ledger proves the end itself, so it is told nothing here. */
@@ -164,4 +164,6 @@ await follow(config, (hub, { now }) => {
         throw new HubRefusal("stale-evidence", "the result was refused");
     },
   };
-});
+};
+
+await follow(config, written, file);
