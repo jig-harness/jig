@@ -68,6 +68,11 @@ interface Taxonomy {
   labels: Set<string>;
   /** The group labels alone: the only labels a size can be. */
   groupLabels: Set<string>;
+  /** The groups, each with its id and closed labels. */
+  groups: {
+    id: string;
+    labels: Set<string>;
+  }[];
   /** The categories, each with its id, prefix, closed labels, open pattern (`null` = closed), and whether it is field-only. */
   categories: {
     id: string;
@@ -136,18 +141,28 @@ function openPattern(value: unknown, prefix: string): RegExp | null {
   }
 }
 
+function parseGroups(groups: Record<string, unknown>[]): {
+  groups: Taxonomy["groups"];
+  groupLabels: Set<string>;
+} {
+  const groupLabels = new Set<string>();
+  const parsed: Taxonomy["groups"] = [];
+  for (const group of groups) {
+    const groupIds = ids(group.labels, "groups.labels");
+    const id = typeof group.id === "string" ? group.id.trim() : "";
+    if (id) parsed.push({ id, labels: groupIds });
+    for (const label of groupIds) groupLabels.add(label);
+  }
+  return { groups: parsed, groupLabels };
+}
+
 function parseTaxonomy(root: string, path: string): Taxonomy {
   const parsed: unknown = load(readFileSync(taxonomyAt(root, path), "utf8"));
   if (!isMapping(parsed)) unreadable("it is not a mapping");
   const groups = families(parsed, "groups");
+  const { groups: grouped, groupLabels } = parseGroups(groups);
   const categories = families(parsed, "categories");
-  const labels = new Set<string>();
-  const groupLabels = new Set<string>();
-  for (const group of groups)
-    for (const id of ids(group.labels, "groups.labels")) {
-      labels.add(id);
-      groupLabels.add(id);
-    }
+  const labels = new Set<string>(groupLabels);
   const prefixed: Taxonomy["categories"] = [];
   for (const category of categories) {
     const prefix = typeof category.prefix === "string" ? category.prefix : "";
@@ -173,6 +188,7 @@ function parseTaxonomy(root: string, path: string): Taxonomy {
     flags: ids(parsed.flags, "flags"),
     labels,
     groupLabels,
+    groups: grouped,
     categories: prefixed,
     hasGroups: groups.length > 0,
   };
@@ -184,25 +200,37 @@ const known = (label: string, taxonomy: Taxonomy) =>
   taxonomy.labels.has(label);
 
 /**
- * A label passes when the taxonomy defines it (a type, flag, group label or
- * closed category label), or when it is a prefixed form of a defined label:
- * a facet `<flag>:<facet>` of a defined flag, or a group-prefixed
- * `<group>:<label>` such as `type:bug`. A label carrying a category's prefix
- * is that category's alone: it passes only as one of its closed labels or,
- * for an open category, as a slug its pattern matches.
+ * Whether `taxonomy` declares `label`, by the filing validator's rule
+ * (`declaresLabel`): a type, flag, group label, closed category label, or an
+ * open category's label whose non-empty slug matches its pattern.
  */
-function defined(label: string, taxonomy: Taxonomy): boolean {
+function declared(label: string, taxonomy: Taxonomy): boolean {
   if (known(label, taxonomy)) return true;
   const category = taxonomy.categories.find((c) => label.startsWith(c.prefix));
-  if (category) {
-    const slug = label.slice(category.prefix.length);
-    return slug !== "" && (category.open?.test(slug) ?? false);
-  }
+  if (!category) return false;
+  const slug = label.slice(category.prefix.length);
+  return slug !== "" && (category.open?.test(slug) ?? false);
+}
+
+/**
+ * A label passes when the taxonomy declares it (`declared`), or when it is a
+ * prefixed form of a declared label: a facet `<flag>:<facet>` of a defined
+ * flag, or a family-prefixed `type:<type>` or `<group>:<label>` such as
+ * `type:bug`. A label carrying a category's prefix is that category's alone:
+ * it passes only as one of its closed labels or, for an open category, as a
+ * slug its pattern matches.
+ */
+function defined(label: string, taxonomy: Taxonomy): boolean {
+  if (declared(label, taxonomy)) return true;
+  if (taxonomy.categories.some((c) => label.startsWith(c.prefix))) return false;
   const colon = label.indexOf(":");
-  if (colon <= 0) return false;
+  if (colon <= 0 || colon === label.length - 1) return false;
+  const prefix = label.slice(0, colon);
+  const rest = label.slice(colon + 1);
   return (
-    taxonomy.flags.has(label.slice(0, colon)) ||
-    known(label.slice(colon + 1), taxonomy)
+    taxonomy.flags.has(prefix) ||
+    (prefix === "type" && taxonomy.types.has(rest)) ||
+    taxonomy.groups.some((g) => g.id === prefix && g.labels.has(rest))
   );
 }
 
@@ -394,6 +422,10 @@ function foldedTaxonomy(taxonomy: Taxonomy): Taxonomy {
     flags: folded(taxonomy.flags),
     labels: folded(taxonomy.labels),
     groupLabels: folded(taxonomy.groupLabels),
+    groups: taxonomy.groups.map((g) => ({
+      id: fold(g.id),
+      labels: folded(g.labels),
+    })),
     categories: taxonomy.categories.map((c) => ({
       ...c,
       prefix: c.prefix.toLowerCase(),
@@ -430,7 +462,7 @@ function agentLabelFindings(
   const configured = keys("do_item.agents.labels");
   const vocabulary = foldedTaxonomy(taxonomy);
   const undeclared = configured.filter(
-    (label) => !defined(fold(label), vocabulary),
+    (label) => !declared(fold(label), vocabulary),
   );
   const family =
     taxonomy.categories.find((c) => fold(c.prefix) === "agent:") ??

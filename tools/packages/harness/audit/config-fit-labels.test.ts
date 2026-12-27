@@ -240,6 +240,36 @@ categories:
         "taxonomy:review.taxonomy.epic_label",
       ]);
     });
+
+    test("an undeclared prefix before a known label is rejected, while type and group prefixes pass", () => {
+      const grouped = `${taxonomy}groups:
+  - id: size
+    labels: [{id: small}]
+`;
+      const { report } = fit({
+        ".config/jig.yaml": `issue_tracker:
+  labels:
+    bug: [bug, "type:bug", "agent:bug", "bogus:bug"]
+    manual_ops: "size:small"
+    followup: "bogus:small"
+`,
+        "label-taxonomy.yaml": grouped,
+      });
+      expect(taxonomyIds(report).sort()).toEqual([
+        "taxonomy:issue_tracker.labels.bug",
+        "taxonomy:issue_tracker.labels.followup",
+      ]);
+      expect(
+        report.findings.find(
+          (f) => f.id === "taxonomy:issue_tracker.labels.bug",
+        )?.message,
+      ).toContain("names agent:bug, bogus:bug, which");
+      expect(
+        report.findings.find(
+          (f) => f.id === "taxonomy:issue_tracker.labels.followup",
+        )?.message,
+      ).toContain("names bogus:small, which");
+    });
   });
 });
 
@@ -312,6 +342,27 @@ statuses:
     expect(findings(agents({ labels: { frontend: "web" } }), base)).toEqual(
       differs("not in label-taxonomy.yaml: frontend"),
     );
+  });
+
+  test("an undeclared prefix before a known label is reported, with or without an agent family", () => {
+    expect(
+      findings(agents({ labels: { "agent:feature": "backend-dev" } }), base),
+    ).toEqual(differs("not in label-taxonomy.yaml: agent:feature"));
+    expect(
+      findings(
+        agents({ labels: { ...allRouted, "bogus:feature": "backend-dev" } }),
+      ),
+    ).toEqual(differs("not in label-taxonomy.yaml: bogus:feature"));
+    const withFlag = `${base}flags:
+  - id: hitl
+    scope: shipping-item
+`;
+    expect(
+      findings(
+        agents({ labels: { hitl: "triage", "hitl:bogus": "legal" } }),
+        withFlag,
+      ),
+    ).toEqual(differs("not in label-taxonomy.yaml: hitl:bogus"));
   });
 
   test("an unrouted agent label is reported where others of its family are routed", () => {
