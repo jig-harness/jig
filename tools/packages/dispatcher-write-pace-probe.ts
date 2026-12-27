@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { requireUnshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
 import { limitAgents } from "../../packages/dispatcher/src/host/process.ts";
 import {
   attemptWorkspace,
@@ -112,8 +113,7 @@ async function restarted(scratch: string) {
 /** A repository whose setup writes, and a Git that notes the group it runs in:
  * a checkout this small ends before anyone could time it. */
 function repository(scratch: string) {
-  const git = Bun.which("git", { PATH: "/usr/bin:/bin" });
-  assert(git);
+  const git = requireUnshimmedGit("/usr/bin:/bin");
   const clone = join(scratch, "clone");
   mkdirSync(join(clone, ".config"), { recursive: true });
   const [, command] = write("filled");
