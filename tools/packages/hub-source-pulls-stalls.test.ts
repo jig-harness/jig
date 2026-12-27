@@ -9,6 +9,7 @@ import { createFirstReads } from "../../packages/hub/src/intake/first-reads.ts";
 import { PULL_BATCH_SIZE } from "../../packages/hub/src/intake/github-pull-batch.ts";
 import { PullRead } from "../../packages/hub/src/intake/github-pull-pages.ts";
 import { createPullLister } from "../../packages/hub/src/intake/issue-listing.ts";
+import { readAllFirst } from "../../packages/hub/src/intake/read-first.ts";
 import {
   createSourceRefresher,
   type RefreshStorage,
@@ -556,5 +557,160 @@ test("source-pulls.skipped-readiness accounts for post-await defect reporting wi
       rows: 0,
       bytes: 0,
     },
+  ]);
+});
+
+test("source-pulls.first-reads accounts for post-await result assembly in createFirstReads and readAllFirst", async () => {
+  const samples: LoopStall[] = [];
+  let elapsed = 0;
+  using stalls = enableLoopStalls({
+    emit: (stall) => samples.push(stall),
+    now: () => elapsed,
+  });
+
+  const makeSlowFirstReads = (costMs: number) => {
+    let waitingCalls = 0;
+    let armFilterMap = false;
+    return createFirstReads({
+      repositories: [
+        {
+          partition: PULL.partition,
+          repositoryId: REPOSITORY.repositoryId,
+          ownerId: "2001",
+        },
+      ],
+      serves: () => true,
+      waiting: () => {
+        waitingCalls += 1;
+        if (waitingCalls > 1) {
+          armFilterMap = true;
+          return [];
+        }
+        return [
+          {
+            partition: PULL.partition,
+            target: PULL.target,
+            watermark: 0,
+            sinceMs: 100,
+            delivered: false,
+          },
+        ];
+      },
+      storage: {
+        partitionHead: async () => {
+          await flush();
+          elapsed += 5_000;
+          await flush();
+          return {
+            sequence: waitingCalls + 1,
+            operationId: `op-${waitingCalls}`,
+            entryDigest: `d-${waitingCalls}`,
+          };
+        },
+      },
+      reader: {
+        read: async () => ({
+          ok: false,
+          failure: { code: "outside-scope", holdUntilAtMs: null },
+        }),
+        readPulls: async () => [],
+      },
+      refresher: {
+        refreshBatch: async (_targets, read) => {
+          const delayedTarget = {
+            get partition() {
+              if (armFilterMap) elapsed += costMs;
+              return PULL.partition;
+            },
+            target: PULL.target,
+          };
+          await read([delayedTarget]);
+          return [{ kind: "refreshed" }];
+        },
+      },
+      nowMs: () => 1_000 + waitingCalls * 2_000,
+      onDefect: () => undefined,
+    });
+  };
+
+  const makeSlowTurnRead = (costMs: number) => async () => {
+    await flush();
+    elapsed += 5_000;
+    await flush();
+    const read = [PULL.target];
+    const iterate = read[Symbol.iterator].bind(read);
+    read[Symbol.iterator] = () => {
+      elapsed += costMs;
+      return iterate();
+    };
+    return { read, more: false };
+  };
+
+  // 1. Slow post-await filter/map in createFirstReads.
+  const listerFromFirstReads = createPullLister({
+    targets: () => [{ ...PULL, watermark: 0 }],
+    readFirst: makeSlowFirstReads(135),
+    reader: { readPulls: async () => [] },
+    refresher: {
+      refreshBatch: async () => [],
+      recordSkippedReadiness: async () => undefined,
+    },
+    onDefect: () => undefined,
+  });
+  const firstResult = await observeLoopPass("source-pulls", () =>
+    listerFromFirstReads.list(
+      REPOSITORY.repositoryId,
+      new AbortController().signal,
+    ),
+  );
+  await flush();
+  expect(firstResult).toEqual({ read: 1, holdUntilAtMs: null });
+  expect(samples).toEqual([
+    { name: "source-pulls.first-reads", milliseconds: 135, rows: 0, bytes: 0 },
+  ]);
+  expect(stalls.worst()).toEqual(samples[0] ?? null);
+
+  // 2. Slow post-await turn concatenation in readAllFirst.
+  samples.length = 0;
+  const listerFromReadAll = createPullLister({
+    targets: () => [{ ...PULL, watermark: 0 }],
+    readFirst: makeSlowTurnRead(145),
+    reader: { readPulls: async () => [] },
+    refresher: {
+      refreshBatch: async () => [],
+      recordSkippedReadiness: async () => undefined,
+    },
+    onDefect: () => undefined,
+  });
+  const secondResult = await observeLoopPass("source-pulls", () =>
+    listerFromReadAll.list(
+      REPOSITORY.repositoryId,
+      new AbortController().signal,
+    ),
+  );
+  await flush();
+  expect(secondResult).toEqual({ read: 1, holdUntilAtMs: null });
+  expect(samples).toEqual([
+    { name: "source-pulls.first-reads", milliseconds: 145, rows: 0, bytes: 0 },
+  ]);
+  expect(stalls.worst()).toEqual(samples[0] ?? null);
+
+  // 3. Other callers never get source-pulls.first-reads; unmonitored callers emit nothing.
+  samples.length = 0;
+  await observeLoopPass("source-scan", () =>
+    readAllFirst(makeSlowFirstReads(135), PULL.partition),
+  );
+  await flush();
+  await observeLoopPass("source-scan", () =>
+    readAllFirst(makeSlowTurnRead(150), PULL.partition),
+  );
+  await flush();
+  await readAllFirst(makeSlowFirstReads(155), PULL.partition);
+  await flush();
+  await readAllFirst(makeSlowTurnRead(160), PULL.partition);
+  await flush();
+  expect(samples).toEqual([
+    { name: "source-scan", milliseconds: 135, rows: 0, bytes: 0 },
+    { name: "source-scan", milliseconds: 150, rows: 0, bytes: 0 },
   ]);
 });

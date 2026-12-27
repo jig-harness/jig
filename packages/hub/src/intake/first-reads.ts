@@ -271,11 +271,11 @@ export function createFirstReads<Repository extends FirstReadRepository>(
   }
   return async (partition, signal) => {
     const answer = await turns.get(partition)?.(signal);
-    return {
+    return measureLoopWork(() => ({
       read: (answer?.read ?? [])
         .filter((target) => target.partition === partition)
         .map(({ target }) => target),
       more: answer?.more ?? false,
-    };
+    }));
   };
 }
