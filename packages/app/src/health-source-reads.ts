@@ -23,11 +23,16 @@ const NAMES: Readonly<Record<string, string>> = {
 /** The Hub's name for a tracker's items that go to no repository. */
 const UNMAPPED = "no-repository";
 
+/** The Hub's name for the sign-ins that its machine keeps for a tracker. They
+ * read nothing themselves, and a person signs in again instead of replacing a
+ * key. */
+const isSignIn = ({ name }: Entry) => name === "sign-in";
+
 const isBroken = ({ state }: Entry) =>
   state === "failing" || state === "refused";
 
-/** One line for each tracker that refuses the key. GitHub's refused tokens are
- * told with their owner. */
+/** One line for each tracker that refuses the key, and one for its sign-ins:
+ * what to do differs. GitHub's refused tokens are told with their owner. */
 export function refusedSourceAlerts(
   health: ViewerHealthSummary,
   live: boolean,
@@ -36,7 +41,9 @@ export function refusedSourceAlerts(
     ({ source, state }) => source !== "github" && state === "refused",
   );
   return [
-    ...new Map(refused.map((entry) => [entry.source, entry])).values(),
+    ...new Map(
+      refused.map((entry) => [`${entry.source} ${isSignIn(entry)}`, entry]),
+    ).values(),
   ].map(
     ({ source, reason }) =>
       `${live ? "" : "At the last report: "}${reason ?? `${NAMES[source] ?? source} refuses the key Jig reads it with.`}`,
@@ -84,14 +91,16 @@ export function sourceReadFacts(
             entry.name === UNMAPPED
               ? "issues of no repository"
               : h("span", "mono", entry.name),
-            ` · ${LABELS[entry.state]}`,
-            h(
-              "p",
-              isBroken(entry) ? "checking-text" : "muted",
-              entry.readAtMs === null
-                ? "Never read whole"
-                : `Last read whole ${age(entry.readAtMs, now)} ago`,
-            ),
+            ` · ${isSignIn(entry) ? "Needs a person" : LABELS[entry.state]}`,
+            isSignIn(entry)
+              ? false
+              : h(
+                  "p",
+                  isBroken(entry) ? "checking-text" : "muted",
+                  entry.readAtMs === null
+                    ? "Never read whole"
+                    : `Last read whole ${age(entry.readAtMs, now)} ago`,
+                ),
             entry.reason ? h("p", "checking-text", entry.reason) : false,
             entry.deliveries
               ? h("p", "muted", deliveryText(entry.deliveries))
