@@ -644,6 +644,33 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
   );
 
   test.skipIf(!hasUserManager)(
+    "a host prepares an attempt in the group that holds back its writes",
+    async () => {
+      planAgent(suite, PICKUP);
+      await using world = await openExecutionHost(suite, "paced");
+      const git = world.path("noted-git");
+      const calls = world.path("git-calls");
+      writeFileSync(
+        git,
+        `#!/bin/sh\necho "$(/bin/cat /proc/self/cgroup) $*" >> '${calls}'\nexec '${suite.git}' "$@"\n`,
+        { mode: 0o700 },
+      );
+      world.configure({}, undefined, { git, preparationMiBPerSecond: 200 });
+      const unit = world.startUnit();
+      await unit.event("following");
+      await world.offer();
+      await unit.event("released");
+      expect(terminalOf(world)).toEqual(["released:completed"]);
+      const checkouts = readFileSync(calls, "utf8")
+        .split("\n")
+        .filter((call) => call.includes(" worktree add "));
+      expect(checkouts).toHaveLength(1);
+      expect(checkouts[0]).toMatch(/\/prepare-1 /);
+    },
+    SLOW,
+  );
+
+  test.skipIf(!hasUserManager)(
     "a killed dispatcher's next run settles the launch and frees the issue, on a machine that runs on",
     async () => {
       planAgent(suite, STAYS);

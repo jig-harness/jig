@@ -1877,17 +1877,27 @@ that may not be there.
 All preparations of a host together write about 60 MiB each second on average,
 the checkouts and the setup commands. When they are ahead of that, the
 dispatcher stops their processes for a moment. It looks every few milliseconds,
-so a short burst can be faster, and this is no strict limit. A small write beside them, such as the
-Hub's, then mostly finds the disk's queue short. An attempt starts later for it: an
-install that writes 5 gigabytes takes about a minute and a half. The time limit of the
-setup counts the stops too, so a repository whose setup writes more than about
-15 gigabytes needs a longer `workspace.setup_timeout_minutes`.
+so a short burst can be faster, and this is no strict limit. A small write
+beside them, such as the Hub's, then mostly finds the disk's queue short.
+
+**A large repository starts much later for it, from its first attempt on.** In
+our simulation, an install that writes 5 gigabytes took 87 seconds instead of 7.
+The time limit of the setup counts the stops too, so a repository whose setup
+writes more than about 15 gigabytes needs a longer
+`workspace.setup_timeout_minutes`.
 
 On a host that runs the Hub as well, keep the default, or name a lower rate when
 the Hub still reports slow writes while an attempt is prepared. On a host
 without a Hub, whose disk keeps up, name a higher one:
-`"preparationMiBPerSecond": 1000`. The dispatcher reads it when it starts. An
-older dispatcher refuses the field, so remove it before you go back to one.
+`"preparationMiBPerSecond": 1000`.
+
+**To switch the pace off again**, write `"preparationMiBPerSecond": 100000` in
+the host's configuration and restart the dispatcher. No disk is that fast, so
+nothing is held back any more. Taking the line out does not switch it off: the
+host then uses 60 again. The dispatcher reads the rate only when it starts, and
+refuses a reload while the file names another one. A dispatcher from before this
+setting does not start with a file that names it, so take the line out before
+you go back to one.
 
 The pace needs no right beyond the unit's own `Delegate=yes`: it uses the freezer
 of control groups v2 (Linux 5.2 or later) and the kernel's count of what a

@@ -1,6 +1,7 @@
 // Runs only in the throwaway systemd unit created by dispatcher-write-pace.test.ts.
 import assert from "node:assert/strict";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -31,12 +32,12 @@ const write = (file: string) => [
   "-c",
   `i=0; while [ $i -lt ${WRITTEN} ]; do head -c ${MIB} /dev/zero; i=$((i+1)); sleep 0.01; done > "${file}"`,
 ];
-const groups = () => {
+const unitGroup = () => {
   const own = readFileSync("/proc/self/cgroup", "utf8").trim().slice(3);
-  return readdirSync(join("/sys/fs/cgroup", dirname(own))).filter((name) =>
-    name.startsWith("prepare-"),
-  );
+  return join("/sys/fs/cgroup", dirname(own));
 };
+const groups = () =>
+  readdirSync(unitGroup()).filter((name) => name.startsWith("prepare-"));
 
 function open() {
   const group = openPacedGroup();
@@ -81,6 +82,31 @@ async function ended(scratch: string) {
     await child.exited;
   });
   assert(ms < 900, `it ended after ${ms} ms`);
+}
+
+/** The dispatcher is killed while a program is stopped for its rate. systemd
+ * starts it again, and the next one finds neither the program nor its group. */
+async function restarted(scratch: string) {
+  const died = join(scratch, "died");
+  if (existsSync(died)) {
+    const writer = readFileSync(died, "utf8");
+    assert(!existsSync(`/proc/${writer}`), "the stopped program is gone");
+    assert.deepEqual(groups(), [], "its group is gone");
+    using _next = open();
+    return;
+  }
+  using group = open();
+  const child = Bun.spawn(
+    group.within("/bin/sh", [
+      "-c",
+      `exec head -c ${200 * MIB} /dev/zero > "${join(scratch, "long")}"`,
+    ]),
+  );
+  const freeze = join(unitGroup(), "prepare-1", "cgroup.freeze");
+  while (readFileSync(freeze, "utf8").trim() !== "1") await Bun.sleep(1);
+  // Nothing of this process runs between that look and its end.
+  writeFileSync(died, `${child.pid}`);
+  process.kill(process.pid, "SIGKILL");
 }
 
 /** The checkout and the setup commands of an attempt are held back. */
@@ -128,11 +154,11 @@ async function workspace(scratch: string) {
   assert(ms >= TOGETHER_MS / 2, `the setup took ${ms} ms`);
 }
 
-const PROBES = { shared, ended, workspace };
-const [, , name = ""] = process.argv;
+const PROBES = { shared, ended, restarted, workspace };
+const [, , name = "", given] = process.argv;
 // The kernel counts no write to a file system in memory, as the folder for
 // temporary files may be. The home folder is on a disk, and private.
-const scratch = mkdtempSync(join(homedir(), ".jig-write-pace-test-"));
+const scratch = given ?? mkdtempSync(join(homedir(), ".jig-write-pace-test-"));
 const logged: string[] = [];
 const log = (event: string, details: object) =>
   logged.push(`${event} ${JSON.stringify(details)}`);

@@ -358,6 +358,8 @@ export async function openExecutionHost(
     extra: {
       installation?: string;
       memory?: object;
+      git?: string;
+      preparationMiBPerSecond?: number;
       repositories?: Readonly<Record<string, string>>;
     } = {},
   ) {

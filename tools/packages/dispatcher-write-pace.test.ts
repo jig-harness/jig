@@ -2,16 +2,17 @@
 // preparations together, held by stopping their control groups for a moment.
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { parseHostConfig } from "../../packages/dispatcher/src/host/config.ts";
+import { reloadedRunners } from "../../packages/dispatcher/src/host/runner-reload.ts";
 import {
   pacedGroups,
   writeBudget,
   writesOf,
 } from "../../packages/dispatcher/src/host/write-pace.ts";
-import { hasUserManager } from "./dispatcher-host-fixture.ts";
+import { hasUserManager, unitProperties } from "./dispatcher-host-fixture.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
 import { registerPackageTestUnit } from "./package-test-units.ts";
 
@@ -119,15 +120,25 @@ describe("the rate in the host's configuration", () => {
     git: "/usr/bin/git",
     gh: "/usr/bin/gh",
   };
-  const rate = (value?: unknown) =>
+  const settings = (value?: unknown) =>
     parseHostConfig({
       ...base,
       ...(value === undefined ? {} : { preparationMiBPerSecond: value }),
-    }).preparationMiBPerSecond;
+    });
+  const rate = (value?: unknown) => settings(value).preparationMiBPerSecond;
 
   test("is 60 MiB each second unless the file names another", () => {
     expect(rate()).toBe(60);
     expect(rate(200)).toBe(200);
+    expect(rate(10)).toBe(10);
+    expect(rate(100_000)).toBe(100_000);
+  });
+
+  test("changes with a restart, and a reload that names another is refused", () => {
+    expect(reloadedRunners(settings(), settings(60))).toHaveLength(1);
+    expect(() => reloadedRunners(settings(), settings(100_000))).toThrow(
+      "can be reloaded",
+    );
   });
 
   test.each([0, -1, 9, 10.5, 100_001, "60", null])("is not %p", (value) => {
@@ -140,15 +151,19 @@ describe("the rate in the host's configuration", () => {
 const probe = new URL("./dispatcher-write-pace-probe.ts", import.meta.url);
 
 describe.skipIf(!hasUserManager)("in a real unit", () => {
-  const hold = (name: string) => {
+  const hold = (
+    name: string,
+    properties = ["Delegate=yes", "Environment=JIG_DISPATCHER_UNIT=1"],
+    scratch: string[] = [],
+  ) => {
     const unit = `jig-host-test-${crypto.randomUUID()}`;
     registerPackageTestUnit(`${unit}.service`);
     const child = Bun.spawnSync(
       [
         ...["systemd-run", "--user", "--wait", "--pipe", "--collect"],
-        ...[`--unit=${unit}`, "-p", "Delegate=yes", "-p", "MemoryMax=1G"],
-        ...["-p", "RuntimeMaxSec=15", "--setenv=JIG_DISPATCHER_UNIT=1"],
-        ...[process.execPath, probe.pathname, name],
+        ...[`--unit=${unit}`, "-p", "MemoryMax=1G", "-p", "RuntimeMaxSec=15"],
+        ...properties.flatMap((property) => ["-p", property]),
+        ...[process.execPath, probe.pathname, name, ...scratch],
       ],
       { timeout: 20_000 },
     );
@@ -162,6 +177,19 @@ describe.skipIf(!hasUserManager)("in a real unit", () => {
 
   test("a stopped program can be ended at once", () => {
     hold("ended");
+  }, 25_000);
+
+  test("a dispatcher killed while it holds a program leaves nothing stopped", () => {
+    // The next start reads what the killed one noted here.
+    const scratch = mkdtempSync(join(homedir(), ".jig-write-pace-test-"));
+    try {
+      // One restart and no more, so that a failure ends the unit too.
+      const once = ["RestartSec=100ms", "StartLimitBurst=2"];
+      const limits = [...once, "StartLimitIntervalSec=60"];
+      hold("restarted", [...unitProperties(), ...limits], [scratch]);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   }, 25_000);
 
   test.skipIf(skipsIsolation("write pace"))(
