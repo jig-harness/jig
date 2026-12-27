@@ -10,7 +10,7 @@
   The hub shows a sign-in that needs a person on Health and through Web Push,
   and counts its requests against an hourly budget. The token file it keeps is
   the one that `sources.jira` reads
-  ([setup](../packages/hub/README.md#signing-in-to-jira)). **Consumer action:** none
-  until you set a sign-in up. Before you go back to an older release, take an
-  entry with the key `jira-sign-in` out of `sources.breakers`: an older hub
-  refuses to start with it.
+  ([setup](../packages/hub/README.md#signing-in-to-jira)). Before an older
+  release starts, an entry with the key `jira-sign-in` is taken out of
+  `sources.breakers`, because an older hub refuses to start with it.
+  **Consumer action:** none.
