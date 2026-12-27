@@ -12,6 +12,7 @@ import {
   readFollowupEvidence,
   readMerge,
 } from "./followup.ts";
+import { type Order, startHarness } from "./harness.ts";
 import { IssueIneligible } from "./issue.ts";
 import { RequestLimited, untilReadable } from "./request-limit.ts";
 import type { Offer } from "./slot.ts";
@@ -459,3 +460,163 @@ test("lastLook remembers an unread refresh and a follow-up refresh timeout, but 
   expect(await slowPickup.refresh()).toBe("late");
   expect(() => slowPickup.throwIfUnread(timedOut)).not.toThrow();
 });
+
+test.each(["rate-limited", "hub-busy"] as const)(
+  "the waiting time of a %s Hub refusal reaches the worker in the last look",
+  async (code) => {
+    const gh = join(scratch, `gh-hub-${code}`);
+    const target: FollowupTarget = {
+      targetKind: "followup",
+      prNumber: 41,
+      mergeSha: MERGE,
+      owedArms: ["tracker"],
+      issueWorkId: "issue:org-1:team-1:lin-42",
+    };
+    writeFileSync(
+      gh,
+      `#!/bin/sh
+echo '{"merged":true,"merge_commit_sha":"${MERGE}","merged_at":"${AT}","title":"Fix","body":"","head":{"ref":"jig/issue-lin-42-1","sha":"${"b".repeat(40)}"},"base":{"sha":"${"c".repeat(40)}"}}'
+`,
+      { mode: 0o755 },
+    );
+    const readLinear = async () => ({
+      sourceInstanceId: "org-1",
+      itemId: "lin-42",
+      state: "Open",
+      labels: [],
+      title: "Linear issue",
+      body: "Details",
+    });
+    const withHolds = async <T>(
+      _repo: string,
+      _baseSha: string,
+      limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
+      run: (
+        holdLabels: readonly string[],
+        remaining: { readonly signal: AbortSignal; readonly timeoutMs: number },
+      ) => Promise<T>,
+    ) => run([], limits);
+    const evidence = readFollowupEvidence(
+      { gh, state: scratch, ownIssues: async () => new Set() },
+      {
+        world: () =>
+          Promise.reject(new HubRefusal(code, `Hub ${code}`, 90_000)),
+      },
+      "pull:github:1:41",
+      1,
+      REPO,
+      target,
+      readLinear,
+      withHolds,
+      Date.now,
+    );
+    const direct = await evidence(
+      AbortSignal.timeout(5_000),
+      5_000,
+      true,
+    ).catch((thrown: unknown) => thrown);
+    expect(direct).toBeInstanceOf(RequestLimited);
+    expect((direct as RequestLimited).waitMs).toBe(90_000);
+
+    const received = join(scratch, `refresh-reply-${code}.json`);
+    const worker = join(scratch, `worker-${code}`);
+    const digest = `sha256:${"a".repeat(64)}`;
+    writeFileSync(
+      worker,
+      [
+        `#!${process.execPath}`,
+        'import { writeFileSync } from "node:fs";',
+        'import { createInterface } from "node:readline";',
+        "const rl = createInterface({ input: process.stdin });",
+        'const say = (frame) => { process.stdout.write(JSON.stringify(frame)); process.stdout.write("\\n"); };',
+        "let order;",
+        "for await (const line of rl) {",
+        "  const frame = JSON.parse(line);",
+        '  if (frame.kind === "harness.handshake") {',
+        "    say({",
+        '      kind: "harness.handshake",',
+        "      v: 1,",
+        '      id: "r1",',
+        "      replyTo: frame.id,",
+        "      payload: {",
+        `        harnessDigest: ${JSON.stringify(digest)},`,
+        "        protocolVersion: 1,",
+        '        supportedWorkflows: ["followup.execute"],',
+        "        ready: true,",
+        "      },",
+        "    });",
+        '  } else if (frame.kind === "followup.execute") {',
+        "    order = frame;",
+        "    say({",
+        '      kind: "worker.evidence.refresh",',
+        "      v: 1,",
+        '      id: "q1",',
+        "      payload: {",
+        "        workId: frame.payload.workId,",
+        "        attempt: frame.payload.attempt,",
+        "        knownEvidenceRevision: 1,",
+        "      },",
+        "    });",
+        '  } else if (frame.replyTo === "q1" && order) {',
+        `    writeFileSync(${JSON.stringify(received)}, JSON.stringify(frame));`,
+        "    say({",
+        '      kind: "worker.refused",',
+        "      v: 1,",
+        '      id: "e1",',
+        "      replyTo: order.id,",
+        "      payload: {",
+        "        workId: order.payload.workId,",
+        "        attempt: order.payload.attempt,",
+        '        code: "dependency-unavailable",',
+        "        reason: frame.payload.reason,",
+        "      },",
+        "    });",
+        "    break;",
+        "  }",
+        "}",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    const session = await startHarness(
+      { program: worker, manifestDigest: digest, packageDigest: digest },
+      scratch,
+    );
+    try {
+      expect(await session.handshake("followup.execute")).toBeUndefined();
+      const offer = { target } as unknown as Offer;
+      const look = lastLook(offer, async () => {
+        await evidence(AbortSignal.timeout(5_000), 5_000, true);
+        throw new Error("unreachable");
+      });
+      const answer = await session.run(
+        {
+          kind: "followup.execute",
+          payload: { workId: "pull:github:1:41", attempt: 1 },
+        } as unknown as Order,
+        look.refresh,
+      );
+      expect(answer).toMatchObject({
+        kind: "refused",
+        code: "dependency-unavailable",
+      });
+      const reply = JSON.parse(readFileSync(received, "utf8")) as {
+        kind: string;
+        payload: { code: string; retryMs?: number };
+      };
+      expect(reply).toMatchObject({
+        kind: "error",
+        payload: { code: "dependency-unavailable", retryMs: 90_000 },
+      });
+      let thrown: unknown;
+      try {
+        look.throwIfUnread(answer);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(RequestLimited);
+      expect((thrown as RequestLimited).waitMs).toBe(90_000);
+    } finally {
+      await session.end();
+    }
+  },
+);

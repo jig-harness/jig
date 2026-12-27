@@ -532,20 +532,56 @@ test("review threads that GitHub answered only in part are unread, and not none"
     );
   const read = () =>
     on.reads.github.followupThreads(String(REPO_ID), 7, MERGE, never);
+  const verified = verifiedFollowupThreads(
+    on.store(),
+    on.source.refresher,
+    FORGE,
+    on.reads.github.followupThreads,
+    on.scratch.clock.now,
+  );
+  assert(verified);
+  const otherMerge = { mergeCommit: { oid: "f".repeat(40) } };
   answers([]);
   expect(await read()).toMatchObject({ ok: true, value: [] });
   const unread = { ok: false, failure: { code: "invalid-reply" } };
-  answers([{ path: ["repository", "pullRequest", "reviewThreads"] }]);
-  expect(await read()).toMatchObject(unread);
-  // A thread without its fields, a list that is short, and another merge.
+  // Partial GraphQL answers stay unread, even when naming another merge.
+  for (const more of [{}, otherMerge]) {
+    answers([{ path: ["repository", "pullRequest", "reviewThreads"] }], more);
+    expect(await read()).toMatchObject(unread);
+    await expect(
+      verified(String(REPO_ID), 7, MERGE, never),
+    ).rejects.toMatchObject({
+      failure: { code: "not-found", retryMs: expect.any(Number) },
+    });
+  }
+  // Broken or incomplete answers stay unread, even when naming another merge.
   for (const more of [
     { reviewThreads: { ...list([{ id: "PRRT_1" }]), totalCount: 1 } },
+    {
+      ...otherMerge,
+      reviewThreads: { ...list([{ id: "PRRT_1" }]), totalCount: 1 },
+    },
     { reviewThreads: { ...list([]), totalCount: 1 } },
-    { mergeCommit: { oid: "f".repeat(40) } },
+    { mergeCommit: { oid: "not-a-sha" } },
   ]) {
     answers([], more);
     expect(await read()).toMatchObject(unread);
+    await expect(
+      verified(String(REPO_ID), 7, MERGE, never),
+    ).rejects.toMatchObject({
+      failure: { code: "not-found", retryMs: expect.any(Number) },
+    });
   }
+  // A complete answer naming another merge is a change (stale-revision at once).
+  answers([], otherMerge);
+  expect(await read()).toMatchObject({ ok: true, value: "other-merge" });
+  const stale = await verified(String(REPO_ID), 7, MERGE, never).catch(
+    (error: unknown) => error,
+  );
+  expect(stale).toMatchObject({ failure: { code: "stale-revision" } });
+  expect(
+    (stale as { failure?: { retryMs?: number } }).failure?.retryMs,
+  ).toBeUndefined();
   // Only a list that is too long to read goes on as unknown.
   answers([], { reviewThreads: { ...list([], "more"), totalCount: 41 } });
   expect(await read()).toMatchObject({ ok: true, value: undefined });

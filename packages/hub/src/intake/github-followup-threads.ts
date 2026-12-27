@@ -8,7 +8,7 @@ import {
 } from "@jig/protocol/author-trust";
 import { object } from "../server/wire.ts";
 import { members, wholeList } from "./graphql.ts";
-import { instantMs, stableId, type Json } from "./values.ts";
+import { commitSha, count, instantMs, stableId, type Json } from "./values.ts";
 
 export type FollowupThreads = NonNullable<WorldReadReply["payload"]["threads"]>;
 type Thread = FollowupThreads[number];
@@ -109,18 +109,20 @@ export const threadsForOlderHost = (
     }),
   }));
 
-/** The threads, or that there are more than one read holds. Undefined for an
+/** The threads, another merge, or too many for one read. Undefined for an
  * answer that does not say all of it. A complete empty list is evidence. */
 export function followupThreadsOf(
   pull: Json,
   mergeSha: string,
-): FollowupThreads | "over-limit" | undefined {
-  if (pull.merged !== true || object(pull.mergeCommit)?.oid !== mergeSha)
-    return undefined;
+): FollowupThreads | "over-limit" | "other-merge" | undefined {
+  const oid = commitSha(object(pull.mergeCommit)?.oid);
+  if (pull.merged !== true || !oid) return undefined;
   const connection = object(pull.reviewThreads);
-  if (Number(connection?.totalCount) > THREAD_LIMIT) return "over-limit";
+  const total = count(connection?.totalCount, Number.MAX_SAFE_INTEGER);
+  if (total === undefined) return undefined;
+  if (total > THREAD_LIMIT)
+    return oid === mergeSha ? "over-limit" : "other-merge";
   const threads = wholeList(members(connection, threadOf, THREAD_LIMIT));
-  return threads && threads.length === connection?.totalCount
-    ? [...threads]
-    : undefined;
+  if (!threads || threads.length !== total) return undefined;
+  return oid === mergeSha ? [...threads] : "other-merge";
 }

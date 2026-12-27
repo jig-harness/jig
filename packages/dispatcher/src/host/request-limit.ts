@@ -4,6 +4,7 @@
 // limit keeps from starting gives its attempt back at once and names the time
 // when the limit ends, so the Hub keeps that time and this host holds no slot
 // while it waits.
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { ghRunFailure } from "../../../../plugin/shared/outbound/github.ts";
 import {
   gitHubRateLimit,
@@ -152,7 +153,10 @@ export async function untilReadable<T>(read: () => Promise<T>): Promise<T> {
     return await untilLimited(read);
   } catch (error) {
     if (isUnread(error) || mayAnswerLater(error))
-      throw new RequestLimited((error as Error).message);
+      throw new RequestLimited(
+        (error as Error).message,
+        error instanceof HubRefusal ? error.retryMs : undefined,
+      );
     throw error;
   }
 }

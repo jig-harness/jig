@@ -37,7 +37,7 @@ const threadsOf = (first: object, last?: object) => {
     },
     MERGE,
   );
-  return threads === "over-limit" ? undefined : threads;
+  return typeof threads === "string" ? undefined : threads;
 };
 
 test("each comment says what GitHub vouches for about its author", () => {
@@ -80,4 +80,55 @@ test("a host of an older release sees in the text that it was cut", () => {
   const [cut] = olderText(`x${"\u{1f600}".repeat(1_500)}`) ?? [];
   expect(cut?.body.isWellFormed()).toBe(true);
   expect(cut?.body.length).toBeLessThanOrEqual(2_048);
+});
+
+test("a complete answer for another merge is other-merge, while broken answers stay undefined", () => {
+  const other = "f".repeat(40);
+  const base = {
+    merged: true,
+    mergeCommit: { oid: other },
+    reviewThreads: {
+      totalCount: 0,
+      pageInfo: { hasNextPage: false },
+      nodes: [],
+    },
+  };
+  expect(followupThreadsOf(base, MERGE)).toBe("other-merge");
+  expect(
+    followupThreadsOf(
+      {
+        ...base,
+        reviewThreads: {
+          totalCount: 41,
+          pageInfo: { hasNextPage: true },
+          nodes: [],
+        },
+      },
+      MERGE,
+    ),
+  ).toBe("other-merge");
+  for (const broken of [
+    { ...base, mergeCommit: { oid: "not-a-sha" } },
+    { ...base, mergeCommit: null },
+    { ...base, merged: false },
+    { ...base, reviewThreads: null },
+    {
+      ...base,
+      reviewThreads: {
+        totalCount: 1,
+        pageInfo: { hasNextPage: false },
+        nodes: [{ id: "PRRT_1" }],
+      },
+    },
+    {
+      ...base,
+      reviewThreads: {
+        totalCount: 1,
+        pageInfo: { hasNextPage: false },
+        nodes: [],
+      },
+    },
+  ]) {
+    expect(followupThreadsOf(broken, MERGE)).toBeUndefined();
+  }
 });

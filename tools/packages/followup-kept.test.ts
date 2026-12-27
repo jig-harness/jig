@@ -590,6 +590,169 @@ test.skipIf(isSkipped).each(engines)(
         expect(agentsFor(world, pull)).toBe(1);
         expect(tracker.writes - writes3).toBe(0);
       }
+
+      // 4) Complete thread reply naming another merge SHA is stale-revision at
+      // once, never asked again, with zero waits and zero writes even when the
+      // forge returns the original merge on the next read.
+      const otherMergeIssue = freshIssue();
+      const writes4 = tracker.writes;
+      const normalThreads = world.apis.answers.JigFollowupThreads;
+      if (!normalThreads) throw new Error("missing JigFollowupThreads answer");
+      try {
+        const { pull, mergeSha } = await underWay(world, otherMergeIssue);
+        const otherSha = mergeSha.startsWith("f")
+          ? "e".repeat(40)
+          : "f".repeat(40);
+        let mismatchedOnce = false;
+        world.apis.answers.JigFollowupThreads = (state, variables) => {
+          const reply = normalThreads(state, variables) as {
+            data?: {
+              repository?: {
+                pullRequest?: {
+                  number?: number;
+                  mergeCommit?: { oid: string };
+                };
+              };
+            };
+          };
+          const shown = reply.data?.repository?.pullRequest;
+          if (shown?.number === pull && !mismatchedOnce) {
+            mismatchedOnce = true;
+            return {
+              ...reply,
+              data: {
+                ...reply.data,
+                repository: {
+                  ...reply.data?.repository,
+                  pullRequest: {
+                    ...shown,
+                    mergeCommit: { oid: otherSha },
+                  },
+                },
+              },
+            };
+          }
+          return reply;
+        };
+        planSuccess(mergeSha, otherMergeIssue);
+        const waitsBefore = resultWaits(world);
+        signalIsolatedAgent(suite);
+        await eventually(
+          "the other-merge last look settles or waits",
+          async () => {
+            if (resultWaits(world) > waitsBefore) return true;
+            const [first] = await ends(pull);
+            return first !== null;
+          },
+        );
+        expect(mismatchedOnce).toBe(true);
+        expect(resultWaits(world)).toBe(waitsBefore);
+        expect((await ends(pull))[0]).toBe("failed");
+        expect(tracker.writes - writes4).toBe(0);
+        const failed = await world.event("finished", pullId(pull), 1);
+        expect(failed).toMatchObject({
+          state: "failed",
+          reason: expect.stringContaining("stale-revision"),
+        });
+        await nextAgent();
+        signalIsolatedAgent(suite);
+        await world.event("released", pullId(pull), 2);
+        expect(await ends(pull)).toEqual(["failed", "completed"]);
+        expect(agentsFor(world, pull)).toBe(2);
+        expect(tracker.issue(otherMergeIssue)).toEqual(landed(otherMergeIssue));
+        expect(tracker.writes - writes4).toBe(2);
+      } finally {
+        world.apis.answers.JigFollowupThreads = normalThreads;
+      }
+
+      // 5) Partial or broken thread answers stay unread even when naming
+      // another merge SHA, waiting and landing once from the same agent run.
+      const brokenThreadIssue = freshIssue();
+      const writes5 = tracker.writes;
+      try {
+        const { pull, mergeSha } = await underWay(world, brokenThreadIssue);
+        const otherSha = mergeSha.startsWith("f")
+          ? "e".repeat(40)
+          : "f".repeat(40);
+        let calls = 0;
+        world.apis.answers.JigFollowupThreads = (state, variables) => {
+          const reply = normalThreads(state, variables) as {
+            data?: {
+              repository?: {
+                pullRequest?: {
+                  number?: number;
+                  mergeCommit?: { oid: string };
+                  reviewThreads?: object;
+                };
+              };
+            };
+          };
+          const shown = reply.data?.repository?.pullRequest;
+          if (shown?.number === pull) {
+            calls += 1;
+            if (calls === 1) {
+              return {
+                ...reply,
+                data: {
+                  ...reply.data,
+                  repository: {
+                    ...reply.data?.repository,
+                    pullRequest: {
+                      ...shown,
+                      mergeCommit: { oid: otherSha },
+                    },
+                  },
+                },
+                errors: [
+                  { path: ["repository", "pullRequest", "reviewThreads"] },
+                ],
+              };
+            }
+            if (calls === 2) {
+              return {
+                ...reply,
+                data: {
+                  ...reply.data,
+                  repository: {
+                    ...reply.data?.repository,
+                    pullRequest: {
+                      ...shown,
+                      mergeCommit: { oid: otherSha },
+                      reviewThreads: {
+                        nodes: [{ id: "PRRT_broken" }],
+                        totalCount: 1,
+                        pageInfo: { hasNextPage: false, endCursor: null },
+                      },
+                    },
+                  },
+                },
+              };
+            }
+          }
+          return reply;
+        };
+        const waitsBefore = resultWaits(world);
+        signalIsolatedAgent(suite);
+        await eventually(
+          "partial thread reply waits",
+          () => calls >= 1 && resultWaits(world) > waitsBefore,
+        );
+        await world.advance(31_000);
+        await eventually(
+          "broken thread reply waits",
+          () => calls >= 2 && resultWaits(world) > waitsBefore + 1,
+        );
+        await world.advance(31_000);
+        await world.event("released", pullId(pull));
+        expect(await ends(pull)).toEqual(["completed"]);
+        expect(agentsFor(world, pull)).toBe(1);
+        expect(tracker.issue(brokenThreadIssue)).toEqual(
+          landed(brokenThreadIssue),
+        );
+        expect(tracker.writes - writes5).toBe(2);
+      } finally {
+        world.apis.answers.JigFollowupThreads = normalThreads;
+      }
     });
   },
   SLOW,

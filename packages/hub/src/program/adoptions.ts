@@ -123,9 +123,13 @@ export function verifiedFollowupThreads(
         throw new RequestRefusal("stale-revision");
     }
     const threads = await read(repositoryId, number, mergeSha, signal);
-    if (threads.ok) return threads.value;
-    const { code, holdUntilAtMs } = threads.failure;
-    throw unreadEvidence("the review threads", code, holdUntilAtMs, nowMs());
+    if (!threads.ok) {
+      const { code, holdUntilAtMs } = threads.failure;
+      throw unreadEvidence("the review threads", code, holdUntilAtMs, nowMs());
+    }
+    if (threads.value === "other-merge")
+      throw new RequestRefusal("stale-revision");
+    return threads.value;
   };
 }
 
