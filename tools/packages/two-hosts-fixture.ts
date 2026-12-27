@@ -23,8 +23,8 @@ import { readHub } from "./hub-sources-fixture.ts";
 
 /** The Hub admits nothing in its first six minutes. */
 const HOLD_MS = 360_000;
-/** One step of `inMinutes`: shorter than a 60 s reservation, offer TTL, and
- * 40 s feed deadline, at the same overall pace as 60 s per 8 s. */
+/** One step of `inMinutes`: shorter than a 60 s reservation and offer TTL,
+ * at the same overall pace as 60 s per 8 s. */
 const STEP_MS = 15_000;
 const STEP_WAIT_MS = 2_000;
 /** Total time `inMinutes` may pass (fewer than a 5-minute lease). */
@@ -95,27 +95,56 @@ const isAtWork = (host: Host) => {
   return working.size > 0;
 };
 
-/** Treat a transient SQLite lock or mid-init schema as active work. */
-const isTransientSqlite = (error: unknown) =>
-  /locked|busy|no such table/i.test(String(error));
+/** Whether the Hub database holds an unconsumed, unexpired effect reservation. */
+export const hasOpenReservation = (
+  databasePath: string,
+  nowMs: number,
+): boolean =>
+  existsSync(databasePath) &&
+  readHub(databasePath, (db) =>
+    db
+      .query(
+        "SELECT 1 FROM effect WHERE p='work' AND status='reserved' AND expires_ms > ? LIMIT 1",
+      )
+      .values(nowMs),
+  ).length > 0;
 
-/** Whether a host journal currently has a write handed over to git or a forge. */
-const hasHandedOverEffect = (state: string, instanceId: string): boolean => {
-  const journal = join(state, `${instanceId}.effects.sqlite`);
-  if (!existsSync(journal)) return false;
-  try {
-    return (
-      readHub(journal, (db) =>
-        db
-          .query("SELECT 1 FROM effect_try WHERE step = 'handed-over' LIMIT 1")
-          .values(),
-      ).length > 0
-    );
-  } catch (error) {
-    if (isTransientSqlite(error)) return true;
-    throw error;
+export interface StepWhileIdleOptions {
+  readonly isBusy: () => boolean;
+  readonly advance: (ms: number) => void;
+  readonly stepMs?: number;
+  readonly waitMs?: number;
+  readonly maxWaitMs?: number;
+}
+
+/** Advance a test clock in bounded steps while `awaited` is pending and no
+ * work is under way. */
+export async function stepWhileIdle<T>(
+  awaited: Promise<T>,
+  {
+    isBusy,
+    advance,
+    stepMs = STEP_MS,
+    waitMs = STEP_WAIT_MS,
+    maxWaitMs = MAX_WAIT_MS,
+  }: StepWhileIdleOptions,
+): Promise<T> {
+  let isOver = false;
+  const over = awaited.finally(() => {
+    isOver = true;
+  });
+  for (let advanced = 0; advanced < maxWaitMs; ) {
+    // Step in 15 s increments (shorter than a 60 s reservation or offer TTL),
+    // and wait while any host is running an agent or the Hub holds an open
+    // effect reservation.
+    await Promise.race([over, Bun.sleep(waitMs)]);
+    if (isOver) break;
+    if (isBusy()) continue;
+    advance(stepMs);
+    advanced += stepMs;
   }
-};
+  return await over;
+}
 
 export interface TwoHosts {
   readonly world: FirstRun;
@@ -127,8 +156,8 @@ export interface TwoHosts {
   readonly now: () => number;
   /** Wait while a few minutes pass, so that what is tried again only after a
    * minute is. They are fewer than a lease has. The clock never jumps while a
-   * host is running an agent or publishing under an active reservation or
-   * hand-off, and each step stays below a reservation and feed deadline. */
+   * host is running an agent or the Hub holds an open effect reservation, and
+   * each step stays below a reservation and offer TTL. */
   readonly inMinutes: <T>(awaited: Promise<T>) => Promise<T>;
   /** Run the Hub on its stored data during `walk`, then stop or kill it. */
   readonly serve: (
@@ -160,32 +189,6 @@ export const withTwoHosts = (
       { ...world, connect: program.hostConnection },
       { ...second, connect: link.connect },
     ];
-    const hostStates = [
-      JSON.parse(readFileSync(join(program.cwd, "host.json"), "utf8"))
-        .state as string,
-      join(program.cwd, "second-state"),
-    ];
-    const hasOpenReservation = (): boolean => {
-      if (!existsSync(config.databasePath)) return false;
-      try {
-        return (
-          readHub(config.databasePath, (db) =>
-            db
-              .query(
-                "SELECT 1 FROM effect WHERE p='work' AND status='reserved' AND expires_ms > ? LIMIT 1",
-              )
-              .values(clock.now()),
-          ).length > 0
-        );
-      } catch (error) {
-        if (isTransientSqlite(error)) return true;
-        throw error;
-      }
-    };
-    const isBusy = () =>
-      hosts.some(isAtWork) ||
-      hasOpenReservation() ||
-      hostStates.some((state) => hasHandedOverEffect(state, config.instanceId));
     const advance = (ms: number) => {
       offsetMs += ms;
       clock.set(offsetMs);
@@ -201,23 +204,13 @@ export const withTwoHosts = (
       },
       advance,
       now: clock.now,
-      async inMinutes(awaited) {
-        let isOver = false;
-        const over = awaited.finally(() => {
-          isOver = true;
-        });
-        for (let advanced = 0; advanced < MAX_WAIT_MS; ) {
-          // Step in 15 s increments so held feed polls (30 s wait / 40 s
-          // deadline) complete cleanly, and wait while any host is running an
-          // agent or holding an open effect reservation or hand-off.
-          await Promise.race([over, Bun.sleep(STEP_WAIT_MS)]);
-          if (isOver) break;
-          if (isBusy()) continue;
-          advance(STEP_MS);
-          advanced += STEP_MS;
-        }
-        return await over;
-      },
+      inMinutes: (awaited) =>
+        stepWhileIdle(awaited, {
+          isBusy: () =>
+            hosts.some(isAtWork) ||
+            hasOpenReservation(config.databasePath, clock.now()),
+          advance,
+        }),
       serve: (walk, options) =>
         program.serve(
           async (listeners) => {
