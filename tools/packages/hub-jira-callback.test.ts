@@ -8,6 +8,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -29,6 +30,7 @@ import { waitForProgramOutput, readProgramLine } from "./hub-program-output.ts";
 import {
   type Atlassian,
   atlassian,
+  closedDatabaseConfig,
   CALLBACK,
   HUB_ACCOUNT,
   jiraSignIn,
@@ -153,7 +155,8 @@ test("a consent comes back through the front and the Hub, which cannot use or ke
     await buildPackage(ROOT, "packages/front", join(cwd, "front"));
     const overrides = settings(cwd);
     run("provision", overrides);
-    const args = ["--hub", join(cwd, "config.json"), "--person", PERSON];
+    // The command is another account's than the Hub's.
+    const args = ["--hub", closedDatabaseConfig(cwd), "--person", PERSON];
     const seen: string[] = [];
     let printed = "";
     const logs = await serve(
@@ -300,6 +303,8 @@ test("a consent comes back through the front and the Hub, which cannot use or ke
     expect(seen.length).toBeGreaterThan(3);
     const said = printed + JSON.stringify(logs);
     expect(planted.filter((value) => said.includes(value))).toEqual([]);
+    // Closed to this test too, and to every program that ran here.
+    rmSync(join(cwd, "database-url"));
     // Nothing of the Hub's own holds a code, a `state` or the app's secret.
     for (const name of readdirSync(cwd))
       if (/^(hub\.sqlite|recovery\.sqlite|config\.json|denied)/.test(name))

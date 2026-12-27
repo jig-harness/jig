@@ -4549,8 +4549,16 @@ right away in Jira first.
 
 A renewal takes five requests to Atlassian, or more with many projects. When the
 Hub's budget is spent, nothing is sent until the next hour. A Hub that does not
-answer or cannot count now holds no renewal back, and the journal says
-`jira-hub-not-asked`.
+answer or cannot count now holds no renewal back. When the Hub could not be
+asked, the journal says `jira-hub-not-asked` with a `code`
+(`invalid-configuration` for a `hub` that cannot be used, or `hub-unreachable`)
+and the `problem` behind it, such as `timeout` for an answer that took longer
+than three seconds.
+
+Of the Hub's configuration, the renewal and `consent-jira --hub` use only
+`instanceId` and `databasePath`, or `statePath` for a database in PostgreSQL.
+They open none of the files that it names, so `databaseUrlFile` stays readable
+by the Hub's own account alone.
 
 `status.json` holds the site, the account, the last renewal and a state:
 
@@ -4562,10 +4570,10 @@ answer or cannot count now holds no renewal back, and the journal says
 | `ended` | Atlassian ended the consent. | Consent again. |
 
 With `hub` set, `refused` and `ended` also show under
-[Source reads](#source-reads) and send one alarm through Web Push, and one
-all-clear when it is over. They reach viewers with `health.read` for any
-repository, so they say only that a Jira sign-in needs a person; the reason is
-in `status.json` and the journal. Every run tells the Hub how all the sign-ins
+[Source reads](#source-reads) as "Needs a person" and send one alarm through Web
+Push, and one all-clear when it is over. They reach viewers with `health.read`
+for any repository, so they say only that a Jira sign-in needs a person; the
+reason is in `status.json` and the journal. Every run tells the Hub how all the sign-ins
 below `/var/lib/jig-jira` stand, so a Hub that has just started sends no
 all-clear for one that still needs somebody. A sign-in without its `token`, or
 whose status cannot be read or written, as on a full disk, needs somebody too:
@@ -4590,6 +4598,12 @@ for that time if it matters. Then make a new client secret in the developer
 console and put it into `client-secret` as in step 2: assume that the old one
 is known, whichever file it was. Remove `sign-in.json` and `token`, and
 run `consent-jira` with `--account` and the ID of the account.
+
+**Going back to a release before this one.** Before the older Hub starts, take an
+entry with the key `jira-sign-in` out of `sources.breakers`: the older Hub refuses
+to start with a key that it does not know. If you also put the older program into
+`/usr/local/lib/jig-renew-tokens`, disable the timer first: that program refuses
+the configuration of a Jira sign-in, and the token ends within the hour.
 
 **What this does not protect against:**
 

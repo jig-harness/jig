@@ -5,8 +5,9 @@
 // the sign-in file bounds that one too.
 import { accessSync, constants, existsSync, readdirSync } from "node:fs";
 import { askHub } from "./administration-cli.ts";
-import { readConfig } from "./config.ts";
+import { readAdministration } from "./config.ts";
 import { PassingProblem } from "./credential-files.ts";
+import { checked, problemOf, Refusal } from "./failure.ts";
 import type { Admit } from "./jira-atlassian.ts";
 import { assertFixed, SIGN_INS } from "./jira-folder.ts";
 import {
@@ -58,6 +59,17 @@ function anyNeedsPerson(): boolean {
   });
 }
 
+/** Why the Hub was not asked, in closed words: the program's own code, and the
+ * innermost one, which tells a Hub that is slow from one that is not there. */
+function whyNotAsked(error: unknown) {
+  const { cause } = Object(error) as { cause?: unknown };
+  const isLate = cause instanceof Error && cause.name === "TimeoutError";
+  return {
+    code: error instanceof Refusal ? error.code : "internal-defect",
+    problem: isLate ? "timeout" : problemOf(error),
+  };
+}
+
 export function hubOf({ hub, app, cloudId }: JiraSignInConfig): HubOfSignIn {
   let isSilent = hub === undefined;
 
@@ -67,16 +79,16 @@ export function hubOf({ hub, app, cloudId }: JiraSignInConfig): HubOfSignIn {
     if (hub === undefined || isSilent) return undefined;
     try {
       const answer = await askHub(
-        readConfig(hub, "provision"),
+        checked("invalid-configuration", () => readAdministration(hub)),
         { command, ...more },
         ANSWER_MS,
       );
       return answer.ok ? undefined : answer.code;
     } catch (error) {
-      void error;
       isSilent = true;
+      const event = "jira-hub-not-asked";
       console.error(
-        JSON.stringify({ event: "jira-hub-not-asked", app, cloudId }),
+        JSON.stringify({ event, app, cloudId, ...whyNotAsked(error) }),
       );
       return undefined;
     }

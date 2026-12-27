@@ -2,7 +2,7 @@
 // machine, over the administration socket. Whatever goes wrong there leaves the
 // other way open: the operator pastes the address.
 import { askHub } from "./administration-cli.ts";
-import { readConfig } from "./config.ts";
+import { readAdministration } from "./config.ts";
 
 const LOOK_MS = 1_000;
 
@@ -18,7 +18,7 @@ export async function waitAtHub({
   state,
   callback,
 }: Readonly<Record<"hub" | "person" | "state" | "callback", string>>) {
-  const hub = readConfig(hubConfig, "provision");
+  const hub = readAdministration(hubConfig);
   let isEnded = false;
 
   /** What the Hub answers, or undefined and a line for the operator. Where

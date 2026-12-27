@@ -7,7 +7,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { reasonOf, RenewalProblem, takeTurn } from "./credential-files.ts";
-import { readConfig } from "./config.ts";
+import { readAdministration } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { exact } from "./fields.ts";
 import {
@@ -274,7 +274,7 @@ function readArguments(args: readonly string[]) {
   const value: unknown = JSON.parse(readFileSync(file, "utf8"));
   exact(value, ["jira"]);
   // What the Hub's configuration lacks is said before anything begins.
-  if (hub !== undefined) readConfig(hub, "provision");
+  if (hub !== undefined) readAdministration(hub);
   return {
     account,
     atHub:

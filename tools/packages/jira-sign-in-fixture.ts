@@ -4,6 +4,7 @@
 // check, and the installed commands that ask them.
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -72,6 +73,8 @@ export function atlassian() {
     /** Replaces fields of the token answer. */
     tokenAnswer: {} as Record<string, unknown>,
     resources: undefined as unknown,
+    /** The account that the site names instead of the one that consented. */
+    accountId: undefined as string | undefined,
     isAdministrator: false as unknown,
     /** The other rights that the account has in some project. */
     permissions: [] as readonly string[],
@@ -172,7 +175,7 @@ export function atlassian() {
         },
       ],
       [`/ex/jira/${SITE}/rest/api/3/myself`]: {
-        accountId: grant.accountId,
+        accountId: state.accountId ?? grant.accountId,
         displayName: "Jig \u001b[31mHub",
       },
       [`/ex/jira/${SITE}/rest/api/3/mypermissions`]: {
@@ -270,6 +273,24 @@ function renewerOf(cwd: string): string {
     throw new HubFixtureError("the program names its folder otherwise");
   writeFileSync(program, text.replace(SIGN_INS, TEST_SIGN_INS));
   return program;
+}
+
+/** The configuration of the Hub in `cwd` as if its database were in PostgreSQL,
+ * with the connection in a file that only the Hub's own account may read. The
+ * sign-in is another account's, so everything else is all it gets. */
+export function closedDatabaseConfig(cwd: string): string {
+  const { databasePath, ...rest } = JSON.parse(
+    readFileSync(join(cwd, "config.json"), "utf8"),
+  );
+  const databaseUrlFile = join(realpathSync(cwd), "database-url");
+  writeFileSync(databaseUrlFile, "postgres://hub@127.0.0.1:1/hub\n");
+  chmodSync(databaseUrlFile, 0);
+  const file = join(realpathSync(cwd), "closed-database.json");
+  writeFileSync(
+    file,
+    JSON.stringify({ ...rest, databaseUrlFile, statePath: databasePath }),
+  );
+  return file;
 }
 
 /** The commands of the installed Hub in `cwd`, with one app's files. A second

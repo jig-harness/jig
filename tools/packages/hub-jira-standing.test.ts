@@ -23,6 +23,7 @@ import {
 import { frame } from "./hub-viewer-requests.ts";
 import {
   atlassian,
+  closedDatabaseConfig,
   HUB_ACCOUNT,
   jiraSignIn,
   LIFE_MS,
@@ -69,8 +70,10 @@ test("the renewals use the Hub's budget, and a sign-in that needs a person shows
     initVapidKeyFile(config.signingKeyFile);
     run("provision", overrides);
 
-    // The command reads the Hub's configuration, which the Hub started with.
-    hub.configure({ hub: join(realpathSync(cwd), "config.json") });
+    // The renewals are another account's than the Hub's, so the file with its
+    // database's connection is closed to them.
+    const closed = closedDatabaseConfig(cwd);
+    hub.configure({ hub: closed });
     expectSpawnExit(await hub.consent(), 0);
     hub.pass(LIFE_MS / 2);
     const databasePath = config.databasePath;
@@ -97,7 +100,11 @@ test("the renewals use the Hub's budget, and a sign-in that needs a person shows
     // No Hub runs: the renewal goes on, and says that it did not ask.
     const alone = await hub.renew();
     expectSpawnExit(alone, 0);
-    expect(alone.stderr).toContain("jira-hub-not-asked");
+    expect(JSON.parse(alone.stderr)).toMatchObject({
+      event: "jira-hub-not-asked",
+      code: "hub-unreachable",
+      problem: "ENOENT",
+    });
     expect(jira.isLive(hub.token())).toBe(true);
 
     clock.set(-HOLD_MS);
@@ -195,6 +202,18 @@ test("the renewals use the Hub's budget, and a sign-in that needs a person shows
       },
       { ...apis.start, overrides },
     );
+
+    // A configuration that cannot be used is said, and holds nothing back.
+    hub.configure({ hub: join(realpathSync(cwd), "none.json") });
+    hub.pass(LIFE_MS / 2);
+    const lost = await hub.renew();
+    expectSpawnExit(lost, 0);
+    expect(JSON.parse(lost.stderr)).toMatchObject({
+      event: "jira-hub-not-asked",
+      code: "invalid-configuration",
+      problem: "ENOENT",
+    });
+    hub.configure({ hub: closed });
 
     // A second sign-in of this machine is refused while no Hub runs. The next
     // Hub hears of it, whichever of the two runs first.

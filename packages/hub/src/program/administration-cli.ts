@@ -8,7 +8,7 @@ import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
 import { administrationSocket } from "./administration-channel.ts";
 import { type Answer, carryOver } from "./carry-over.ts";
-import { type ProvisionConfig, readConfig } from "./config.ts";
+import { type readAdministration, readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { type GiveBack, waitingLine } from "./give-back.ts";
 import type { CarryOver } from "./registry-moves.ts";
@@ -271,7 +271,7 @@ async function ask(databasePath: string, message: object, answerMs: number) {
 
 /** Ask the Hub of this configuration. Only its own operator can. */
 export const askHub = (
-  { storage }: Pick<ProvisionConfig, "storage">,
+  { storage }: ReturnType<typeof readAdministration>,
   message: object,
   answerMs = ANSWER_MS,
 ) =>
