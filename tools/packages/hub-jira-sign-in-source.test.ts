@@ -89,6 +89,8 @@ test("a token that Jira still takes does not end the alarm for a sign-in that ne
   intake.jiraStanding.tell({ needsPerson: true });
   await readOne(world);
   expect(jiraCards(world)).toContainEqual(["sign-in", "refused"]);
+  // Whoever sees no repository hears of no sign-in either.
+  expect(intake.sourceHealth([]).sourceReads).toBeUndefined();
   // The reads themselves work: nobody is told to replace their key.
   expect(jiraCards(world)).not.toContainEqual([REPO, "refused"]);
   expect(alarms(world)).toEqual({

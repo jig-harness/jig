@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -104,6 +105,7 @@ for (const [name, change, words] of [
     { resources: [site({ scopes: ["read:jira-work", "write:jira-work"] })] },
     "scopes",
   ],
+  ["belongs to another account", { accountId: "another" }, "another account"],
   ["names no scope", { tokenAnswer: { scope: undefined } }, "scopes"],
   [
     "names other scopes beside an access token that cannot be used",
@@ -126,6 +128,46 @@ for (const [name, change, words] of [
     Object.assign(jira, { ...usual, offsetMs: jira.offsetMs });
     await expectRenews();
   }, 60_000);
+
+test("a redirect is not followed, so no secret and no token goes elsewhere", async () => {
+  const reached: string[] = [];
+  await using elsewhere = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      reached.push(request.url);
+      return new Response("{}");
+    },
+  });
+  await signIn();
+  hub.pass(LIFE_MS / 2);
+  for (const status of [302, 307]) {
+    const headers = { Location: elsewhere.url.href };
+    const away = new Response("", { status, headers });
+    for (const place of ["refuses", "readRefuses"] as const) {
+      jira[place] = away;
+      expectSpawnExit(await hub.renew(), 1);
+      jira[place] = undefined;
+      hub.pass(MINUTE_MS);
+    }
+  }
+  expect(jira.sent.length).toBeGreaterThan(4);
+  expect(reached).toEqual([]);
+}, 60_000);
+
+test("the token goes to the account that `reader` names", async () => {
+  const reader = 65_533;
+  hub.configure({ reader });
+  const ran = await hub.consent();
+  // Only root may give a file away. Any other account shows that it was tried.
+  if (process.getuid?.() === 0) {
+    expectSpawnExit(ran, 0);
+    expect(statSync(hub.tokenFile).uid).toBe(reader);
+  } else {
+    expectSpawnExit(ran, 1);
+    expect(ran.stderr).toContain("EPERM");
+  }
+}, 60_000);
 
 test("a consent whose answer names no scope is refused", async () => {
   jira.tokenAnswer = { scope: undefined };
@@ -259,6 +301,7 @@ test("a reader that loses its token again and again waits longer each time", asy
     const before = jira.tokenRequests().length;
     await hub.renew();
     renewals += jira.tokenRequests().length - before;
+    if (minute === 0) expect(renewals).toBe(1);
     hub.pass(MINUTE_MS);
   }
   // At once, then after 1, 2, 4 and 8 minutes. The next one is regular.
