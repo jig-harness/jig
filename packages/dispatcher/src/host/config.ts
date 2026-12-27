@@ -122,7 +122,8 @@ export interface HostConfig {
   readonly limit: number;
   /** The most workspaces this host prepares at once: a preparation checks the
    * commit out and installs its dependencies, which writes much in a short
-   * time. The next attempt waits for its turn. One when the file says none. */
+   * time. The next attempt waits for its turn, a repair round before other
+   * work. One when the file says none. */
   readonly preparations?: number;
   /** How fast all preparations of this host together may write, in MiB each
    * second (write-pace.ts). As fast as the disk takes it when the file says

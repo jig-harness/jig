@@ -5,6 +5,7 @@ import {
   earlierLineOf,
   isVouched,
 } from "@jig/protocol/earlier-line";
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import type { PullFollowupRecords } from "../core/pull-readiness.ts";
 import { ok } from "../core/outcome.ts";
@@ -95,22 +96,25 @@ export async function readEarlierLine(
       variables: { ...address, number, cursor },
     });
     if (!answer.ok) return answer;
-    const repository = object(object(answer.value.data)?.repository);
-    const found = object(repository?.pullRequest);
-    const next = nextCursor(found?.comments);
-    const more = commentsOf(found?.comments);
-    if (
-      answerErrors(answer.value).length ||
-      // The name may belong to another repository by now.
-      stableId(repository?.databaseId) !== repositoryId ||
-      found?.number !== number ||
-      !more ||
-      next === undefined
-    )
-      return unread("incomplete-read");
-    comments.push(...more);
-    if (next === null) return ok(recordsOf(comments));
-    cursor = next;
+    const step = measureLoopWork(() => {
+      const repository = object(object(answer.value.data)?.repository);
+      const found = object(repository?.pullRequest);
+      const next = nextCursor(found?.comments);
+      const more = commentsOf(found?.comments);
+      if (
+        answerErrors(answer.value).length ||
+        // The name may belong to another repository by now.
+        stableId(repository?.databaseId) !== repositoryId ||
+        found?.number !== number ||
+        !more ||
+        next === undefined
+      )
+        return unread("incomplete-read");
+      comments.push(...more);
+      return next === null ? ok(recordsOf(comments)) : next;
+    });
+    if (typeof step !== "string") return step;
+    cursor = step;
   }
   return ok(null);
 }
