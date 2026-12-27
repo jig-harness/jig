@@ -373,7 +373,7 @@ export function attemptWorkspace(
       };
       const { setup, turn } = await beforeTurn().catch((error: unknown) => {
         if (!signal.aborted) throw error;
-        // It started nothing, so its end spends no try for having waited.
+        // It started nothing, so a pickup gets its try back for having waited.
         throw new HubReadCancelled(
           signal.reason,
           "The workspace was stopped before its turn to be prepared",

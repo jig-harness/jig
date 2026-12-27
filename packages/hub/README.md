@@ -1839,9 +1839,10 @@ So an attempt that the host claimed while another one is prepared waits for its
 turn, with its lease kept, and its agent starts that much later. A repair round
 goes before other work that waits. An attempt asks GitHub what it needs, such as
 a missing commit, before it waits for its turn, so a slow answer there holds up
-only other fetches of the same clone. A pickup or follow-up that is stopped while it waits gets its
-try back, as after any other interruption. On a host whose disk keeps up, allow
-more at once with `"preparations": 2` in the host's configuration (at most 200).
+only other fetches of the same clone. A pickup that waits when the dispatcher is
+stopped gets its try back, once across stops and lapsed leases; a follow-up
+spends one of its three. On a host whose disk keeps up, allow more at once with
+`"preparations": 2` in the host's configuration (at most 200).
 
 When a command fails, the agent is not started and the attempt is spent. The
 journal says `not-started` with the command, its exit code and the last lines it
