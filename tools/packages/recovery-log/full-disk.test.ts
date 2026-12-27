@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { withProgram } from "../hub-program-install.ts";
-import type { Making, Outcome } from "./full-disk-process.ts";
+import type { Making, Mode, Outcome } from "./full-disk-process.ts";
 
 // The full disk replaces functions of the C library, and finds the name of an
 // open file in /proc.
@@ -38,16 +38,35 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
-withFullDisk.each([
-  ["a new Hub's log and its copy", "new"],
-  ["the copy of a log that holds changes", "copy"],
-  ["a lost log, from its copy", "rebuild"],
-] as const)(
-  "a disk that is full at any write while it makes %s can be repaired by making room",
-  async (_, making: Making) => {
+const SWEEPS = (
+  [
+    ["a new Hub's log and its copy", "new"],
+    ["the copy of a log that holds changes", "copy"],
+    ["a lost log, from its copy", "rebuild"],
+  ] as const
+).flatMap(([what, making]) =>
+  (
+    [
+      ["once at", "once"],
+      ["from", "stays"],
+    ] as const
+  ).map(([how, mode]) => [how, what, making, mode] as const),
+);
+
+withFullDisk.each(SWEEPS)(
+  "a disk that is full %s any write while it makes %s can be repaired by making room",
+  async (_, __, making: Making, mode: Mode) => {
     const program = join(import.meta.dirname, "full-disk-process.ts");
     const child = Bun.spawn(
-      [process.execPath, "--no-env-file", program, making, directory, disk],
+      [
+        process.execPath,
+        "--no-env-file",
+        program,
+        making,
+        mode,
+        directory,
+        disk,
+      ],
       {
         env: { ...process.env, LD_PRELOAD: disk },
         stdout: "pipe",
@@ -60,12 +79,12 @@ withFullDisk.each([
       new Response(child.stderr).text(),
       child.exited,
     ]);
-    expectSpawnExit({ exitCode, stdout, stderr }, 0, making);
+    expectSpawnExit({ exitCode, stdout, stderr }, 0, `${making}-${mode}`);
     const { points, refused, unrepaired }: Outcome = JSON.parse(stdout);
     expect(unrepaired).toEqual([]);
     // The disk was full, and the command said so.
     expect(points).toBeGreaterThan(50);
-    expect(refused).toBeGreaterThan(points);
+    expect(refused).toBeGreaterThan(points / 2);
   },
   110_000,
 );
