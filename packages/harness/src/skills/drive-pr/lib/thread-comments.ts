@@ -1,5 +1,6 @@
 /** Read a complete review thread without coupling callers to drive state. */
 import { ghRepoEnvFor } from "../../../../../../plugin/shared/gh-repo-env.ts";
+import { isGithubRepositorySlug } from "../../../../../../plugin/shared/forge-logins.ts";
 import {
   isRecord,
   isString,
@@ -290,7 +291,7 @@ async function checkoutRepository(
       },
     };
   const repo = view.stdout.trim();
-  return /^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(repo)
+  return isGithubRepositorySlug(repo)
     ? ok(repo)
     : {
         ok: false,

@@ -15,6 +15,8 @@
 
 import { withScreenCoverage } from "../../../shared/facet-screens.ts";
 import { JIRA_TIMEOUT_MS } from "../../../shared/tracker/jira/transport.ts";
+import { Defect, swallow } from "../../../../../../plugin/shared/errors.ts";
+import { carriedLabel } from "../../../../../../plugin/shared/pr-labels/projection.ts";
 import { currentMs } from "../../../../../../plugin/shared/time.ts";
 import type {
   PoolIssue,
@@ -25,6 +27,8 @@ import {
   batchableSizeOf,
   type Excluded,
   isKnownAreaOrTaxonomyLabel,
+  isSizeScreenUnchecked,
+  markSizeScreenUnchecked,
   sanitizeForDisplay,
   soloFlagOf,
 } from "./eligibility.ts";
@@ -56,12 +60,18 @@ function lacksSize(issue: PoolIssue, policy: BatchPolicy): boolean {
   if (issue.isEpic) return false;
   return policy.facets
     ? issue.size === null
-    : !issue.labels.some((l) => policy.knownSizes.includes(l));
+    : !issue.labels.some(
+        (l) => carriedLabel(policy.knownSizes, l) !== undefined,
+      );
 }
 
 /** The facets an issue lacks, and only when setting them could batch it. */
 function missingOf(issue: PoolIssue, policy: BatchPolicy): GapFacet[] {
-  if (policy.facets && issue.unavailableFacets?.includes("size")) return [];
+  if (
+    policy.facets &&
+    (issue.unavailableFacets?.includes("size") || isSizeScreenUnchecked(issue))
+  )
+    return [];
   const missing: GapFacet[] = [];
   if (issue.priority === 0) missing.push("priority");
   if (lacksSize(issue, policy)) missing.push("size");
@@ -74,10 +84,12 @@ function missingOf(issue: PoolIssue, policy: BatchPolicy): GapFacet[] {
 /** Whether an issue labelled for another repository is that repository's gap. */
 function otherRepository(issue: PoolIssue, policy: BatchPolicy): boolean {
   if (policy.repoLabel === null) return false;
-  const repos = issue.labels.filter((l) => policy.repoLabels.includes(l));
+  const repos = issue.labels.filter(
+    (l) => carriedLabel(policy.repoLabels, l) !== undefined,
+  );
   return !(
     repos.length === 0 ||
-    (repos.length === 1 && repos[0] === policy.repoLabel)
+    (repos.length === 1 && carriedLabel(repos, policy.repoLabel) !== undefined)
   );
 }
 
@@ -156,8 +168,9 @@ export async function readPool(
     );
     return { issues, sizeGaps: [] };
   }
+  let sizeGaps: PoolIssue[];
   try {
-    const sizeGaps = await tracker.openIssues(
+    sizeGaps = await tracker.openIssues(
       policy.facets
         ? {
             withSomeOf: [poolLabels],
@@ -165,16 +178,22 @@ export async function readPool(
           }
         : { withSomeOf: [poolLabels], withNoneOf: policy.sizes ?? [] },
     );
-    return {
-      issues,
-      sizeGaps: await batchScreens(tracker, policy, sizeGaps, allowance),
-    };
   } catch (err) {
     warnings.push(
       `the labelling-gap read failed (${err instanceof Error ? err.message : String(err)}); gaps are not reported, so an area that looks drained may still hold issues with no ${policy.facets ? "priority or no " : ""}size`,
     );
     return { issues, sizeGaps: [] };
   }
+  return {
+    issues,
+    sizeGaps: await batchScreens(
+      tracker,
+      policy,
+      sizeGaps,
+      allowance,
+      warnings,
+    ),
+  };
 }
 
 const show = (labels: readonly string[]) =>
@@ -241,20 +260,56 @@ export function batchScreenAllowance(total = JIRA_TIMEOUT_MS) {
 }
 export type BatchScreenAllowance = ReturnType<typeof batchScreenAllowance>;
 
+function screenCheckWarning(
+  failed: ReadonlyArray<{ identifier: string; message: string }>,
+): string {
+  const shown = failed.map((f) => sanitizeForDisplay(f.identifier)).join(", ");
+  const reasons = [
+    ...new Set(
+      failed.map(
+        (f) => sanitizeForDisplay(f.message).trim() || "unknown error",
+      ),
+    ),
+  ];
+  const detail =
+    reasons.length <= 2
+      ? reasons.join("; ")
+      : `${reasons.slice(0, 2).join("; ")}; and ${reasons.length - 2} more error(s)`;
+  const noun =
+    failed.length === 1 ? "its edit screen offers" : "their edit screens offer";
+  return `screen check failed for ${shown} (${detail}); whether ${noun} size is unknown`;
+}
+
 /** Check only the fields whose absence can lead to advice about batching. */
 export async function batchScreens(
   tracker: Tracker,
   policy: BatchPolicy,
   issues: PoolIssue[],
   allowance: BatchScreenAllowance,
-) {
+  warnings?: string[],
+): Promise<PoolIssue[]> {
   if (!policy.facets || !tracker.unavailableFacets) return issues;
-  return allowance(async (signal) => {
-    const checked: PoolIssue[] = [];
-    for (const issue of issues)
-      checked.push(await withScreenCoverage(tracker, issue, signal, ["size"]));
-    return checked;
+  const failed: Array<{ identifier: string; message: string }> = [];
+  const checked = await allowance(async (signal) => {
+    const out: PoolIssue[] = [];
+    for (const issue of issues) {
+      try {
+        out.push(await withScreenCoverage(tracker, issue, signal, ["size"]));
+      } catch (err) {
+        if (err instanceof Defect) throw err;
+        swallow(err, `work-batch screen check failed for ${issue.identifier}`);
+        failed.push({
+          identifier: issue.identifier,
+          message: err instanceof Error ? err.message : String(err),
+        });
+        out.push(markSizeScreenUnchecked(issue));
+      }
+    }
+    return out;
   });
+  if (failed.length > 0 && warnings !== undefined)
+    warnings.push(screenCheckWarning(failed));
+  return checked;
 }
 
 /** A seed or fixed member may be outside the sized pool. */

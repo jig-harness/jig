@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { readHostLocalFile } from "../../../packages/harness/src/shared/host-local-file.ts";
+import { readHostLocalFile } from "../host-local-file.ts";
 import {
   type MachineFile,
   parseMachineFileText,

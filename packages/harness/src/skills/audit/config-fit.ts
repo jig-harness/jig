@@ -94,7 +94,7 @@ import {
   behindIntegrationBranch,
   titlePatternFindings,
 } from "./lib/trunk-fit.ts";
-import { policyFindings, trustedFit } from "./lib/pr-policy-fit.ts";
+import { offlinePolicyFindings, policyFindings } from "./lib/pr-policy-fit.ts";
 import {
   testPostgresFindings,
   workBatchSizesFindings,
@@ -515,7 +515,7 @@ function crossFieldRules(config: Config): Finding[] {
   findings.push(
     ...workBatchSizesFindings(config),
     ...testPostgresFindings(config),
-    ...trustedFit(config),
+    ...offlinePolicyFindings(config),
   );
   return findings;
 }
@@ -1335,8 +1335,8 @@ export async function configFit(opts: {
   if (report.configured) {
     config = readConfigFile(opts.file) ?? {};
     report.findings.push(...legacyFields(checkConfig(config, schema)));
-    report.findings.push(...skillValidation(config, opts.file, opts.root));
-    report.findings.push(...guidanceFindings(config, opts.root));
+    const validated = skillValidation(config, opts.file, opts.root, schema);
+    report.findings.push(...validated, ...guidanceFindings(config, opts.root));
     report.findings.push(...crossFieldRules(config));
     report.findings.push(...derivations(config, schema, opts.root));
   } else

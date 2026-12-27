@@ -1,0 +1,146 @@
+// Scope: what a viewer may do, asked as (repository, capability) pairs. Access
+// has one part for the per-person grant and one for each mapped provider group.
+// Two parts never add up to a pair that neither gives, so whatever serves a
+// viewer asks here and never combines the lists of an access itself.
+import type { ViewerCapability } from "@jig/protocol/contract";
+import { uniqueSorted } from "./sorted.ts";
+import type { AccessPart, ViewerAccess } from "./ports.ts";
+
+export type HeldAccess = Pick<
+  ViewerAccess,
+  "repositories" | "capabilities" | "fleetScope" | "visibleHostIds" | "parts"
+>;
+type Reach = Pick<HeldAccess, "repositories" | "parts">;
+
+const FLEET = ["health.read", "fleet.read"] as const;
+
+const holdsAny = (
+  { capabilities }: Pick<AccessPart, "capabilities">,
+  asked: readonly ViewerCapability[],
+) => asked.some((capability) => capabilities.includes(capability));
+
+/** Whether any part gives the capability, for some repository or for none. */
+export const holds = (
+  { capabilities }: Pick<HeldAccess, "capabilities">,
+  capability: ViewerCapability,
+): boolean => capabilities.includes(capability);
+
+/** Whether any part shows the machines of the fleet. */
+export const readsFleet = (access: Pick<HeldAccess, "capabilities">) =>
+  holdsAny(access, FLEET);
+
+/** Whether one part gives this capability for this repository. */
+export const holdsOn = (
+  access: Pick<HeldAccess, "repositories" | "capabilities" | "parts">,
+  capability: ViewerCapability,
+  repoId: string,
+): boolean =>
+  (access.parts ?? [access]).some(
+    (part) =>
+      part.capabilities.includes(capability) &&
+      part.repositories.includes(repoId),
+  );
+
+/** Whether the viewer may both read and operate work of this repository. */
+export const operatesOn = (
+  access: Parameters<typeof holdsOn>[0],
+  repoId: string,
+): boolean =>
+  holdsOn(access, "work.operate", repoId) &&
+  holdsOn(access, "work.read", repoId);
+
+/** The repositories for which some part gives one of these capabilities.
+ * Access without parts is one grant: its operation has checked the capability. */
+export const repositoriesWith = (
+  { repositories, parts }: Reach,
+  ...capabilities: readonly ViewerCapability[]
+): readonly string[] =>
+  parts
+    ? [
+        ...new Set(
+          parts
+            .filter((part) => holdsAny(part, capabilities))
+            .flatMap((part) => part.repositories),
+        ),
+      ]
+    : repositories;
+
+/** The hosts whose facts the viewer may read beside work of this repository. */
+export const hostsOn = (
+  { visibleHostIds, parts }: Pick<HeldAccess, "visibleHostIds" | "parts">,
+  repoId: string,
+): readonly string[] =>
+  parts
+    ? parts
+        .filter(({ repositories }) => repositories.includes(repoId))
+        .flatMap((part) => part.visibleHostIds)
+    : visibleHostIds;
+
+/** The host scope that applies to work of this repository. */
+export const fleetScopeOn = (
+  { fleetScope, parts }: Pick<HeldAccess, "fleetScope" | "parts">,
+  repoId: string,
+): AccessPart["fleetScope"] =>
+  parts
+    ? widestFleet(
+        parts.filter(({ repositories }) => repositories.includes(repoId)),
+      )
+    : fleetScope;
+
+const widestFleet = (
+  parts: readonly Pick<AccessPart, "fleetScope">[],
+): AccessPart["fleetScope"] =>
+  parts.some(({ fleetScope }) => fleetScope === "all")
+    ? "all"
+    : (parts.find(({ fleetScope }) => fleetScope !== "none")?.fleetScope ??
+      "none");
+
+/** The union of these parts, for what they give together and nothing more. */
+export function joined(parts: readonly AccessPart[]): AccessPart {
+  const all = <T extends string>(list: (part: AccessPart) => readonly T[]) =>
+    uniqueSorted(parts.flatMap(list));
+  return {
+    repositories: all((part) => part.repositories),
+    capabilities: all((part) => part.capabilities),
+    fleetScope: widestFleet(parts),
+    visibleHostIds: all((part) => part.visibleHostIds),
+  };
+}
+
+/** The access as the parts that show hosts give it, for a view of machines.
+ * One part must give both the capability and the hosts. No repository of
+ * another part is in it. */
+export const fleetAccess = <A extends HeldAccess>(access: A): A | undefined =>
+  machinesOf(access, ({ fleetScope }) => fleetScope !== "none");
+
+/** The access as the parts that show the whole fleet give it. */
+export const wholeFleetAccess = <A extends HeldAccess>(
+  access: A,
+): A | undefined =>
+  machinesOf(access, ({ fleetScope }) => fleetScope === "all");
+
+function machinesOf<A extends HeldAccess>(
+  access: A,
+  shows: (part: Pick<AccessPart, "fleetScope">) => boolean,
+): A | undefined {
+  if (!access.parts)
+    return readsFleet(access) && shows(access) ? access : undefined;
+  const parts = access.parts.filter((part) => readsFleet(part) && shows(part));
+  return parts.length ? { ...access, ...joined(parts), parts } : undefined;
+}
+
+/** Whether every pair and host of `current` was already in `previous`. */
+export const within = (current: HeldAccess, previous: HeldAccess): boolean =>
+  (current.parts ?? [current]).every((part) =>
+    part.capabilities.every(
+      (capability) =>
+        holds(previous, capability) &&
+        part.repositories.every(
+          (repoId) =>
+            holdsOn(previous, capability, repoId) &&
+            part.visibleHostIds.every((hostId) =>
+              hostsOn(previous, repoId).includes(hostId),
+            ),
+        ),
+    ),
+  );

@@ -1,3 +1,4 @@
+import { hasReviewerAlarm, rememberReviewerAlarm } from "./reviewer-alarms.ts";
 // Scope: ephemeral local SQLite store for Web Push device subscriptions,
 // persisted bounded pending deliveries, transition first-seen serials,
 // delivery deduplication receipts, incremental feed cursor, and per-viewer
@@ -13,6 +14,7 @@ import {
   type PushAlertState,
   type PushEventKind,
 } from "@jig/protocol/web-push";
+import { clearReadyPullBatch, pushSeedStore } from "./seed-store.ts";
 import { PUSH_STORE_SCHEMA } from "./store-schema.ts";
 import {
   commitTokenAlarmTransitions,
@@ -216,6 +218,7 @@ export class PushStore implements Disposable {
   readonly #db: Database;
   readonly #instanceId: string;
   #closed = false;
+  readonly seed: ReturnType<typeof pushSeedStore>;
 
   constructor(path: string, instanceId: string) {
     ensurePrivateFile(path);
@@ -225,6 +228,7 @@ export class PushStore implements Disposable {
     this.#db.exec("PRAGMA foreign_keys = ON");
     if (path !== ":memory:") this.#db.exec("PRAGMA journal_mode = WAL");
     this.#db.exec(PUSH_STORE_SCHEMA);
+    this.seed = pushSeedStore(this.#db, instanceId);
     this.#addRenewal();
     initTokenAlarmStore(this.#db);
   }
@@ -632,49 +636,75 @@ export class PushStore implements Disposable {
   ): void {
     this.#db
       .transaction(() => {
-        const touchedSubs = new Set<string>();
-        for (const entry of entries) {
-          const exists = this.#db
-            .query<{ one: number }, [string, string]>(
-              "SELECT 1 AS one FROM push_subscription WHERE instance_id=? AND subscription_id=?",
-            )
-            .get(this.#instanceId, entry.subscriptionId);
-          if (!exists) continue;
-          touchedSubs.add(entry.subscriptionId);
-          this.#db.run(
-            `INSERT OR IGNORE INTO push_pending(
-               instance_id, subscription_id, dedup_key, work_id, repo_id,
-               kind, path, serial, requires_host_id, alert, enqueued_at_ms
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-              this.#instanceId,
-              entry.subscriptionId,
-              entry.dedupKey,
-              entry.workId,
-              entry.repoId,
-              entry.kind,
-              entry.path,
-              entry.serial,
-              entry.requiresHostId ?? null,
-              entry.alert ?? null,
-              nowMs,
-            ],
-          );
-        }
-        for (const subId of touchedSubs) {
-          this.#db.run(
-            `DELETE FROM push_pending WHERE rowid IN (
-               SELECT rowid FROM push_pending
-               WHERE instance_id=? AND subscription_id=?
-               ORDER BY enqueued_at_ms DESC, rowid DESC LIMIT -1 OFFSET ?
-             )`,
-            [this.#instanceId, subId, MAX_PENDING_PER_SUB],
-          );
-        }
+        this.#keepPending(entries, nowMs);
         this.#db.run(
           "UPDATE push_state SET last_serial=? WHERE instance_id=? AND last_serial<?",
           [nextSerial, this.#instanceId, nextSerial],
         );
+      })
+      .immediate();
+  }
+
+  #keepPending(entries: readonly StoredPendingPush[], nowMs: number): void {
+    const touchedSubs = new Set<string>();
+    for (const entry of entries) {
+      const exists = this.#db
+        .query<{ one: number }, [string, string]>(
+          "SELECT 1 AS one FROM push_subscription WHERE instance_id=? AND subscription_id=?",
+        )
+        .get(this.#instanceId, entry.subscriptionId);
+      if (!exists) continue;
+      touchedSubs.add(entry.subscriptionId);
+      this.#db.run(
+        `INSERT OR IGNORE INTO push_pending(
+           instance_id, subscription_id, dedup_key, work_id, repo_id,
+           kind, path, serial, requires_host_id, alert, enqueued_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          this.#instanceId,
+          entry.subscriptionId,
+          entry.dedupKey,
+          entry.workId,
+          entry.repoId,
+          entry.kind,
+          entry.path,
+          entry.serial,
+          entry.requiresHostId ?? null,
+          entry.alert ?? null,
+          nowMs,
+        ],
+      );
+    }
+    for (const subId of touchedSubs) {
+      this.#db.run(
+        `DELETE FROM push_pending WHERE rowid IN (
+           SELECT rowid FROM push_pending
+           WHERE instance_id=? AND subscription_id=?
+           ORDER BY enqueued_at_ms DESC, rowid DESC LIMIT -1 OFFSET ?
+         )`,
+        [this.#instanceId, subId, MAX_PENDING_PER_SUB],
+      );
+    }
+  }
+
+  /** Record an incident and queue its deliveries in one local transaction. */
+  commitReviewerAlarm(
+    repoId: string,
+    incidentMs: number,
+    entries: () => readonly StoredPendingPush[],
+    nowMs: number,
+  ): void {
+    if (hasReviewerAlarm(this.#db, this.#instanceId, repoId, incidentMs))
+      return;
+    this.#db
+      .transaction(() => {
+        const changes = rememberReviewerAlarm(
+          this.#db,
+          this.#instanceId,
+          repoId,
+          incidentMs,
+        );
+        if (changes) this.#keepPending(entries(), nowMs);
       })
       .immediate();
   }
@@ -872,38 +902,12 @@ export class PushStore implements Disposable {
       .immediate();
   }
 
-  /** Initializes `last_serial` on first switch-on so pre-existing backlog sends nothing. */
-  getOrInitSerial(
-    currentSerial: number,
-    nowMs: number,
-  ): { readonly lastSerial: number; readonly initialized: boolean } {
+  lastSerial(): number | undefined {
     return this.#db
-      .transaction(() => {
-        const existing = this.#db
-          .query<{ last_serial: number }, [string]>(
-            "SELECT last_serial FROM push_state WHERE instance_id=?",
-          )
-          .get(this.#instanceId);
-        if (existing) {
-          return {
-            lastSerial: Number(existing.last_serial),
-            initialized: false,
-          };
-        }
-        this.#db.run(
-          "INSERT INTO push_state(instance_id, last_serial, seeded_at_ms) VALUES (?, ?, ?)",
-          [this.#instanceId, currentSerial, nowMs],
-        );
-        return { lastSerial: currentSerial, initialized: true };
-      })
-      .immediate();
-  }
-
-  setLastSerial(serial: number): void {
-    this.#db.run(
-      "UPDATE push_state SET last_serial=? WHERE instance_id=? AND last_serial<?",
-      [serial, this.#instanceId, serial],
-    );
+      .query<{ last_serial: number }, [string]>(
+        "SELECT last_serial FROM push_state WHERE instance_id=?",
+      )
+      .get(this.#instanceId)?.last_serial;
   }
 
   setReadyPull(workId: string, repoId: string, expiresAtMs: number): void {
@@ -923,27 +927,8 @@ export class PushStore implements Disposable {
     );
   }
 
-  replaceReadyPulls(
-    entries: readonly {
-      readonly workId: string;
-      readonly repoId: string;
-      readonly expiresAtMs: number;
-    }[],
-  ): void {
-    this.#db
-      .transaction(() => {
-        this.#db.run("DELETE FROM push_ready_pull WHERE instance_id=?", [
-          this.#instanceId,
-        ]);
-        for (const entry of entries) {
-          this.#db.run(
-            `INSERT INTO push_ready_pull(instance_id, work_id, repo_id, expires_at_ms)
-             VALUES (?, ?, ?, ?)`,
-            [this.#instanceId, entry.workId, entry.repoId, entry.expiresAtMs],
-          );
-        }
-      })
-      .immediate();
+  clearReadyPullBatch(limit: number): boolean {
+    return clearReadyPullBatch(this.#db, this.#instanceId, limit);
   }
 
   countReadyPulls(repoIds: readonly string[], nowMs: number): number {

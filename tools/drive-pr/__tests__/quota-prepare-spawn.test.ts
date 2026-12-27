@@ -112,6 +112,7 @@ describe("prepareSpawn — minting an identity for the pass", () => {
         expect(prepared?.correlation).toEqual({
           vendor: "claude",
           sessionId: "abc",
+          resumed: true,
         });
         // Never injects --session-id: that would hand the CLI two
         // conflicting session selectors.

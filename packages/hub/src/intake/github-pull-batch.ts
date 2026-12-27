@@ -41,7 +41,7 @@ export function pullBatchQuery(numbers: readonly number[]): string {
     (number, index) =>
       `pull${index}: pullRequest(number: ${number}) {${fields
         .replaceAll("$number", String(number))
-        .replaceAll(/, after: \$(threads|history)/g, "")}`,
+        .replaceAll(/, after: \$(threads|history|checks|baseChecks)/g, "")}`,
   );
   return `query JigPullBatch($owner: String!, $name: String!) {
     ${repositoryFields}${pulls.join("\n")} }

@@ -288,6 +288,7 @@ describe("a paged REST read the forge client sends a page at a time", () => {
   });
 
   it("keeps the call's one deadline across its pages, keeps a page cut off by it charged, and sends none after it", async () => {
+    setSystemTime(1_000_000);
     const record = budget(1000);
     const pages = restPages(5);
     const forge = client((argv, n) => {
@@ -299,9 +300,7 @@ describe("a paged REST read the forge client sends a page at a time", () => {
     });
     const read = await forge.run(["api", "--paginate", "repos/o/r/items"]);
     expect(forge.sent).toHaveLength(3);
-    expect(forge.sent[0]?.timeoutSec).toBe(30);
-    expect(forge.sent[1]?.timeoutSec).toBeCloseTo(18, 0);
-    expect(forge.sent[2]?.timeoutSec).toBeCloseTo(6, 0);
+    expect(forge.sent.map(({ timeoutSec }) => timeoutSec)).toEqual([30, 18, 6]);
     expect(read.timedOut).toBe(true);
     expect(ghRunFailure(read)?.code).toBe("too-costly");
     expect(record.requests()).toBe(997);
@@ -322,6 +321,7 @@ describe("a paged REST read the forge client sends a page at a time", () => {
   });
 
   it("gives each page the call's deadline under a longer bound for the whole read, and reads past the call's deadline", async () => {
+    setSystemTime(1_000_000);
     budget(1000);
     const pages = restPages(15);
     const forge = client((argv) => {

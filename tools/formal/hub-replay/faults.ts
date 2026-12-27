@@ -52,15 +52,9 @@ export const STORAGE_FAULTS: Record<HubControl["fault"], StorageFault> = {
     replacements: [
       {
         file: `${STORAGE}/work.ts`,
-        find: `    body.targets.some(({ kind, id }) =>
-      first(
-        tx,
-        sql\`SELECT 1 FROM exclusive_target WHERE p='work' AND resource_kind=\${kind} AND resource_id=\${id}\`,
-      ),
-    )
-  )
+        find: `if (body.targets.some((target) => targetHeld(tx, target)))
     return refuse("exclusive-target-conflict");`,
-        replace: 'false\n  )\n    return refuse("exclusive-target-conflict");',
+        replace: 'if (false) return refuse("exclusive-target-conflict");',
       },
       {
         file: `${STORAGE}/work.ts`,

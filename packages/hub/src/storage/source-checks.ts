@@ -113,7 +113,7 @@ function reports(
         WHERE p=${partition} AND binding=${target} AND source='ci'
           AND substr(event_id,1,${prefix.length})=${prefix}
           AND (${confirmedRevision ?? null} IS NULL OR revision=${confirmedRevision ?? null})
-        ORDER BY observed_ms DESC,revision DESC`,
+        ORDER BY observed_ms DESC,revision DESC,event_id`,
     )
     .map(decodeCheck);
 }

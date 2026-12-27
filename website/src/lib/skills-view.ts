@@ -2,6 +2,7 @@
  * Where each skill shows up: the modules it runs (from the module index) and
  * the factory stations it runs (from FACTORY.md).
  */
+import { stationHref } from "./factory-anchors.ts";
 import { stationLabel } from "./data/factory.ts";
 import { factory, modules } from "./data/index.ts";
 
@@ -25,10 +26,10 @@ export function stationsRunBy(
     if (!runs) continue;
     out.push({
       label: stationLabel(s),
-      href: `/factory/#station-${s.id}`,
+      href: stationHref(s.id),
     });
   }
   if (names.some((n) => ["review", "decide"].includes(n)))
-    out.push({ label: "Design · every stage", href: "/factory/#station-band" });
+    out.push({ label: "Design · every stage", href: stationHref("band") });
   return out;
 }

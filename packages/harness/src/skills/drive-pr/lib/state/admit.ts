@@ -16,6 +16,7 @@ import type { StateStore } from "./store.ts";
 const LEASED_COMMANDS: ReadonlySet<string> = new Set([
   "bump-round",
   "bump-attempt",
+  "refund-attempt",
   "stamp-held",
   "set-verified",
   "set-ci-hold",

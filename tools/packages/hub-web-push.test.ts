@@ -9,7 +9,7 @@
 // - Lock-screen privacy (no repo name, title, comment, code, or secret)
 // - O(1) incremental inspection (no scan over all items per send)
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -300,7 +300,12 @@ describe("Hub Web Push end-to-end", () => {
       )
       .all()
       .map((r) => r.name);
-    expect(tables.some((name) => name.includes("push"))).toBe(false);
+    // Only the Hub's own seed boundary stays; device subscriptions and
+    // delivery receipts remain in the companion store outside the backup.
+    expect(tables.filter((name) => name.includes("push")).sort()).toEqual([
+      "push_seed_boundary",
+      "push_seed_capture",
+    ]);
   });
 
   test("delivers once per transition across repeated webhooks and Hub restarts, suppresses old backlog, and keeps lock screen private", async () => {
@@ -381,7 +386,8 @@ describe("Hub Web Push end-to-end", () => {
     expect(sent).toHaveLength(1);
 
     await hub.restart();
-    // Startup seeding finds existing open ready pulls under `repo:*` partitions.
+    // The first drain rebuilds the badge from existing open pulls.
+    await pushOf(hub).flush();
     expect(
       pushOf(hub).store.countReadyPulls([WIDGETS.repoId], scratch.clock.now()),
     ).toBe(2);
@@ -613,7 +619,7 @@ describe("Hub Web Push end-to-end", () => {
   });
 
   const BURST_DECISIONS = 200;
-  // 200 issues + 200 five-write escalated effects + one Hub restart replay.
+  // 200 issues + 200 five-write escalated effects + Hub restarts.
   const BURST_TIMEOUT_MS = 30_000 + BURST_DECISIONS * 450;
 
   test(
@@ -628,7 +634,6 @@ describe("Hub Web Push end-to-end", () => {
         push: {
           vapid,
           lookup: PUBLIC_DNS,
-          coalesceMs: 60_000,
           sendRaw: async (req) => {
             sent.push(decryptPush(req.body, device));
             return { status: 201, retryAfterHeader: null };
@@ -655,6 +660,11 @@ describe("Hub Web Push end-to-end", () => {
         }),
       );
 
+      // Seed the delivery cursor, then stop the worker while writing the burst.
+      // Its periodic retry sweep could otherwise drain a partially written batch.
+      await pushOf(hub).flush();
+      await pushOf(hub).stop();
+
       const { hostId, incarnation } = host.state.current();
       const journalState = {
         seq: 0,
@@ -676,6 +686,8 @@ describe("Hub Web Push end-to-end", () => {
         );
       }
 
+      expect(sent).toHaveLength(0);
+      await hub.restart();
       await pushOf(hub).flush();
       expect(sent).toHaveLength(1);
       expect(sent[0]?.kind).toBe("need-parked");
@@ -688,23 +700,8 @@ describe("Hub Web Push end-to-end", () => {
       await pushOf(hub).flush();
       expect(sent).toHaveLength(1);
 
-      let openScans = 0;
-      const lookedUp: string[] = [];
-      const origOpen = hub.hub.openWorkItems;
-      const origItem = hub.hub.workItem;
-      (hub.hub as { openWorkItems: typeof origOpen }).openWorkItems = (
-        ...args
-      ) => {
-        openScans += 1;
-        return origOpen(...args);
-      };
-      (hub.hub as { workItem: typeof origItem }).workItem = (
-        workId,
-        ...rest
-      ) => {
-        lookedUp.push(workId);
-        return origItem(workId, ...rest);
-      };
+      using openWorkItems = spyOn(hub.hub, "openWorkItems");
+      using workItem = spyOn(hub.hub, "workItem");
 
       scratch.advance(2_000);
       await keepReadyPull(hub, scratch.clock.now(), {
@@ -712,7 +709,8 @@ describe("Hub Web Push end-to-end", () => {
         headSha: "f".repeat(40),
       });
       await pushOf(hub).flush();
-      expect(openScans).toBe(0);
+      expect(openWorkItems).not.toHaveBeenCalled();
+      const lookedUp = workItem.mock.calls.map(([workId]) => workId);
       // Only the single changed PR is ever looked up (ingest + revalidate + pre-write check).
       expect([...new Set(lookedUp)]).toEqual([`pull:${FORGE}:1001:77`]);
       expect(sent).toHaveLength(2);

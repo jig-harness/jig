@@ -15,6 +15,11 @@ import {
   isSwitchRequest,
   SWITCH_PATH,
 } from "@jig/protocol/rolling-upgrade-host";
+import {
+  isSentTextReply,
+  isSentTextRequest,
+  SENT_TEXT_PATH,
+} from "@jig/protocol/sent-text";
 import { HEALTH_DELIVERIES_ROUTE } from "@jig/protocol/delivered-usage";
 import {
   HEALTH_STALL_PATH,
@@ -22,13 +27,21 @@ import {
 } from "@jig/protocol/health-stall";
 import { HEALTH_TOTALS_ROUTE } from "@jig/protocol/health-totals";
 import { HEALTH_USE_ROUTE } from "@jig/protocol/health-use";
+import {
+  INBOX_POST_PATH,
+  INBOX_ROUTES,
+  MAX_INBOX_POST_BYTES,
+} from "@jig/protocol/inbox-post";
 import { PRIORITIES_STATUS_ROUTE } from "@jig/protocol/priorities-status";
+import { WORK_DIFF_ROUTE } from "@jig/protocol/work-diff";
+import { WRITE_ROUTES } from "@jig/protocol/write-check";
 import { WORK_ROUNDS_ROUTE } from "@jig/protocol/work-rounds";
 import { ROLLOUT_STATUS_ROUTE } from "@jig/protocol/rolling-upgrade-viewer";
 import { PUSH_ROUTES } from "@jig/protocol/web-push";
 import { RequestRefusal } from "./refusal.ts";
 import { digestHex, isNonNegativeInteger } from "./startup.ts";
 import type { HubListener, HubPrincipal, WebhookSource } from "./types.ts";
+import { WEBHOOK_SOURCES } from "./webhook-events.ts";
 import { object } from "./wire.ts";
 
 type Audience = "host" | "integration" | "browser" | "cli" | "mcp";
@@ -92,9 +105,9 @@ function mountBinding(
   }
 }
 
-/** What a host says in a rolling upgrade. The frozen contract does not have
- * these messages, so an installation that never uses them is not concerned. */
-const ROLLOUT_ROUTES = [
+/** What a host says beside the frozen contract: in a rolling upgrade, and of
+ * the text of a write. An installation that never uses them is not concerned. */
+const HOST_ROUTES = [
   {
     name: "host.hello.v2",
     path: HELLO_V2_PATH,
@@ -111,10 +124,18 @@ const ROLLOUT_ROUTES = [
     isRequest: isSwitchRequest,
     isReply: isSwitchReply,
   },
+  {
+    name: "effect.sent-text",
+    path: SENT_TEXT_PATH,
+    kind: "effect.sent-text",
+    version: 1,
+    isRequest: isSentTextRequest,
+    isReply: isSentTextReply,
+  },
 ] as const;
 
-function mountRollout(table: ListenerRoutes): void {
-  for (const { name, path, kind, version, ...route } of ROLLOUT_ROUTES)
+function mountHostRoutes(table: ListenerRoutes): void {
+  for (const { name, path, kind, version, ...route } of HOST_ROUTES)
     addRoute(table, path, "POST", {
       audience: "host",
       name,
@@ -138,6 +159,15 @@ function mountRollout(table: ListenerRoutes): void {
     });
 }
 
+/** The only viewer routes served without a session. */
+const SIGN_IN_ROUTES = new Map([
+  ["/auth/login", "auth.login.start"],
+  ["/auth/callback", "auth.login.callback"],
+]);
+
+export const isSignInRoute = (listener: HubListener, path: string): boolean =>
+  listener === "auth" && SIGN_IN_ROUTES.has(path);
+
 function routeTables(): Record<HubListener, ListenerRoutes> {
   const tables: Record<HubListener, ListenerRoutes> = {
     host: new Map(),
@@ -155,10 +185,18 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
   for (const [audience, binding] of Object.entries(bindings)) {
     mountBinding(tables, audience as Audience, binding);
   }
-  mountRollout(tables.host);
+  mountHostRoutes(tables.host);
   mountBinding(tables, "browser", {
     name: "rollout",
     routes: { [ROLLOUT_STATUS_ROUTE.name]: ROLLOUT_STATUS_ROUTE },
+  });
+  mountBinding(tables, "browser", {
+    name: "work-diff",
+    routes: { [WORK_DIFF_ROUTE.name]: WORK_DIFF_ROUTE },
+  });
+  mountBinding(tables, "browser", {
+    name: "write-check",
+    routes: WRITE_ROUTES,
   });
   mountBinding(tables, "browser", {
     name: "health-stall",
@@ -185,12 +223,13 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
       name: "priorities-status",
       routes: { [PRIORITIES_STATUS_ROUTE.name]: PRIORITIES_STATUS_ROUTE },
     });
+    mountBinding(tables, audience, { name: "inbox", routes: INBOX_ROUTES });
   }
   mountBinding(tables, "browser", {
     name: "push",
     routes: PUSH_ROUTES,
   });
-  for (const source of ["github", "linear"] as const) {
+  for (const source of WEBHOOK_SOURCES) {
     addRoute(tables.webhooks, `/webhooks/${source}`, "POST", {
       audience: "native",
       name: source,
@@ -205,10 +244,22 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
   addRoute(tables.auth, "/auth/me", "GET", session);
   addRoute(tables.auth, "/auth/logout", "POST", session);
   addRoute(tables.auth, "/auth/logout-all", "POST", session);
+  for (const [path, name] of SIGN_IN_ROUTES)
+    addRoute(tables.auth, path, "GET", { audience: "native", name });
   return tables;
 }
 
 const TABLES = routeTables();
+
+/** Every route of a listener, for a check that has to reach them all. */
+export const mountedRoutes = (
+  listener: HubListener,
+): { path: string; method: string; route: ListenerRoute }[] =>
+  [...TABLES[listener]].flatMap(([path, methods]) =>
+    [...methods].flatMap(([method, routes]) =>
+      routes.map((route) => ({ path, method, route })),
+    ),
+  );
 
 export function routesAt(
   listener: HubListener,
@@ -252,9 +303,27 @@ export function browserWrite(
   );
 }
 
+const WRITE_PATHS: ReadonlySet<string> = new Set(
+  Object.values(WRITE_ROUTES).flatMap(({ endpoints }) =>
+    endpoints.map(({ path }) => path),
+  ),
+);
+
+/** What a host says in a few fields. */
+const SHORT_HOST_PATHS: ReadonlySet<string> = new Set([
+  SENT_TEXT_PATH,
+  "/v1/ack",
+  "/v1/work/decline",
+  "/v1/join-redeem",
+]);
+
 export function bodyLimit(listener: HubListener, path: string): number {
   if (listener === "webhooks") return 25 * 1024 * 1024;
+  if (WRITE_PATHS.has(path)) return 8 * 1024;
+  if (SHORT_HOST_PATHS.has(path)) return 16 * 1024;
   switch (path) {
+    case INBOX_POST_PATH:
+      return MAX_INBOX_POST_BYTES;
     case "/feed/merge/wish":
     case "/feed/work/publication/decide":
     case "/feed/work/answer":
@@ -268,10 +337,6 @@ export function bodyLimit(listener: HubListener, path: string): number {
     case "/v1/epoch":
     case "/v1/join-status":
       return 4 * 1024;
-    case "/v1/ack":
-    case "/v1/work/decline":
-    case "/v1/join-redeem":
-      return 16 * 1024;
     case "/v1/join":
       return 32 * 1024;
     case "/v1/intake/ci":

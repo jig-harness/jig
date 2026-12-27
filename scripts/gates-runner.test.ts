@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -351,3 +352,72 @@ function readFileSyncSafe(path: string): boolean {
     return false;
   }
 }
+
+/** Run a protocol stage exiting with `prepare` between recording stages, under an outer gate run's mark for this checkout. */
+async function preparedSeen(prepare: number): Promise<Record<string, string>> {
+  const dir = realpathSync(tempDir("jig-prepared-"));
+  const seen = (name: string) => join(dir, name);
+  const record = (name: string, exit = 0) => [
+    "-e",
+    `require("node:fs").writeFileSync(${JSON.stringify(seen(name))}, process.env.JIG_PROTOCOL_PREPARED || "unset"); process.exit(${exit})`,
+  ];
+  const outer = process.env.JIG_PROTOCOL_PREPARED;
+  process.env.JIG_PROTOCOL_PREPARED = dir;
+  try {
+    const outcomes = await runStagesConcurrent(
+      [
+        { name: "before", command: record("before") },
+        {
+          name: "bun run --cwd packages/protocol generate",
+          command: record("prepare", prepare),
+        },
+        { name: "typecheck", command: record("typecheck") },
+        { name: "build", command: record("build") },
+        {
+          name: "scoped",
+          asyncHeavy: true,
+          check: (_root, ctx) => {
+            writeFileSync(
+              seen("scoped"),
+              ctx?.env.JIG_PROTOCOL_PREPARED || "unset",
+            );
+            return 0;
+          },
+        },
+      ],
+      dir,
+      { maxConcurrency: 2 },
+    );
+    expect(outcomes.map((o) => o.status)).toEqual([0, prepare, 0, 0, 0]);
+  } finally {
+    if (outer === undefined) delete process.env.JIG_PROTOCOL_PREPARED;
+    else process.env.JIG_PROTOCOL_PREPARED = outer;
+  }
+  const names = ["before", "prepare", "typecheck", "build", "scoped"];
+  return Object.fromEntries(
+    names.map((name) => {
+      const value = readFileSync(seen(name), "utf8");
+      return [name, value === dir ? "this checkout" : value];
+    }),
+  );
+}
+
+test("stages after a passed protocol stage find this checkout prepared, stages before it do not, whatever the run inherited", async () => {
+  expect(await preparedSeen(0)).toEqual({
+    before: "unset",
+    prepare: "unset",
+    typecheck: "this checkout",
+    build: "this checkout",
+    scoped: "this checkout",
+  });
+});
+
+test("after a failed protocol stage no stage finds the protocol prepared", async () => {
+  expect(await preparedSeen(3)).toEqual({
+    before: "unset",
+    prepare: "unset",
+    typecheck: "unset",
+    build: "unset",
+    scoped: "unset",
+  });
+});

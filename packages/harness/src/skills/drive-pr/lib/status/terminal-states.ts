@@ -2,61 +2,43 @@
  * The single, code-bound source of truth for the drive's terminal-state
  * vocabulary — which `state` name pairs with which exit code, what kind of
  * pairing it is, and what each one means to a reader that branches on it.
+ * Without this table `evaluate.ts` would set `report.state` and return an
+ * exit code independently at each site, and the prose restatements
+ * (`drive-status.ts`'s "Exit codes" comment, `SKILL.md` § Terminal states,
+ * `references/terminal-states.md` § Exit codes) would hand-copy the pairing;
+ * hand-counted tallies drift, so this comment gives none. The consistency
+ * check re-derives the emitted set from this table and scans the prose for a
+ * documented pair it lacks (`__tests__/terminal-states-consistency.ts`'s
+ * `CORPUS_FILES`), and `evaluate.ts` shows its sites.
  *
- * Without this table the pairing exists nowhere as data: `evaluate.ts` would
- * set `report.state` and return an exit code independently at each of its
- * sites, and the prose restatements — `drive-status.ts`'s "Exit codes" doc
- * comment, `SKILL.md` § Terminal states and `references/terminal-states.md`
- * § Exit codes — would each hand-copy the pairing with nothing keeping them
- * in step. Hand-counted tallies drift, so this comment gives none: see
- * `__tests__/terminal-states-consistency.ts`'s `CORPUS_FILES` for the
- * restatements it checks, and `evaluate.ts` itself for its sites.
- *
- * `evaluate.ts` threads every one of its `report.state`/exit-code sites
- * through `terminal` below, so a wrong pairing there is a type error or a
- * thrown assertion, never a silent typo. The consistency check re-derives the
- * emitted set from THIS table and scans the prose restatements for a
- * documented (exit, state) pair this table does not contain — a drift check
- * that commits nothing.
- *
- * The Jig Protocol's chapter on the drive's end states and exit codes
- * (`plugin/protocol/drive-exits.md`, and its data file beside it) is
- * generated from this table, `meaning` included, by
- * `tools/protocol/generate.ts`; `bun run gates` fails the build when the
- * chapter and this table disagree.
+ * The Jig Protocol's chapter on these end states and exit codes
+ * (`plugin/protocol/drive-exits.md`, with its data file beside it) is
+ * generated from this table, `meaning` included, by `tools/protocol/generate.ts`.
  *
  * Each state `drive.ts` ends with also carries its `report`: the stop's own
- * text, the `cause` and the suggested next step of the closing report
- * `drive.ts` writes at its stop (`lib/driver/closing-report.ts`), which the
- * chapter prints too.
- *
- * A reader of `drive.ts`'s exits takes them from `DRIVE_EXIT` and the sets
- * below it (`DRIVER_REFUSAL_EXITS`, `PERSON_STOP_EXITS`, `driveExitClosesTab`),
- * never as a number of its own.
+ * text, `cause` and suggested next step of the closing report it writes
+ * (`lib/driver/closing-report.ts`), which the chapter prints too. A reader takes
+ * `drive.ts`'s exits from `DRIVE_EXIT` and the sets below it, never a number.
  *
  * Categories of entry (`drive-status.ts`'s "Exit codes — the driver contract"
- * doc comment mixes all but the helper exits in one column, unmarked):
+ * mixes all but the helper exits in one column, unmarked):
  *
  *   'state'        a real `state` value the `--json` report can carry.
- *   'class-label'  a name for a FAMILY of states sharing one exit code,
- *                  never itself emitted (`NOT_SETTLED` for exit `4`).
+ *   'class-label'  a name for a FAMILY of states sharing one exit code (`NOT_SETTLED`).
  *   'tombstone'    a withdrawn code, deliberately never re-emitted
  *                  (`RETIRED`, exit `10`, was `PR_IS_DRAFT`).
- *   'driver-only'  a `drive.ts`-only exit that produces no `--json` report
- *                  at all (`PASS_DEADLINE`, `QUOTA_PARKED`, and the unnamed
- *                  codes `drive.ts` returns directly).
- *   'helper'       an exit in this numbering that one of the drive's helper
- *                  scripts returns, never `drive-status.ts` or `drive.ts`
- *                  (`PUSH_HELD`, exit `17`, from `guarded-push.ts`); listed
- *                  so that no code looks free while it is in use.
+ *   'driver-only'  a `drive.ts`-only exit with no `--json` report at all
+ *                  (`PASS_DEADLINE`, `QUOTA_PARKED`, the unnamed codes).
+ *   'helper'       an exit a drive helper returns, never `drive-status.ts`
+ *                  or `drive.ts` (`PUSH_HELD`, exit `17`, reported by
+ *                  `finish-round.ts`); listed so no code looks free.
  *
- * `evaluate.ts` sets the state and exit together through `terminal`.
+ * `evaluate.ts` sets state and exit together through `terminal`;
  * `lib/driver/settings.ts` binds driver-only exits with `driverOnlyExitCode`
- * and `drive.ts` re-exports the constants. `lib/state/lease.ts` binds the
- * two host lease exits with `outOfBandExitCode`. `lib/state/mailbox.ts`
- * binds `PUSH_HELD_EXIT` with `helperExitCode`. Class labels and tombstones
- * have no emitter. The consistency tests check these bindings and scan
- * the emitters for bare exit literals.
+ * and `drive.ts` re-exports them; `lib/state/lease.ts` binds the two host
+ * lease exits with `outOfBandExitCode`; `lib/state/mailbox.ts` binds
+ * `PUSH_HELD_EXIT` with `helperExitCode`. The consistency tests check these
+ * bindings and scan the emitters for bare exit literals.
  */
 
 import type {
@@ -593,6 +575,19 @@ export const TERMINAL_STATES: Readonly<
       },
     },
   },
+  PUSH_HOLD_TIMEOUT: {
+    exitCode: 27,
+    category: "driver-only",
+    terminal: true,
+    emittedBy: "drive.ts only (PUSH_HOLD_TIMEOUT_EXIT)",
+    meaning:
+      "A `hold-push` directive in the drive's mailbox outlasted the wait the driver gives it after a refused push (`DRIVE_PR_PAUSE_MAX_SEC`). Resume it, then re-arm.",
+    report: {
+      stop: "stopped: a mailbox push hold outlasted its wait",
+      cause: "deadline",
+      next: { step: "Resume it, then re-arm.", owner: "person", act: "Do" },
+    },
+  },
   // The diagnosing repair session could not finish on a failing head.
   CI_REPAIR_SPENT: {
     exitCode: 21,
@@ -691,7 +686,7 @@ export const TERMINAL_STATES: Readonly<
     terminal: false,
     emittedBy: "guarded-push.ts and push-hold-recheck.ts (PUSH_HELD_EXIT)",
     meaning:
-      "A `hold-push` directive in the drive's mailbox is in force, so nothing was pushed; the pre-push hook's recheck exits with it to stop a push already under way. Not an end state: clear the hold, then push again.",
+      "A `hold-push` directive in the drive's mailbox is in force, so nothing was pushed; the pre-push hook's recheck exits with it to stop a push already under way, and `finish-round.ts` reports it as `PUSH_HELD` rather than a push failure. Not an end state: the driver waits for the hold to clear (bounded by `DRIVE_PR_PAUSE_MAX_SEC`) and re-runs the round.",
   },
 };
 
@@ -744,6 +739,7 @@ export type DriverOnlyStateName =
   | "QUOTA_PARKED"
   | "MAILBOX_STOPPED"
   | "MAILBOX_PAUSE_TIMEOUT"
+  | "PUSH_HOLD_TIMEOUT"
   | "TAKEN_OVER"
   | "CI_REPAIR_SPENT"
   | "CI_INFRA_PERSISTED";
@@ -896,6 +892,7 @@ export type DriveExitName =
   | "QUOTA_PARKED"
   | "MAILBOX_STOPPED"
   | "MAILBOX_PAUSE_TIMEOUT"
+  | "PUSH_HOLD_TIMEOUT"
   | "TAKEN_OVER"
   | "CI_REPAIR_SPENT"
   | "CI_INFRA_PERSISTED"
@@ -922,6 +919,7 @@ const DRIVE_EXIT_NAMES: readonly DriveExitName[] = [
   "QUOTA_PARKED",
   "MAILBOX_STOPPED",
   "MAILBOX_PAUSE_TIMEOUT",
+  "PUSH_HOLD_TIMEOUT",
   "TAKEN_OVER",
   "CI_REPAIR_SPENT",
   "CI_INFRA_PERSISTED",
@@ -993,10 +991,11 @@ const DRIVER_REFUSAL_EXITS: ReadonlySet<number> = new Set([
   DRIVE_EXIT.TAKEN_OVER,
 ]);
 
-/** A person's stop through the drive's mailbox: a `stop`, or a `pause` that outlasted its wait. */
+/** A person's directive through the drive's mailbox that ended it: a `stop`, or a `pause` or `hold-push` that outlasted its wait. */
 const PERSON_STOP_EXITS: ReadonlySet<number> = new Set([
   DRIVE_EXIT.MAILBOX_STOPPED,
   DRIVE_EXIT.MAILBOX_PAUSE_TIMEOUT,
+  DRIVE_EXIT.PUSH_HOLD_TIMEOUT,
 ]);
 
 /**

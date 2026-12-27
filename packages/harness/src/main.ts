@@ -328,6 +328,10 @@ const COMMANDS: Readonly<
     const { runModels } = await import("./models/command.ts");
     return runModels(args, jigHome(process.env.JIG_HOME));
   },
+  "model-check": async (args) => {
+    const { modelUpkeepCommand } = await import("./models/upkeep/command.ts");
+    return modelUpkeepCommand(args, jigHome(process.env.JIG_HOME));
+  },
   // Host-managed agent client updates, verification, rollback, pruning and timer units.
   clients: async (args) => {
     const { runClientsCommand } = await import("./clients/command.ts");
@@ -350,6 +354,11 @@ const COMMANDS: Readonly<
   "reap-state": (args) => runHostCommand("reap-state", args),
   // Internal: stands by one attempt, and ends what is left of it when its harness is killed.
   [GUARD_COMMAND]: guardAttempt,
+  // Internal: what `jig doctor` starts to ask which private places open.
+  "probe-places": async () => {
+    const { printPlaces } = await import("./place-probe.ts");
+    return printPlaces();
+  },
   gc: (args) => runHostCommand("gc", args),
   budget: (args) => runHostCommand("budget", args),
   // Internal: what an install or an upgrade has the program it installed do.

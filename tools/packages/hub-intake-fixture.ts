@@ -28,6 +28,7 @@ import {
 import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
 import type {
   HubHandlers,
+  HubOptions,
   WebhookRefusal,
 } from "../../packages/hub/src/server/types.ts";
 import { object } from "../../packages/hub/src/server/wire.ts";
@@ -209,12 +210,30 @@ const EMPTY_HEAD = {
   digest: `sha256:${createHash("sha256").digest("hex")}`,
 };
 
+/** Signs whatever it is asked to, for a Hub that never stops writing. */
+const writingAuthority: NonNullable<HubOptions["authority"]> = {
+  fence: {
+    instanceId: INSTANCE_ID,
+    coordinatorFenceToken: 1,
+    recoveryEpoch: RECOVERY_EPOCH,
+  },
+  isWriting: () => true,
+  ready: () => Promise.resolve(true),
+  quarantine: () => ({ active: false, endsAtMs: null }),
+  claimOwnerLive: () => true,
+  sign: (emit) => Promise.resolve({ ok: true, value: emit() }),
+  signAdmission: () => Promise.resolve({ ok: false, code: "unavailable" }),
+  signReservation: () => Promise.resolve({ ok: false, code: "unavailable" }),
+};
+
 /** A started Hub whose webhooks listener runs the intake, and the calls that
  * reached a handler. */
 export async function openIntake(
   options: {
     storage?: (storage: HubStorage) => WebhookStorage & DrainStorage;
     secrets?: { github?: readonly string[]; linear?: readonly string[] };
+    /** The Hub waits for its disk all the time, as far as its lanes know. */
+    isWriting?: boolean;
   } = {},
 ) {
   const opened = openIntakeStorage();
@@ -269,6 +288,7 @@ export async function openIntake(
     dashboardOrigin: ORIGIN,
     signingKey: generateKeyPairSync("ed25519").privateKey,
     now: nowMs,
+    ...(options.isWriting ? { authority: writingAuthority } : {}),
     handlers: { webhooks },
     auth: {
       webhook: createWebhookVerifier({

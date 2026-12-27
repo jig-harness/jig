@@ -1,10 +1,11 @@
 // Scope: the holds and stops that block a piece of work now, and which of them
 // a release lifts.
+import { once } from "./item-facts.ts";
 import { sql } from "drizzle-orm/sql";
 import { type Queries, refuse } from "./connection.ts";
-import { opensPull } from "./publication.ts";
+import { openingRows, opensPull } from "./publication.ts";
 import { takeoverOfWork } from "./pull-takeover.ts";
-import { canonicalJson } from "./records.ts";
+import { canonicalJson, parseStoredJson } from "./records.ts";
 import { holdIdOf, shortHoldIdOf, sourceItemOf } from "./work-id.ts";
 
 /** Matches a hold or stop still in force. A stop stays until a person releases
@@ -19,6 +20,25 @@ export function controlInForce(nowMs?: number) {
   return sql`disposition IS NULL AND (action='stop' OR (${held}))`;
 }
 
+/** Every control in force with the effects of the work it is aimed at. There
+ * are few of them, so a pinned reader reads them once for all its items. One
+ * list of work IDs finds the effects by index; an OR would walk them all. */
+const controlsWithEffects = (db: Queries, nowMs: number | undefined) =>
+  once(db, ["controls-in-force", nowMs ?? "undated"], () =>
+    db
+      .all<{ action: "hold" | "stop"; target: string; effects: string }>(
+        sql`SELECT c.action,c.target,(SELECT json_group_array(e.rowid) FROM effect AS e
+            WHERE e.p='work' AND e.work_id IN (SELECT c.target UNION ALL
+              SELECT o.work_id FROM work_order AS o WHERE o.p='work' AND o.target=c.target)) AS effects
+          FROM control_request AS c WHERE c.p='work' AND ${controlInForce(nowMs)}
+          ORDER BY c.request_id`,
+      )
+      .map(({ effects, ...control }) => ({
+        ...control,
+        effects: parseStoredJson(effects) as readonly number[],
+      })),
+  );
+
 /** The controls that block this work, including those aimed at its target. A
  * repair of a pull request and the follow-up of its merge are held and stopped
  * with the work that opened it, or that it was taken over for. */
@@ -30,6 +50,23 @@ export function blockingControls(
 ): readonly ("hold" | "stop")[] {
   const behind = takeoverOfWork(tx, workId)?.issue ?? workId;
   const ref = sourceItemOf(behind);
+  const aimedAt = [
+    workId,
+    target,
+    behind,
+    ref ? canonicalJson([ref.partition, ref.item]) : behind,
+  ];
+  if (tx.pinned) {
+    const effects = new Set(openingRows(tx, workId));
+    const actions = controlsWithEffects(tx, nowMs)
+      .filter(
+        (control) =>
+          aimedAt.includes(control.target) ||
+          control.effects.some((effect) => effects.has(effect)),
+      )
+      .map(({ action }) => action);
+    return [...new Set(actions)];
+  }
   const opens = opensPull(tx, workId);
   // There are few active controls. Look up the effects of their targets by
   // work ID instead of finding every opening effect before filtering controls.
@@ -37,7 +74,10 @@ export function blockingControls(
     .all<{ action: "hold" | "stop" }>(
       sql`SELECT DISTINCT action FROM control_request AS c
       WHERE c.p='work' AND ${controlInForce(nowMs)} AND (
-        c.target IN (${workId},${target},${behind},${ref ? canonicalJson([ref.partition, ref.item]) : behind})
+        c.target IN (${sql.join(
+          aimedAt.map((aim) => sql`${aim}`),
+          sql`,`,
+        )})
         OR EXISTS (SELECT 1 FROM effect AS e WHERE e.work_id=c.target AND ${opens})
         OR EXISTS (SELECT 1 FROM work_order AS o CROSS JOIN effect AS e
           ON e.p=o.p AND e.work_id=o.work_id

@@ -2,8 +2,11 @@
  * Whether the pull-request policy fits what the forge shows: the labels it
  * adds exist (`label-fit.ts`) and each base `pull_requests.base_rules` names
  * is a branch of the repository. And, offline, whether
- * `pull_requests.trusted_automation` can do anything in this configuration.
+ * `pull_requests.trusted_automation` can do anything in this configuration and
+ * whether the hosted Hub can use `pull_requests.merge.protected_paths`.
  */
+import { globProblem } from "@jig/hub/eligibility";
+import { protectionGlob } from "@jig/protocol/protected-paths";
 import { ghJson } from "../../../shared/detect.ts";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import { localSection } from "../../../shared/pickup/dispatch-section.ts";
@@ -73,7 +76,7 @@ const TRUSTED_AUTOMATION_PROCEDURE =
  * start its first drive. With the explicit opt-out, none of those starts is
  * left: a person starts every listed bot's drive, directly.
  */
-export function trustedFit(config: Config): Finding[] {
+function trustedFit(config: Config): Finding[] {
   if (at(config, "pull_requests.trusted_automation") === undefined) return [];
   const list = trustedAutomationOf(config);
   if (!list.ok)
@@ -114,4 +117,44 @@ export function trustedFit(config: Config): Finding[] {
       }arms it by hand, or when a completed process pickup starts it for its own same-repository pull request; a drive that stopped in an eligible state can restart from its ledger. Set dispatch.adopt.trusted_automation: false to require a person to start every listed bot's drive, and review its install inputs first.`,
     });
   return findings;
+}
+
+/**
+ * Most entries the hosted Hub reads in `pull_requests.merge.protected_paths`.
+ * With more it drops the whole dashboard merge policy.
+ */
+const MOST_PROTECTED_GLOBS = 200;
+
+/**
+ * What the hosted Hub cannot use in `pull_requests.merge.protected_paths`:
+ * too long a list, or a glob it cannot compile. Either leaves the Hub unable to
+ * tell protected paths, so it offers no dashboard merge.
+ */
+function protectedPathFindings(config: Config): Finding[] {
+  const field = "pull_requests.merge.protected_paths";
+  const globs = at(config, field);
+  if (!Array.isArray(globs)) return [];
+  const problems = globs.flatMap((glob: unknown, i) => {
+    if (typeof glob !== "string") return [];
+    const problem = glob.startsWith("!!")
+      ? "starts with more than one !"
+      : globProblem(protectionGlob(glob));
+    return problem === null
+      ? []
+      : [`${field}[${i}] ${JSON.stringify(glob)}: ${problem}`];
+  });
+  if (globs.length > MOST_PROTECTED_GLOBS)
+    problems.push(
+      `${field} lists ${globs.length} globs, more than the ${MOST_PROTECTED_GLOBS} the Hub reads`,
+    );
+  return problems.map((problem) => ({
+    id: `rule:${field}`,
+    severity: "error" as const,
+    message: `${problem}; the hosted Hub offers no dashboard merge while the base branch holds this`,
+  }));
+}
+
+/** The offline pull-request policy findings: trusted automation and protected paths. */
+export function offlinePolicyFindings(config: Config): Finding[] {
+  return [...trustedFit(config), ...protectedPathFindings(config)];
 }

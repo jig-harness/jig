@@ -470,6 +470,102 @@ test("a team bound without a registry works for the repository it is mapped to, 
   });
 }, 60_000);
 
+test("a person confirms each repository of a team whose issues go to several, and a restart keeps them", async () => {
+  await withProgram(async (program) => {
+    const { cwd, config, clock, run, serve, enrollment } = program;
+    await using apis = await openSources(config.instanceId);
+    apis.state.rest = absent;
+    const alone = withoutRegistry(cwd);
+    const [first] = alone.github.repositories;
+    const start = {
+      ...apis.start,
+      overrides: {
+        ...logIn(config),
+        sources: {
+          ...alone,
+          github: {
+            ...alone.github,
+            repositories: [
+              first,
+              { ...first, name: "other", repositoryId: "1002" },
+            ],
+          },
+          linear: {
+            ...alone.linear,
+            teamRepositories: {
+              [TEAM]: { byLabel: { sample: "1001", other: "1002" } },
+            },
+          },
+        },
+      },
+    };
+    const OTHER = "example-owner/other";
+    const team = async (state: string, confirmed: readonly string[]) =>
+      expect(await runningList(config.databasePath)).toContainEqual({
+        source: TEAM,
+        state,
+        bindings: "hub",
+        repositories: [REPO, OTHER].map((repository) => ({
+          repository,
+          confirmed: confirmed.includes(repository),
+        })),
+      } as never);
+    /** The team's newest stored record that names a repository. */
+    const record = () =>
+      readHub(config.databasePath, (db) => {
+        const [body] = db
+          .query(
+            "SELECT body FROM event_record WHERE body LIKE '%trackerBinding%' ORDER BY revision DESC LIMIT 1",
+          )
+          .values()
+          .flat();
+        return JSON.parse(String(body)).record;
+      });
+    run("provision", start.overrides);
+    clock.set(-HOLD_MS);
+    await serve(async ({ host }) => {
+      const bindSource = (args: string[], code?: number) =>
+        enrollment(host).administer(["bind-source", ...args], code);
+      // No repository is confirmed without being named.
+      const unnamed = await bindSource(["bind", TEAM], 1);
+      expect(unnamed).toStartWith("repository-required");
+      expect(unnamed).toContain(OTHER);
+      expect(
+        await bindSource(["bind", TEAM, "example-owner/third"], 1),
+      ).toStartWith("repository-not-mapped");
+      await team("not-bound", []);
+
+      await bindSource(["bind", TEAM, REPO]);
+      await team("served", [REPO]);
+      expect(record()).toMatchObject({ schemaVersion: 1 });
+      await bindSource(["bind", TEAM, REPO]);
+      expect(record()).toMatchObject({ authorityGeneration: 1 });
+
+      await bindSource(["bind", TEAM, OTHER]);
+      await team("served", [REPO, OTHER]);
+      expect(record()).toMatchObject({
+        schemaVersion: 2,
+        authorityGeneration: 2,
+        trackerBinding: {
+          targetRepository: { repoId: "1001" },
+          moreRepositories: [{ repoId: "1002" }],
+        },
+      });
+    }, start);
+    await serve(async ({ host }) => {
+      const bindSource = (...args: string[]) =>
+        enrollment(host).administer(["bind-source", ...args]);
+      await team("served", [REPO, OTHER]);
+      await bindSource("remove", TEAM);
+      await team("not-bound", []);
+      // A team bound again starts with the repository that is named now.
+      await bindSource("bind", TEAM, OTHER);
+      await team("served", [OTHER]);
+      expect(record()).toMatchObject({ schemaVersion: 1 });
+    }, start);
+  });
+}, 60_000);
+
 test("a team bound without a registry is checked against Linear by asking the running Hub", async () => {
   await withProgram(async (program) => {
     const { cwd, config, clock, run, runBeside, serve, enrollment } = program;

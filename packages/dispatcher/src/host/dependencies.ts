@@ -4,12 +4,19 @@
 // no script of the repository or of a package. The files that the commands
 // work on belong to the repository, and an agent may have written them. So
 // they run in an isolation of their own: it holds the system's programs, the
-// worktree and an empty home, reaches the registries it may reach, and nothing
-// else of this host or its network.
+// mise installations that the base commit pins and the host has, the worktree
+// and an empty home, reaches the registries it may reach, and nothing else of
+// this host or its network.
 import { spawn } from "node:child_process";
 import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import {
+  describePinnedTools,
+  type HostEnvironment,
+  type PinnedToolInstall,
+  resolvePinnedTools,
+} from "@jig/protocol/pinned-tools";
 import { isRegistry } from "./config.ts";
 import { ProgramFailed } from "./process.ts";
 import {
@@ -50,6 +57,8 @@ export interface Allowed {
   readonly programs?: readonly string[];
   /** Registries the host's owner added, as `host:port`. */
   readonly registries?: readonly string[];
+  /** The host's environment, where mise keeps the installation of its user. */
+  readonly env?: HostEnvironment;
 }
 
 const PACKAGE_MANAGERS: readonly PackageManager[] = [
@@ -87,6 +96,7 @@ const isolated = (
   home: string,
   way: string,
   programs: readonly string[],
+  pinned: readonly PinnedToolInstall[],
 ): string[] => [
   ...["--unshare-all", "--unshare-user", "--disable-userns"],
   ...["--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv"],
@@ -96,8 +106,13 @@ const isolated = (
   ...["--bind", workspace, workspace, "--bind", home, "/home/setup"],
   // It says where the repository is, and the harness follows it outside.
   ...["--ro-bind-try", join(workspace, ".git"), join(workspace, ".git")],
+  ...pinned.flatMap((tool) => ["--ro-bind", tool.installDir, tool.at]),
   ...["--setenv", "HOME", "/home/setup"],
-  ...["--setenv", "PATH", programs.join(":")],
+  ...[
+    "--setenv",
+    "PATH",
+    [...pinned.flatMap((tool) => tool.pathDirs), ...programs].join(":"),
+  ],
   // Away from the worktree, whose settings could load code into the runtime.
   ...["--chdir", "/", "--", RUNTIME, "--config=/dev/null", "--no-env-file"],
   ...["--no-install", "-e", RELAY, WAY, workspace, ...command],
@@ -227,8 +242,22 @@ export async function prepareWorkspace(
   workspace: string,
   setup: Setup,
   signal: AbortSignal,
-  { programs = PROGRAMS, registries: added = [] }: Allowed = {},
+  {
+    programs = PROGRAMS,
+    registries: added = [],
+    env = process.env,
+  }: Allowed = {},
 ): Promise<void> {
+  const pinned =
+    setup.tools === undefined || setup.tools.length === 0
+      ? { provided: [], missing: [] }
+      : resolvePinnedTools(setup.tools, env);
+  if (pinned.missing.length > 0)
+    throw new ProgramFailed(
+      `The base commit pins ${describePinnedTools(pinned.missing)}, which ${
+        pinned.missing.length === 1 ? "is" : "are"
+      } not installed on this host under mise`,
+    );
   const steps = stepsOf(workspace, setup);
   if (steps.length === 0) return;
   // Another attempt must not get what this repository's files put there.
@@ -246,6 +275,7 @@ export async function prepareWorkspace(
           home,
           gateway.path,
           programs,
+          pinned.provided,
         ),
         ended,
       );
@@ -284,7 +314,9 @@ export async function prepareWorkspace(
 }
 
 /** Run one program in a prepared `workspace`, in the isolation of its setup
- * and without a way to any registry. `said` is the end of its standard error. */
+ * and without a way to any registry. It mounts no mise installation, so the
+ * program sees the system's programs alone. `said` is the end of its standard
+ * error. */
 export async function runInWorkspace(
   root: string,
   workspace: string,
@@ -299,7 +331,7 @@ export async function runInWorkspace(
   let size = 0;
   using gateway = await openWay([]);
   const { code, said } = await runIsolated(
-    isolated(command, workspace, home, gateway.path, PROGRAMS),
+    isolated(command, workspace, home, gateway.path, PROGRAMS, []),
     AbortSignal.any([signal, ended.signal]),
     (chunk) => {
       size += chunk.byteLength;

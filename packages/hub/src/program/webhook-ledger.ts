@@ -6,6 +6,7 @@ import type { ViewerHealthSummary } from "@jig/protocol/contract";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { LogEventRegistry, LogInput } from "../core/log-record.ts";
 import { WEBHOOK_CHECKS } from "../server/refusal.ts";
+import { WEBHOOK_SOURCES } from "../server/webhook-events.ts";
 import type { WebhookRefusal, WebhookSource } from "../server/types.ts";
 import type { SourceHealth } from "./source-health.ts";
 
@@ -20,13 +21,13 @@ export const WEBHOOK_LOG_EVENTS = {
   "hub.webhook.refused": {
     code: "identifier",
     status: "finite",
-    source: { codes: ["github", "linear", "unknown"] },
+    source: { codes: [...WEBHOOK_SOURCES, "unknown"] },
     event: "identifier",
     check: { codes: WEBHOOK_CHECKS },
     count: "finite",
   },
   "hub.webhook.ignored": {
-    source: { codes: ["github", "linear"] },
+    source: { codes: WEBHOOK_SOURCES },
     event: "identifier",
     count: "finite",
   },

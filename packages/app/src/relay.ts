@@ -2,6 +2,7 @@ import { browser } from "@jig/protocol/bindings/browser";
 import { AccountCard, ProfileMenu } from "./account.ts";
 import { Activity } from "./activity.ts";
 import { CommandTokens } from "./command-tokens.ts";
+import { CompanySignIn } from "./company-sign-in.ts";
 import { ConnectionWord, type Said } from "./connection-word.ts";
 import { CredentialVault } from "./credential-vault.ts";
 import { CredentialsView } from "./credentials-view.ts";
@@ -13,23 +14,24 @@ import {
   refuseKeeping,
 } from "./device-keep.ts";
 import { isPhone, PHONE_QUERY } from "./device.ts";
-import { h, link } from "./dom.ts";
+import { h, link, notice } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
 import { FleetHealth } from "./fleet-health.ts";
 import { isSilent } from "./health-model.ts";
 import { Frame, QuickLinks, themeControl } from "./frame.ts";
-import { InboxView, unasked } from "./inbox-view.ts";
+import { InboxView } from "./inbox-view.ts";
 import { Keyboard, LetterKeys } from "./keyboard.ts";
 import { type LiveState, LiveViewer } from "./live-viewer.ts";
 import { deviceUnlock } from "./local-unlock.ts";
 import { mergeDeadline, mergeStatus } from "./merge-evidence.ts";
 import { SearchPalette } from "./palette.ts";
 import { PersonalWrites } from "./personal-write.ts";
-import { ViewerProtocol } from "./protocol.ts";
+import { endSession, ViewerProtocol } from "./protocol.ts";
 import { endDevicePush, PushVisits } from "./push-device.ts";
 import { PushSettings } from "./push-settings.ts";
 import { QueueView } from "./queue-view.ts";
 import { ReadyBadge } from "./ready-badge.ts";
+import { endedAtAddress } from "./ended-filter.ts";
 import { relayHref, relayRoute, type Section } from "./routes.ts";
 import { SentAnswers } from "./sent-answers.ts";
 import { ViewStore } from "./view-store.ts";
@@ -40,6 +42,7 @@ import {
   notifyDashboardFeedState,
   registerDashboardServiceWorker,
 } from "./sw-register.ts";
+import { unaskedWork } from "./unasked-work.ts";
 import { onWake } from "./wake.ts";
 import { WorkActions } from "./work-actions.ts";
 import { WorkDetail } from "./work-detail.ts";
@@ -123,6 +126,9 @@ function listText({ view }: LiveState): string {
   return `${part} Updated every few seconds. Search, Merge, Inbox, Queue and Health appear once Jig serves its live feeds.`;
 }
 
+const NOTICES_GO_ON =
+  "You are signed out. Notices could not be ended on this device. Block them in the browser’s settings for this site.";
+
 export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   const storage = browserStorage();
   const viewer =
@@ -165,7 +171,16 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     await push?.recheck();
     return ended;
   };
-  const profile = new ProfileMenu(themeControl(signal), endDevice);
+  const company = new CompanySignIn();
+  const session = {
+    end: endSession,
+    left(noticesEnded: boolean) {
+      if (noticesEnded) return location.reload();
+      viewer.reauthenticate();
+      company.tell(NOTICES_GO_ON);
+    },
+  };
+  const profile = new ProfileMenu(themeControl(signal), endDevice, session);
   const apple = /Mac|iPhone|iPad/.test(navigator.platform);
   const frame = new Frame(profile.root, apple ? "⌘ K" : "Ctrl K");
   const { find } = frame;
@@ -194,16 +209,22 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   const allWork = link("← All work", "#work", "epic-entry");
   const condition = h("p", "connection-detail");
   condition.setAttribute("role", "status");
+  const conditionText = h("span", "");
+  const conditionDiagnostic = h("span", "connection-diagnostic");
+  condition.append(conditionText, conditionDiagnostic);
   const detail = new WorkDetail(viewer, new WorkActions(viewer, writes));
   const credentials = new CredentialsView(vault, isPhone);
   const badge = new ReadyBadge();
   const grid = h("div", "view-grid");
+  const cover = notice("");
   const main = h(
     "main",
     "app-main",
     allWork,
     h("div", "page-heading", h("div", "", title, guidance), quick.root, action),
     condition,
+    company.root,
+    cover,
     grid,
     epics,
   );
@@ -220,12 +241,18 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   let route = relayRoute(location.hash);
   let state = viewer.state;
   const word = new ConnectionWord(() => paint());
-  let content: { root?: HTMLElement; dispose(): void } | undefined;
+  let content:
+    | { root?: HTMLElement; suspend?(): void; dispose(): void }
+    | undefined;
   let workList: WorkList | undefined;
   let refresh: () => void;
   let pickEpic = () => false;
   let defaultSelection: string | undefined;
   let pickLabel: string | undefined;
+  /** The page's content was painted with rows. */
+  let filled = false;
+  /** Where the person was in the content when it was covered. */
+  let focusBelow: HTMLElement | undefined;
   /** Signed out in another tab, and nobody has come back to this one yet. */
   let left = false;
 
@@ -295,6 +322,10 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       list.update(state, route.workId, opensFirst(), listVisible());
     };
     content = {
+      suspend: () => {
+        activity.dispose();
+        list.suspend();
+      },
       dispose: () => {
         activity.dispose();
         list.dispose();
@@ -304,6 +335,8 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   }
 
   function rebuild() {
+    filled = false;
+    focusBelow = undefined;
     workList = undefined;
     content?.dispose();
     pickEpic = () => false;
@@ -336,7 +369,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
         storage,
         globalThis.navigator?.locks,
       );
-      const card = new AccountCard(endDevice);
+      const card = new AccountCard(endDevice, session);
       const device = new DeviceKeep(storage, () => viewer.forgetDevice());
       refresh = () => {
         card.update(state);
@@ -372,7 +405,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     const open = [...(state.view?.inbox.values() ?? [])].filter(
       (item) => !writes.answered(item) && !answers.settled(item),
     ).length;
-    const others = unasked(state.view);
+    const others = unaskedWork(state.view).decisions;
     return {
       open,
       total: open + others.length,
@@ -448,7 +481,9 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   function paintHeading(section: Section, ready: number, pulls: number) {
     const { view } = state;
     const merge = section === "merge" && view !== undefined;
-    const [name, summary] = headings[section];
+    const [all, summary] = headings[section];
+    // A figure of Last 24 hours shows some work, which its chip names.
+    const name = section === "work" && endedAtAddress() ? "Work" : all;
     const counted = merge && pulls ? String(ready) : "";
     setText(heading, name);
     setText(count, counted);
@@ -464,7 +499,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
 
   /** What the page says of the connection beside the bar's word. */
   function paintCondition(waits: boolean, shown: boolean, confirmed: boolean) {
-    const { view, confirmedAtMs, problem, kept } = state;
+    const { view, confirmedAtMs, problem, diagnostic, kept } = state;
     const listed = view?.listed !== undefined;
     // The first pages of a first list are new, only not all of them.
     const old = view !== undefined && confirmedAtMs !== undefined;
@@ -480,8 +515,27 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     ]
       .filter(Boolean)
       .join(" ");
-    condition.hidden = !message;
-    setText(condition, message);
+    const detail = !confirmed && waits ? diagnostic : undefined;
+    condition.hidden = !message && detail === undefined;
+    setText(conditionText, message);
+    conditionDiagnostic.hidden = detail === undefined;
+    setText(conditionDiagnostic, detail ?? "");
+  }
+
+  /** Hides content whose reader the Hub has still to confirm. It stays as it
+   * was underneath, so a reconnect loses neither place nor typed text. */
+  function coverContent(covered: boolean, quiet: boolean, shown: boolean) {
+    const active = document.activeElement;
+    if (covered && active instanceof HTMLElement && grid.contains(active))
+      focusBelow = active;
+    setText(cover, covered && !quiet ? "Waiting for Jig." : "");
+    cover.hidden = !cover.textContent;
+    grid.hidden = !shown;
+    grid.toggleAttribute("data-covered", covered);
+    if (covered) return;
+    if (focusBelow?.isConnected && document.activeElement === document.body)
+      focusBelow.focus({ preventScroll: true });
+    focusBelow = undefined;
   }
 
   function paint() {
@@ -504,15 +558,19 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       view?.listed === undefined ||
       route.section === "work" ||
       route.section === "account";
-    grid.hidden = !shown;
+    const covered = filled && !!state.withheld;
     paintCondition(
       !["live", "quiet"].includes(connection.mark),
       shown,
       at !== undefined,
     );
-    if (!shown) return;
-    refresh();
-    detailUpdate();
+    if (shown && !covered) {
+      refresh();
+      detailUpdate();
+      filled ||= view !== undefined;
+    }
+    coverContent(covered, connection.mark === "quiet", shown);
+    company.update(state, route.section === "account");
   }
 
   /** Beside its list an item scrolls on its own, and the next starts at its top. */
@@ -640,7 +698,10 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     const returned = visible && !looking;
     if (returned) word.looked();
     looking = visible;
-    viewer.setActive(!left && navigator.onLine && visible);
+    const offline = navigator.onLine === false;
+    viewer.setActive(!left && !offline && visible, {
+      offline: !left && offline,
+    });
     if (returned && !left && pointers.size === 0) workList?.restoreOnReturn();
   };
   const returned = () => {
@@ -650,7 +711,8 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   // A page kept for the back button, or frozen, must hold no plaintext.
   const leave = () => {
     credentials.clear();
-    content?.dispose();
+    if (content?.suspend) content.suspend();
+    else content?.dispose();
     vault.close();
     looking = false;
     viewer.setActive(false);
@@ -733,6 +795,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     unsubscribeAnswers();
     vault.close();
     badge.dispose();
+    company.dispose();
     word.dispose();
     visits.dispose();
     content?.dispose();

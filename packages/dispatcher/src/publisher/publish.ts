@@ -4,6 +4,7 @@
 // replies to its review, or for the follow-up of a merge what it writes to the
 // tracker. The agent has none of this: not the token, not the repository copy
 // and no say in where the work goes.
+import { sentTextIn } from "./sent-text.ts";
 import type {
   WorkPublicationApprovedEvent,
   WorkResultRequest,
@@ -32,6 +33,7 @@ import { pullMark } from "./marks.ts";
 import {
   checkConflictOffer,
   prepareRound,
+  reprepareRound,
   requireRoundComparison,
   RoundProtectionChanged,
 } from "./prepare-round.ts";
@@ -85,11 +87,8 @@ import {
   unobstructed,
   type Work,
 } from "./work.ts";
-import {
-  followupTrackerFor,
-  linearAllowed,
-  linearPickupTitle,
-} from "./linear-tracker.ts";
+import { followupTrackerFor, linearAllowed } from "./linear-tracker.ts";
+import { pickupText } from "./description-notice.ts";
 import { takeTurns } from "../turns.ts";
 
 export type WorkResult = WorkResultRequest["payload"];
@@ -138,6 +137,8 @@ export interface ResumeRequest extends Reported {
 export interface PublishRequest extends ResumeRequest {
   readonly executionMeta?: NonNullable<WorkResult["executionMeta"]>;
   readonly proposal: Proposal;
+  /** What the issue of a pickup said at the claim. */
+  readonly description?: string;
   /** Where the harness left the files the proposal names. */
   readonly files: string;
 }
@@ -234,7 +235,7 @@ export function createPublisher(options: PublisherOptions) {
     }
     const draft = readProposal(claim, proposal, files);
     const { patch, patchDigest } = draft;
-    const title = await linearPickupTitle(settings, workId, repo, draft.title);
+    const { title, body: text } = await pickupText(settings, request, draft);
     const branch = attemptBranch(workId, attempt);
     if (branch === baseBranch || branch === defaultBranch)
       throw person("branch-is-base");
@@ -242,7 +243,7 @@ export function createPublisher(options: PublisherOptions) {
       copy.publicationPolicy(),
     );
     const body = await guardedBody(request, {
-      body: draft.body,
+      body: text,
       branch,
       baseBranch,
       baseSha,
@@ -610,20 +611,16 @@ export function createPublisher(options: PublisherOptions) {
         );
       } catch (error) {
         if (!(error instanceof RoundProtectionChanged)) throw error;
-        // The check runs before handover. The same commit can be approved
-        // locally under a new ID, even if the Hub already admitted the old push.
-        const {
-          id: _id,
-          version: _version,
-          preview: _preview,
-          ...content
-        } = prepared;
-        round = { ...round, protectionChanged: true };
-        prepared = work.publication.prepare({
-          ...content,
-          round,
-          protectedFiles: error.paths,
-        });
+        prepared = await work.pause.answered(() =>
+          reprepareRound(
+            work.publication,
+            prepared,
+            round,
+            error.paths,
+            places(prepared.repo).git,
+            settings.dashboardApproval,
+          ),
+        );
       }
     }
   }
@@ -885,10 +882,12 @@ export function createPublisher(options: PublisherOptions) {
     ) {
       const { claim, signal } = request;
       const check = () =>
-        checkConflictOffer(
-          claim,
-          places(claim.repo),
-          AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+        inTurn(claim.repo, () =>
+          checkConflictOffer(
+            claim,
+            places(claim.repo),
+            AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+          ),
         );
       try {
         if (afterAdmission) await check();
@@ -913,6 +912,17 @@ export function createPublisher(options: PublisherOptions) {
 
     questions,
 
+    /** What the attempt has written to the tracker so far. */
+    written(attempt: AttemptRef) {
+      try {
+        return publications.of(instanceId, attempt).followupReceipts();
+      } catch (error) {
+        // What the attempt used counts without a damaged record.
+        if (error instanceof PublicationProblem) return [];
+        throw error;
+      }
+    },
+
     /** The attempt is over for this host. What it still proposed waits for
      * nobody any more, because an approval could not publish it. */
     over(attempt: AttemptRef) {
@@ -929,6 +939,8 @@ export function createPublisher(options: PublisherOptions) {
         now(),
       );
     },
+
+    sentText: sentTextIn(publications, instanceId, allowed),
 
     /** What the destination shows of an effect the ledger handed over before
      * this program last ended. Nothing, when it proves nothing. */

@@ -66,23 +66,46 @@ describe("closingAnswer", () => {
     expect(owedStep(unread, "ops")?.why).toContain("its description");
   });
 
-  test("only a complete answer of the ops check closes", async () => {
+  test("the ops check decides only when the issue owes a step", async () => {
+    const asks: string[] = [];
     const answer = (issue: typeof plain, check: object) =>
-      closingAnswer(issue, "ops", async () => check as never);
-    expect(
-      await answer(owing, { status: "complete", evidence: "Run 5" }),
-    ).toEqual({ closes: true, checked: true });
-    expect(
-      await answer(plain, { status: "incomplete", evidence: "No run" }),
-    ).toMatchObject({
-      closes: false,
-      why: expect.stringContaining("not complete"),
-    });
-    expect(
-      await answer(plain, { status: "unchecked", reason: "it timed out" }),
-    ).toMatchObject({
-      closes: false,
-      why: expect.stringContaining("no usable answer"),
-    });
+      closingAnswer(issue, "ops", async () => {
+        asks.push("asked");
+        return check as never;
+      });
+    // An issue that owes nothing closes without asking the check, whatever it
+    // would have answered.
+    for (const check of [
+      { status: "incomplete", evidence: "No entries" },
+      { status: "unchecked", reason: "it timed out" },
+    ]) {
+      asks.length = 0;
+      expect(await answer(plain, check)).toEqual({ closes: true });
+      expect(asks).toEqual([]);
+    }
+    // An owed label or an unticked operator checklist asks the check, and only
+    // a complete answer with evidence closes.
+    const checklist = {
+      labels: ["bug"],
+      body: "## Operator Checklist\n- [ ] Rotate the key",
+    };
+    for (const issue of [owing, checklist]) {
+      expect(
+        await answer(issue, { status: "complete", evidence: "Run 5" }),
+      ).toEqual({ closes: true, checked: true });
+      expect(
+        await answer(issue, { status: "incomplete", evidence: "No run" }),
+      ).toMatchObject({
+        closes: false,
+        why: expect.stringContaining("not complete"),
+      });
+      expect(
+        await answer(issue, { status: "unchecked", reason: "it timed out" }),
+      ).toMatchObject({
+        closes: false,
+        why: expect.stringContaining("no usable answer"),
+      });
+    }
+    expect(asks).toHaveLength(6);
   });
 });

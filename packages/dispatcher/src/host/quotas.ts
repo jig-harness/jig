@@ -27,6 +27,7 @@ export interface Window {
   readonly group?: QuotaGroup;
   readonly usedPercent: number;
   readonly resetsAtMs: number;
+  readonly durationMs?: number;
 }
 
 export interface Look {
@@ -144,11 +145,14 @@ export function activeWindows(value: unknown, nowMs: number): Window[] {
   return value
     .filter(isWindow)
     .filter((window) => window.resetsAtMs > nowMs)
-    .map(({ name, group, usedPercent, resetsAtMs }) => ({
+    .map(({ name, group, usedPercent, resetsAtMs, durationMs }) => ({
       name,
       ...(group ? { group } : {}),
       usedPercent,
       resetsAtMs,
+      ...(durationMs && Number.isSafeInteger(durationMs) && durationMs > 0
+        ? { durationMs }
+        : {}),
     }));
 }
 

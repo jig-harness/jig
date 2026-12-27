@@ -182,9 +182,11 @@ function viewerAsset(
   { authority, path }: ReturnType<typeof readTarget>,
   shell: boolean,
 ) {
-  const viewer = context.authMode === "front" ? "feed" : "auth";
+  // In `both`, a front's viewers open the page on `feed` and people with a
+  // session on `auth`.
+  const without = listener === "feed" ? "hub" : "front";
   if (
-    listener !== viewer ||
+    context.authMode === without ||
     !context.accepting() ||
     !context.dashboardOrigin ||
     authority.toLowerCase() !== new URL(context.dashboardOrigin).host

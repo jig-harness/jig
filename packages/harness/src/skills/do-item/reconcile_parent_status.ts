@@ -24,6 +24,7 @@
 
 import type { TrackerLabels } from "../../../../../plugin/shared/tracker-labels.ts";
 import {
+  classifyChildState,
   KNOWN_STATE_TYPES,
   stateNameEquals,
 } from "../../shared/pickup/child-state.ts";
@@ -196,6 +197,14 @@ function allDoneOutcome(
   ];
 }
 
+/** Whether the parent's state, where the input carries it, is a completed one. */
+const isCompletedParent = (input: ReconcileInput, states: StateMap): boolean =>
+  input.parentState !== undefined &&
+  classifyChildState(input.parentState, states) === "completed";
+
+const reopenReason = (states: StateMap): string =>
+  `The parent is completed while it still has open sub-issues — the merge or tracker integration closed it ahead of them. Revert it: transition the parent back to in_progress ("${states.in_progress}") and comment that it was closed while its sub-issues are still open.`;
+
 export function reconcileParentStatus(
   input: ReconcileInput,
   vocabulary: ReconcileVocabulary = DEFAULT_VOCABULARY,
@@ -269,6 +278,9 @@ export function reconcileParentStatus(
     );
     return decide("set_status", parentState, reason);
   }
+
+  if (isCompletedParent(input, states))
+    return decide("reopen_parent", "in_progress", reopenReason(states));
 
   // Every remaining child may move out even when some tails are still active.
   if (remaining.every(({ disposition }) => disposition !== "incomplete")) {
@@ -393,6 +405,9 @@ export function isReconcileInputShape(value: unknown): value is ReconcileInput {
         KNOWN_STATE_TYPES.has(s.type.toLowerCase()))
     );
   };
+  // Absent means the caller did not read it; present, it must be readable.
+  const isOptionalState = (x: unknown): boolean =>
+    x === undefined || (isState(x) && hasReadableState(x));
   const isChild = (c: unknown): c is ReconcileChildInput =>
     typeof c === "object" &&
     c !== null &&
@@ -410,6 +425,7 @@ export function isReconcileInputShape(value: unknown): value is ReconcileInput {
 
   if (v.parentNativeType != null && typeof v.parentNativeType !== "string")
     return false;
+  if (!isOptionalState(v.parentState)) return false;
   if (v.parentIsEpic !== undefined && typeof v.parentIsEpic !== "boolean")
     return false;
   if (v.found !== undefined && typeof v.found !== "boolean") return false;
@@ -556,7 +572,7 @@ export async function main(argv: string[]): Promise<number> {
 
   if (!isReconcileInputShape(input)) {
     console.error(
-      "input is not a valid ReconcileInput: expected { found?, truncated?, parentLabels: [], children: [{ state?, labels?, pullRequest? }], acceptance?: { verdict, waived } }, or the tracker's answers { issue, parent, children: { <key>: answer }, complete, comments? }",
+      "input is not a valid ReconcileInput: expected { found?, truncated?, parentLabels: [], parentState?, children: [{ state?, labels?, pullRequest? }], acceptance?: { verdict, waived } }, or the tracker's answers { issue, parent, children: { <key>: answer }, complete, comments? }",
     );
     return 1;
   }

@@ -18,7 +18,7 @@ failure can be diagnosed independently of a validation failure.
 
 A few behaviours worth knowing before you arm one:
 
-- **Drafts.** It works [draft PRs](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) from the start and marks them Ready for review after its first completed round (or the round, or the convergence, `pull_requests.mark_ready` names), so reviewers that skip drafts (often billed per review) see an already-cleaned head. Where `review.draft_skipping_reviewers` names them, a converged drive on a Ready PR waits for each to report on the head, works what they post like any other round's findings, and only then reports convergence.
+- **Drafts.** It works [draft PRs](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) from the start and marks them Ready for review after its first completed round (or the round, or the convergence, `pull_requests.mark_ready` names), so reviewers that skip drafts (often billed per review) see an already-cleaned head. Where `review.draft_skipping_reviewers` names them, a converged drive on a Ready PR waits for each to report on the head, works what they post like any other round's findings, and only then reports convergence. It also checks GitHub's closing references against the issues the pull request delivers. If the merge would close an unrelated issue, the drive names it and stops the Ready step until the closing reference is removed.
 - **CI.** Before reporting success it waits for the repository's [required checks](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) in continuous integration (CI) to pass on the exact final commit. A repository whose CI is expensive can opt into a [CI hold](#ci-hold), which skips the heavy jobs between review rounds and runs them in full once at the end.
 - **Repairs.** When that final CI comes back red, or the PR conflicts with its base and no findings are left, it runs a bounded **repair round** (a CI repair, or a base merge with conflict resolution) and checks again, stopping only once that budget is spent. A CI repair first synchronizes any advanced base before reproducing the failure, so local validation includes the gates and configuration CI uses. A spent CI-repair budget starts one diagnosing session on that head to compare earlier attempts with the CI failure, track the recurring cause, and repair and push. If the diagnosis names an open parked decision and reports no replacement commit, the drive stops for the person's answer. A [standalone park](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), one that names no review thread or finding, also stops the ordinary review loop once the remaining work awaits a person. If the diagnosis instead names a tracker issue, the drive includes it in the handoff. A repair pass is told the failed workflow runs and, for a CI service that reports as commit statuses, each failing status with the page it links to. A cancelled check is not red, nor is a commit status in state `error` whose description says the build was aborted: the drive waits for a replacement and spends no repair pass on it. With no active replacement after a 30-second grace period, it requests one re-run per head, recorded durably across re-arms. Runs that a label write started, the drive's own state labels included, and that the workflow's concurrency cancelled, are re-run once per run attempt outside that budget, as is a run, such as a person's re-run, that they cancelled. For the head's budgeted re-run, or one a person's answer grants, the drive then judges the runs it re-ran, not the cancelled runs it finds again, and waits up to ten minutes for each to show a new attempt or result (a label-caused re-run keeps its own one-minute window); a refused request, or a re-run that never shows one, parks with the runs and recovery for a person; once the person answers the park ("Re-run safely", or an approval), the re-arm grants that head one more re-run, after the same head and CI-hold checks, and waits for its replacement. A failure that only cancelled runs carry, such as an always-run aggregator failing because a job it needs was cancelled, takes the same recovery first, provided no commit status fails and a cancelled job in those runs is unreplaced; a failed job in a cancelled run with no cancelled job is repaired. It never replays a run created under the CI hold, and never counts cancellation as passing. A job the runner stopped at its time limit (`timeout-minutes`) also reads as cancelled, but its check run's annotation says it exceeded the maximum execution time: that is a [timed-out job](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), repaired as a failure rather than re-run, and the repair pass is told the job, its limit and how long it ran. An aborted build has no run for it to request: it waits for a new status for as long as the final-CI witness wait allows (`DRIVE_PR_FINAL_CI_WITNESS_POLLS`), then stops with [`NOT_SETTLED`](../../protocol/drive-exits.md).
 - **Stops.** It stops on a state it names precisely — convergence verified against the exact commit, a merged or closed PR, a conflict it could not resolve, findings that need a human decision ([HITL](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)) — or on one of the operational stops in [the exit table](#the-exit-states--what-you-do-now).
@@ -220,9 +220,9 @@ status JSON. Those entries need no reply and do not block convergence.
 For blocking backlog entries, the drive distinguishes findings the reviewer
 confirmed at the current head from [carried-forward](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#re-detection) entries. Before admitting
 a review round, the drive can run one verification pass per head, counted
-across re-arms in this clone. It answers
-fixes already in the tree without pushing another commit. Entries without
-proof of a fix stay open.
+across re-arms in this clone. A provider wall frees the head's verification
+claim for the next re-arm. The pass answers findings already fixed in the tree
+without pushing another commit. Entries without proof of a fix stay open.
 Reviewer authors can use the [backlog re-detection contract](../../EXTENDING.md#sticky-backlog-re-detection)
 to report the last confirmed commit per entry.
 When a round answers several summary findings, it posts their outcomes and
@@ -461,9 +461,10 @@ pass installs later into an already searched directory faces no shim where
 the hook does not cover the pass. Those shims
 enforce the same Git and forge refusal rules — direct pushes, direct
 merges (other than `--abort` and `--quit`), `git pull` (it fetches and
-merges), inline `alias.*` definitions in both their detached and attached
-spellings and in every casing git accepts for the section name, and
-`hub`'s git-forwarded push, merge and pull — for OpenCode
+merges), inline Git alias definitions, configuration renames involving an
+alias section on either side, and `hub`'s git-forwarded push, merge and pull.
+An argument that starts with `alias.` passes only as a message, branch, path or
+configuration value of a command the guard can read. These rules apply to OpenCode
 passes, custom pass commands, Codex passes whose hook is not loaded, and
 commands invoked from script files inside a pass, while still allowing
 test operations in positively identified scratch repositories, those
@@ -485,6 +486,11 @@ pass-guard shim directory is active even without the guard marker; the
 merge invokes the real binary by absolute path so the
 children it launches keep the shimmed `PATH`. Commands from a person's
 own session are outside both layers.
+
+In a guarded pass, base sync checks the forge again after converting the
+changelog. A failed read-only preflight preserves local edits when it stops
+base sync before any writes.
+
 Claude Code uses the plugin hook; Codex loads the registered hook according
 to its [hook trust settings](../../CONFIGURATION.md#a-hosts-opt-in-to-bypass).
 Same-user bypasses outside `PATH` (absolute executable paths, modifying
@@ -572,9 +578,9 @@ legitimate step keeps hitting it, rather than removing it.
 | `DRIVE_PR_CHURN_ROUNDS` | Consecutive rounds of non-blocking findings on one file, rewritten each round, before the drive parks itself under `structural-churn` (`0`: off, oscillation included); the repository sets its own in `drive.churn_rounds`, which this overrides for one run. See [the structural-churn park](#the-structural-churn-park) | `drive.churn_rounds`, else `4` |
 | `DRIVE_PR_STALL_ROUNDS` | Consecutive rounds that change nothing before the drive stops with [`STALLED`](../../protocol/drive-exits.md) (`0`: off) | `2` |
 | `DRIVE_PR_PASS_TIMEOUT` | One round's agent pass, in seconds; also `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive --pass-timeout` (`0`: off) | `5400` (90 minutes) |
-| `DRIVE_PR_ARM_CONFIRM_SEC` | How long `arm-drive.ts` waits for a drive it started in a terminal tab to be listed | `45` |
+| `DRIVE_PR_ARM_CONFIRM_SEC` | How long `arm-drive.ts` waits for a drive it started to be listed, and a detached local loop has to be admitted | `45` |
 | `DRIVE_PR_QUOTA_MAX_SLEEP_SEC` | The longest usage-limit reset the drive sleeps through rather than stopping with [`QUOTA_PARKED`](../../protocol/drive-exits.md) | `21600` (6 hours) |
-| `DRIVE_PR_PAUSE_MAX_SEC` | How long a mailbox `pause` may last before [`MAILBOX_PAUSE_TIMEOUT`](../../protocol/drive-exits.md) | `1800` (30 minutes) |
+| `DRIVE_PR_PAUSE_MAX_SEC` | How long a mailbox `pause` may last before [`MAILBOX_PAUSE_TIMEOUT`](../../protocol/drive-exits.md), and how long the driver waits for a `hold-push` to clear after a refused push before [`PUSH_HOLD_TIMEOUT`](../../protocol/drive-exits.md) | `1800` (30 minutes) |
 | `DRIVE_PR_PUSH_TIMEOUT` | One `git push`, pre-push hooks included, in seconds | `3600` |
 | `DRIVE_PR_HELPER_TIMEOUT` | One helper script the drive spawns, in seconds | `120` |
 | `GH_CALL_TIMEOUT` | One `gh` call, in seconds; one page of a head's check-runs listing, whose whole read may take four times this before the drive stops with [`CHECK_RUNS_UNREADABLE`](../../protocol/drive-exits.md); with `JIG_FORGE_BUDGET=off`, a fresh listing or a fallback whole read is paged by `gh` itself, under that same whole-read bound and with no page bound; a listing read through the cache still goes a page at a time | `30` |
@@ -593,11 +599,17 @@ GitHub quota pacing leaves local controls and the fresh checks required for a
 verdict or a pass active. See [`drive.status_poll`](../../CONFIGURATION.md#drive).
 A completed neutral check whose title starts `Review did not complete`, or
 says the reviewer will not retry (in its title, or in its summary under a
-failure title), stops the drive with
+[failure title](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#failure-title)),
+stops the drive with
 [`REVIEWER_FAILED`](../../protocol/drive-exits.md) on its first read if the
-reviewer has no review of that head.
+reviewer has no review of that head; when the check says it will not retry,
+the stop records the
+[reviewer-gave-up mark](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#reviewer-gave-up-mark).
 
 ### The background time limit
+
+This limit applies to a drive started through the agent's background command
+tool. Pickups launch their background drive in its own session.
 
 None of the limits above bounds the whole drive, but the harness that starts
 it can. In Claude Code, a session that runs unattended (`claude -p`, the Agent
@@ -608,8 +620,10 @@ below). A `claude -p` run whose prompt is passed as text
 rather than with `--input-format stream-json` uses 10 minutes instead of 30.
 From Claude Code 2.1.288, a local terminal session, the desktop app and the
 editor extensions have no such limit; from 2.1.285 to 2.1.287 the limit
-applies in every session. A drive runs as many rounds as its round budget
-allows (`drive.max_rounds`, 10 by default), each up to 90 minutes, so
+applies in every session. A drive runs up to the smaller of its round budget
+(`drive.max_rounds`, 10 by default) and the pull request's round ceiling
+(`drive.max_total_rounds`, 8 by default; [below](#the-round-ceiling-and-the-divergence-stop)),
+each round up to 90 minutes, so
 an agent that starts it without a `timeout` sees it stopped at the default
 limit, partway through a round, with no exit state of its own.
 
@@ -684,6 +698,8 @@ When the status probe stops a drive, its state and reason are recorded in the dr
 
 **The pass arguments.** A pass started without a terminal has no one to answer Claude Code's permission prompts, so whatever would ask is denied, every write under a protected path such as `.claude/skills/**` among them in a prompting mode (`auto` lets a classifier approve some). `drive.pass_args`, a list of words such as `[--permission-mode, bypassPermissions]`, adds extra arguments to the pass command before `-p`. It is the host's to set, in its [user file](../../CONFIGURATION.md#a-hosts-opt-in-to-bypass) or one run's environment, and empty unless it does. `bypassPermissions` means a pass can do anything the host's account can (explicit ask rules, tools that need a person and checks before removing critical paths still apply), so a host opts in after checking what the account reaches. The drive's command hook refuses direct pushes and merge commands when the harness runs it. The account's own settings can add Claude Code `permissions.deny` rules or hooks. A repository's file that sets the field, an empty list included, stops the drive with an error naming it, since a drive reads that file from the pull request's own checkout. A list that ends in an option left without its value, such as `--permission-mode`, stops the drive too. `--pass-args "<words>"` overrides it for one run (one value, split on spaces; empty for none). `drive.ts` adds the setting only to a pass command with no arguments of its own, so a re-arm or takeover command a stopped drive printed runs the arguments it shows. The driver log's `pass args:` and `permission mode:` lines and `drives.ts` name the [permission mode](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) each pass runs in. A Codex pass takes `drive.codex_pass_args` instead, such as `[--dangerously-bypass-hook-trust]`, by the same rules: the host's alone, written after the bypass and before the prompt by an arm and by the dispatcher, added by `drive.ts` only to a Codex command with no arguments of its own, and named on the log's `pass args:` line. It has no flag for one run (`--pass-args`'s words are Claude Code's; its empty value means none for either), and it refuses the words Codex would read as the model (`-m`, `--model`, `-c model=…`), as the prompt or a subcommand, or as the bypass, which is `drive.codex_bypass`'s. A pass command of any other tool ignores both settings and the log says so.
 
+**The pass's guard.** Before a Claude Code pass starts, the driver runs the plugin's turn-budget guard once, as the pass would, and does not start the pass when the guard gives no answer; the log line names what is missing, such as `bun` or the guard's file. The guard starts in the plugin's folder, so Bun reads no `bunfig.toml` or `.env` of the checkout for it. The pass also gets the guard as a hook of its own through `--settings`, with [`onFailure: "block"`](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails), so Claude Code refuses the next call when the guard no longer starts, fails or runs into its time limit. That needs Claude Code 2.1.295 or later; an older one runs the call. Settings you pass with `--settings` stay in force beside it. A pass does not start when your own settings turn hooks off (`disableAllHooks` in your user settings, a `settings.local.json` or `--settings`) or it would run in a mode without hooks (`--bare`, `--safe-mode` or their environment variables, also from the `env` block of your settings), because the guard would be off too; the log line names the file. The same holds when the pull request's own `.claude/settings.json` turns hooks off. If you want such a repository driven, set `disableAllHooks` to `false` in your own `--settings`, on the command line or in a file outside the checkout: the checkout's own hooks then run too. A `false` in a file inside the checkout, `settings.local.json` included, does not count, because the pull request may have written it. A pull request that turns the plugin off does not switch the pass's hook off. Once a pass runs, hooks stay on to its end: the same `--settings` hold `disableAllHooks: false` and set the variables of those modes to `0`, and Claude Code puts them before your user, shared and local settings files. Switching hooks off in a file no longer reaches a running pass; stop the drive instead. Any other change of settings counts at once, as before. If you switch hooks off only in a script around Claude Code, by one of those variables or a config folder of its own, a pass runs them all the same, the pull request's own included. Your own sessions do not get this hook and these settings. Three cases have neither check. When Claude Code records no installed copy of the plugin for the pass (a plugin seed, `CLAUDE_CODE_PLUGIN_SEED_DIR`, is not read) or your user or managed settings turn the plugin off, the pass starts and the log says that the guard was not checked. Native Windows has none. The rounds of the [small local loop](#without-a-dispatcher-or-hub) start their agent another way. An organization's managed settings can still switch every hook off (`disableAllHooks`, `allowManagedHooksOnly`): the pass starts then, without its guard.
+
 ### Without a dispatcher or hub
 
 On a pull request no dispatcher or hub manages, you can run the small local loop instead of the driver:
@@ -692,9 +708,40 @@ On a pull request no dispatcher or hub manages, you can run the small local loop
 bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-local <PR>
 ```
 
-`--max-rounds N` caps the rounds, `--model M` names the model each round task runs on, `--pass-args "W"` gives each round's `claude` run extra arguments (default `drive.pass_args`, else none), and `--dry-run` prints the next round task and changes nothing. Each round it reads the pull request and runs the one round task it needs, conflict repair first, then CI repair, then review comments, through `/jig:resolve-conflicts`, `/jig:fix-ci` or `/jig:resolve-review-comments` in a headless `claude -p` run. The task only commits and drafts replies; the loop then pushes (only while the branch is still at the head the round started from) and posts the replies with your own `gh` and `git` credentials. It keeps the same records as the driver: the drive ledger comment, the session lease (taken as a driver session takes it), and the mailbox, so a stop from `drives.ts` (its `--stop`) or a mailbox `stop` ends it at the next round boundary, a `pause` holds it there, and a `hold-push` refuses its push. A review round that leaves threads to a person parks it. It ends with the driver's exit codes (`0` converged, `5` merged or closed, `6` round budget spent, `8` parked, `11` or `13` held by another session or tree, `18` stopped). Its `0` is a read, not the driver's certified convergence: no conflict, no failed or pending check and no unresolved thread on the head it last read. A dispatcher runs the same round tasks through `harness:skills/drive-pr/round-task.ts`, one work-order frame on stdin and its proposal on stdout.
+`--max-rounds N` caps the rounds and `--model M` names the model for each task.
+The loop uses the current Claude Code, Codex or OpenCode harness. Use `--harness`
+to select one explicitly. Outside a harness it defaults to Claude Code.
+`--pass-args` overrides Claude Code's `drive.pass_args` and Codex uses the host's
+`drive.codex_pass_args`. `--dry-run` prints the next task.
 
-The local loop checks forge ledger ownership before running a round task and before each push, reply and thread resolution. An unreadable ledger or a refused ledger write stops it with exit `1`.
+Each round reads the pull request and runs the task it needs: conflict repair,
+then CI repair, then review comments. The task commits and drafts replies. The
+loop checks ledger ownership before the task and before each push, reply and
+thread resolution. It publishes only while the branch still has the expected
+head. An unreadable ledger or a refused write ends the loop with exit 1.
+
+Each task's agent runs as a drive pass, with the guard and limits of a driver's
+pass. If the guard cannot be set up, no agent starts and the loop parks with the
+reason. A session you start by hand in the same folder is not a pass.
+
+`drive-local --detach` runs the loop in its own session. The launcher waits up
+to `DRIVE_PR_ARM_CONFIRM_SEC` for both the lease and ledger admission, then
+prints its status, process ID and log path as JSON. If the loop exits first,
+the launcher returns its code and reports `finished` for exit 0 or `failed` with
+its last output. `drives --stop <PR>` directs the loop to stop at the next round
+boundary. It reports when the process exits, and returns 1 if it cannot confirm
+exit within 45 seconds or the terminal ledger write is still owed.
+
+The loop records its acquisition before writing a running ledger. A re-arm
+can settle that acquisition once its process and observed round are gone.
+An un`finished` or unreadable observation, or a more recent takeover claim,
+keeps the old ledger from being overwritten.
+
+The loop also honours mailbox pause and `hold-push`. It parks when a review task
+leaves threads for a person. Its exit codes include 0 converged, 5 merged or
+closed, 6 budget spent, 8 parked, 11 or 13 a held lease, and 18 stopped.
+Convergence means the last read showed no conflicts, `failed` or pending checks,
+or unresolved threads. A dispatcher runs the same tasks through `round-task.ts`.
 
 ### Arming from a session
 
@@ -704,16 +751,24 @@ The local loop checks forge ledger ownership before running a round task and bef
 bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill --cwd "<tree>" drive-pr arm-drive <PR>
 ```
 
-It builds the command above for that tree and prints it with what to do next, as JSON. `do_item.arm_drive` in the [configuration](../../CONFIGURATION.md#do_item) says how the drive starts:
+Pickups add `--detach` and run the arm command in the foreground.
+For work without a dispatcher or Hub, add `--local` to arm the local loop. With
+`--detach`, the arm starts any background drive in its own session and waits
+for its claim. It reports `unconfirmed` if the drive has yet to appear or
+`finished` if it exited successfully during confirmation. The driver writes
+its log and keeps its usual list and stop commands. A dispatched pickup
+without a tab keeps its handoff to the dispatcher.
+
+The arm script builds the command above for that tree and prints it with what to do next, as JSON. `do_item.arm_drive` in the [configuration](../../CONFIGURATION.md#do_item) says how the drive starts:
 
 | Value | The drive starts |
 |-------|------------------|
-| `auto` (default) | In a terminal tab of the pull request's workspace, titled `drive #<PR>`, where the session can open one (an [Orca](https://www.onorca.dev) workspace on a macOS or Linux host); with the session's background execution elsewhere, and, saying why, where Orca refuses the tab or the tab's drive is not listed in time |
+| `auto` (default) | In a terminal tab of the pull request's workspace, titled `drive #<PR>`, where the session can open one (an [Orca](https://www.onorca.dev) workspace on a macOS or Linux host); in the background elsewhere and when Orca refuses the tab or the tab's drive is not listed in time |
 | `tab` | In a terminal tab, or the arm reports why it could not open one or did not see its drive |
-| `background` | With the session's background execution, as below |
+| `background` | In the background, detached when armed by a pickup |
 | `print` | Nowhere: the command is printed for a person to run |
 
-A tab outlives the session and shows the passes as they run, and the session that armed it ends without a drive running beside it. Once the drive ends with nothing for a person (converged, merged or closed, taken over, re-armable, stopped or paused by a person, or refused because another driver holds the pull request) the tab closes itself; a park or a failure keeps it open for you, and arming the pull request again closes that earlier tab if nothing is running in it. What the tab showed stays in the driver log, the ledger and the pass's session transcript. It is a fresh login shell of yours: `bun`, the agent's command (`claude` or `codex`) and the account or profile the drive uses come from that shell, not from the session. Since that shell does not inherit the session's `JIG_LAUNCH`, a dispatched session's tab carries its launch as `JIG_DISPATCHED_FROM`, which the driver hands to every pass, so a gate command that runs less in dispatched sessions (Jig's own `gates.dispatch_fast`) treats those passes as dispatched; a drive armed outside any dispatched session carries no launch record and keeps the full gates, unless it opted in with `--targeted-checks`. The script waits for `drives.ts` to list the new drive (`DRIVE_PR_ARM_CONFIRM_SEC`, 45 seconds by default), and opens no tab while a drive already holds the pull request; under `auto`, a drive it does not see in time is started in the background instead, and one the tab did start meets the second on its lock ([the lock or lease refusal](../../protocol/drive-exits.md)). A Windows host opens no tab, since Orca's tab there can run `cmd.exe` or PowerShell and the command is quoted for a POSIX shell. `--mode` overrides the setting for one arm, `--pass-model` the pass model and `--pass-args` the extra pass arguments (both forwarded to `drive.ts`, so the driver log names them), and `--max-rounds`, `--keep-draft`, `--handoff-at`, `--rearm-budget` and `--past-ceiling` pass through to `drive.ts`, as does `--targeted-checks`, which opts a drive nobody dispatched in to a gate command's [targeted local checks](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#targeted-local-checks) (Jig's, under `gates.dispatch_fast`): the driver records it with the drive, hands every pass `JIG_TARGETED_CHECKS=1`, never a launch record, and `--no-targeted-checks` withdraws it; `drives.ts` lists the choice, and the report of an arm in a tab names the choice once the drive's own claim shows it, the live drive's when the pull request already had one. A failure answers with the same JSON, `status: failed` and its `reason`. The command is the pass command of the agent tool the session runs in: a Codex session arms Codex's, in a tab where it can open one and otherwise through its managed command tool (`exec_command`, then `write_stdin` with the returned session handle). If the host exposes no managed background tool, print the command and report the limitation. Keep the session alive while the driver runs if the host terminates children on session exit; use a terminal tab for a drive that must outlive it. `--pass-model` works for a registered harness. `--pass-args` remains Claude Code's and is refused for Codex. An OpenCode session arms OpenCode's pass command in the background, never in a tab, whose fresh shell would drop its provider account's pin, directories and key; its model follows the precedence above, and it takes no `--pass-args` words. A session of any other tool, or a human checkpoint the run has no clearance for, gets the command only.
+A tab outlives the session and shows the passes as they run, and the session that armed it ends without a drive running beside it. Once the drive ends with nothing for a person (converged, merged or closed, taken over, re-armable, stopped or paused by a person, or refused because another driver holds the pull request) the tab closes itself; a park or a failure keeps it open for you, and arming the pull request again closes that earlier tab if nothing is running in it. What the tab showed stays in the driver log, the ledger and the pass's session transcript. It is a fresh login shell of yours: `bun`, the agent's command (`claude` or `codex`) and the account or profile the drive uses come from that shell, not from the session. Since that shell does not inherit the session's `JIG_LAUNCH`, a dispatched session's tab carries its launch as `JIG_DISPATCHED_FROM`, which the driver hands to every pass, so a gate command that runs less in dispatched sessions (Jig's own `gates.dispatch_fast`) treats those passes as dispatched; a drive armed outside any dispatched session carries no launch record and keeps the full gates, unless it opted in with `--targeted-checks`. The script waits for `drives.ts` to list the new drive (`DRIVE_PR_ARM_CONFIRM_SEC`, 45 seconds by default), and opens no tab while a drive already holds the pull request; under `auto`, a drive it does not see in time is started in the background instead, and one the tab did start meets the second on its lock ([the lock or lease refusal](../../protocol/drive-exits.md)). A Windows host opens no tab, since Orca's tab there can run `cmd.exe` or PowerShell and the command is quoted for a POSIX shell. `--mode` overrides the setting for one arm, `--pass-model` the pass model and `--pass-args` the extra pass arguments (both forwarded to `drive.ts`, so the driver log names them), and `--max-rounds`, `--keep-draft`, `--handoff-at`, `--rearm-budget` and `--past-ceiling` pass through to `drive.ts`, as does `--targeted-checks`, which opts a drive nobody dispatched in to a gate command's [targeted local checks](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#targeted-local-checks) (Jig's, under `gates.dispatch_fast`): the driver records it with the drive, hands every pass `JIG_TARGETED_CHECKS=1`, never a launch record, and `--no-targeted-checks` withdraws it; `drives.ts` lists the choice, and the report of an arm in a tab names the choice once the drive's own claim shows it, the live drive's when the pull request already had one. A failure answers with the same JSON, `status: failed` and its `reason`. The pass command is the one for the session's agent tool. When arming by hand without `--detach`, a Codex session arms Codex's, in a tab where it can open one and otherwise through its managed command tool (`exec_command`, then `write_stdin` with the returned session handle). If the host exposes no managed background tool, print the command and report the limitation. Keep the session alive while the driver runs if the host terminates children on session exit; use a terminal tab for a drive that must outlive it. `--pass-model` works for a registered harness. `--pass-args` remains Claude Code's and is refused for Codex. An OpenCode session arms OpenCode's pass command in the background, never in a tab, whose fresh shell would drop its provider account's pin, directories and key; its model follows the precedence above, and it takes no `--pass-args` words. A session of any other tool, or a human checkpoint the run has no clearance for, gets the command only.
 
 When a takeover checks the existing driver, it reads the doctor verdict and
 recovers stopped ledgers for that pull request alone. If the read fails, the
@@ -791,7 +846,7 @@ Running `mark-ready.ts` by hand releases the session leases it acquired after a
 confirmed successful transition, so you can start a drive in the same tree
 immediately. Calls from a running drive keep its leases.
 
-`--bots-only` keeps it off human-authored threads (recommended for unattended runs). `--keep-draft` stops it marking the PR Ready (`pull_requests.mark_ready: never` does the same for every drive). `--max-rounds N` bounds the loop (default `drive.max_rounds`, else 10). `--dry-run` reports what each round would do and never invokes the pass. `--take-over` and `--window-reopened` pick a stopped drive up ([below](#picking-up-a-stopped-drive)). Starting it twice **in the same clone** is safe — see [the lock or lease refusal](../../protocol/drive-exits.md). The lock lives in the drive's database, keyed by this clone, so it covers this clone and its linked worktrees and nothing further. Another clone — another machine, a CI checkout — is held off by the [drive ledger](#where-its-state-lives) instead: while the ledger names a running driver in another clone, an arm is refused with [`DRIVE_HELD_BY_OTHER_WORKTREE`](../../protocol/drive-exits.md).
+`--bots-only` keeps it off human-authored threads (recommended for unattended runs). `--keep-draft` stops it marking the PR Ready (`pull_requests.mark_ready: never` does the same for every drive). `--max-rounds N` bounds the loop (default `drive.max_rounds`, else 10), within the pull request's round ceiling (`drive.max_total_rounds`, else 8; [below](#the-round-ceiling-and-the-divergence-stop)). `--dry-run` reports what each round would do and never invokes the pass. `--take-over` and `--window-reopened` pick a stopped drive up ([below](#picking-up-a-stopped-drive)). Starting it twice **in the same clone** is safe — see [the lock or lease refusal](../../protocol/drive-exits.md). The lock lives in the drive's database, keyed by this clone, so it covers this clone and its linked worktrees and nothing further. Another clone — another machine, a CI checkout — is held off by the [drive ledger](#where-its-state-lives) instead: while the ledger names a running driver in another clone, an arm is refused with [`DRIVE_HELD_BY_OTHER_WORKTREE`](../../protocol/drive-exits.md).
 
 `--settle-worktree` asks for a pass to settle a [`WORKTREE_UNCLEAN`](../../protocol/drive-exits.md) stop in the tree
 that holds its leftovers, even if review has already converged. The pass
@@ -854,6 +909,17 @@ work left in the checkout. The dispatcher can re-drive that stop once per
 pull request head. If the pass left edits or unpushed commits, the re-drive
 uses the original checkout and tells the next pass what it inherits.
 
+The driver has Claude Code keep a pass's prompt cache for an hour
+(`CLAUDE_CODE_PROMPT_CACHE_TTL=1h`). A pass waits on gates and pushes, and an
+account on an API key or usage credits otherwise gets five minutes and pays
+for the whole context again after each longer wait. To choose for yourself,
+set `CLAUDE_CODE_PROMPT_CACHE_TTL`, `ENABLE_PROMPT_CACHING_1H` or
+`FORCE_PROMPT_CACHING_5M` in the environment that arms the drive; with any
+value but an empty one, the driver then sets nothing. It also sets nothing
+when `ANTHROPIC_BASE_URL` names another endpoint. A `promptCacheTtl` in Claude
+Code's settings file does not count, since
+[Claude Code puts the variable before it](https://code.claude.com/docs/en/env-vars).
+
 The driver disables Claude Code's background tasks in its spawned passes
 with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`. A pass can still leave a
 process running when it exits (a command sent to the background in the
@@ -861,7 +927,9 @@ shell, or a Codex background terminal), and nothing would ever report that
 process's result. The driver gives each pass a token in its environment.
 When the pass exits, the driver waits a moment, then looks for a live process
 that still carries the token or is still in the pass's process group, and
-stops it. The driver then starts the pass again in the same tree, whether or
+stops it. A process group whose own leader has gone and in which no process
+carries the token may be a stranger's: the driver leaves it alone and keeps its
+locks. After a pass that finished, the driver then starts the pass again in the same tree, whether or
 not the pass left work there (uncommitted edits, unpushed commits, an
 unfinished git operation), with a notice saying what it stopped and what the
 tree holds, since the stopped process's result was never read.
@@ -894,8 +962,9 @@ ancestry proof, so it clears such unrelated processes while they are still
 running. If the forge could not record the
 stop, run the driver directly from that clone after the same recheck.
 Use a Jig version that understands the retained-pass check in each clone
-that can drive the pull request. On other POSIX hosts the driver sees only
-the pass's process group. A successful pass that leaves
+that can drive the pull request. On other POSIX hosts (macOS) the driver sees
+only that the pass's process group is empty or not: it ends nothing there and
+keeps its locks until the group is empty. A successful pass that leaves
 uncommitted edits and this tree's unverified holds from the current round
 stops immediately with [`WORKTREE_UNCLEAN`](../../protocol/drive-exits.md), naming the unfinished
 held fixes. Validate, commit and push them, then re-arm in that tree. Other
@@ -936,8 +1005,8 @@ Dispatch reports a failed read as **read failed** and other tool errors as
 ### Picking up a stopped drive
 
 A drive that stopped holds no lock, except one that stopped with [`PASS_DEADLINE`](../../protocol/drive-exits.md)
-on a kill it could not witness, which keeps its locks until what the pass
-started is gone. So you pick a stopped drive up by running the arm command
+on a kill it could not witness, or over processes its pass left, which keeps
+its locks until what the pass started is gone. So you pick a stopped drive up by running the arm command
 again, from any session of the clone. These stops let it through on a
 mechanical state rather than on anyone's judgement:
 

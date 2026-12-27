@@ -86,6 +86,7 @@ export function predictionRecord(key: string, input: unknown): FootprintRecord {
     "paths",
     "areas",
     "pickup",
+    "holder",
   ]);
   if (Object.keys(input).some((field) => !allowed.has(field)))
     throw invalid("unknown input field");

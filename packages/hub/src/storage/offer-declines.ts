@@ -5,6 +5,7 @@ import {
 } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, refuse, storedInteger } from "./connection.ts";
+import { lacks } from "./item-facts.ts";
 import { latestHostSample } from "./host.ts";
 import {
   type HostStage,
@@ -34,6 +35,7 @@ type Host = Pick<CheckedHost, "hostId" | "boot">;
 
 /** How long a host that may only have been slow keeps an issue away. */
 export const PASSING_DECLINE_MS = 5 * 60_000;
+const MIN_TOOL_DECLINE_MS = 1_000;
 
 function attempts(db: Queries, hostId: string): number {
   const count = first<{ n: bigint }>(
@@ -108,6 +110,7 @@ interface Decline {
   readonly stageHeld?: number;
   readonly stageRunning?: number;
   readonly runnerSettingsRevision?: number;
+  readonly toolRetryAtMs?: number;
   readonly walls: ReturnType<typeof accountWalls>;
 }
 
@@ -165,7 +168,7 @@ export function recordDecline(
 }
 
 function markDeclined(tx: Queries, input: DeclineInput, payload: string) {
-  const { offerId, workId, hostId, nowMs, reason } = input;
+  const { offerId, workId, hostId, nowMs, reason, toolRetryInMs } = input;
   const sample = latestHostSample(tx, input);
   const stage = offerStage(payload);
   const open = openAttemptStages(tx, hostId);
@@ -188,6 +191,16 @@ function markDeclined(tx: Queries, input: DeclineInput, payload: string) {
       ? {}
       : { runnerSettingsRevision: sample.runnerSettingsRevision }),
     walls: reason === "account-wall" ? accountWalls(tx, workId, sample) : [],
+    ...(reason === "tool-mismatch" && toolRetryInMs !== undefined
+      ? {
+          toolRetryAtMs:
+            nowMs +
+            Math.min(
+              PASSING_DECLINE_MS,
+              Math.max(MIN_TOOL_DECLINE_MS, toolRetryInMs),
+            ),
+        }
+      : {}),
   };
   if (reason === "account-wall" && !body.walls.length) return false;
   tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
@@ -367,9 +380,11 @@ function lifted(
         )
       );
     case "tool-mismatch":
-      return (
-        host.boot !== priorBoot || passingLifted(sample, decline, timing, nowMs)
-      );
+      return decline.toolRetryAtMs === undefined
+        ? host.boot !== priorBoot ||
+            passingLifted(sample, decline, timing, nowMs)
+        : nowMs >= decline.toolRetryAtMs ||
+            settingsChanged(host, priorBoot, decline, sample);
     case "policy-refused":
       return hostChanged(host, priorBoot, decline, sample);
     default:
@@ -418,6 +433,7 @@ export function lastDecline(
   workId: string,
   nowMs: number,
 ): DeclineReason | undefined {
+  if (lacks(db, workId, "decline")) return undefined;
   const [row] = declines(db, workId, 1);
   return row && offerStands(db, workId, decodeOffer(row.payload), nowMs)
     ? (parseStoredJson(row.body) as Decline).reason

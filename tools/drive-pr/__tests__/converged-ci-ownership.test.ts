@@ -77,6 +77,8 @@ process.exit(1);
   );
   Object.assign(env, {
     DRIVE_PR_STATE_DIR: join(dir, "state"),
+    DRIVE_PR_HANDOFF_DIR: join(dir, "handoff"),
+    DRIVE_PR_MAILBOX_DIR: join(dir, "mailbox"),
     JIG_USER_LAYER: "off",
     JIG_OVERLAY: join(consumer, ".config", "jig.yaml"),
     JIG_CONSUMER_ROOT: consumer,

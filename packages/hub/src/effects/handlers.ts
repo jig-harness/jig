@@ -13,16 +13,21 @@ import {
   isEffectStatusRequest,
 } from "@jig/protocol/contract";
 import { effectDigest } from "@jig/protocol/effect-journal";
+import { isSentTextRequest } from "@jig/protocol/sent-text";
 import { readPublicKey } from "@jig/protocol/host-proof";
 import type { IdentityContext } from "../identity/context.ts";
 import { reply } from "../identity/joins.ts";
 import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubReply, HubRequest } from "../server/types.ts";
 import type { StorageRefusal } from "../storage/connection.ts";
+import type { SpendRefusal } from "../storage/launch-spend.ts";
 import { UNREAD_PROVIDER_POLICY } from "../intake/github-provider-policy.ts";
 import { keepWorkProviderRefusal } from "../storage/provider-refusal.ts";
 import { pullRepositoryId } from "../storage/repo-hold-labels.ts";
+import { unknownWrites } from "./unknown-writes.ts";
 
+/** How long GitHub may take while the machine waits for this answer. */
+const LOOK_MS = 2_500;
 /** A reservation lives a minute, and its effect then has a minute to show. */
 const EVIDENCE_MS = 120_000;
 const RETRY_MS = 1_000;
@@ -33,6 +38,7 @@ type Operation =
   | "effect.status"
   | "effect.reconcile"
   | "effect.abandon"
+  | "effect.sent-text"
   | "effect.escalate";
 
 /** The refusals that answer whether the effect may happen. */
@@ -58,6 +64,8 @@ function requestRefusal(code: StorageRefusal): RequestRefusal {
     "already-consumed": "already-consumed",
     "key-reused": "key-reused",
     "grant-stale": "grant-stale",
+    "incarnation-fenced": "incarnation-fenced",
+    "owner-ineligible": "owner-ineligible",
     "combination-refused": "version-incompatible",
     "reconciliation-proof-invalid": "reconciliation-proof-invalid",
     "escalation-required": "reconciliation-proof-invalid",
@@ -88,6 +96,7 @@ export function effectHandlers(
   context: IdentityContext,
 ): Record<Operation, HubHandler> {
   const { hub, now, dashboardApprovalHosts } = context;
+  const writes = unknownWrites(context);
 
   /** The enrolled dispatcher behind a request, as the storage knows it. */
   function caller({ principal }: HubRequest) {
@@ -136,6 +145,23 @@ export function effectHandlers(
     };
   }
 
+  /** An account that is out of budget can pay again later, so the host is told
+   * why and when. Any other refusal is about the effect. */
+  function notReserved(
+    message: Parameters<typeof refused>[0],
+    asked: Parameters<typeof refused>[1],
+    result: SpendRefusal | { readonly code: StorageRefusal },
+  ): HubReply {
+    if ("reason" in result)
+      throw new RequestRefusal(
+        "budget-exhausted",
+        result.retryMs,
+        undefined,
+        result.reason,
+      );
+    return refused(message, asked, result.code);
+  }
+
   /** One of this host's own effects. Another host's does not exist for it. */
   function owned(hostId: string, reservationId: string | undefined) {
     const effect =
@@ -154,15 +180,9 @@ export function effectHandlers(
     const repository = targetRepository(target);
     if (repository !== undefined && !repositories.includes(repository))
       throw new RequestRefusal("outside-scope");
-    if (
-      payload.ownerLeaseId !== undefined ||
-      payload.ownerGeneration !== undefined ||
-      "reviewAssignment" in target
-    )
-      return false;
+    if ("reviewAssignment" in target) return false;
     switch (payload.effectKind) {
       case "launch":
-        return payload.target.workflow !== "owner.duty";
       case "git.push":
         return true;
       case "forge.write":
@@ -245,7 +265,7 @@ export function effectHandlers(
             : {}),
         },
       );
-      if (!result.ok) return refused(message, payload, result.code);
+      if (!result.ok) return notReserved(message, payload, result);
       const { workId, attempt, effectKind } = payload;
       return reply(context, message, "effect.reserved", {
         ...result.value,
@@ -379,6 +399,28 @@ export function effectHandlers(
       });
     },
 
+    async "effect.sent-text"(request) {
+      const { message } = request;
+      if (!isSentTextRequest(message))
+        throw new RequestRefusal("invalid-request");
+      const { host } = caller(request);
+      const { reservationId, invocationId, sent } = message.payload;
+      const { workId, attempt } = owned(host.hostId, reservationId);
+      const result = await hub.recordSentText({
+        ...host,
+        reservationId,
+        invocationId,
+        workId,
+        attempt,
+        sent,
+      });
+      if (!result.ok) throw requestRefusal(result.code);
+      return reply(context, message, "effect.sent-text", {
+        reservationId,
+        recordedAtMs: now(),
+      });
+    },
+
     async "effect.escalate"(request) {
       const { message } = request;
       if (!isEffectEscalateRequest(message))
@@ -387,6 +429,11 @@ export function effectHandlers(
       const { reservationId, invocationId, idempotencyKey } = message.payload;
       const { reason, observedStateSummary } = message.payload;
       const { workId, attempt } = owned(host.hostId, reservationId);
+      // Nobody is asked about a write that GitHub plainly shows.
+      const looked = await writes.before(reservationId, {
+        withinMs: LOOK_MS,
+        signal: request.signal,
+      });
       const result = await hub.escalateEffect({
         ...host,
         id: message.id,
@@ -399,6 +446,7 @@ export function effectHandlers(
         summary: observedStateSummary,
       });
       if (!result.ok) throw requestRefusal(result.code);
+      await looked.settle();
       return reply(context, message, "effect.escalated", {
         reservationId,
         invocationId,

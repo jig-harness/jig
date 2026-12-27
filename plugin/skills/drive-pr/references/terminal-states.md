@@ -866,9 +866,10 @@ creation identities and POSIX process groups survive parent loss. Recovery
 requires a readable local process table, no unfinished or uncertain launch,
 and no surviving observed or registered work. Sampling retires identities only
 when the shared liveness judge confirms death, and groups only when no live
-member remains. Timezone-shifted creation times stay uncertain. Windows locks
-omit creation time; their nonce, acquisition time and driver PID bind the
-separately captured driver identity. It reserves the original PR
+member remains. Timezone-shifted creation times stay uncertain. A driver lock
+carries the creation time on Windows too, unless it could not be read; then its
+nonce, acquisition time and driver PID bind the separately captured driver
+identity. It reserves the original PR
 lock and commits the released witness in the same transaction, so a successor
 cannot be replaced. Forge retries reserve the slot again. A temporary recovery
 label binds its exact recorded acquisition; only a confirmed-dead recovery
@@ -1035,14 +1036,19 @@ the OS may hand its pid to any unrelated long-lived process, and `kill(pid, 0)`
 then reports that stranger as alive forever (a lock that recorded no start
 time cannot tell it apart). The owner therefore **refreshes** its lock's
 heartbeat, addressed by its own token, on a timer of its own — a sixth of the staleness
-window, capped at a minute — and a claim left unrefreshed longer than
+window, capped at a minute — and a claim whose refresh is older than
 `$DRIVE_PR_LOCK_HEARTBEAT_MIN` (default 6 hours, clamped to `[5, 10080]`
-minutes) is recoverable even though its pid answers. The timer, not the round
-boundary, is the mechanism: refreshing once per round made a claim only as
-fresh as the round was short, and a round that runs an agent pass, the full gate
-suite and a remote test box can outlast the window on its own — at which point another
-start retires the locks of a driver that is alive and working. A lease has
-to be renewed while the work happens.
+minutes) reads stale when its recorded process identity could not be verified.
+When the recorded identity is confirmed alive (same boot and start time), a
+recycled pid is ruled out and the lock stays live regardless of its heartbeat:
+a driver keeping its locks while it retries recording an unwitnessed pass
+cannot have them recovered beneath it even when its heartbeat writes fail. A
+recorded start time that cannot be read again keeps the lock as well. The
+timer, not the round boundary, is the mechanism: refreshing once per round
+made a claim only as fresh as the round was short, and a round that runs an
+agent pass, the full gate suite and a remote test box can outlast the window
+on its own — at which point another start retires the locks of a driver that
+is alive and working. A lease has to be renewed while the work happens.
 
 If a lock is recovered anyway, the owner finds out on its next refresh — the
 renewal finds no row carrying its token — and the drive **stops with [`SINGLE_INSTANCE_LOCK`](../../../protocol/drive-exits.md)** rather than continuing without the lock. It releases nothing a
@@ -1077,8 +1083,8 @@ wait for, and for an operator running a deliberately short window.
 
 ### Picking up a stopped drive
 
-A drive that stopped holds no lock (except an unwitnessed `PASS_DEADLINE`,
-which exits with its locks held), so picking it up is a **re-arm** from its
+A drive that stopped holds no lock (except one whose pass could not be
+witnessed gone, which exits with its locks held), so picking it up is a **re-arm** from its
 durable state, admitted on mechanical states: after `QUOTA_PARKED` by a
 pass that bills a different account from the one the park recorded (or after
 the reset), and after `HITL_PARKED` once every parked item has an answer later
@@ -1181,10 +1187,10 @@ earlier claim on the same generation shows up after a lagging read hid it.
 A write from a pass of that driver (a park) is skipped for the same
 reasons, and so is any write from a process whose driver no longer holds
 the PR's lock, checked again on every rebuild of the write. A driver that
-exits with its locks retained (an unwitnessed `PASS_DEADLINE`) leaves the
+exits with its locks retained over anything but its pass leaves the
 ledger naming it running, with the reason (`retained`) and no beat, so another
 clone is admitted only once its heartbeat passes the long lease window. A driver that retains its locks after an
-unanswered post-pass process scan records a stopped ledger with the read
+unanswered post-pass process scan or an unwitnessed `PASS_DEADLINE` records a stopped ledger with the read
 failure. The original clone rechecks the retained pass before replacing its
 locks. Other clones refuse the recorded stop. The arbitration holds only once
 every driver of a PR runs a plugin version that reads the ledger: an older
@@ -1793,10 +1799,18 @@ false "green":
   the same workflow on the head, started no earlier, has completed with a
   result: by start time, because a concurrency group can cancel the higher run
   id in favour of a lower one started in the same second; with a job that
-  ran, because a run that skipped everything has looked at nothing. A cancelled
-  job stays unknown when the replacing run reports its name as skipped, or
-  reports it only under its matrix's expanded names and any of them has no
-  result. A
+  ran (for a re-run, in its latest attempt, or carried from an earlier one
+  by a job that started no earlier than the cancelled run), because a run that skipped
+  everything has looked at nothing. A cancelled job stays unknown when the
+  replacing run reports its name as skipped without completing successfully,
+  when a partial re-run leaves out any known leg, including legs that have the
+  same name, or when it reports a plain name only under prefix-extending names
+  and any of them has no result. A successful replacing run's skip of an ordinary cancelled job
+  replaces it by exact name or by matching expanded legs of an unexpanded
+  matrix template, since that run left the job out by design; a failed,
+  cancelled or never-started replacing run does not, and timeout evidence and
+  post-request cancellations are preserved before a skip can retire the check.
+  A
   failed job in a cancelled run still counts as failing, regardless of when it
   started; when every failing check is such a job, with no failing commit
   status beside them, and at least one cancelled job still lacks a replacement,
@@ -1809,10 +1823,10 @@ false "green":
   `timeout-minutes` and the forge reports it `cancelled`; the annotation the
   runner leaves on its check run ("has exceeded the maximum execution time
   of 30 minutes", or "of 5m0s") is what tells it apart (`lib/job-timeout.ts`).
-  The recovery reads the annotations of each unreplaced cancelled job whose
-  check run carries any and whose workflow has no run still going on the
-  head (a queued re-run of it is waited for as any replacement is), page by page, once
-  per job and driver process, and keeps a
+  The recovery reads annotations once per job and driver process for each
+  unreplaced cancelled job with a positive or unknown annotation count.
+  It waits when the workflow still has a run going on the head, including
+  a queued re-run. It keeps a
   [timed-out job](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s
   workflow run out of the once-per-head recovery: not
   re-run, not counted, not parked `cancelled-ci`. Its answer names the job,
@@ -2781,8 +2795,10 @@ a long interactive round that reaches it leaves its successor nothing.
 Unlike context usage, this one is observable: the session transcript records
 every round-trip, and distinct `requestId`s since the last real user message
 count them. The plugin ships the counter as an agent-runtime hook,
-`<plugin-dir>/hooks/turn-budget-guard.ts`, registered by `hooks/hooks.json`
-(under Codex, by an entry the harness's `jig install` writes into the Codex home) to run
+`<plugin-dir>/hooks/turn-budget-guard.ts`. Under Claude Code
+`hooks/hooks.json` registers it, started by `runtime/drive-pass-start.ts`;
+under Codex an entry the harness's `jig install` writes into the Codex home
+starts it through a copy of `hooks/codex-shim.ts`. It is made to run
 before every tool call: it counts those ids off the transcript since its
 last call and injects a wrap-up instruction once the count is within a margin
 of the cap, 50 turns under a cap of 1000, with one later reminder when half

@@ -26,6 +26,18 @@ const mayPass = (error: unknown) =>
   mayAnswerLater(error) ||
   (error instanceof HubRefusal && error.code === "grant-stale");
 
+function toolStatus(
+  holds: ReturnType<Runners["toolHolds"]>,
+  limitedBy?: string,
+) {
+  if (!holds.length) return {};
+  return {
+    runnerToolHolds: holds.slice(0, 32),
+    degraded: true,
+    ...(limitedBy === "accounts" ? { limitedBy: "coding-tools" } : {}),
+  };
+}
+
 export function statusReport(
   {
     hub,
@@ -41,6 +53,7 @@ export function statusReport(
   budgets?: {
     accounts: Runners["accountBudgets"];
     blockedUntil: () => number | undefined;
+    toolHolds?: Runners["toolHolds"];
   },
 ) {
   let paused = config.isPaused();
@@ -60,6 +73,7 @@ export function statusReport(
   let sentAtMs = 0;
   let legacyReported = false;
   let sending: Promise<void> | undefined;
+  const toolHolds = budgets?.toolHolds ?? (() => []);
 
   function activeWaits() {
     const nowMs = clock.now();
@@ -93,17 +107,22 @@ export function statusReport(
     const testPostgresMajors = harnessProvidesPostgres
       ? availableTestPostgres(config)
       : [];
+    const capacity = paused
+      ? {
+          availableSlots: 0,
+          usableSlots: 0,
+          limitedBy: counts.activeAttempts ? "draining" : "paused",
+          ...(hasStages ? { stageSlots: noStageSlots() } : {}),
+        }
+      : seats.capacity();
     return {
       ...counts,
-      ...(paused
-        ? {
-            availableSlots: 0,
-            usableSlots: 0,
-            limitedBy: counts.activeAttempts ? "draining" : "paused",
-            ...(hasStages ? { stageSlots: noStageSlots() } : {}),
-          }
-        : seats.capacity()),
+      ...capacity,
       degraded: paused || skipped.length > 0,
+      ...toolStatus(
+        toolHolds(),
+        skipped.length === 0 ? capacity.limitedBy : undefined,
+      ),
       ...(budgets
         ? {
             accountBudgets: budgets.accounts(),

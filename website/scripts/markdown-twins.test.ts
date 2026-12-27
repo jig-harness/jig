@@ -351,5 +351,9 @@ test("a picture drawn once per theme is kept once", async () => {
     `<p><img class="shot-light" src="/a-light.webp" alt="Dashboard"><img class="shot-dark" src="/a-dark.webp" alt="Dashboard"></p>`,
   );
   expect(out).toContain("a-light.webp");
+  const linked = await md(
+    `<a class="shot-dark" href="/a-dark.webp"><img src="/a-dark.webp" alt="Dashboard"></a>`,
+  );
+  expect(linked).not.toContain("a-dark.webp");
   expect(out).not.toContain("a-dark.webp");
 });

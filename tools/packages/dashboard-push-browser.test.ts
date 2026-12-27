@@ -452,6 +452,7 @@ test.skipIf(skipBrowser)(
         "Ready to merge",
         "A follow-up failed",
         "A result waits for approval",
+        "A reviewer stops reporting",
       ]) {
         await pushPanel.getByText(label, { exact: true }).waitFor({
           timeout: 5_000,
@@ -496,7 +497,9 @@ test.skipIf(skipBrowser)(
               ?.eventKinds.join(","),
           { timeout: 5_000 },
         )
-        .toBe("need-parked,followup-failed,publication-waiting,token-renewal");
+        .toBe(
+          "need-parked,followup-failed,publication-waiting,token-renewal,reviewer-silent",
+        );
 
       // Flip switch OFF -> Hub PushStore deletes the subscription.
       await toggle.click();

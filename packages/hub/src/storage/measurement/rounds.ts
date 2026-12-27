@@ -231,7 +231,7 @@ function buildSpans(
   const rows = readEvidence(
     tx,
     sql`o.p=${ref.partition} AND +o.source='forge' AND o.binding=${ref.item}
-      ORDER BY o.observed_ms ASC, o.revision ASC`,
+      ORDER BY o.observed_ms ASC, o.revision ASC, o.event_id ASC`,
   );
   const spans = spansOf(
     rows.map(parseForgeStep).filter((step) => step !== null),
@@ -271,7 +271,7 @@ const readReviewPages = (tx: Queries, ref: SourceItemRef) =>
     readEvidence(
       tx,
       sql`o.p=${ref.partition} AND +o.source='forge-review-page' AND o.binding=${ref.item} AND ${newestSql}
-        ORDER BY o.observed_ms ASC`,
+        ORDER BY o.observed_ms ASC, o.event_id ASC`,
     ),
   );
 
@@ -323,7 +323,7 @@ const readThreads = (tx: Queries, ref: SourceItemRef) =>
     readEvidence(
       tx,
       sql`o.p=${ref.partition} AND +o.source='forge-thread' AND o.binding=${ref.item}
-        ORDER BY o.observed_ms ASC, o.revision ASC`,
+        ORDER BY o.observed_ms ASC, o.revision ASC, o.event_id ASC`,
     ),
   );
 
@@ -426,7 +426,7 @@ function failedChecksForSha(
   const rows = readEvidence(
     tx,
     sql`o.p=${partition} AND +o.source='ci' AND o.binding=${binding}
-      ORDER BY o.observed_ms ASC, o.revision ASC`,
+      ORDER BY o.observed_ms ASC, o.revision ASC, o.event_id ASC`,
   );
   if (rows.length === 0) return undefined;
   const checks = new Map<string, string>();
@@ -475,14 +475,18 @@ function hiddenRunTimes(
   const times: number[] = [];
   let allHidden = false;
   for (const wid of workIds) {
-    const wb = workBoundary(tx, wid);
-    if (wb.length > 0 && sight.of(wb) === "mixed") allHidden = true;
+    const wb = boundaries.qualifiedInputs(wid);
+    const inputSight = sight.of(wb);
+    if (inputSight === "mixed") allHidden = true;
     const runs = readEvidence(
       tx,
       sql`o.p='work' AND o.work_id=${wid} AND ${newestSql}`,
     );
     for (const run of runs)
-      if (sight.of(boundaries.of(run)) !== "visible")
+      if (
+        inputSight !== "visible" ||
+        sight.of(boundaries.of(run)) !== "visible"
+      )
         times.push(countedAt(run));
   }
   return { allHidden, times };
@@ -744,7 +748,11 @@ export function readWorkRounds(
     return empty;
   }
   const repoBoundary = ofRepository(pullRef.partition);
-  if (sight.of(repoBoundary) !== "visible") return refuse("outside-scope");
+  if (
+    !sight.seesPartition(pullRef.partition) ||
+    sight.of(repoBoundary) !== "visible"
+  )
+    return refuse("outside-scope");
   const { spans: allSpans, keptFromMs } = buildSpans(tx, pullRef, nowMs);
   const totalRounds = allSpans.length;
   const truncated = totalRounds > MAX_WORK_ROUNDS;

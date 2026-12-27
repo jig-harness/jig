@@ -24,9 +24,14 @@ import {
   type QuarantineState,
   quarantineState,
 } from "./records.ts";
-import { readPosition } from "./recover.ts";
+import { readPosition } from "./recovery-position.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { sourceIneligibleUntil } from "./repo-hold-labels.ts";
+import {
+  ownClaimStands,
+  returnedDispatch,
+  returnedIssues,
+} from "./returned-dispatch.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { latestWatermark, readUpToDate } from "./source-reads.ts";
@@ -44,8 +49,8 @@ export interface PickupQuery {
   readonly partition: string;
   /** The stable IDs of the repositories to look in. */
   readonly repositoryIds: readonly string[];
-  /** The label that marks an issue for pickup. */
-  readonly label: string;
+  /** The label that marks an issue for pickup, when automatic label pickup is enabled. */
+  readonly label?: string | undefined;
   readonly workIdOf: (item: string) => string;
   readonly host?: Omit<CheckedHost, "nowMs">;
 }
@@ -64,6 +69,10 @@ export interface PickupIssue {
   readonly current: boolean;
   readonly blockers: readonly PickupBlocker[];
   readonly stopped: boolean;
+  /** The try of a dispatch came back, so it needs no label and no allocation. */
+  readonly dispatched?: boolean;
+  /** Its tracker shows it as taken only by the claim of that dispatch. */
+  readonly ownClaimStands?: boolean;
   /** A hold in force, and when the last one ends. */
   readonly hold?: { readonly untilMs: number | null };
   /** 0 before the first evaluation. */
@@ -250,6 +259,13 @@ function openAttempt(
     : {};
 }
 
+function dispatchedOf(
+  db: Queries,
+  workId: string,
+): Pick<PickupIssue, "dispatched"> {
+  return returnedDispatch(db, workId) === undefined ? {} : { dispatched: true };
+}
+
 function evaluationOf(
   db: Queries,
   workId: string,
@@ -302,13 +318,17 @@ function keep(tx: Queries, kept: KeptPickup): boolean {
 function markedIssues(query: PickupQuery) {
   const partition = checkSourcePartition(query.partition);
   const repositories = JSON.stringify(query.repositoryIds.map(identifier));
+  const openInRepos = sql`i.source_kind='issue' AND i.closed_ms IS NULL
+    AND i.source_state IS NOT 'closed'
+    AND COALESCE(i.source_state='open' OR i.workflow IN ('backlogged','queued','in-progress'), 0)
+    AND json_extract(i.item,'$[0]') IN (SELECT value FROM json_each(${repositories}))`;
+  const returned = sql`${returnedIssues(partition)} AND ${openInRepos}`;
+  if (query.label === undefined) return returned;
   return sql`SELECT i.p,i.item FROM item_facet AS f
     CROSS JOIN source_item AS i ON i.p=f.p AND i.item=f.item
     WHERE f.p=${partition} AND f.facet='issue-label' AND f.value_text=${query.label}
-      AND i.source_kind='issue' AND i.closed_ms IS NULL
-      AND i.source_state IS NOT 'closed'
-      AND COALESCE(i.source_state='open' OR i.workflow IN ('backlogged','queued','in-progress'), 0)
-      AND json_extract(i.item,'$[0]') IN (SELECT value FROM json_each(${repositories}))`;
+      AND ${openInRepos}
+    UNION ${returned}`;
 }
 
 /** Read-only views of pickup state, for a preview that writes nothing. */
@@ -327,6 +347,7 @@ export function pickupReadOperations(read: Queries, now: () => number) {
       target,
       watermark: latestWatermark(read, { partition, target: item }),
       ...controlsOf(read, workId, target, { partition, item }, nowMs),
+      ...dispatchedOf(read, workId),
       ...evaluationOf(read, workId),
       ...openOffer(read, workId, nowMs),
       ...openAttempt(read, workId),
@@ -345,11 +366,15 @@ export function pickupReadOperations(read: Queries, now: () => number) {
         "a label without its issue",
       );
     const workId = identifier(workIdOf(item));
+    const state = workStateOf(partition, item, workId, nowMs);
     return {
       item: view,
       current: readUpToDate(read, { partition, target: item }),
       blockers: blockersOf(read, { partition, item }),
-      ...workStateOf(partition, item, workId, nowMs),
+      ...state,
+      ...(state.dispatched && ownClaimStands(read, workId, view)
+        ? { ownClaimStands: true }
+        : {}),
     };
   }
 
@@ -416,9 +441,10 @@ export function pickupReadOperations(read: Queries, now: () => number) {
       });
     },
 
-    /** The open issues with the label, and everything that decides whether one
-     * may start, all read at one moment. One behind a pull request that was
-     * taken over is not up for pickup. */
+    /** The open issues with the label or with the returned try of a dispatch,
+     * and everything that decides whether one may start, all read at one
+     * moment. One behind a pull request that was taken over is not up for
+     * pickup. */
     pickupWork(query: PickupQuery): PickupWork {
       const marked = markedIssues(query);
       const { host } = query;
@@ -431,9 +457,17 @@ export function pickupReadOperations(read: Queries, now: () => number) {
             host !== undefined &&
             hostGrantMatches(read, "work", { ...host, nowMs }),
           issues: read
-            .all<{ item: string }>(sql`${marked} ORDER BY i.item`)
+            .all<{ item: string }>(
+              sql`SELECT item FROM (${marked}) ORDER BY item`,
+            )
             .map(({ item }) => issueOf(query, storedIdentifier(item), nowMs))
-            .filter(({ workId }) => !coveredByTakeover(read, workId)),
+            .filter(
+              ({ workId, dispatched, item }) =>
+                (dispatched ||
+                  (query.label !== undefined &&
+                    item.labels.includes(query.label))) &&
+                !coveredByTakeover(read, workId),
+            ),
         };
       });
     },

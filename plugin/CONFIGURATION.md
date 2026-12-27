@@ -184,7 +184,7 @@ field only to override the derivation:
 | Fact | Where it is read | Used for | Override |
 |------|------------------|----------|----------|
 | Integration branch (the branch pull requests land on) | The clone's `origin/HEAD` (drive-pr and do-item: the `HEAD` of `repository.remote`), else GitHub's default branch | Pull-request base, round diffs, CI policy | `repository.base_branch`, `DRIVE_PR_BASE_BRANCH` |
-| Repository icon | The first valid SVG or PNG (≤ 64 KiB) at `favicon.svg`, `public/favicon.svg`, `apple-touch-icon.png`, `public/apple-touch-icon.png`, `favicon.png`, `public/favicon.png`, `icon.svg`, `public/icon.svg`, `icon.png`, `public/icon.png`, `logo.svg`, `public/logo.svg`, `logo.png`, or `public/logo.png` | Identifying the repository in the dispatch dashboard and hub of `main`'s release | `repository.icon` |
+| Repository icon | The first valid SVG or PNG (≤ 64 KiB) at `favicon.svg`, `public/favicon.svg`, `apple-touch-icon.png`, `public/apple-touch-icon.png`, `favicon.png`, `public/favicon.png`, `icon.svg`, `public/icon.svg`, `icon.png`, `public/icon.png`, `logo.svg`, `public/logo.svg`, `logo.png`, or `public/logo.png` | Identifying the repository in the hosted Hub and its dashboard | `repository.icon` |
 | Pull-request template | `pull_request_template.md` (or `.txt`, any letter case) in the root, `.github/` or `docs/`, and regular `.md`/`.txt` files of a `PULL_REQUEST_TEMPLATE/` folder there, read from the base commit | The body a `do-item` or hosted Hub pickup agent fills in | none: edit the template |
 | Title convention | A commitlint configuration (`commitlint.config.*`, `.commitlintrc*`, `commitlint` in `package.json`) that names the Conventional Commits rules, such as `@commitlint/config-conventional`; else at least 80% of the last 30 non-merge trunk commit subjects following [Conventional Commits](https://www.conventionalcommits.org/), and at least five such subjects to judge from | Whether titles take `type(scope): summary` | `pull_requests.title_format` |
 | Delete head branches on merge | GitHub repository settings | Warning for `branch` stacking: without it GitHub does not retarget the layer above a merged one | none: change the setting |
@@ -236,6 +236,7 @@ under the same key. The [epic closure sweep](skills/do-item/README.md#the-epic-c
 | `review.scanner_apps` | list of GitHub App slugs | `[sonarqubecloud]` | resolve-review-comments | Apps whose check-run annotations are findings to triage: a static-analysis app that decorates the pull request with annotations instead of review threads (SonarQube Cloud does). Listed by `list-scanner-annotations.ts`, which waits for each configured app to report on the head; the default app is read only where it runs |
 | `review.reviewer_app` | GitHub App slug | none | drive-pr, dispatch | App whose check runs and `<app>[bot]` summary comment or pull-request reviews are the AI reviewer's evidence. Setting it, or `review.reviewer_check_pattern`, is what makes the drive expect an AI reviewer; with neither, the drive waits for none and converges on threads and CI. An app Jig knows brings its own check name, evidence and default bot login, so naming it is enough: `coderabbitai` (CodeRabbit) implies `reviewer_check_pattern: "^CodeRabbit$"`, `reviewer_evidence: review_object` and `bots: ["coderabbitai[bot]"]` when `review.bots` is omitted. `DRIVE_PR_REVIEWER_APP` overrides it |
 | `review.reviewer_check_pattern` | anchored regular expression | The known app's own (`^CodeRabbit$` for `coderabbitai`), else `^ai[ _-]?review(\s*\(.+\))?$`, used once a reviewer is expected | drive-pr, dispatch | Name of the posting reviewer's check run. Matched case-insensitively, so `^ai review$` also matches `AI Review`; POSIX classes such as `[[:space:]]` are accepted. Without `review.reviewer_app`, reviewer checks are recognised by name from any app and the summary comment is accepted only from `review.bots`. `DRIVE_PR_REVIEWER_CHECK` overrides it |
+| `review.reviewer_silent_pulls` | integer from 2 to 100 | 3 | hub | The number of distinct monitored heads on the managed base that must each have waited for the configured reviewer for at least 30 minutes. The hub monitors pull requests it opens or takes over, including those from configured authors. If GitHub shows no activity from that reviewer in the same interval, Jig holds new pickups and affected repair rounds until the reviewer reports again or no heads wait. Drafts count when `drive.reviews_drafts` is true or the reviewer has a pending check on the head. |
 | `review.reviewer_evidence` | `sticky` or `review_object` | The known app's own (`review_object` for `coderabbitai`), else `sticky` | drive-pr, dispatch | Where the reviewer records the commit it reviewed. `sticky`: a summary comment carrying `review.sticky_marker`, stamped with `review.reviewed_sha_marker`. `review_object`: the pull-request reviews `<app>[bot]` submits, each naming its commit, read with the reviewer's check run on the head: a review naming the head, or a run completed on the head with no later review, is a review of it, and the findings in those reviews' bodies that no thread carries (CodeRabbit's outside-diff, nitpick, duplicate and follow-up comments) are summary-only findings the drive answers before it converges (only for a reviewer whose built-in profile names a body format, today `coderabbitai`, whether it is the configured reviewer or a named draft-skipping reviewer; another review-object reviewer's bodies are not read); a run titled `Review paused…` or `Review skipped…` stops the drive with [`REVIEW_SKIPPED`](protocol/drive-exits.md), except a draft skip, which on a draft the drive marks Ready and waits on, and on a Ready PR waits on. With no check run, CodeRabbit's current skip comment from `<app>[bot]` is a draft skip only when it includes the `Draft PR not reviewed` heading. `review_object` needs `review.reviewer_app`, and where a reviewer is expected (`review.reviewer_app` or a check-run pattern is set), `arm-drive.ts` refuses it without an app, or `sticky` for an app known to submit reviews. `DRIVE_PR_REVIEWER_EVIDENCE` overrides it |
 | `review.draft_skipping_reviewers` | list of GitHub App slugs | none | drive-pr | Reviewers that skip draft pull requests. A drive that converges on a Ready pull request (one it just marked Ready included) waits until each has a check run on the head that started after the pull request was last marked Ready (the newest `ready_for_review` event on its timeline): a known app's run recognised by its check name, any other by its app. It then gates once more so what they posted is worked like any other round's findings, and only then reports convergence. The wait is bounded per head by `DRIVE_PR_READY_REVIEW_WAIT` (default 1800 seconds, `0` stops on the first reviewer that has not reported); when it is spent the drive exits `4`, or `1` when the forge could not be read. A reviewer that answers the Ready pull request with a run titled `Review paused…` or `Review skipped…` ends the drive at once with exit `4`. The wait comes before the CI hold is released and before a red final CI is repaired. Name only a reviewer that really runs on every Ready head: one that skips or pauses keeps the drive from converging. The merge-ready announcement (`announce-merge-ready.ts`) waits, exiting `4`, on the same condition. Listing the app that supplies the `review_object` evidence is redundant when convergence already waited for its run after the latest Ready mark. If the same commit is marked Ready again, a run after the new Ready mark is needed. Read only from the base branch's `.config/jig.yaml` (the commit in `$DRIVE_PR_POLICY_BASE`, which a standalone status gate, announcement or summary enumeration resolves itself), so the user file, `JIG_OVERLAY`, `JIG__` variables and the pull request's own file never set it; a stacked layer's list adds to the integration branch's. A drive that cannot read the base policy uses the list it last read there, or before that the list in its user or environment configuration (never the pull request's own checkout or an overlay), and says so; when neither names it, the drive fails closed (exit `1`) rather than converge without knowing which reviewers it must wait for. A named reviewer whose built-in profile names a review-body format has its review-body summary-only findings read beside the configured reviewer's. The first positive observation on a head gates once more, even when the drive had not waited, so findings posted between the converged gate and that check are read; the re-gate is bounded to one per head |
 | `review.reviewer_poll_max_seconds` | positive integer | `300` | drive-pr | Ceiling for the wait between polls on the same head in `AWAITING_REVIEWER` or `STALE_REVIEW`. It starts at `--interval` (30 seconds by default) and doubles after each poll until it reaches the ceiling. Set the ceiling at or below `--interval` to keep a fixed interval |
@@ -303,8 +304,8 @@ How agents open and stack pull requests. `do-item` applies it through
 its `pr-plan` script when it opens a pull request; `drive-pr` applies
 `mark_ready` as a drive runs, and `drive-pr`, `fix-ci`, `resolve-conflicts`
 and `do-item` apply `commit_prefix` before they push. A person merges by
-default; a repository's [delegated merge policy](#delegated-merge) is read by
-`main`'s dispatcher.
+default; [§ Delegated merge](#delegated-merge) says who reads each
+`pull_requests.merge` key.
 Without the section the policy is: one pull request
 per change against the integration branch, branch named `{key_lower}-{slug}`,
 opened as a draft, marked Ready after the first review round, closing its
@@ -424,36 +425,51 @@ ordinary Markdown files in that directory. Fixed paths such as
 protection. Exclusions require plain repository-relative paths and evidence
 of regular file modes. Dashboard merge keeps both rename paths under the
 positive globs. The publisher checks the old and new paths as separate
-changes, with the mode at each path. The legacy
-delegated-merge reader on `main` does not apply these exclusions.
+changes, with the mode at each path. The delegated-merge
+reader of release v0.442.6 does not apply these exclusions.
 
 ### Delegated merge
 
 Delegated merge, where the dispatcher merges an eligible pull request through
-a configured GitHub App at the certified head, runs from `main`'s release
-until the hosted hub's cutover; this line has no dispatcher to merge. The
-`pull_requests.merge` keys stay readable because that release reads them from
-the default branch; its
-[reference](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#delegated-merge)
-has the policy's behaviour, its classes and the App's key. A person merges by
-default.
+a configured GitHub App at the certified head, is not built on the hosted Hub.
+Release v0.442.6's dispatcher was the last to run it; its
+[reference](https://github.com/jig-harness/jig/blob/v0.442.6/plugin/CONFIGURATION.md#delegated-merge)
+has the policy's behaviour, its classes and the App's key.
 [ADR-0030](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
 records the decision.
 
-| Field | Type | What it is |
-|-------|------|------------|
-| `pull_requests.merge.mode` | `merge`, `shadow` | Whether the policy merges, or only records what it would do |
-| `pull_requests.merge.check` | `none`, `always` (default) | Whether the Hub requires a separate Jig check before it will send a dashboard merge |
-| `pull_requests.merge.method` | `merge`, `squash` | Method the publisher sends for a dashboard merge, read from `.config/jig.yaml` on the target base commit; an explicit choice that GitHub disallows sends nothing, and only an unset field falls back to `merge` when allowed else `squash` (upgrade dispatchers before setting `squash` on dual-method repositories) |
-| `pull_requests.merge.identity.app_id` | positive integer | The dedicated GitHub App that makes the merge |
-| `pull_requests.merge.identity.installation_id` | positive integer | The App installation, which must select exactly the target repository |
-| `pull_requests.merge.protected_paths` | list of path globs | Paths that refuse a delegated merge or require confirmation to merge from the dashboard (does not affect publishing) |
-| `pull_requests.merge.classes` | ordered list | The classes of pull request the policy may merge, each with its selectors and checks |
+On the hosted Hub, a person merges, from the dashboard or at GitHub. The Hub
+reads `check`, `protected_paths` and `when_ready` from `.config/jig.yaml` on the
+pull request's base branch, and its publisher reads `method` there at the exact
+base commit it merges into. Nothing reads `mode`, `identity.*` or `classes`:
+they are still accepted, and the audit warns when a repository sets them. A host
+that still runs v0.442.6 reads those keys and `protected_paths` from the default
+branch, and refuses the policy when `check`, `method` or `when_ready` stands
+beside them. Every `pull_requests.merge` field is repository-only: its readers
+take it from the committed file, never from the user layer or environment
+overrides.
+
+A present but unusable value offers no merge rather than falling back to the
+default: a `merge` section or a `protected_paths` that is `null`, more than 200
+protected globs, or a malformed glob leaves the Hub without dashboard merges,
+and a `null` `method` sends nothing. The audit reports each as an error.
+
+| Field | Type | Default | Read by | What it is |
+|-------|------|---------|---------|------------|
+| `pull_requests.merge.mode` | `merge`, `shadow` | `merge` | none (last read by release v0.442.6's dispatcher) | Whether the delegated-merge policy merges, or only records what it would do. Has no effect now; the audit warns when it is set |
+| `pull_requests.merge.check` | `none`, `always` | `always` | hub (base branch) | Whether the Hub requires a separate Jig check before it will send a dashboard merge |
+| `pull_requests.merge.method` | `merge`, `squash` | none: `merge` if the repository and its branch rules allow it, else `squash` if they allow that; if they allow neither, nothing is sent | dispatch (publisher, target base commit) | Method the publisher sends for a dashboard merge, read from `.config/jig.yaml` on the target base commit; an explicit choice that the repository or a branch rule disallows sends nothing, with no fallback (upgrade dispatchers before setting `squash` on dual-method repositories) |
+| `pull_requests.merge.identity.app_id` | positive integer | none | none (last read by release v0.442.6's dispatcher) | The dedicated GitHub App that makes the delegated merge. Has no effect now; the audit warns when it is set |
+| `pull_requests.merge.identity.installation_id` | positive integer | none | none (last read by release v0.442.6's dispatcher) | The App installation, which must select exactly the target repository. Has no effect now; the audit warns when it is set |
+| `pull_requests.merge.protected_paths` | list of path globs, at most 200 | none (fixed protections still apply) | hub (base branch) | Additional paths whose change needs a confirmation on a computer to merge from the dashboard and is never offered **Merge when ready**; does not affect publishing |
+| `pull_requests.merge.when_ready` | boolean | `false` | hub (base branch) | Allows a person's **Merge when ready** switch in the dashboard; the switch is never offered when the pull request touches protected paths |
+| `pull_requests.merge.classes` | ordered list | none | none (last read by release v0.442.6's dispatcher) | The classes of pull request the delegated-merge policy may merge, each with its selectors and checks. Has no effect now; the audit warns when it is set |
 
 #### Shadow mode
 
-`pull_requests.merge.mode: shadow` runs the policy against live pull requests
-and merges none.
+In release v0.442.6, `pull_requests.merge.mode: shadow` ran the delegated-merge
+policy against live pull requests and merged none. On the hosted Hub, where no
+delegated-merge policy runs, the key has no effect.
 
 ### Trusted automation
 
@@ -811,7 +827,7 @@ not resolve it either.
 | `drive.ci_repair_rounds` | whole number ≥ 0 | `2` | drive-pr | How many CI-repair passes a drive spends per head and failing check once the final CI on the converged head comes back red; `0` disables repair and diagnosis. Spending a positive budget starts one diagnosing session on the head. The repository's CI cost and flake posture, so every host that drives it spends the same. `DRIVE_PR_CI_REPAIR_ROUNDS` sets it for one run and wins over the file. A failed-job retry (`ci.rerun_failed_once`) and an infrastructure re-run spend none of it |
 | `drive.pass_model` | one word: a model id, a Claude Code alias, or a complexity tier (`simple`, `standard`, `complex`; `execution` and `strategic` read as `standard` and `complex`) | `sonnet`, the Sonnet family alias | drive-pr, do-item | The model each pass of a drive runs on: the arm command both skills build carries it as `claude --model <model> -p …`, and `drive.ts` adds it after `claude` to a pass command that names no model of its own. A tier resolves through the same tier-to-model table as the implementer's route (`routing.models`, row `claude-code`). The pass command's own `--model` takes precedence over this setting and is kept as written. The explicit `--pass-model` flag overrides the command for one drive. A compatible subscription Claude Code client receives the catalog model ID for Jig's own defaults (`claude-sonnet-5-5` for `sonnet`): the `claude` executable the pass starts names a supported release in its path or its `--version`. An alias-only launcher keeps the alias, as does a client whose environment or account or checkout settings map a model (`ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_*_MODEL`), so the mapping still applies. A model ID pinned in the command passes as written, and a provider account's pin or custom endpoint keeps its spelling. Claude Code's Agent tool and subagent roles keep family aliases. In a drive the dispatcher starts, a tier resolves through the `rearm` row of `routing.stages` first, whose `claude-code.standard` cell is also the model when this field is not set. The driver log and the `drives.ts` listing name the model. A configured `ci_repair` role selects the model for automated CI repair passes unless the drive was started with `--pass-model` or its pass command already pins a model on a provider account whose harness cannot qualify models by provider (Claude Code, Codex). This also applies to a Claude Code command with a model whose custom endpoint or provider switch (`ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_*`) is set in the environment or in the `env` of the account's or the checkout's Claude Code settings. A pass with a declared context window keeps its original model argument when the role matches, and refuses a different CI-repair model. The setting is Claude Code's; `--pass-model` also overrides a Codex pass and resolves tiers through `routing.models.codex`. Without that flag, a Codex pass runs on its own `-m`, else the standard tier of `routing.models.codex` (by default `terra`, given as `gpt-6.1-terra`), and any other pass command chooses its own model. A value must not start with a dash or contain whitespace, commas, semicolons, equals signs or NUL; otherwise the drive stops |
 | `drive.pass_args` | list of words, each a string without spaces, such as `[--permission-mode, bypassPermissions]`. Only the host's user file or one run's environment sets it | `[]`: the pass command carries no extra arguments | drive-pr, do-item, dispatch | Extra arguments for a Claude Code pass command on this host: the arm command both skills build carries them before `-p` (`claude --model <model> <words> -p …`), and `drive.ts` adds them before `-p` to a pass command that carries no arguments of its own, as the dispatcher's wrapper does to a follow-up's headless pass. A command that carries its own (the arm command, or a re-arm or takeover command a stopped drive printed) is kept as written. The `--pass-args "<words>"` flag of `drive.ts` and of `arm-drive.ts` overrides it for one drive: one value, split on spaces, and empty for none. The driver log and the `drives.ts` listing name the [permission mode](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) each pass runs in (`inherited` when the command sets none: Claude Code's own settings decide). A headless Claude pass can commit only where its approval source allows it: a permission mode `drive.pass_args` names, or an allow rule of Claude Code's own settings (`--allowedTools`, `permissions.allow`). Where nothing allows the commit, a conflict re-drive stops with [`PR_CONFLICTING`](protocol/drive-exits.md) again at the same change and the dispatcher notifies a person. A repository's file that sets it, an empty list included, stops the drive with an error naming the field; [a host's opt-in](#a-hosts-opt-in-to-bypass) says why, and what the setting risks. It cannot hold `--model` (set `drive.pass_model`) or `-p`/`--print` (the drive writes the prompt), and it cannot end in an option that needs a value, such as `--permission-mode`, since the drive's `-p` would be read as that value; `--pass-args` follows the same rules. A Codex pass takes `drive.codex_pass_args` instead; a pass command of any other tool ignores both fields, and the driver log says so. A value that is not a list of words stops the drive with a message naming the field |
-| `drive.codex_pass_args` | list of words, each a string without spaces, such as `[--dangerously-bypass-hook-trust]`. Only the host's user file or one run's environment sets it | `[]`: a Codex pass command carries no extra arguments | drive-pr, do-item, dispatch | Extra arguments for a Codex pass command on this host, after `codex exec` (after `--dangerously-bypass-approvals-and-sandbox` when `drive.codex_bypass` adds it) and before the prompt. An arm from a Codex session writes them into the pass command; `drive.ts` adds them to a Codex pass command that carries no arguments of its own (`codex exec`, its `-m`, the bypass and the prompt) and keeps one that carries its own as written, so a re-arm or takeover command a stopped drive printed runs the arguments it shows; words the command already carries are not added twice. The dispatcher reads it with `drive.codex_bypass`, and the launch record keeps what the run read, so the drive, follow-up, pickup or steward pass it launches on a Codex account carries those words. There is no flag for one drive: `--pass-args` is Claude Code's, and its empty value means no extra arguments for either. A repository's file that sets it, an empty list included, stops the drive with an error naming the field ([a host's opt-in](#a-hosts-opt-in-to-bypass)). It cannot hold `-m`/`--model` or `-c model=…` (`routing.models.codex` sets the model), `--dangerously-bypass-approvals-and-sandbox` (`drive.codex_bypass` adds it), `-i`/`--image` (it would read the prompt as an image), `-` or `--`, or a word that is neither an option nor an option's value, which Codex would read as the prompt or a subcommand such as `exec`; and it cannot end in an option that needs a value, such as `--sandbox`, since the prompt would be read as that value. A value that is not such a list stops the drive, fails an arm from a Codex session and keeps the dispatcher from admitting a Codex account, naming the field |
+| `drive.codex_pass_args` | list of words, each a string without spaces, such as `[--dangerously-bypass-hook-trust]`. Only the host's user file or one run's environment sets it | `[]`: a Codex pass command carries no extra arguments | drive-pr, do-item, dispatch | Extra arguments for a Codex pass command on this host, after `codex exec` (after `--dangerously-bypass-approvals-and-sandbox` when `drive.codex_bypass` adds it) and before the prompt. An arm from a Codex session writes them into the pass command; `drive.ts` adds them to a Codex pass command that carries no arguments of its own (`codex exec`, its `-m`, the bypass and the prompt) and keeps one that carries its own as written, so a re-arm or takeover command a stopped drive printed runs the arguments it shows; words the command already carries are not added twice. The dispatcher reads it with `drive.codex_bypass`, and the launch record keeps what the run read, so the drive, follow-up, pickup or steward pass it launches on a Codex account carries those words. There is no flag for one drive: `--pass-args` is Claude Code's, and its empty value means no extra arguments for either. A repository's file that sets it, an empty list included, stops the drive with an error naming the field ([a host's opt-in](#a-hosts-opt-in-to-bypass)). It cannot hold `-m`/`--model` or `-c model=…` (`routing.models.codex` sets the model), `--dangerously-bypass-approvals-and-sandbox` (`drive.codex_bypass` adds it), `-i`/`--image` (it would read the prompt as an image), `-` or `--`, or a word that is neither an option nor an option's value, which Codex would read as the prompt or a subcommand such as `exec`; and it cannot end in an option that needs a value, such as `--sandbox` or `--service-tier`, since the prompt would be read as that value. The value-taking options are those Codex 0.180.0 lists on `codex exec`; the check reads a static list without a Codex version, so it accepts the options newer releases added rather than refusing them by version: `--effort` needs Codex 0.180.0 or later, since 0.159.0 to 0.179.0 refuse it. A value that is not such a list stops the drive, fails an arm from a Codex session and keeps the dispatcher from admitting a Codex account, naming the field |
 | `drive.codex_bypass` | `true`, `false`. Only the host's user file or one run's environment sets it | `false`: a Codex pass carries no bypass, and Codex's own configuration decides | drive-pr, do-item, dispatch | Whether a Codex pass on this host runs with `--dangerously-bypass-approvals-and-sandbox`, which means no sandbox and no approvals. An arm from a Codex session writes it into the pass command. The dispatcher admits a Codex account only where it is `true`, for any launch, and says why on every run where it is not ([the machine's dispatch file](#the-machines-dispatch-file)); the launch record keeps what the run judged, so the launched pass does what was admitted. `drive.ts` adds no bypass to a Codex pass command, so one armed without the setting still starts and its driver log says `inherited`. A repository's file that sets it stops the drive with an error naming the field ([a host's opt-in](#a-hosts-opt-in-to-bypass)). A value that is neither `true` nor `false` fails an arm from a Codex session and keeps the dispatcher from admitting a Codex account, naming the field |
 | `drive.escape_baseline_doc` | path, relative to the root | `docs/review-loop-baseline.md` | drive-pr | Document recording the human-judged defect-escape baseline that the loop-cost reports compare against |
 
@@ -834,7 +850,8 @@ drive:
 **What you accept.** With bypass on, a pass can do anything this host's
 account can: use every credential it holds, push wherever those credentials
 may push, change any other checkout on the machine, and call anything the
-network lets it reach. So opt in after checking what that account reaches.
+network lets it reach. So opt in after checking what that account reaches:
+[`jig doctor` reports it](#what-a-pass-can-reach-from-this-host).
 Claude Code's `bypassPermissions` still honours explicit ask rules, tools that
 need a person and the checks before removing critical paths; Codex's flag runs
 with no sandbox and no approvals at all. The drive's command hook refuses
@@ -882,6 +899,50 @@ chose. As of Claude Code 2.1.311, in a directory it has not been told to trust,
 hooks there run and a `permissions.defaultMode` of `acceptEdits` applies, while
 `bypassPermissions` there and allow rules do not. Treat a drive of a pull request
 you do not trust as running that pull request's code on this host.
+
+### What a pass can reach from this host
+
+`jig doctor` probes what the pass of a standalone drive could reach if the
+drive were started from the same shell, for each recorded tool a drive has a
+pass for. Three checks per tool, `pass:<tool>:places`, `:network` and
+`:environment`, say what is:
+
+- **reachable** (a warning): a private place in the home directory opens for
+  reading (the tool's own folder, with its sign-in, among them), a connection to an address outside opens, or a variable named like
+  a credential is set;
+- **denied**: the probe itself was refused, or, on Linux, the pass has no
+  network interface but loopback. For the network this speaks of a direct connection
+  to that one address, not of others or of a relay inside the confinement;
+- **could not be tested**: the probe had no answer, a folder cannot be listed
+  but may still give a file by name, a place, or a folder a link to it leads through, is closed only by a mode that this
+  account owns and can change, a variable names a proxy where no direct
+  connection opens, or the tool's own configuration can put a
+  sandbox around a pass's commands (Codex without `drive.codex_bypass`), which
+  the doctor cannot look into.
+
+For Codex, the places and network checks report an account-reachable target as
+reachable by a pass only when `drive.codex_bypass: true` and
+`drive.codex_pass_args` is empty. With any `drive.codex_pass_args`, these
+targets are reported as "could not be tested" because the doctor has not tried
+the arguments against Codex. The environment check warns when a variable named
+like a credential is set, regardless of either setting.
+
+To ask about the network, each run opens one connection to `1.1.1.1`, port 443,
+sends nothing and closes it. With `jig doctor --offline`, Jig opens no
+connection of its own and asks Claude Code not to; the network check
+then says "could not be tested (switched off)", never "denied". Without it,
+Claude Code can go online when the doctor has it list its plugins.
+
+A place that does not exist is listed as not there. The list of places is
+fixed: a tool's folder moved by a variable such as `CODEX_HOME` is not on it.
+The doctor opens a place and closes it unread, and prints names, never a value. The report changes no exit code and
+stops no drive. It is probed on Linux and macOS and skipped elsewhere.
+
+It says what the operating system lets the pass do. Claude Code's permission
+rules can still refuse a single call, but a command they allow runs with the
+whole account's reach; a sandbox set in Claude Code's own settings is not
+looked at. A drive the dispatcher's service starts has that service's
+environment, not this shell's.
 
 ## `autonomy`
 
@@ -1050,18 +1111,14 @@ everything that acts for a person on the personal key:
 
 | Operation | Credential |
 |-----------|------------|
-| Queue and pool reads, the assigned lane, issues and their children, parents and relations, assignment and state history (with the standing in the configured team of the person who made each change), comments and attachments read, labels, states, projects and fields | the application token |
-| The user the key acts as (`viewer`), a claim's read-back of its own assignment, a person looked up for an assignment, a person's standing in the team asked on its own | the personal key |
+| Queue and pool reads, the assigned lane, issues and their children, parents and relations, comments and attachments read, labels, states, projects and fields | the application token |
+| The user the key acts as (`viewer`), a claim's read-back of its own assignment, a person looked up for an assignment, team membership, assignment and state history | the personal key |
 | Every write: claims, starts and assignment changes, comments, issues created or updated, relations, attachments | the personal key |
 
-Every operation the adapter sends is named in one map
-(`shared/tracker/linear-credential-routes.ts`), which a
-test holds to the adapter's documents, so a new operation must choose its
-credential; one it does not name goes on the personal key. The history
-reads judge whether the person who assigned an issue or moved its state is a
-member or a guest of the configured team on the application token. That
-answer is the same on either credential, since the configured team is read
-on the application only when the application can see it.
+Every operation the adapter sends has a credential in its routing table.
+An operation outside the table uses the personal key. Assignment and state
+history use the personal key to read the team membership of the person who
+made the change.
 
 - **The token.** It is asked for with scope `read`, lasts about 30 days and
   comes with no refresh token. It is kept for the host in
@@ -1073,19 +1130,19 @@ on the application only when the application can see it.
   see; never the client id or secret. A new token is obtained once less
   than a day of its lifetime is left (a tenth of the lifetime when that is
   shorter), under a machine-local lock, so processes that need one at once
-  ask Linear once.
-- **When the token cannot be used.** A token Linear refuses (HTTP 401, or
-  an authentication error) is replaced once and the read sent once more. A
-  token request that fails, a reference the credential command cannot
-  resolve, a `$JIG_HOME/linear-app/` that cannot be locked or written, or a
-  second refusal sends that read on the personal key, and the process says
-  so on standard error once per reason, never naming the secret, and sends
-  its application reads on the personal key for five minutes before it
-  asks again. A process that waits for another to obtain the token, past
-  its wait, sends that one read on the personal key and asks again on its
-  next. A cache that cannot be written never fails a read. A spent application limit
-  fails the read as a spent personal key does; its reads never move onto
-  the person's limit.
+  ask Linear once. Callers in a process share an in-flight renewal. Cancelling
+  a caller ends its wait, and any remaining callers still get the answer.
+- **When the token cannot be used.** A token Linear refuses (HTTP 401 or
+  an authentication error) is replaced once, and the read is tried again.
+  If Linear refuses the replacement, the token request fails, a credential
+  reference cannot be resolved, or the cache lock cannot be created, the
+  process logs the reason once and uses the personal key for application
+  reads for five minutes. The OAuth endpoint has its own outage hold, so the
+  fallback can still reach the GraphQL API. If another process holds the
+  cache lock past its wait, the one read uses the personal key and the next
+  can try again. A token fetched successfully stays usable in the process
+  even if it cannot be saved to disk. A spent application allowance fails
+  the read on that credential.
 - **A changed application.** The cache is keyed by the reference to the
   client id, so pointing that reference at another application's id leaves
   the old token in use until it expires; the team records are dropped when
@@ -1094,7 +1151,8 @@ on the application only when the application can see it.
 - **Private teams.** An application sees public teams only. Before its
   first read, the adapter asks on the application token whether it can see
   `issue_tracker.team`, keeps the answer in the cache and asks again after a
-  day. A team it cannot see is read through the personal key, said once
+  day. Concurrent reads share the probe while their callers are still waiting.
+  A team it cannot see is read through the personal key, said once
   when the answer is new or changes, not on every tick: a private team
   needs the personal key. A read of one issue of a team the application
   cannot see, reached from the configured one, answers it "not found" (or
@@ -1126,6 +1184,23 @@ A section named `do_issue` (the skill's former name) is refused, not ignored:
 `do-item` stops and asks for it to be renamed `do_item` (the fields are the
 same), rather than running without the repository's routing and gates.
 
+A claim reads its policy from the default branch or the reviewed base the item
+is routed to. It takes the policy remote from Git metadata. In a clone with
+several remotes, set `jig.policyRemote` in local Git configuration to the
+trusted remote's name. Claims and `tracker start` use the address Git fetches
+from for that remote (`url.*.insteadOf` applied), to derive the GitHub Issues repository when
+`issue_tracker.github.repository` is absent. `tracker start` refreshes its
+dispatch settings from that remote’s default branch. A claim refuses when no default
+branch can be read, and when one of these `issue_tracker` settings differs in
+the working tree from the branch the policy is read from, or from the default
+branch when its `pull_requests.base_rules` route the item: `adapter`, `team`,
+`states`, `labels.epic`, `labels.epic_types`, `github.repository`, `github.states_from`, `github.project`,
+`github.status_field`, `github.priority_labels` (or the labels
+`facets.priority` names), `jira.site`, `jira.api_base`, `jira.states_by_type`,
+`jira.resolutions`, `jira.field_labels` and `jira.link_types`. On GitHub, a
+claim also refuses a key that names an issue of another repository than the
+one these settings give.
+
 | Field | Type | When absent | Read by | What it does |
 |-------|------|-------------|---------|--------------|
 | `do_item.agents.default` | agent name | `general-purpose` | do-item | Agent that implements an issue no rule routes |
@@ -1137,11 +1212,11 @@ same), rather than running without the repository's routing and gates.
 | `do_item.scouts` | map from agent to a list of scouts | none | do-item | Scouts that run before each agent. The key is the **agent**, not a label |
 | `do_item.gates` | list of `{labels, paths, skill}` | none | do-item | Review skills that must approve a change before it is pushed. Each entry's `labels` and `paths` are a rule; every gate whose rule matches the issue or its change applies, as [rule matchers](protocol/rule-matchers.md) say. `do-item determine_agent` prints the gates that apply, and those only the change's paths could, under `gates` |
 | `do_item.guidance` | list of `{labels, paths, skills, notes}` | none | do-item | Implementation guidance: skills and notes the implementing agent is given. Each entry's `labels` and `paths` are a rule; every entry whose rule matches applies, as [rule matchers](protocol/rule-matchers.md) say. Each entry names labels or paths, and skills or notes. `do-item determine_agent` prints the union of the matching entries and of the matched change areas' `implementation` blocks and own `notes`, in entry order and then catalog order, and do-item's delegation prompt lists them under `## Implementation guidance`. An area is matched by a label `do_item.agents.codearea_areas` maps to it, one of its `tracker.labels`, or a path its globs claim among those `--paths` names. Separate from `do_item.gates`, which it never replaces; a label may appear in both. Guidance every item needs belongs in the repository's own agent instructions. A skill that resolves to nothing installed (the repository's `.claude/skills` or `.agents/skills`, the user's skills, this plugin's, or another plugin's as `<plugin>:<skill>`) is named in do-item's status message, and the audit refuses it |
-| `do_item.execution_plan_block` | name | `execution-plan-v1` | do-item, dispatch | Name of the fenced block in an epic's description that holds its machine-readable execution plan. A claim never reads the plan block. `main`'s dispatcher reads the name from the default branch, for its queue and its launch checks, so changing it in a working tree does not change what the dispatcher selects until the change merges; the other readers of the plan use the working tree's value |
-| `do_item.arm_drive` | `auto`, `tab`, `background`, `print` | `auto` | do-item, drive-pr | How `/jig:do-item`'s § Arm the drive and `/jig:drive-pr`'s § Arm start the drive (both through drive-pr's `arm-drive.ts`). `auto`: in a terminal tab of the pull request's workspace where the session can open one (in an [Orca](https://www.onorca.dev) workspace on a macOS or Linux host), and with the session's background execution elsewhere, falling back to the background, and saying why, when Orca refuses the tab or the tab's drive is not listed in time. `tab`: a terminal tab, or a reported failure. `background`: the session's background execution. `print`: the command only, for a person to run. The tab is a fresh login shell of the user's, so `bun`, the agent's command (`claude` or `codex`) and the account or profile come from it, not from the session. The tab closes when the drive ends with nothing for a person, and stays open after a park or a failure until the pull request is armed again. A Windows host opens no tab, since Orca's tab there can run `cmd.exe` or PowerShell and the drive's command is quoted for a POSIX shell: `auto` arms in the background, and `tab` fails. The drive's pass command is the one of the agent tool the session runs in: a Codex session arms Codex's pass command in a tab or through its managed background command tool. Without that tool, the caller prints the command and reports the limitation; when the host ends children with the session, keep it alive until the drive ends or use an external terminal. A session of any other tool prints Claude Code's command whatever the setting, and so does a human checkpoint the run has no clearance for. On `main`'s release, a pass `jig dispatch` started runs with background tasks off and cannot spawn: where the setting leads to the background, it starts no drive, records its result with the pull request and reports the unstarted command, and the dispatcher drives a completed pickup through its ordinary admission checks; `dispatch.adopt` and the `drive` label are that dispatcher's background fallback, subject to `dispatch.labels.only_labeled`. On this line an arm starts the drive in the session (`spawn`) or prints the command (`print`) for a person, and an unstarted drive waits on that session or person |
+| `do_item.execution_plan_block` | name | `execution-plan-v1` | do-item, dispatch | Name of the fenced block in an epic's description that holds its machine-readable execution plan. A claim never reads the plan block. The retired standalone dispatcher (`v0.442.5`) read the name from the default branch, for its queue and its launch checks, so changing it in a working tree did not change what it selected until the change merged; on `main`, the readers of the plan use the working tree's value |
+| `do_item.arm_drive` | `auto`, `tab`, `background`, `print` | `auto` | do-item, drive-pr | How `/jig:do-item`'s § Arm the drive and `/jig:drive-pr`'s § Arm start the drive (both through drive-pr's `arm-drive.ts`). `auto`: in a terminal tab of the pull request's workspace where the session can open one (in an [Orca](https://www.onorca.dev) workspace on a macOS or Linux host), and in the background elsewhere or when Orca refuses the tab or the tab's drive is not listed in time. `tab`: a terminal tab, or a reported failure. `background`: a detached drive for a pickup, or the agent's background command tool when arming by hand without `--detach`. `print`: the command only, for a person to run. The tab is a fresh login shell of the user's, so `bun`, the agent's command (`claude` or `codex`) and the account or profile come from it, not from the session. The tab closes when the drive ends with nothing for a person, and stays open after a park or a failure until the pull request is armed again. A Windows host opens no tab, since Orca's tab there can run `cmd.exe` or PowerShell and the drive's command is quoted for a POSIX shell: `auto` arms in the background, and `tab` fails. The drive uses its session's agent tool for passes. A session of any other tool prints Claude Code's command whatever the setting, and so does a human checkpoint the run has no clearance for. In `v0.442.5`, a pass `jig dispatch` started ran with background tasks off and could not spawn: where the setting led to the background, it started no drive, recorded its result with the pull request and reported the unstarted command, and the dispatcher drove a completed pickup through its ordinary admission checks; `dispatch.adopt` and the `drive` label were that dispatcher's background fallback, subject to `dispatch.labels.only_labeled`. |
 | `do_item.preflight_command` | shell command | none | do-item, work-batch, dispatch | The repository's own start rules, run by every claim of an item: by do-item, by work-batch for each member, and by a dispatched pickup. The [repository commands chapter](protocol/repo-commands.md) gives its invocation, input, answer, exits and deadline. A person clears a refusal by changing the item or command; a refusal for open blockers alone, which the command tags with a second output line `kind: blockers`, a person may also start ahead of with `claim --override-blockers "<reason>"` in an interactive session (see `do_item.override_label`). The dispatcher retries after the item's `updatedAt` moves; in a batch, only refused members are held, each at its own timestamp. |
-| `do_item.claim_from` | list of canonical states | none: the claim's own restrictions apply (no `in_progress`, `pr_open` or `blocked` item) | do-item, work-batch, dispatch | The states a claim may start work from. A claim of an item in any other state, or in a tracker status that maps to no canonical state (a side state such as a blocked or reopened status with its own name), is refused: nothing is written, and `claim` exits 3 with `"why": "state"`, naming the state and the allowed ones. It applies to `/jig:do-item` and `/jig:work-batch` claims alike. Unset, a claim keeps those own restrictions and is not limited to `dispatch.states`; `/jig:audit` warns when both are set and differ. It cannot list `in_progress` or `pr_open`: an item there is already someone's. Read from the branch the item's work merges into, as `do_item.preflight_command` is: a branch cannot change it until the change merges. A known base that cannot be fetched or read refuses the claim; with no base known and an unreadable default branch, a working tree that sets it does. Repository file only |
-| `do_item.claim_marker` | `true`, `false` | `false` | do-item, work-batch, dispatch | A claim posts the claim marker on the item before it writes the item's assignee or state: a comment carrying the [tracker-claim marker](protocol/comment-markers.md#the-kinds-that-carry-markers) and its record (the attempt, the session, the host as a digest, the branch and the claimant; see [RECORDS.md](RECORDS.md)) and one line a person reads. It reads the item's markers back, and of the trusted markers posted within 10 minutes of its own the earliest wins: a claim that finds an earlier one, or cannot post or read back its own, removes its marker and refuses (exit 3, `"why": "marker"`) with nothing written to the item, and one that finds an earlier one after writing, or no longer finds its own, settles who holds the item from the chapter's outcome record each attempt posts when it ends (claimed, released or unresolved), without undoing its writes: it keeps the claim when its own marker still shows and every earlier attempt released (`"recovery": "reclaimed"`), stands down when one claimed (`"held"`, exit 4), and stands down `"unresolved"` (exit 4), leaving the item for a person, when no outcome shows within 90 seconds, its own marker is gone, or the markers cannot be read. Each attempt's outcome comment stays on the item. Set it wherever more than one host picks up from one queue: unset, claims serialize on one host only. Two claims whose read-backs each miss the other's marker can still both win. Read from the branch the item's work merges into, as `do_item.claim_from` is. Repository file only |
+| `do_item.claim_from` | list of canonical states | none: the claim's own restrictions apply (no `in_progress`, `pr_open` or `blocked` item) | do-item, work-batch, dispatch | The states a claim may start work from. A claim of an item in any other state, or in a tracker status that maps to no canonical state (a side state such as a blocked or reopened status with its own name), is refused: nothing is written, and `claim` exits 3 with `"why": "state"`, naming the state and the allowed ones. It applies to `/jig:do-item` and `/jig:work-batch` claims alike. Unset, a claim keeps those own restrictions and is not limited to `dispatch.states`; `/jig:audit` warns when both are set and differ. It cannot list `in_progress` or `pr_open`: an item there is already someone's. Read from the branch the item's work merges into, as `do_item.preflight_command` is: a branch cannot change it until the change merges. The claim refuses when the working tree's tracker settings differ from that snapshot, as this section's opening lists them. It also refuses when a known base cannot be fetched or read, or when no default branch can be read. Repository file only |
+| `do_item.claim_marker` | `true`, `false` | `false` | do-item, work-batch, dispatch | A claim posts the claim marker on the item before it writes the item's assignee or state: a comment carrying the [tracker-claim marker](protocol/comment-markers.md#the-kinds-that-carry-markers) and its record (the attempt, the session, the host as a digest, the branch and the claimant; see [RECORDS.md](RECORDS.md)) and one line a person reads. It reads the item's markers back, and of the trusted markers posted within 10 minutes of its own the earliest wins: a claim that finds an earlier one, or cannot post or read back its own, removes its marker and refuses (exit 3, `"why": "marker"`) with nothing written to the item, and one that finds an earlier one after writing, or no longer finds its own, settles who holds the item from the chapter's outcome record each attempt posts when it ends (claimed, released or unresolved), without undoing its writes: it keeps the claim when its own marker still shows and every earlier attempt released (`"recovery": "reclaimed"`), stands down when one claimed (`"held"`, exit 4), and stands down `"unresolved"` (exit 4), leaving the item for a person, when no outcome shows within 90 seconds, its own marker is gone, or the markers cannot be read. A claim whose own writes outlasted those 10 minutes stands down the same way (`"held"` or `"unresolved"`) when a later claim's marker still holds. Each attempt's outcome comment stays on the item. Set it wherever more than one host picks up from one queue: unset, claims serialize on one host only. Two claims whose read-backs each miss the other's marker can still both win. Read from the branch the item's work merges into, as `do_item.claim_from` is. Repository file only |
 | `do_item.override_label` | label | none: no label | do-item | The label a claim adds when a person starts the item ahead of its open blockers. A claim without `--work-batch` refuses an item with an open `blocked_by` relation, or one whose blocker cannot be read (exit 3, `"why": "blockers"`, nothing written, the blockers and the consequence in its JSON), in a dispatched session as in an interactive one; a person who decides to start it anyway claims again with `--override-blockers "<reason>"`, which only an interactive session takes (never with `JIG_LAUNCH` set or `--work-batch`). That clears the blocker refusal and a preflight refusal tagged `kind: blockers`, nothing else. Before it writes, the claim prints the open blockers and the consequence; once it lands, Jig tries to post an attempt-marked comment with the claim identity, reason and blocker keys as literal text, including blocker metadata where the adapter verifies shared visibility. The claim stands if the comment fails, and the result reports the failure or an indeterminate write. With `do_item.claim_marker`, the marker records the identity, reason, blocker keys, visible states and `preflight: "blockers"` if such a refusal was cleared. The claim's JSON prints its override details and Jig adds this label where it is set. Jig never removes the label and never creates it: a label the repository does not have is reported and the claim stands. Read from the branch the item's work merges into, as `do_item.claim_from` is. Repository file only |
 | `do_item.post_merge_state` | `done`, `ops_pending`, `in_review` | `done` | do-item, work-batch, followup | The last state the post-merge rule moves a merged item to, for a team whose `done` means merged and verified by someone else. It applies wherever the rule applies: a standalone item, each sub-issue, an epic's roll-up (a parent whose children are all done is capped there), `/jig:work-batch after-merge`, and the post-merge follow-up. An item carrying the manual-operations label still parks at `ops_pending`. A value other than `done` needs `pull_requests.issue_link: refs`, since with `closes` the forge closes the item on merge whatever the skills do; the configuration reader refuses any other combination before a claim writes. A post-merge move to `done` (`do-item tracker transition <key> done --post-merge`) is then refused; a person's own `do-item tracker transition` without the flag still works |
 | `do_item.post_merge_closer` | text | A sentence saying a person closes the item | do-item, work-batch, followup | Who closes an item the post-merge rule leaves short of `done` (a role such as "the release lead"), for the closing comment. Checked whenever the section is read (a blank value is refused even under `done`), and used when `do_item.post_merge_state` is not `done` or when an item carrying the manual-operations label remains in `ops_pending` |
@@ -1292,6 +1367,7 @@ the pass itself keeps the agent's own
 |-------|------|-------------|---------|--------------|
 | `routing.complex_flags` | list of labels | `[has-migration, api-change, dpa-relevant]`, the sensitivity names `decide` uses | do-item | Labels that make an item `complex` at any type and size, matched as [rule matchers](protocol/rule-matchers.md) say: one the item carries, or one an area it seeds (through `do_item.agents.codearea_areas`, and their `impliedBy` closure) declares under `tracker.flags`. `[]` turns the rule off. A catalog that is declared and cannot be read is taken to carry one. To force the complex tier without a sensitivity, name a flag whose only meaning is that — one that fires no review, gate or promotion block and is outside the applicable `routing.raise.flags` (or a catalog area's `tracker.flags` where `routing.raise.flags` is `catalog`) — and list it here; the route record names it as the reason for the tier where it is the first matching entry in this list |
 | `routing.types` | map from a work type to `{tier, effort}` | The table below | do-item | Each type's effort (`low`, `medium`, `high`, `max`), and a tier (`simple`, `standard`, `complex`) that replaces the [complexity table](#the-complexity-table)'s for that type; a complex flag still sets `complex`. An entry overrides single fields and keeps the rest of the row; a type outside the default list must set both. `execution` and `strategic`, the tier names of earlier releases, read as `standard` and `complex`. Refused: an entry for a type outside `issue_tracker.types`, an entry for `unknown`, and a value outside the lists |
+| `routing.pickup_tiers_by_size` | map from `xs`, `s`, `m`, `l` or `xl` to `simple`, `standard` or `complex` | The type override or the table below | do-item, dispatch | Sets the pickup tier for a known type and a matching issue size. For an issue tracker with an Effort size field, `{xs: simple, s: simple}` makes those sizes simple for known types without an explicit tier. Unlisted, missing and unrecognized sizes use the existing type and table rules. Complex flags still force `complex`. Hosted pickups read these rules and their tracker facets from the offered base commit |
 | `routing.raise.flags` | list of labels, or `catalog` | `catalog`: every flag the catalog's areas declare under `tracker.flags` | do-item | Flag labels that move the effort up one step, matched as [rule matchers](protocol/rule-matchers.md) say |
 | `routing.raise.sizes` | list of sizes | The known sizes (the size facet's values where the label taxonomy has a size group, with `work_batch.sizes`, else `issue_tracker.labels.batch_sizes`, and `review.taxonomy.sizes`) outside `issue_tracker.labels.batch_sizes`; `[large]` where that leaves none | do-item | Sizes that move the effort up one step, matched as [rule matchers](protocol/rule-matchers.md) say: against the item's size facet where the repository has one, else against its labels. A batchable size never raises by default |
 | `routing.raise.reviews` | `true` or `false` | `true` | do-item | Whether an area with a mandatory review (`review.skills` naming a skill) among the areas the item's labels reach through `do_item.agents.codearea_areas`, and every area their `impliedBy` closure adds, moves the effort up one step |
@@ -1300,7 +1376,7 @@ the pass itself keeps the agent's own
 | `routing.family_tiers` | the same shape as `routing.model_tiers` | none | do-item, drive-pr, dispatch | The older spelling of `routing.model_tiers`; its entries are read as that key's, and a configuration that sets only this one keeps its tier classification, but each selected model must now meet the [operand rule](#the-open-model-vocabulary), so a selection that starts with a dash or holds a control character is refused. One model declared under both keys with different tiers is refused |
 | `routing.stages` | map from a stage (`pickup`, `rearm`, `followup`, `steward`, `work_batch`) to `{models: {<runtime>: {simple, standard, complex}}}`, each cell a model as in `routing.models` | none: the `pickup` stage runs on the `routing.models` row, and the `followup` and `steward` passes on its `standard` cell; a Claude Code drive pass (`rearm`) with no `--pass-model`, no `--model` on its pass command and no `drive.pass_model` reads only its own stage's standard cell and otherwise keeps `sonnet`, never `routing.models`. Work-batch keeps its current model selection until a `work_batch` row is set | do-item, drive-pr, dispatch, review, work-batch | One launch stage's model for a tier, in place of the all-stages cell. A cell a stage leaves out falls through to `routing.models` for a tier a route or setting names, except that a Claude Code drive pass with no `drive.pass_model` reads only its own stage's cell and otherwise keeps `sonnet`. The checks of `routing.models` apply to a stage's cells beside the row they replace. A `drive` row is the `rearm` stage's under a configuration-only name, read and stored as `rearm`; a mapping that names both `drive` and `rearm`, in one file or once the layers merge, is refused, naming `routing.stages`. [Where each stage reads its row](#the-open-model-vocabulary) says which pass reads which cell |
 | `routing.subagents` | map from a role (`scout`, `review_standard`, `review_high_risk`, `ci_repair`) to a map from runtime to a complexity tier (`simple`, `standard`, `complex`) or model identifier | Each role preserves the caller's existing model selection when it has no entry for the runtime | do-item, drive-pr, review, work-batch | Selects a model for a field the delegated agent leaves open. A tier uses the current stage's cell, then `routing.models`, then the runtime default. A model identifier uses the same vocabulary and classification rules as the stage table. The `scout` role may also select a Scout family for read-only work. A drive pass on a provider account keeps the model its own pass command names when the harness cannot name a model on that provider (Claude Code, Codex): the `ci_repair` role never replaces it there, so CI repair runs on that model rather than a subscription-oriented alias. A Claude Code pass with an explicit command model also keeps that model when a custom endpoint or provider switch is set in the environment or in the account's or the checkout's Claude Code settings. A harness that names a model on a provider (OpenCode) refuses a role naming another provider and replaces the model with its own |
-| `routing.efforts` | map from a runtime to a map from an effort to the runtime's name for it | Each effort as written | do-item, dispatch | Where a runtime spells an effort differently. A dispatched Codex session takes its effort as Codex's `model_reasoning_effort` |
+| `routing.efforts` | map from a runtime to a map from an effort to the runtime's name for it | Each effort as written | do-item, dispatch | Where a runtime spells an effort differently. A headless Codex launch takes its effort as `codex exec --effort <effort>` when its Codex is known to be 0.180.0 or later, the release that added the flag and deprecated the override; a headless pass whose caller names no Codex version reads the executable's `--version` (except on Windows). On an older or unidentified release, and in an interactive session (whose `codex` refuses `--effort`), it takes `-c model_reasoning_effort="<effort>"`. An isolated launch sends `max` as `xhigh` |
 
 The families each runtime knows, with the tier
 [M0's mappings](https://github.com/jig-harness/jig/blob/main/modules/M0-instruction-architecture/mappings.md)
@@ -1929,7 +2005,7 @@ issues may be batched.
 | `decide.architect_agent` | agent name | A briefed general-purpose subagent | decide | The subagent that rules on a dilemma; a name the agent tool does not know falls back to the default |
 | `decide.escalation_labels` | list of labels | none | decide | Labels added beside `issue_tracker.labels.hitl` and its facets when a call is escalated |
 | `explain.figure_build_command` | shell command; the figure's stem is appended | none: explainers have no figures | explain | Builds one explainer figure. The [repository commands chapter](protocol/repo-commands.md) gives its invocation, input, answer, exits and deadline. |
-| `plan_epic.ops_check_command` | command line, or a list of words | none: the planner never closes a child waiting on an operator step, and a merged issue's label and checklist decide | plan-epic, do-item, work-batch, followup, dispatch | Says whether the operator step a child is waiting on (its state is `ops_pending`) is complete, and whether a merged issue may close. It runs without a shell, with the issue's key as its one argument, for at most 60 seconds, and prints one JSON line, `{"complete": true, "evidence": "<text>"}`. Only `complete: true` with evidence lets the planner propose the child's closure, as a row that needs approval; `false`, an empty or malformed line, a non-zero exit or a timeout keeps the child open and is reported. For a proposed post-merge close, the Hub's follow-up and `do-item tracker transition <KEY> done --post-merge` ask it too. A complete answer with evidence permits the close, whatever the label and checklist say. If the check refuses the close, the issue waits in `ops_pending`. Follow-up can park an issue directly when the agent already found an owed step. The Hub's host runs the command in an isolated checkout of the managed base branch, without a network or a token, and publishes only the check's status. The [repository commands chapter](protocol/repo-commands.md) gives its invocation, input, answer, exits and deadline |
+| `plan_epic.ops_check_command` | command line, or a list of words | none: the planner never closes a child waiting on an operator step, and a merged issue's own evidence decides (its `issue_tracker.labels.manual_ops` label and operator checklist) | plan-epic, do-item, work-batch, followup, dispatch | Says whether the operator step a child is waiting on (its state is `ops_pending`) is complete, and whether a merged issue that owes a step may close. It runs without a shell, with the issue's key as its one argument, for at most 60 seconds, and prints one JSON line, `{"complete": true, "evidence": "<text>"}`. Only `complete: true` with evidence lets the planner propose the child's closure, as a row that needs approval; `false`, an empty or malformed line, a non-zero exit or a timeout keeps the child open and is reported. For a proposed post-merge close, the Hub's follow-up, its pre-handover check, and `do-item tracker transition <KEY> done --post-merge` (used by `do-item`, `followup` and `work-batch`) ask it only when the issue's own evidence shows a step is owed: the `issue_tracker.labels.manual_ops` label, an unticked `Operator Checklist` or `Manual Steps` box, or labels or a description the tracker did not show. An issue that owes no such step closes without asking the check. Where a step is owed, a complete answer with evidence permits the close, whatever the label and checklist say; `false`, an empty or malformed answer, a non-zero exit or a timeout keeps the issue open and it waits in `ops_pending`. Follow-up can park an issue directly when the agent already found an owed step. The Hub's host runs the command in an isolated checkout of the managed base branch, without a network or a token, and publishes only the check's status. The [repository commands chapter](protocol/repo-commands.md) gives its invocation, input, answer, exits and deadline |
 | `plan_epic.max_plan_age_days` | number of days, 0 or more | `30` | plan-epic | The age after which `lint` and `sweep` call a plan whose structure still matches the tracker old (`plan-aged`), so its comments and scope get another look; the command's `--maxPlanAgeDays` overrides it for one run |
 | `plan_epic.scope.candidates` | `propose`, `report` | `propose` | plan-epic | What the planner does with a not-started child its epic's designed scope may not need ([ADR-0031](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)): `propose` accepts a `moves` entry in `plan.json` for it, as an approval row; `report` only lists it, for a team whose epics do not yet state a goal. No setting turns off a person's approval of a move |
 | `plan_epic.scope.destination` | `follow_up_epic`, `backlog` | `follow_up_epic` | plan-epic | Where a moved child goes: a follow-up epic (a new one, or an open one), linked to the original with the tracker's `related` relation and never its child, or the backlog with no parent |
@@ -2074,11 +2150,12 @@ use the admission check for the limit to apply across test runs.
 filesystem containing Jig's state directory and any admission token that
 blocks collection and that gc cannot prove its holder gone. An
 [inode](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) is a
-filesystem record needed for each file or directory. An over-limit registry,
-less than 10% free inodes or an unprovable admission token fails its check and
-raises a host need in the dispatch dashboard of `main`'s release. The inode check is skipped when the filesystem does not report an
-inode count. A scheduled collector that can only report an over-limit registry
-exits with a failure receipt.
+filesystem record needed for each file or directory. A registry at or over
+its limit, less than 10% free inodes or an unprovable admission token fails its
+check and raises a host need in the dispatch dashboard of the `v0.442.5`
+release. The inode check is skipped when the filesystem does not report an
+inode count. A scheduled collector that can only report a registry at or over
+its limit exits with a failure receipt.
 
 The `worktrees` kind bounds each pull request lookup with
 [`GH_CALL_TIMEOUT`](#gh-call-timeout), including lookups by branch, recorded
@@ -2127,14 +2204,15 @@ the standalone harness's resource collection README.
 
 ## `dispatch`
 
-The dispatcher (`jig dispatch`) runs from `main`'s release until the hosted
-hub's cutover; this line has no dispatcher. Its behaviour, commands,
-installation and state are documented in
-[`main`'s copy of this page](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#dispatch).
-The keys below stay in `.config/jig.yaml`: `main`'s dispatcher reads them from
-the repository's default branch, and the audit's configuration check and the
-local skills (`do-item`, `drive-pr`, `work-batch`) read some of them. Each row
-says only what the key is.
+The standalone dispatcher (`jig dispatch`) belonged to the released plugin,
+last in release `v0.442.6`, and left `main` when the hosted Hub merged; its
+behaviour, commands, installation and state are documented in
+[the `v0.442.6` copy of this page](https://github.com/jig-harness/jig/blob/v0.442.6/plugin/CONFIGURATION.md#dispatch).
+The keys below stay in `.config/jig.yaml`: the hosted Hub and the host
+dispatcher read the ones they act on from the repository's default branch,
+and the audit's configuration check and the local skills (`do-item`,
+`drive-pr`, `work-batch`) read some of them. Each row says only what the key
+is.
 
 | Field | Type | What it is |
 |-------|------|------------|
@@ -2153,7 +2231,8 @@ says only what the key is.
 | `dispatch.drive_rounds_flat` | positive integer | How many rounds without fewer unresolved threads make a drive drift (default `3`) |
 | `dispatch.pickup_within` | duration | How long a pickup may take to open a pull request (default `2h`) |
 | `dispatch.pickup_deadline` | duration | The deadline of a pickup's headless `do-item` pass (default `3h`) |
-| `dispatch.allowed_providers` | list of provider names | The model providers the repository's code and tracker text may go to; without a list, the local dispatcher uses Claude and OpenAI subscription accounts only, and a hosted Hub [restricts no provider](https://github.com/jig-harness/jig/blob/main/packages/hub/README.md#several-agents-at-once). The audit reads it |
+| `dispatch.allowed_providers` | list of provider names | The model providers the repository's code and tracker text may go to. The hosted Hub reads it from the managed base branch when it offers work, when a host claims it and before it admits the launch, and the host dispatcher applies it when it chooses a runner: an omitted or null list leaves routing unrestricted and an empty list permits no runner ([several agents at once](https://github.com/jig-harness/jig/blob/main/packages/hub/README.md#several-agents-at-once)). A procedure replay admits, without a list, only Claude and OpenAI subscription accounts (a provider account needs the list to name its provider). The audit reads it |
+| `dispatch.review_size` | map with positive integers `max_lines` and `max_files` | Review and repair work has no tier | Hosted dispatchers apply runner `tiers` to review responses and repairs when this setting is present on the repository's base branch. See [review and repair size](#review-and-repair-size) |
 | `dispatch.test_postgres.major` | PostgreSQL major version | A hosted Hub pickup needs a host that provides this major. Omit `dispatch.test_postgres` when pickups need no database. Set both fields to request a database |
 | `dispatch.test_postgres.url_env` | list of environment variable names | A hosted Hub pickup sets each variable to the same URL for its private PostgreSQL database. Give up to eight distinct names, each up to 64 characters, using `DATABASE_URL`, `DB_URL` or either with an uppercase prefix such as `TEST_DATABASE_URL` |
 | `dispatch.epic_width` | retired | Accepted and ignored |
@@ -2195,24 +2274,28 @@ write; see the [pull-request labels chapter](protocol/pr-labels.md).
 ### The machine's dispatch file
 
 What a machine dispatches, and on whose accounts, lives in
-`$JIG_HOME/dispatch.yaml` (default `~/.jig/dispatch.yaml`). `main`'s release
-also applies host-local overrides from `dispatch.local.yaml` beside it, which
-this line does not. A repository cannot set it.
-`main`'s dispatcher reads all of it; the skills here read the credential
-settings and the people the host serves, and `jig budget` reads the provider
-accounts. Behaviour and the full key list are in
-[`main`'s copy of this page](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#the-machines-dispatch-file).
+`$JIG_HOME/dispatch.yaml` (default `~/.jig/dispatch.yaml`). The retired
+standalone dispatcher (`v0.442.5`) also applied host-local overrides from
+`dispatch.local.yaml` beside it; on `main`, nothing applies that file, and
+the audit only reports one that sets worker roles as unchecked. A repository
+cannot set it.
+On `main`, the harness reads the accounts and credential settings it uses
+and the people the host serves, and the machine-file reader validates the
+worker roles; `jig budget` reads the
+provider accounts, and the audit checks the keys below. The retired
+dispatcher's behaviour and full key list are in
+[the `v0.442.5` copy of this page](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#the-machines-dispatch-file).
 
-The audit checks every key below and reports a value this line refuses; a
-command that needs the file, such as `do-item tracker start` for a served person,
-stops on it, except `jig budget`, which then leaves the provider accounts out
-without saying so (the audit shows why). A "Read by" of "validated only" means no skill or command on this
-line acts on the value: `main`'s dispatcher does.
+The audit reports a value the machine-file reader refuses; a command that
+needs the file, such as `do-item tracker start` for a served person, stops on
+it, except `jig budget`, which then leaves the provider accounts out without
+saying so (the audit shows why). A "Read by" of "validated only" means no
+skill or command reads the value for anything else.
 
 | Key | Type | Default | Read by | What it is |
 |-----|------|---------|---------|------------|
 | `repositories[]` | list of mappings | empty | validated only | A repository's `path`, the `stages` the host runs for it, `followup_since`, `owner` and `owner_release_proof` |
-| `runtime` | `orca`, `process` | `process` on Linux and macOS, `orca` elsewhere | the credential command's `PATH` (with `process.path`) | Where `main`'s dispatcher runs sessions: omit to inherit the platform default, or set `runtime: process` (also supported on x64 Windows) or `runtime: orca` explicitly |
+| `runtime` | `orca`, `process` | `process` on Linux and macOS, `orca` elsewhere | the credential command's `PATH` (with `process.path`) | Where the retired dispatcher ran sessions (release `v0.442.6`); on `main` it only decides whether `process.path` reaches the credential command: omit to inherit the platform default, or set `runtime: process` (also supported on x64 Windows) or `runtime: orca` explicitly |
 | `process.path` | absolute directories, joined as a `PATH` value | the caller's `PATH` | the credential command, under `runtime: process` | The `PATH` that sessions on the process runtime start with. The section's other keys are the dispatcher's, except that a name may not be in both `process.env_keep` and `credential_env` |
 | `credential_command` | list of words, the first a program name or an absolute path | none; required with a provider account | the Linear application's credentials (`issue_tracker.linear.app`) | The command that prints the credential for a reference, which is appended as its last word. It runs without a shell |
 | `credential_timeout` | duration | `10s` | same | How long that command may take |
@@ -2221,8 +2304,8 @@ line acts on the value: `main`'s dispatcher does.
 | `provider_profiles` | map from a new provider name to `{protocol, credential_env, allowed_hosts}` | none | validation of `base_url` | A provider that speaks another vendor's protocol: `protocol` is `anthropic-messages` or `openai-responses` |
 | `serve[]` | list of `{name, forge, tracker}` | empty | `do-item tracker start --to <identity>` | The people the host serves: `forge` is a list of logins, `tracker` a map from `github`, `linear` or `jira` to an identity |
 | `serve_defaults` | map from `linear:<team>` or `jira:<site>:<project>` (the site with its scheme, as in `jira:https://example.atlassian.net:ABC`) to a checkout path | empty | validated only | The repository that starts a served item no repository label places. The path must be listed under `repositories` |
-| `workers` | mapping, below | none | the audit, for brief profiles | The one-shot worker roles of `main`'s `jig worker` |
-| other keys | any | none | nothing on this line | The dispatcher's own settings (`interval`, `notify`, `steward`, `load`, `priorities` and the rest), which this line neither checks nor refuses. [`main`'s page](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#the-machines-dispatch-file) lists them |
+| `workers` | mapping, below | none | the machine-file reader, which validates it, and the audit, for the brief profiles in the base file | The one-shot worker roles. No command on `main` starts a worker; the `jig worker` command of the `v0.442.5` release does |
+| other keys | any | none | nothing on `main` | The retired dispatcher's own settings (`interval`, `notify`, `steward`, `load`, `priorities` and the rest), which the machine-file reader neither checks nor refuses. [`v0.442.5`](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#the-machines-dispatch-file) lists them |
 
 <a id="provider-accounts"></a>Each entry of `accounts[]` is a subscription account or, with
 `kind: provider`, a provider account. A key its kind does not take is refused.
@@ -2246,10 +2329,10 @@ line acts on the value: `main`'s dispatcher does.
 | `context_window` | provider | positive whole number of tokens | none | validated only | The default model's context window. It needs `model`, and only Claude Code takes it |
 | `models[]` | provider | list of `{id, price}` | none: any model the harness accepts | a worker role's `model`, when the file is checked | The models the account may run |
 | `models[].price` | provider | `{input, output}`, quoted US dollars per million tokens | none | validated only | What the model costs where the provider reports no cost |
-| `max_per_account` | both | whole number, `0` or more | `2` | the bounds of `stage_caps` and `reserve_for_workers` | The sessions the account may hold at once |
-| `reserve_for_workers` | both | whole number up to `max_per_account` | `0` | validated only | The slots kept free for workers |
+| `max_per_account` | both | whole number, `0` or more | `2` | the bounds of `stage_caps` and `reserve_for_workers`, while above `0` | The sessions the account may hold at once; `0` holds the account |
+| `reserve_for_workers` | both | whole number; up to `max_per_account` when that is above `0` | `0` | validated only | The slots kept free for workers |
 | `stages` | both | list of `pickup`, `rearm`, `followup`, `steward` | every stage | validated only | The stages whose sessions it takes |
-| `stage_caps` | both | map from a stage to a whole number | none | validated only | The [stage cap](https://github.com/jig-harness/jig/blob/hub-1.0/GLOSSARY.md#stage-cap) limited a stage's slots on the standalone dispatcher in `v0.442.5` |
+| `stage_caps` | both | map from a stage to a whole number | none | validated only | The [stage cap](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#stage-cap) limited a stage's slots on the standalone dispatcher in `v0.442.5` |
 | `tiers` | both | list of `simple`, `standard`, `complex` | every tier | validated only | The pickup complexity tiers it takes |
 | `pass_timeout` | both | duration | none: the drive's own pass deadline | validated only | The deadline of the passes the dispatcher starts on it |
 | `escalate_repairs` | both | boolean | `true` on a provider account, `false` on a subscription | validated only | Whether it hands repair drives to another account |
@@ -2267,6 +2350,33 @@ checking that each role's brief profile can be read:
 | `ttl` | duration | `24h` | How long a finished run's directory is kept |
 | `roles.<role>` | mapping | none | `account` or `accounts` (one is required, each listed under `accounts[]`), and the optional `profile`, `model`, `effort`, `timeout`, `max_concurrency` and `max_turns` |
 | `model_families.<family>` | `{models, profile}` | none | The brief profile for each model listed |
+
+### Review and repair size
+
+Set both limits in the repository's managed base branch.
+
+```yaml
+dispatch:
+  review_size:
+    max_lines: 100
+    max_files: 5
+```
+
+The hosted dispatcher compares the offered PR head with its merge base
+against the offered base commit. It counts lines added plus lines removed and
+counts changed paths. Git compares raw file contents as newline-delimited
+text with the Myers algorithm. Binary files also count toward the path
+limit. A rename counts as a removal and an addition. A change at or below
+both limits uses the `simple` tier. Once the dispatcher has read the bounds,
+larger changes and comparisons it cannot measure use `standard`. It waits
+for a readable base policy before routing. Review responses, CI repairs and
+conflict repairs of the PR use the same measure.
+
+A runner limited to `tiers: [simple]` can take a small change. It shares
+work with the other eligible runners in list order or by weight, subject to
+the dispatcher's reserve and weekly reset preferences. If that runner is
+full or unavailable, the dispatcher considers the other eligible runners
+in the same pass.
 
 ## `workspace`
 
@@ -2384,10 +2494,10 @@ with `level: individual`, in the format above. It is the host's own, beside
 the machine file and the weights file. It is never committed to a
 repository, never placed in the machine file, and no host sends it to a hub
 ([ADR-0028](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md)).
-The dispatcher reads it again on every tick, so a change takes effect on the
-next tick with no pull request.
-The owner of a Hub can hand it such a record with the Hub's
-[`priorities` command](https://github.com/jig-harness/jig/blob/hub-1.0/packages/hub/README.md#start-work-by-declared-priorities).
+The retired standalone dispatcher (`v0.442.5`) read it again on every tick,
+so a change took effect on the next tick with no pull request. On `main`,
+the owner of a Hub can hand it such a record with the Hub's
+[`priorities` command](https://github.com/jig-harness/jig/blob/main/packages/hub/README.md#start-work-by-declared-priorities).
 
 ```yaml
 level: individual
@@ -2472,7 +2582,7 @@ why it blocks allocation (`blocked`); it is absent when there is no file.
 `priorities.ts validate --local` checks the file as the tick reads it
 ([the `priorities` skill](skills/priorities/README.md)). Run in a
 repository's checkout, it also fails a reference to an objective that the
-repository's `.config/priorities.yaml` lacks. With `main`'s release,
+repository's `.config/priorities.yaml` lacks. In `v0.442.5`,
 `jig dispatch check` makes the same checks.
 
 A host serving several people does not read a per-person file yet: the one
@@ -2502,7 +2612,13 @@ lanes:
 weight: they come first and next and count toward no share. A report ranks the
 pickups the tick read (an Urgent issue outside that pool is not in it) and lists
 the first 10 positions of the shortlist; under `priorities.enforce` the ranking
-places every pickup the tick read, and the report lists the order they start in. A missing file or entry means the default.
+places every pickup the tick read, and the report lists the order they start in.
+A missing file or entry means the default. A blank or comment-only file means
+the defaults with no sections; an explicit `null` or `~`, or another
+non-mapping value, fails closed. `priorities.ts weights`
+([the `priorities` skill](skills/priorities/README.md)) refuses a dangling
+symbolic link, at the file or at a directory above it, as unreadable rather
+than reading it as a missing file.
 The file fails closed: an entry outside 0 to 100 takes that lane out of
 rotation, and an unknown lane or section, or a file that is not YAML, takes
 every weighted lane out. The tick report names each problem. Under
@@ -2557,6 +2673,7 @@ dispatch:
   pickup_within: 2h
   pickup_deadline: 3h
   allowed_providers: [anthropic, openai]
+  review_size: { max_lines: 100, max_files: 5 }
   test_postgres:                         # only when hosted pickups need a database
     major: 16
     url_env: [TEST_DATABASE_URL]
@@ -2622,6 +2739,7 @@ review:
     provenance_label: pr-followup
     epic_label: epic
   reviewer_app: example-review
+  reviewer_silent_pulls: 3
   reviewer_check_pattern: "^ai[ _-]?review(\\s*\\(.+\\))?$"
   reviewer_evidence: sticky             # sticky | review_object
   reviewer_poll_max_seconds: 300
@@ -2676,15 +2794,16 @@ pull_requests:
     - dependabot[bot]
   publish:                               # optional extra paths that wait for publish approval
     protected_paths: ["scripts/ci/**"]
-  merge:                                 # opt in on the default branch after provisioning the merge App
-    mode: merge                          # or shadow: record what it would merge, merge nothing
+  merge:                                 # dashboard merge keys, read from the base branch
+    mode: merge                          # delegated-merge policy only: nothing reads it now
     check: always                        # require a Jig check before a dashboard send
     method: squash                       # or merge: method sent for dashboard merges when allowed by GitHub
-    identity:
+    identity:                            # delegated-merge policy only: nothing reads it now
       app_id: 12345
       installation_id: 67890
     protected_paths: ["review/**"]
-    classes:
+    when_ready: true                     # allows the dashboard's Merge when ready switch; never offered when protected paths are touched
+    classes:                             # delegated-merge policy only: nothing reads it now
       - name: small-fixes
         commits: [fix]
         authors: [own]
@@ -2832,6 +2951,7 @@ file_issue:
     move: false                          # comment on an incomplete issue, never move it
 routing:                                 # absent: routes derived and printed, none applied
   complex_flags: [has-migration, api-change, dpa-relevant]
+  pickup_tiers_by_size: { xs: simple, s: simple }
   types:
     feature: { effort: max }
   raise:
@@ -3094,18 +3214,18 @@ no GitHub admission window and no dashboard quota view.
 ### Repository start policy
 
 > **Historical (`main` release `v0.442.5`):** The `priorities.start_policy`
-> fields below belonged to `main`'s retired standalone dispatcher
-> (`plugin/dispatch/`). On `hub-1.0`, the hosted Hub does not read
+> fields below belonged to the retired standalone dispatcher
+> (`plugin/dispatch/`). The hosted Hub on `main` does not read
 > `priorities.start_policy.*`; the audit schema validates them for
-> compatibility with `main` repositories only.
+> compatibility with repositories configured for that release only.
 
-On `main`'s retired dispatcher, when priorities enforcement was active, a
+On the retired dispatcher (`v0.442.5`), when priorities enforcement was active, a
 restrictive repository start policy held fresh pickups whenever ranking
 could not be evaluated. An unreadable weights file therefore held every
 fresh pickup, including Urgent and High-bug work; an invalid `lanes` entry
 instead took only its affected weighted lane out of rotation.
 
-With the host's `priorities.enforce: true` on `main`'s release, a repository
+With the host's `priorities.enforce: true` in `v0.442.5`, a repository
 could constrain its pickup starts in `.config/jig.yaml`:
 
 ```yaml
@@ -3116,11 +3236,11 @@ priorities:
     objective_bugs: true         # default: false
 ```
 
-| Field | Type | Default and behavior (`main` release) | Read by |
+| Field | Type | Default and behavior (`v0.442.5`) | Read by |
 | --- | --- | --- | --- |
-| `priorities.start_policy.unallocated` | `start`, `hold`, or a filter | `start`: admit unallocated pickups | dispatch (retired on `hub-1.0`; validated only by audit) |
-| `priorities.start_policy.hold_bug_other` | boolean | `false`: use the host's weighting for the repository's `bug-other` lane | dispatch (retired on `hub-1.0`; validated only by audit) |
-| `priorities.start_policy.objective_bugs` | boolean | `false`: keep assigned Medium, Low and unprioritized bugs in `bug-other` | dispatch (retired on `hub-1.0`; validated only by audit) |
+| `priorities.start_policy.unallocated` | `start`, `hold`, or a filter | `start`: admit unallocated pickups | dispatch (last read by release v0.442.6's dispatcher; validated only by audit) |
+| `priorities.start_policy.hold_bug_other` | boolean | `false`: use the host's weighting for the repository's `bug-other` lane | dispatch (last read by release v0.442.6's dispatcher; validated only by audit) |
+| `priorities.start_policy.objective_bugs` | boolean | `false`: keep assigned Medium, Low and unprioritized bugs in `bug-other` | dispatch (last read by release v0.442.6's dispatcher; validated only by audit) |
 
 A filter was a mapping such as `unallocated: {types: [bug], labels: [security],
 priority: high}`. A matching type or label admitted an item only when it also
@@ -3138,7 +3258,7 @@ belonged to an objective entered its lane. Urgent items and High bugs
 retained their higher tiers. This option defaulted to false to preserve the
 existing ranking.
 
-A host on `main`'s release could override each key independently in
+A host in `v0.442.5` could override each key independently in
 `$JIG_HOME/weights.local.yaml`:
 
 ```yaml
@@ -3150,7 +3270,7 @@ repositories:
 ```
 
 The host entry wins over the repository setting, which wins over the default.
-With `main`'s release, the tick report and `jig dispatch line --json`
+In `v0.442.5`, the tick report and `jig dispatch line --json`
 name the values and their sources. A conflicting pull request that stopped for a person's
 decision stays parked on the same head when its linked work lies outside the
 objectives and the repository policy holds it. An answer, explicit re-arm,

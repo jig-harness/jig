@@ -21,6 +21,9 @@ import {
   issueAnswer,
   list,
   openIssuesAnswer,
+  PULL,
+  pullAnswer,
+  REFRESHED,
   REPOSITORY,
 } from "./hub-read-fixture.ts";
 import {
@@ -38,6 +41,7 @@ import {
   helloFrame,
   openDirectDispatch,
 } from "./hub-dispatch-fixture.ts";
+import { show } from "./hub-takeover-fixture.ts";
 
 test("direct dispatch waits when the base provider policy cannot be refreshed", async () => {
   // Capacity of 2: one read for JigBase and one for JigIssue.
@@ -508,6 +512,25 @@ test("the pickup label Relay adds after a dispatch ends neither the offer nor it
   expect(await push("labelled")).toMatchObject({ ok: true });
 });
 
+// The second one folds to the label only outside ASCII (the Kelvin sign for k).
+test.each([PICKUP_LABEL.toUpperCase(), PICKUP_LABEL.replace("k", "\u212a")])(
+  "the pickup label added after dispatch as %s still matches the offer",
+  async (added) => {
+    await using env = await openDirectDispatch();
+    const rev = await env.seedIssue(12, { labels: list([{ name: "bug" }]) });
+    const sent = await env.dispatchRequest({ expectedEvidenceRevision: rev });
+    expect(sent.status).toBe(200);
+
+    await relabel(env, ["bug", added]);
+    const served = await env.feed.poll(null);
+    expect(served.events).toHaveLength(1);
+    const offers = { hub: env.hub, host: env.host, scratch: env.scratch };
+    expect(await claim(offers as never, served, LEASE)).toMatchObject({
+      ok: true,
+    });
+  },
+);
+
 test("a base known from an earlier offer is used only for the configured branch", async () => {
   await using env = await openDirectDispatch();
   const rev = await env.seedIssue(12);
@@ -539,4 +562,44 @@ test("with two hosts serving the repository, a dispatch goes to one that is conn
   expect((await other.poll(null)).events).toEqual([]);
   const again = await env.dispatchRequest({ expectedEvidenceRevision: rev });
   expect(again.status).toBe(409);
+});
+
+test("a dashboard dispatch names the pull request in the way and reads a changed one again", async () => {
+  await using env = await openDirectDispatch();
+  expect((await env.reads.github.base(REPOSITORY)).ok).toBe(true);
+  expect((await env.hub.hub.addPartition(PULL.partition)).ok).toBe(true);
+  await env.seedIssue(12);
+  const closes = {
+    closingIssuesReferences: list([
+      { number: 12, repository: { databaseId: REPO_ID } },
+    ]),
+  };
+  env.reads.answer("JigPull", () => pullAnswer(closes));
+  expect(await env.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  const revision = () => {
+    const work = env.hub.hub.workItem(WORK_ID, [String(REPO_ID)]);
+    return work?.order?.evidenceRevision ?? work?.item.evidenceRevision ?? 0;
+  };
+  const open = await env.dispatchRequest({
+    expectedEvidenceRevision: revision(),
+    idempotencyKey: "dispatch-pull-open",
+  });
+  expect(await open.json()).toMatchObject({
+    payload: { reason: expect.stringContaining(`${REPO}#7 is open`) },
+  });
+  expect((await env.feed.poll(null)).events).toEqual([]);
+  // Closed unmerged; only a webhook has said so. The dispatch reads it first.
+  env.scratch.advance(1_000);
+  await env.hub.hub.recordWebhookDelivery({
+    ...PULL,
+    authenticatedIdentity: "pull-closed",
+    bodyDigest: DIGEST,
+    receivedAtMs: env.scratch.clock.now(),
+  });
+  show(env.reads, { more: { ...closes, state: "CLOSED" } });
+  const freed = await env.dispatchRequest({
+    expectedEvidenceRevision: revision(),
+    idempotencyKey: "dispatch-pull-closed",
+  });
+  expect(await freed.json()).toMatchObject({ kind: "request.recorded" });
 });

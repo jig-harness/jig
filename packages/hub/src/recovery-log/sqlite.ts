@@ -1,9 +1,9 @@
+import { countLoopRead, measureLoopWork } from "../adapters/loop-stalls.ts";
 import {
   addedPartitionKind,
   decodeHead,
   digestBytes,
   entryDigest,
-  type EntryRow,
   failure,
   type HeadRow,
   success,
@@ -25,17 +25,23 @@ import {
   type RecoveryCheckpoint,
   type RecoveryCoordinatorPort,
   type RecoveryEvidence,
+  type RecoveryFence,
   type RecoveryPurgeMarker,
   type RecoveryResult,
 } from "./port.ts";
+import { checkedEntries, storedEntries } from "./sqlite-entries.ts";
 import {
   openLogFile,
   readFence,
+  rebuildSqliteRecoveryLogFile,
   type SqliteLogFile,
   type SqliteLogOptions,
 } from "./sqlite-file.ts";
+import { checkPayloads } from "./sqlite-payloads.ts";
 
 export {
+  adoptRehearsalCopy,
+  createSqliteRecoveryCopy,
   createSqliteRecoveryLog,
   type SqliteLogOptions,
 } from "./sqlite-file.ts";
@@ -45,7 +51,6 @@ export {
   RecoveryLogFault,
 } from "./sqlite-place.ts";
 
-const pageEntries = 256;
 const defaultTailBytes = 512 * 1024 * 1024;
 
 type Statements = SqliteLogFile["db"];
@@ -173,52 +178,35 @@ function storeEntry(
   return success({ seq, digest });
 }
 
-/** Every entry with its payload, a page at a time. */
-function* storedEntries(
-  db: Statements,
-  instanceId: string,
-  partition: string,
-): Iterable<EntryRow> {
-  const page = db.query<EntryRow, [string, string, number]>(
-    `SELECT entry.*,payload.bytes FROM recovery_entry AS entry
-      LEFT JOIN recovery_payload AS payload
-        ON payload.instance_id=entry.instance_id AND payload.digest=entry.payload_digest
-      WHERE entry.instance_id=? AND entry.p=? AND entry.seq>?
-      ORDER BY entry.seq LIMIT ${pageEntries}`,
-  );
-  // No lower bound at first, so an entry below the first one is found.
-  let cursor = Number.MIN_SAFE_INTEGER;
-  for (;;) {
-    const rows = page.all(instanceId, partition, cursor);
-    const last = rows.at(-1);
-    if (!last) return;
-    yield* rows;
-    cursor = Number(last.seq);
-  }
-}
-
-/** Verify every entry and payload from the first one on. Only those after the
- * caller's checkpoint stay in memory, and count towards `maxTailBytes`. */
+/** Verify every entry and payload from the first one on. A payload that this
+ * pass has checked before is not read again. Only those after the caller's
+ * checkpoint stay in memory, and count towards `maxTailBytes`. */
 function verifiedTail(
   db: Statements,
   request: ReadRecoveryTail,
   maxTailBytes: number,
 ) {
-  const { instanceId, partition, localHead } = request;
+  const { instanceId, partition, localHead, checked: known } = request;
   const head = readHead(db, instanceId, partition);
   if (!head.ok) return head;
   if (localHead.seq > head.value.seq)
     return failure("local-ahead", localHead.seq);
   const verifier = tailVerifier(request, head.value);
   let tailBytes = 0;
-  for (const row of storedEntries(db, instanceId, partition)) {
-    const checked = verifier.add(row);
-    if (!checked.ok) return checked;
-    const { seq, payload } = checked.value;
-    if (seq > localHead.seq) tailBytes += payload.byteLength;
-    if (tailBytes > maxTailBytes) return failure("tail-limit-exceeded", seq);
-  }
-  return verifier.finish();
+  return measureLoopWork(() => {
+    const rows = known
+      ? checkedEntries(db, instanceId, partition, localHead.seq, known)
+      : storedEntries(db, instanceId, partition);
+    for (const row of rows) {
+      countLoopRead(1, row.bytes?.byteLength ?? 0);
+      const checked = verifier.add(row);
+      if (!checked.ok) return checked;
+      const { seq, payload } = checked.value;
+      if (seq > localHead.seq) tailBytes += payload?.byteLength ?? 0;
+      if (tailBytes > maxTailBytes) return failure("tail-limit-exceeded", seq);
+    }
+    return verifier.finish();
+  });
 }
 
 /** Open the log as the Hub that serves. This handle cannot move the fence. */
@@ -230,6 +218,7 @@ export function openSqliteRecoveryLog(
   const file = openLogFile(path, options);
   const { db } = file;
   return {
+    isStopped: file.isStopped,
     async append(request) {
       const invalid = validateAppend(request);
       if (invalid) return failure(invalid);
@@ -248,6 +237,7 @@ export function openSqliteRecoveryLog(
         ? file.read(() => verifiedTail(db, request, maxTailBytes), request)
         : failure("invalid-input");
     },
+    checkPayloads: () => checkPayloads(db),
     async readPartitions(expected) {
       return file.read(() => {
         const partitions = db
@@ -280,17 +270,21 @@ export function openSqliteRecoveryLog(
         (!Number.isSafeInteger(stoppedCommits) || stoppedCommits < 0)
       )
         return failure("invalid-input");
-      return file.write(expected, () => {
+      const record = () => {
         db.run(
           `INSERT INTO recovery_run VALUES (?,?,?) ON CONFLICT(instance_id) DO UPDATE
             SET coordinator_fence_token=excluded.coordinator_fence_token,stopped_commits=excluded.stopped_commits`,
           [expected.instanceId, expected.coordinatorFenceToken, stoppedCommits],
         );
         return success(undefined);
-      });
+      };
+      return file.write(expected, record, stoppedCommits !== null);
     },
-    async withCurrentFence(expected, emit) {
-      return file.hold(expected, () => synchronousValue(emit));
+    async withCurrentFence(expected, emit, purpose) {
+      const run = () => synchronousValue(emit);
+      return purpose === "check"
+        ? file.check(expected, run)
+        : file.hold(expected, run);
     },
     async readEvidence(expected, key) {
       if (!validEvidenceKey(key)) return failure("invalid-input");
@@ -360,7 +354,7 @@ export function openSqliteRecoveryCoordinator(
       )
       .get(instanceId)?.latest ?? undefined;
   /** Read what the log holds of an instance that it knows. */
-  const known = <T>(instanceId: string, read: () => T): RecoveryResult<T> =>
+  const known = <T>(instanceId: string, read: () => T) =>
     validText(instanceId)
       ? file.read(() => {
           const fence = readFence(db, instanceId);
@@ -418,4 +412,15 @@ export function openSqliteRecoveryCoordinator(
     },
     [Symbol.dispose]: file.close,
   };
+}
+
+/** Rebuild a lost log from its synchronous copy, under a new recovery epoch.
+ * The epoch transition commits inside the draft before the log is linked into
+ * place, and the copy is then brought to the same fence and entries. */
+export async function rebuildSqliteRecoveryLog(
+  logPath: string,
+  copyPath: string,
+  instanceId: string,
+): Promise<RecoveryResult<RecoveryFence>> {
+  return rebuildSqliteRecoveryLogFile(logPath, copyPath, instanceId);
 }

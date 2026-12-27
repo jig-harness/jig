@@ -60,6 +60,7 @@ import { readSummary } from "./nightly/classify.ts";
 import { AUDIT_RESULTS_ENV } from "../tools/packages/audit-env.ts";
 import {
   recordTestFailures,
+  TEST_TIMEOUT_MS,
   withoutSelectionAuditEnv,
 } from "./selection-audit/failure-record.ts";
 import {
@@ -72,7 +73,7 @@ import {
 class InputError extends Error {}
 
 /** The fixed `bun test` arguments; the caller's extra ones follow them. */
-export const TEST_ARGS = ["test", "--timeout", "30000"];
+export const TEST_ARGS = ["test", "--timeout", String(TEST_TIMEOUT_MS)];
 
 /** How long one run waits for another worktree's run, in seconds. */
 export const DEFAULT_LOCK_TIMEOUT = "3600";

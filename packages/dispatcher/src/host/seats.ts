@@ -332,6 +332,7 @@ export function openSeats(
     explain: (name: string | undefined, route: Route) => {
       const choice = choose(config.runners, route, name);
       return config.runners.some(routingEnabled) ||
+        route.tier ||
         route.allowedProviders ||
         choice.weeklyChoice
         ? choice.reason
@@ -343,7 +344,7 @@ export function openSeats(
       memory?.sample(agents());
       if (!hasMemory()) return undefined;
       const { runners } = config;
-      const routing = runners.some(routingEnabled);
+      const routing = route.tier !== undefined || runners.some(routingEnabled);
       const turn = turnFor(runners);
       const initial = choose(runners, route, name);
       if (!initial.runner) return undefined;

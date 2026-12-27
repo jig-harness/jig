@@ -1,0 +1,83 @@
+---
+// The road of one change, 440 by 72: how far it has come, the stops on it,
+// the detour of a repair, and the mark where it waits. In a `data-play`
+// element it is drawn from its start and its marks follow.
+import { LANES, type LaneState, type Tone } from "../../lib/scene.ts";
+
+interface Props {
+  state: LaneState;
+  tone?: Tone;
+  /** Seconds the drawing waits, so that lanes start one after the other. */
+  delay?: number;
+}
+const { state, tone = "accent", delay = 0 } = Astro.props;
+const road = LANES[state];
+---
+
+<svg class:list={["road", tone]} viewBox="0 0 440 72" aria-hidden="true" style={`--delay:${delay}s`}>
+  <path class="faint" d="M0 36H440"></path>
+  <path class="route" pathLength="1" d={road.route}></path>
+  {road.detour && <path class="mark detour" d={road.detour} />}
+  {road.stops.map((s) => <circle class:list={["mark", { detour: s.repair }]} cx={s.x} cy={s.y} r="6" />)}
+  {road.back && <path class="mark" d={road.back} />}
+  {road.end === "arrow" && <path class="mark" d="M430 29L438 36 430 43" />}
+  {
+    road.end === "question" && (
+      <g class="mark">
+        <rect x="273" y="25" width="22" height="22" rx="4" transform="rotate(45 284 36)" />
+        <path d="M281 31V41M287 31V41" />
+      </g>
+    )
+  }
+</svg>
+
+<style>
+  .road {
+    --lane: var(--accent);
+    display: block;
+    width: 100%;
+    height: auto;
+    overflow: visible;
+    fill: none;
+    stroke: var(--lane);
+    stroke-width: 2.6;
+    stroke-linecap: round;
+  }
+  .amber {
+    --lane: var(--amber);
+  }
+  .blue {
+    --lane: var(--blue);
+  }
+  .red {
+    --lane: var(--red);
+  }
+  .faint {
+    stroke: var(--muted);
+    stroke-width: 1.7;
+    stroke-dasharray: 6 9;
+    opacity: 0.5;
+  }
+  .route {
+    filter: drop-shadow(0 0 5px color-mix(in srgb, var(--lane) 62%, transparent));
+    animation: draw 1.2s calc(0.35s + var(--delay)) both;
+  }
+  circle,
+  rect {
+    fill: var(--card);
+  }
+  .detour {
+    stroke: var(--amber);
+  }
+  .mark {
+    animation: appear 0.5s calc(1.2s + var(--delay)) both;
+  }
+  @media (max-width: 700px) {
+    .road {
+      stroke-width: 4;
+    }
+    circle {
+      r: 8px;
+    }
+  }
+</style>

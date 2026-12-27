@@ -13,7 +13,7 @@ import {
 } from "../core/eligibility/index.ts";
 import type { GithubRepository } from "../intake/index.ts";
 import type { RecoveredHubStorage, SourceItemRef } from "../storage/index.ts";
-import { type IssueSource, repoName } from "./issue-offers.ts";
+import { type IssueSource, repoName, trackerSources } from "./issue-offers.ts";
 import { issueNames, linearIssueNames } from "./pickup-input.ts";
 import {
   allObjectives,
@@ -126,7 +126,9 @@ function heldPolicy(
 export function createPriorities({ storage, clock, source }: PriorityOptions) {
   const names = [
     issueNames(source),
-    ...(source.linear ? [linearIssueNames(source.forgeId, source.linear)] : []),
+    ...trackerSources(source).map((tracker) =>
+      linearIssueNames(source.forgeId, tracker),
+    ),
   ];
   let turns: Turns | undefined;
   let withoutParent = new Set<string>();
@@ -174,10 +176,10 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
     const shareAt = (atMs: number) =>
       past.findLast(({ fromMs }) => fromMs <= atMs)?.share ?? byDefault;
     return storage.issueStarts(since).map((start) => {
-      const { workId, atMs, pending, ...issue } = start;
+      const { workId, atMs, pending, repositoryId, ...issue } = start;
       const repository = names
         .find(({ partition }) => partition === issue.partition)
-        ?.find(issue.item);
+        ?.find(issue.item, repositoryId);
       const repo = repository ? repoName(repository) : null;
       const { lane, objectiveId = null } =
         repo && classify

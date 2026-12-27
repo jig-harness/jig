@@ -89,10 +89,13 @@ export interface DriveRoundContext {
    * The mailbox directives, at a checkpoint. `beforePass` is the last await
    * before a pass (review or repair) is spawned: a clear mailbox is then
    * followed by the ledger's claim check, so no pass replies beside a
-   * successor however long the waits before it were.
+   * successor however long the waits before it were. `gate` picks which
+   * resumable directive the wait honors: `pause` by default, or `hold-push`
+   * after a pass's push was refused with `PUSH_HELD`.
    */
   mailboxCheckpoint: (opts?: {
     beforePass?: boolean;
+    gate?: "pause" | "hold-push";
   }) => Promise<number | "resumed" | "clear">;
   /** Remote takeover check on the round boundary's own cadence. */
   roundBoundaryTakeoverCheck: () => Promise<number | null>;

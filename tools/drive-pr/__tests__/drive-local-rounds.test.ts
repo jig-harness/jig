@@ -4,7 +4,7 @@
 // run, and a mailbox hold-push refuses the push.
 import { describe, expect, test } from "bun:test";
 import { expectSpawnExitNot } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runLocalLoop } from "../../../packages/harness/src/skills/drive-pr/lib/local/loop.ts";
 import { claudeCommand } from "../../../packages/harness/src/skills/drive-pr/lib/round-tasks/agent.ts";
@@ -220,12 +220,27 @@ describe("round-task failed procedure", () => {
       },
     };
     const committing = committingAgent([]);
-    const failing: AgentRunner = async (req) => ({
-      ...(await committing(req)),
-      ok: false,
-      exitCode: 3,
-      stderrTail: "the agent crashed",
-    });
+    const leftover = join(repo.dir, "leftover.txt");
+    // A nested repository survives a single-force `git clean`; a link out of
+    // the workspace must go without what it points at.
+    const nested = join(repo.dir, "vendor", "nested");
+    const outside = join(root, "outside");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "keep.txt"), "outside the workspace\n");
+    const failing: AgentRunner = async (req) => {
+      const done = await committing(req);
+      writeFileSync(leftover, "left behind\n");
+      mkdirSync(nested, { recursive: true });
+      gitIn(nested, "init", "-q");
+      writeFileSync(join(nested, "file.txt"), "nested\n");
+      symlinkSync(outside, join(repo.dir, "outside-link"));
+      return {
+        ...done,
+        ok: false,
+        exitCode: 3,
+        stderrTail: "the agent crashed",
+      };
+    };
     const result = await runRoundTask(order, {
       agent: failing,
       outputRoot: join(root, "out"),
@@ -240,6 +255,22 @@ describe("round-task failed procedure", () => {
     expect(reason).toContain("exit 3");
     expect(reason).toContain("the agent crashed");
     expect(gitIn(repo.dir, "rev-parse", "HEAD")).toBe(repo.head);
+    expect(existsSync(leftover)).toBe(false);
+    expect(existsSync(join(repo.dir, "vendor"))).toBe(false);
+    expect(existsSync(join(repo.dir, "outside-link"))).toBe(false);
+    expect(existsSync(join(outside, "keep.txt"))).toBe(true);
+
+    // The next round starts on a clean workspace rather than refusing it dirty.
+    const retried = await runRoundTask(order, {
+      agent: failing,
+      outputRoot: join(root, "out-retry"),
+      nowMs: () => startMs,
+    });
+    expect(
+      retried.reply?.kind === "worker.refused"
+        ? retried.reply.payload.code
+        : "",
+    ).toBe("proposal-mismatch");
 
     // Past the deadline, the same run is refused as deadline-passed.
     const late = await runRoundTask(order, {

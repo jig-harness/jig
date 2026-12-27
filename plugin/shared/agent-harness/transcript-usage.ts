@@ -29,8 +29,8 @@
  * priced at its own rate.
  *
  * Claude Code files a session's subagents apart, so its transcripts are read
- * through one request index (`claudeCodeUsageBySource`): a request two of
- * them hold is counted once, for the whole and for the one that first held it.
+ * through one request index (`claudeCodeUsageBySource`). Each transcript must
+ * report usage, and a request shared by two is counted for the first one.
  * Codex's rollouts are each read on their own and summed (`codexUsageBySource`).
  */
 import { swallow } from "../errors.ts";
@@ -236,16 +236,18 @@ function indexClaudeCode(
 ): string | null {
   const transcript = lines(text);
   if (transcript === null) return "the transcript is malformed or incomplete";
+  let counted = false;
   for (const record of transcript) {
     const read = claudeRequest(record);
     if (read === "invalid") return "the transcript has invalid token counts";
     if (read === null) continue;
+    counted = true;
     requests.set(read.key, {
       source: requests.get(read.key)?.source ?? source,
       request: read.request,
     });
   }
-  return null;
+  return counted ? null : "the transcript reports no usage";
 }
 
 /** The whole usage of `all` requests. */
@@ -287,8 +289,7 @@ export function claudeCodeUsageBySource(
     const unread = indexClaudeCode(requests, text, source);
     if (unread !== null) return failed("not-supplied", unread);
   }
-  // No request read: the usage is unknown, never zero.
-  if (requests.size === 0)
+  if (sources.length === 0)
     return failed("not-supplied", "the transcript reports no usage");
   const shares = sources.map(() => 0);
   const all = [...requests.values()];

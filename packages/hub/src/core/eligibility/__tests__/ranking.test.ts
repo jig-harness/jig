@@ -192,6 +192,18 @@ describe("priority lane ranking", () => {
     ]);
   });
 
+  test("an unallocated hold does not keep dispatched work waiting", () => {
+    const result = rankItems(
+      [
+        candidate("1", { lane: "unallocated", dispatched: true }),
+        candidate("2", { lane: "unallocated" }),
+      ],
+      policy({ unallocatedPolicy: "hold" }),
+    );
+    expect(result.ordered.map((r) => r.workId)).toEqual(["acme/app#1"]);
+    expect(result.withheld.map((w) => w.workId)).toEqual(["acme/app#2"]);
+  });
+
   test("weightedWalk accounts for multi-member batch charges", () => {
     const queues = new Map<
       WeightedLane,
@@ -372,5 +384,25 @@ describe("work in no objective that an owner holds", () => {
     expect(result.withheld[0]?.detail).toBe(
       "unallocated work starts here only with a label of safety and priority High or higher; a dispatch of the issue still starts it",
     );
+  });
+
+  test("the named label matches without regard to case", () => {
+    const result = rankItems(
+      [
+        candidate("1", {
+          lane: "unallocated",
+          priority: 2,
+          labels: ["SAFETY"],
+        }),
+        candidate("2", {
+          lane: "unallocated",
+          priority: 2,
+          labels: ["docs"],
+        }),
+      ],
+      policy({ unallocatedPolicy: { labels: ["safety"], priority: 2 } }),
+    );
+    expect(result.ordered.map((r) => r.workId)).toEqual(["acme/app#1"]);
+    expect(result.withheld.map((w) => w.workId)).toEqual(["acme/app#2"]);
   });
 });

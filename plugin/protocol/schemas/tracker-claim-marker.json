@@ -69,6 +69,7 @@
         "claimant": {
           "type": "string"
         },
+        "holder": true,
         "override": {
           "type": "object",
           "properties": {

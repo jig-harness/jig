@@ -5,6 +5,15 @@ import { join } from "node:path";
 import { type BoundedOptions, runBounded } from "./bounded-child.ts";
 
 const PATH = process.env.PATH ?? "";
+/** The state variables the test preload scopes for every child. */
+const PRELOAD_STATE = [
+  "JIG_STATE_DIR",
+  "JIG_STATE_DIR_HOME",
+  "JIG_DEFAULT_LEDGER_PATH",
+  "JIG_DEFAULT_LEDGER_PATH_HOME",
+  "JIG_TEST_STATE_GUARD",
+  "JIG_TEST_STATE_REAL_DIR",
+];
 const options = (over: Partial<BoundedOptions> = {}): BoundedOptions => ({
   cwd: tmpdir(),
   env: { PATH },
@@ -30,11 +39,16 @@ describe.skipIf(process.platform === "win32")("runBounded", () => {
       ["env"],
       options({ env: { PATH, A: "1" }, mostBytes: 64 * 1024 }),
     );
-    // The test preload adds its own two variables to every child a test starts.
+    // The test preload adds its fixture variables and its scoped state
+    // (plugin/shared/jig-home.ts) to every child a test starts.
     const given = Buffer.from(got.ok ? got.value.bytes : [])
       .toString()
       .split("\n")
-      .filter((line) => !line.startsWith("JIG_TEST_FIXTURE_"));
+      .filter(
+        (line) =>
+          !line.startsWith("JIG_TEST_FIXTURE_") &&
+          !PRELOAD_STATE.some((name) => line.startsWith(`${name}=`)),
+      );
     expect(given).toEqual([`PATH=${PATH}`, "A=1", ""]);
   });
 

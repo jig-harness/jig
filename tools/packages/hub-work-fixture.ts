@@ -33,7 +33,7 @@ type Tracker = Extract<TrustedRead, { kind: "tracker" }>["observation"];
 type Coverage = Parameters<TestHub["hub"]["recordTrustedRead"]>[0]["coverage"];
 
 async function keep(
-  { hub }: TestHub,
+  { hub }: Pick<TestHub, "hub">,
   workId: string,
   sourceUpdatedAtMs: number,
   read: TrustedRead,
@@ -102,7 +102,7 @@ interface PullCase {
 
 /** The pull request as a trusted read found it, with this approval history. */
 export async function keepPull(
-  hub: TestHub,
+  hub: Pick<TestHub, "hub">,
   atMs: number,
   history: Pick<
     NonNullable<Forge["approvalEvidence"]>,
@@ -116,10 +116,11 @@ export async function keepPull(
     readiness,
   }: PullCase = {},
 ) {
-  const workId = `pull:${FORGE}:${repository.repositoryId}:${facts.prNumber ?? 7}`;
+  const source = facts.sourceInstanceId ?? FORGE;
+  const workId = `pull:${source}:${repository.repositoryId}:${facts.prNumber ?? 7}`;
   const links = closes && [
     {
-      producer: FORGE,
+      producer: source,
       scope: repository.repositoryId,
       factFamily: "closing-references",
       relation: "closes" as const,
@@ -230,3 +231,11 @@ export function storeRunningAttempts(
     }
   });
 }
+
+/** One item as it is read alone, and as the list has it. */
+export const bothReads = (hub: TestHub, workId: string) => [
+  hub.hub.workItem(workId, [WIDGETS.repositoryId]),
+  hub.hub
+    .openWorkItems([WIDGETS.repositoryId], 100, 0)
+    .items.find((item) => item.workId === workId),
+];

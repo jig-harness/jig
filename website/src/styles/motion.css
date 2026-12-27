@@ -1,0 +1,75 @@
+/* The site's motion (scripts/motion.ts sets the attributes).
+
+   Write every figure so that its ordinary styles are the finished picture,
+   and let each animation run from the start to there. Then these rules are
+   all a page needs: without JavaScript and with reduced motion no animation
+   runs and the finished picture stands.
+
+   :root[data-motion="on"|"paused"]   set only when motion is welcome
+   [data-play]                        plays once when it comes into view
+   [data-loop]                        runs on, but only while it is in view
+   [data-seen]                        set on either while it may run */
+:root:not([data-motion]) *,
+:root:not([data-motion]) *::before,
+:root:not([data-motion]) *::after {
+  animation: none !important;
+}
+
+:root[data-motion="paused"] *,
+:root[data-motion="paused"] *::before,
+:root[data-motion="paused"] *::after,
+:is([data-play], [data-loop]):not([data-seen]) *,
+:is([data-play], [data-loop]):not([data-seen]) *::before,
+:is([data-play], [data-loop]):not([data-seen]) *::after {
+  animation-play-state: paused !important;
+}
+
+/* A route is drawn from its start: give the path pathLength="1". */
+@keyframes draw {
+  from {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+  }
+}
+/* A mark or a line of text arrives. */
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+/* A light runs along its offset-path. */
+@keyframes travel {
+  from {
+    offset-distance: 0%;
+  }
+  to {
+    offset-distance: 100%;
+  }
+}
+/* A light runs along a path with pathLength="100" and a 2 98 dash. */
+@keyframes course {
+  to {
+    stroke-dashoffset: -100;
+  }
+}
+
+/* The texts of a figure's parts (scripts/pick.ts): over each other, the
+   chosen one shown, in a place as tall as the longest. Without JavaScript
+   they stand under each other. */
+.live .stack {
+  display: grid;
+}
+.live .stack > * {
+  grid-area: 1 / 1;
+  visibility: hidden;
+  opacity: 0;
+}
+.live .stack > .now {
+  visibility: visible;
+  opacity: 1;
+  transition: opacity 0.25s;
+}

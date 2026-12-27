@@ -1,6 +1,7 @@
 // Scope: deterministic priority-lane and objective ranking ported from v0.442.5
 // (`plugin/shared/priorities/ranker.ts`, `lanes.ts`, `week.ts`, `priorities-order.ts`).
 // Pure: no I/O, no wall clock, identical inputs produce identical ordering.
+import { carriedLabel } from "../../../../../plugin/shared/pr-labels/projection.ts";
 import {
   type LaneEpochs,
   type ObjectiveSpec,
@@ -71,6 +72,7 @@ export interface RankCandidate {
   readonly objectiveId?: string | undefined;
   readonly objectiveIndex?: number | undefined;
   readonly epicPosition?: number | undefined;
+  readonly dispatched?: boolean | undefined;
 }
 
 export interface RankedItem {
@@ -325,14 +327,14 @@ function unallocatedHoldReason(
   policy: UnallocatedPolicy,
   candidate: RankCandidate,
 ): string | null {
-  if (policy === "start") return null;
+  if (policy === "start" || candidate.dispatched === true) return null;
   if (policy === "hold-unless-urgent" && candidate.priority === 1) return null;
   if (typeof policy === "string")
     return `unallocated work is held by policy (${policy})${DISPATCH}`;
   const { labels, priority } = policy;
   const labelled =
     labels === undefined ||
-    labels.some((label) => candidate.labels?.includes(label));
+    labels.some((label) => carriedLabel(candidate.labels, label) !== undefined);
   const urgent =
     priority === undefined ||
     (candidate.priority !== undefined && candidate.priority <= priority);

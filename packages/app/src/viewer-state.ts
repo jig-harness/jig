@@ -38,6 +38,9 @@ export interface CommittedView {
   readonly health: ViewerHealthSummary;
   /** Validated base64 `data:` icon URIs keyed by lowercased `owner/name`. */
   readonly repoIcons?: ReadonlyMap<string, string>;
+  /** When the Hub last named each of `repoIcons` it no longer names, by this
+   * device's clock; the others are the Hub's own. */
+  readonly repoIconsAt?: ReadonlyMap<string, number>;
   /** Set when the Hub serves no feed yet and these rows are its plain list of
    * the newest work: how much work that list counts in all. */
   readonly listed?: number;

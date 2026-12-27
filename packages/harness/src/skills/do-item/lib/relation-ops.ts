@@ -82,11 +82,13 @@ export const RELATION_OPERATIONS: Record<string, RelationOperation> = {
     },
     exitOf: (out) => {
       const report = out as {
+        stopped?: unknown;
         unresolved?: unknown[];
         unmarked?: unknown[];
         skipped?: Array<{ reason?: string }>;
       };
-      return (report.unresolved?.length ?? 0) > 0 ||
+      return report.stopped !== undefined ||
+        (report.unresolved?.length ?? 0) > 0 ||
         (report.unmarked?.length ?? 0) > 0 ||
         (report.skipped?.some((s) => s.reason === "unverified") ?? false)
         ? 1

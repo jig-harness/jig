@@ -437,7 +437,7 @@ describe("issues", () => {
     reads.answer("JigIssue", () =>
       issueAnswer({
         assignees: list([{ login: "person-501" }, { login: "person-502" }]),
-        parent: { number: 2, repository: { databaseId: REPO_ID + 1 } },
+        parent: { number: 2, repository: {} },
       }),
     );
     await reads.refresher.refresh(ISSUE);
@@ -447,6 +447,34 @@ describe("issues", () => {
     expect(item?.presence.assignee ?? "absent").toBe("absent");
     expect(item?.presence.parentIssueId ?? "absent").toBe("absent");
     expect(item?.families.state?.coverage).toBe("partial");
+  });
+
+  test("keeps a GitHub parent by repository and replaces it on reparenting", async () => {
+    using reads = await openReads();
+    const refresh = async (parent: unknown) => {
+      reads.answer("JigIssue", () => issueAnswer({ parent }));
+      expect(await reads.refresher.refresh(ISSUE)).toEqual(REFRESHED);
+      return reads.storage.sourceItem(ISSUE.partition, ISSUE.target);
+    };
+    const here = { number: 2, repository: { databaseId: REPO_ID } };
+    const elsewhere = { number: 2, repository: { databaseId: REPO_ID + 1 } };
+    expect(await refresh(here)).toMatchObject({ parentId: "2" });
+    const moved = await refresh(elsewhere);
+    expect(moved).toMatchObject({
+      parentIssueRef: {
+        trackerInstanceId: FORGE,
+        namespace: String(REPO_ID + 1),
+        issueId: "2",
+        issueKey: "2",
+      },
+      families: { parentIssueId: { coverage: "complete" } },
+    });
+    expect(moved?.parentId).toBeNull();
+    expect(await refresh(here)).not.toHaveProperty("parentIssueRef");
+    await refresh(elsewhere);
+    const detached = await refresh(null);
+    expect(detached).not.toHaveProperty("parentIssueRef");
+    expect(detached?.presence.parentIssueId).toBe("null");
   });
 
   test("confirm no open issue from a state of an unknown type", async () => {

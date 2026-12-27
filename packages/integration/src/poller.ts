@@ -483,23 +483,34 @@ async function pollPages(
   // A batch the Hub refuses for good would be resent identically on every run,
   // so its page is dropped and recorded as a gap. A scan cannot skip a page, so
   // an inventory request abandons the scan and the next run starts a new one.
-  // Any other refusal concerns the transport, credential, grant or Hub and
-  // keeps the request pending: dropping it would lose every page. The Hub also
-  // answers `invalid-request` for a skewed clock, version skew or a wrong
-  // route, so a second such page waits until the Hub has accepted a batch. A
-  // repair page never waits: its gap is still recorded, and holding it would
-  // stop the ordinary sync over a page that was dropped before.
+  // Keep the request pending on other refusals. Even a correlated
+  // `invalid-request` can come from clock skew, version skew or a wrong route.
   function dropRefused(
     pending: Pending,
     error: unknown,
   ): PollResult | undefined {
+    if (
+      error instanceof PollStopped &&
+      error.code === "invalid-request" &&
+      error.operation === "hub-refusal"
+    ) {
+      const atMs = clock.wallMs();
+      const { repairOf } = pending;
+      // Let the next repair try other ranges before this refused one.
+      const gaps =
+        repairOf === undefined
+          ? state.gaps
+          : state.gaps.map((gap) =>
+              gap.id === repairOf ? { ...gap, triedAtMs: atMs } : gap,
+            );
+      save({
+        ...state,
+        gaps,
+        pending: { ...pending, invalidRequestAtMs: atMs },
+      });
+    }
     if (!(error instanceof BatchRefused)) throw error;
     const inventory = pending.request.kind.startsWith("intake.inventory.");
-    const ambiguous =
-      !inventory &&
-      pending.repairOf === undefined &&
-      error.code === "invalid-request";
-    if (ambiguous && state.unconfirmedDrop) throw error;
     const failure = reportFailure(error, onDiagnostic);
     const { cursor } = readFrom(state, pending) ?? state;
     const refusal: Refusal = {
@@ -518,7 +529,6 @@ async function pollPages(
     }
     const next: Checkpoint = { ...state };
     delete next.pending;
-    if (ambiguous) next.unconfirmedDrop = true;
     return settlePage(next, { ...pending, gap: true }, refusal);
   }
 
@@ -636,22 +646,38 @@ async function pollPages(
     return undefined;
   }
 
+  async function waitForPace(pause: number): Promise<PollResult | undefined> {
+    if (pause >= deadlineAt - clock.monotonicMs())
+      return result("rate-limited");
+    await bounded(deadline, "read-pace", () => clock.wait(pause, deadline));
+    return undefined;
+  }
+
+  function rereadInvalidPage(pending: Pending): PollResult | undefined {
+    const next = { ...state };
+    delete next.pending;
+    if (pending.repairOf === undefined)
+      return settlePage(next, { ...pending, gap: true });
+    save(next);
+    return undefined;
+  }
+
+  function savedPace(at: number | undefined): number {
+    const now = clock.wallMs();
+    // A wall clock corrected after a refusal can precede the saved timestamp.
+    return at === undefined || at > now
+      ? 0
+      : limits.minReadIntervalMs - (now - at);
+  }
+
   async function prepareNextPage(): Promise<PollResult | undefined> {
-    const savedPause =
-      state.lastReadAtMs === undefined
-        ? 0
-        : state.lastReadAtMs + limits.minReadIntervalMs - clock.wallMs();
+    const savedPause = savedPace(state.lastReadAtMs);
     const elapsedPause =
       lastReadElapsedMs === undefined
         ? 0
         : lastReadElapsedMs + limits.minReadIntervalMs - clock.monotonicMs();
     const pause = Math.max(savedPause, elapsedPause);
-    if (pause >= deadlineAt - clock.monotonicMs())
-      return result("rate-limited");
-    if (pause > 0) {
-      await bounded(deadline, "read-pace", () => clock.wait(pause, deadline));
-      return undefined;
-    }
+    if (pause > 0) return waitForPace(pause);
 
     if (source.kind === "inventory" && !state.scan) {
       preparePending(startScan(target));
@@ -660,13 +686,30 @@ async function pollPages(
     return readNextPage();
   }
 
+  async function resumePending(
+    pending: Pending,
+  ): Promise<PollResult | undefined> {
+    if (pending.invalidRequestAtMs !== undefined) {
+      const pause = savedPace(pending.invalidRequestAtMs);
+      if (pause > 0) return waitForPace(pause);
+      // An explicit repair can reread a refused range. A paused repair
+      // already has a gap and does not have to hold up the ordinary sync.
+      if (
+        source.kind === "observations" &&
+        (repair || pending.repairOf !== undefined)
+      )
+        return rereadInvalidPage(pending);
+    }
+    return acceptPending(pending);
+  }
+
   async function pollPage(): Promise<PollResult | undefined> {
     if (deadline.aborted || clock.monotonicMs() >= deadlineAt)
       return result("deadline-passed");
     const { pending, scan } = state;
     if (scan && scan.boundary.expiresAtMs <= clock.wallMs())
       throw new PollStopped("scan-boundary-expired");
-    if (pending) return acceptPending(pending);
+    if (pending) return resumePending(pending);
     if (repair && !dueGap())
       return result(whole(state) ? "complete" : "incomplete");
     if (source.readCost > limits.maxSpend - spend) return result("spend-limit");

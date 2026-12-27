@@ -1,0 +1,14 @@
+---
+import { type IconName, ICONS } from "./icons.ts";
+
+interface Props {
+  name: IconName;
+  x: number;
+  y: number;
+  size?: number;
+  class?: string;
+}
+const { name, x, y, size = 22, class: extra } = Astro.props;
+---
+
+<g class:list={["icon", extra]} transform={`translate(${x} ${y}) scale(${size / 24})`}><path d={ICONS[name]} /></g>

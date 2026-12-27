@@ -11,7 +11,13 @@ import { operationProblem } from "./manifest.ts";
 import { directoryBelow, emptyDirectoryBelow, overlaps } from "./paths.ts";
 import type { Order } from "./protocol.ts";
 import type { InstalledTool } from "./record.ts";
-import { ok, type Outcome, type Refusal, refuse } from "./refusal.ts";
+import {
+  ok,
+  type Outcome,
+  type Refusal,
+  refuse,
+  unavailableTool,
+} from "./refusal.ts";
 import { reviewTargets, type ReviewTargets } from "./review.ts";
 import { readSnapshot, type Snapshot } from "./snapshot.ts";
 import type { WriteFrame } from "./stdout.ts";
@@ -44,15 +50,20 @@ function toolOf(order: Order, installed: Installed): Outcome<InstalledTool> {
   const { model } = order.payload.execution;
   const id = toolFor(model, process.env);
   const tool = installed.record.tools.find((entry) => entry.id === id);
-  if (tool === undefined)
+  if (id === undefined)
     return refuse("dependency-unavailable", `no installed tool runs ${model}`);
+  if (tool === undefined)
+    return unavailableTool(
+      refuse("dependency-unavailable", `no installed tool runs ${model}`),
+    );
   const { managed } = TOOLS[tool.id];
   if (managed.on === "nothing")
     return refuse(
       "dependency-unavailable",
       `managed ${tool.id} launch is not available: ${managed.reason}`,
     );
-  return programProblem(tool.program, tool.id) ?? ok(tool);
+  const unavailable = programProblem(tool.program, tool.id);
+  return unavailable === undefined ? ok(tool) : unavailableTool(unavailable);
 }
 
 /** Mounts and connectors are an option of the protocol this harness does not have. */
@@ -104,9 +115,12 @@ async function toolProbePrecheck(
         checkpoint,
         inbox: session.inbox,
       }),
-    // Only a probe that ran out of time; one that says "signed out" is final.
+    // Retry an unanswered sign-in probe, but return a known startup failure.
     (came) =>
-      came !== undefined && "code" in came && came.code === "deadline-passed",
+      came !== undefined &&
+      "code" in came &&
+      came.code === "deadline-passed" &&
+      !came.toolUnavailable,
     order,
     session,
   );

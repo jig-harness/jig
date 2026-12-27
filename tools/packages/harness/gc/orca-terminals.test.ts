@@ -173,7 +173,7 @@ describe("the orca-terminals kind's proof", () => {
     expect((await k.prove(tab as Resource)).state).toBe("live");
   });
 
-  test("an unreadable process table counts every tab as busy", async () => {
+  test("an unreadable process table leaves every tab unverified", async () => {
     record();
     record({ handle: "term_two" });
     const k = kind(
@@ -182,8 +182,9 @@ describe("the orca-terminals kind's proof", () => {
     );
     for (const tab of await inventory(k)) {
       const proof = await k.prove(tab);
-      expect(proof.state).toBe("live");
-      expect(proof.reason).toContain("could not be read");
+      expect(proof.state).toBe("unverified");
+      expect(proof.reason).toBe("the process table could not be read");
+      expect(proof.reason).not.toContain("busy");
     }
   });
 
@@ -339,6 +340,32 @@ describe("collecting run tabs", () => {
     rows = [shell(), child(5000)];
     const collected = await k.collect(tab as Resource);
     expect(collected.outcome).toBe("refused");
+    expect(orca.calls.some((c) => c.args[1] === "close")).toBe(false);
+    expect(existsSync(join(root, "term_old.json"))).toBe(true);
+  });
+
+  test("an unreadable process table on the fresh proof leaves the tab untouched without calling it busy", async () => {
+    record();
+    let reads = 0;
+    const orca = fakeOrca([{ handle: "term_old" }]);
+    const k = orcaTerminalsKind(ORCA, 24, {
+      root,
+      orca: orca.runner,
+      table: async () => {
+        reads += 1;
+        return reads === 1 ? [shell()] : null;
+      },
+      now: () => NOW,
+      sleep: () => Promise.resolve(),
+    });
+    const [tab] = await inventory(k);
+    expect((await k.prove(tab as Resource)).state).toBe("dead");
+    const collected = await k.collect(tab as Resource);
+    expect(collected).toEqual({
+      outcome: "refused",
+      reason: "the process table could not be read",
+    });
+    expect(collected.reason).not.toContain("busy");
     expect(orca.calls.some((c) => c.args[1] === "close")).toBe(false);
     expect(existsSync(join(root, "term_old.json"))).toBe(true);
   });

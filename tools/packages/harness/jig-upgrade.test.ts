@@ -1,12 +1,16 @@
 // Scope: `jig upgrade` from the compiled harness, installed outside this
 // checkout: a signed successor moves the record, the gc job, the `jig`
 // command's launcher copy and the Codex hook together; a successor that is
-// refused or an upgrade that is interrupted before the record is renamed
-// leaves the earlier set verified and the record's bytes as they were.
+// refused, because it was tampered with, does not fit this harness, goes back
+// or brings the frozen full plugin's layout, leaves the earlier set verified
+// and the record's bytes as they were. An upgrade that is killed is
+// `interrupted-upgrade.test.ts`'s.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import {
   chmodSync,
+  cpSync,
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -23,7 +27,9 @@ import {
   staleLauncherFiles,
 } from "../../../packages/harness/src/launcher-copy.ts";
 import { HOOK_NAMES } from "../../../packages/harness/src/codex-hook.ts";
+import { archiveFrozenPlugin } from "./frozen-plugin.ts";
 import {
+  installFor,
   installMachine,
   type Machine,
   makeMachine,
@@ -259,6 +265,120 @@ describe.skipIf(
     expectSpawnExit(lower, 4, "a release with a lower sequence");
     expect(lower.stderr).toContain("not newer");
     await expectEarlierSet(m, bytes);
+  });
+
+  test("a tampered release and one this harness does not fit are refused with the earlier set in force", async () => {
+    const m = makeMachine(suite, "unfit");
+    await installMachine(suite, m);
+    const bytes = readFileSync(m.recordFile, "utf8");
+    const versions = readdirSync(join(m.jigHome, "harness")).sort();
+    const altered = successor("altered-manifest", 4);
+    const manifest = join(altered, "manifest.json");
+    writeFileSync(
+      manifest,
+      readFileSync(manifest, "utf8").replace('"sequence": 4', '"sequence": 5'),
+    );
+    const swapped = successor("swapped-program", 4);
+    const program = join(swapped, buildName());
+    // Removed first: the file is a link to the suite's own program.
+    rmSync(program);
+    writeFileSync(program, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const cases: readonly (readonly [string, string])[] = [
+      [altered, "the release manifest's signature is wrong"],
+      [swapped, "is not the build it signs"],
+      [
+        releaseWith(suite, "next-protocol", (from) => ({
+          ...from,
+          sequence: 4,
+          protocolVersion: 2,
+        })),
+        "the release speaks protocol 2, this harness 1",
+      ],
+    ];
+    for (const [release, reason] of cases) {
+      const ran = await runAs(suite, m, programOf(m), [
+        "upgrade",
+        "--release",
+        release,
+      ]);
+      expectSpawnExit(ran, 4, reason);
+      expect(ran.stderr).toContain(reason);
+      await expectEarlierSet(m, bytes);
+      expect(readdirSync(join(m.jigHome, "harness")).sort()).toEqual(versions);
+    }
+  });
+
+  test("the earlier release cannot come back through the program an upgrade kept", async () => {
+    const m = makeMachine(suite, "back");
+    await installMachine(suite, m);
+    const earlier = programOf(m);
+    // Another program, so that only the record tells which of the two is in force.
+    const release = join(suite.scratch, "releases", "back-4");
+    await makeRelease({
+      root: resolve(import.meta.dir, "..", "..", ".."),
+      out: release,
+      key: suite.key,
+      sequence: 4,
+      tools: suite.manifest.tools,
+      edit: (bundle) => `${bundle}\nglobalThis.name = "the next build";\n`,
+    });
+    expectSpawnExit(
+      await runAs(suite, m, earlier, ["upgrade", "--release", release]),
+      0,
+      "upgrading",
+    );
+    const bytes = readFileSync(m.recordFile, "utf8");
+    expect(existsSync(earlier)).toBe(true);
+    expect(readFileSync(earlier).equals(readFileSync(programOf(m)))).toBe(
+      false,
+    );
+    // The kept program may not run the set or upgrade it. An install takes any
+    // program, so there the record's sequence is what refuses the way back.
+    for (const [args, reason] of [
+      [["verify"], "the running harness is not the installed one"],
+      [
+        ["upgrade", "--release", suite.release],
+        "the running harness is not the installed one",
+      ],
+      [
+        installFor(suite, m, suite.release),
+        "release 3 is not newer than the installed release 4",
+      ],
+    ] as const) {
+      const ran = await runAs(suite, m, earlier, args);
+      expectSpawnExit(ran, 4, args[0]);
+      expect(ran.stderr).toContain(reason);
+      await expectEarlierSet(m, bytes);
+    }
+  }, 300_000);
+
+  test("the frozen full plugin's layout is refused in place of the tested plugin, by an update of either", async () => {
+    const m = makeMachine(suite, "full-layout");
+    await installMachine(suite, m);
+    const bytes = readFileSync(m.recordFile, "utf8");
+    archiveFrozenPlugin(suite.scratch);
+    const full = join(suite.scratch, "frozen", "plugin");
+    // What tells the layouts apart: the full plugin has a command of its own and no launcher.
+    expect(existsSync(join(full, "jig.ts"))).toBe(true);
+    expect(existsSync(join(full, "runtime", "standalone-harness.ts"))).toBe(
+      false,
+    );
+    const refused = async (args: readonly string[], what: string) => {
+      const ran = await runAs(suite, m, programOf(m), args);
+      expectSpawnExit(ran, 4, what);
+      expect(ran.stderr).toContain("is not the one tested with this harness");
+      await expectEarlierSet(m, bytes);
+    };
+    const upgrade = ["upgrade", "--release", successor("full-layout-4", 4)];
+    await refused(
+      [...upgrade, "--tool", `codex=${full},${m.agent}`],
+      "an upgrade that names the full plugin",
+    );
+    // A marketplace that moves the plugin's folder back to the full layout.
+    rmSync(m.plugin, { recursive: true });
+    cpSync(full, m.plugin, { recursive: true });
+    await refused(upgrade, "an upgrade over the full plugin");
+    await refused(["verify", "--managed"], "managed work with the full plugin");
   });
 
   test("an upgrade refuses a non-regular release program before changing the record", async () => {

@@ -121,6 +121,7 @@ person re-arms the drive once the failure is addressed. A repository's `autonomy
 | `FORGE_RATE_LIMITED` | state | 24 | 24 | yes | The forge's rate limit for the drive's credential is spent: nothing more is sent before it resets. The report names the reset (`rateLimit.until`). The driver then waits out a reset within its bound (`DRIVE_PR_RATE_LIMIT_WAIT`) and goes on, or stops on one further off. Re-arm after the reset. |
 | `CHECK_RUNS_UNREADABLE` | state | 25 | 25 | yes | The head's check-runs listing could not be read whole: a page or the whole listing ran out of time, or it has more pages than a read may take. The reason names the pages read. Nothing about the pull request was judged; run the drive again, and treat a second such stop on the same head as a systematic read failure. |
 | `PASS_PERMISSION_REQUIRED` | driver-only | — | 26 | yes | A headless pass stopped because a tool requested input it could not answer. The stop names the account and tool and records the work it left so a re-arm can continue in the same tree. |
+| `PUSH_HOLD_TIMEOUT` | driver-only | — | 27 | yes | A `hold-push` directive in the drive's mailbox outlasted the wait the driver gives it after a refused push (`DRIVE_PR_PAUSE_MAX_SEC`). Resume it, then re-arm. |
 
 <!-- /protocol:generated -->
 
@@ -134,7 +135,7 @@ numbering instead, and is listed here so that no state or exit is given it.
 
 | State | Kind | Exit | Exited by | Ends the drive | Meaning |
 | --- | --- | --- | --- | --- | --- |
-| `PUSH_HELD` | helper | 17 | guarded-push.ts and push-hold-recheck.ts (PUSH_HELD_EXIT) | no | A `hold-push` directive in the drive's mailbox is in force, so nothing was pushed; the pre-push hook's recheck exits with it to stop a push already under way. Not an end state: clear the hold, then push again. |
+| `PUSH_HELD` | helper | 17 | guarded-push.ts and push-hold-recheck.ts (PUSH_HELD_EXIT) | no | A `hold-push` directive in the drive's mailbox is in force, so nothing was pushed; the pre-push hook's recheck exits with it to stop a push already under way, and `finish-round.ts` reports it as `PUSH_HELD` rather than a push failure. Not an end state: the driver waits for the hold to clear (bounded by `DRIVE_PR_PAUSE_MAX_SEC`) and re-runs the round. |
 
 <!-- /protocol:generated -->
 
@@ -185,5 +186,6 @@ fall short of its goal.
 | `FORGE_RATE_LIMITED` | 24 | stopped: the forge's rate limit for its credential is spent | `environment` | `line` | — | The line drives it again once the forge's rate limit resets. |
 | `CHECK_RUNS_UNREADABLE` | 25 | stopped: its head's check-runs listing could not be read whole | `tool-failed` | `line` | — | The line re-drives it once for this head; a second such stop on the head is a systematic read failure for a person. |
 | `PASS_PERMISSION_REQUIRED` | 26 | stopped after a headless pass could not answer a tool permission | `tool-failed` | `line` | — | Re-arm the drive in its existing worktree. |
+| `PUSH_HOLD_TIMEOUT` | 27 | stopped: a mailbox push hold outlasted its wait | `deadline` | `person` | `Do` | Resume it, then re-arm. |
 
 <!-- /protocol:generated -->

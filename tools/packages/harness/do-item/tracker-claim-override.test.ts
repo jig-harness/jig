@@ -693,9 +693,10 @@ describe("--override-blockers leaves every other refusal standing", () => {
   });
 
   it("still refuses an item in the blocked state", async () => {
+    const states = '  states:\n    blocked: "state:blocked"\n';
     const out = await overriding(
       [OPEN],
-      { overlay: '  states:\n    blocked: "state:blocked"\n' },
+      { overlay: states, committed: states },
       { labels: ["state:blocked"] },
     );
     expectSpawnExit(out, 3);

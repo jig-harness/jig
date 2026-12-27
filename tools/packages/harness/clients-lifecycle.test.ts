@@ -20,6 +20,7 @@ import {
   recordAttempt,
 } from "../../../packages/harness/src/attempts.ts";
 import { directoryDigest } from "../../../packages/harness/src/clients/check-sandbox.ts";
+import { readCheckResults } from "../../../packages/harness/src/clients/results.ts";
 import {
   readAttemptClientVersions,
   readClientState,
@@ -27,6 +28,7 @@ import {
 } from "../../../packages/harness/src/clients/state.ts";
 import { clientsJobSpec } from "../../../packages/harness/src/clients/timer.ts";
 import {
+  checkResultsPath,
   MS_PER_DAY,
   statePath,
   toolVersionsDir,
@@ -217,6 +219,15 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
       );
       expect(agyAfter1?.clientVersion).toBe("1.6.1");
       expect(agyAfter1?.program).toContain("/1.6.1/agy");
+      // The switch went through a passing result bound to the exact artifact.
+      const agyResults = () =>
+        readCheckResults(home).filter((r) => r.tool === "antigravity");
+      expect(agyResults().at(-1)).toMatchObject({
+        version: "1.6.1",
+        outcome: "pass",
+        programDigest: agyAfter1?.programDigest,
+        target: "linux-x64",
+      });
 
       // 2. Failing candidate 1.6.2 (settings refusal): stays on 1.6.1, records refusal, skips retry until newer or --force
       const v161Dir = join(toolVersionsDir(home, "antigravity"), "1.6.1");
@@ -236,6 +247,11 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
       expect(upBad.value.results[0]?.status).toBe("refused");
       expect(upBad.value.results[0]?.check).toBe("settings");
       expect(directoryDigest(v161Dir)).toBe(v161Digest);
+      expect(agyResults().at(-1)).toMatchObject({
+        version: "1.6.2",
+        outcome: "fail",
+        failedCheck: "settings",
+      });
 
       const report = readClientReport(home, place);
       expect(report.ok).toBe(true);
@@ -261,8 +277,43 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
       if (upSkip.ok)
         expect(upSkip.value.results[0]?.status).toBe("skipped-refused");
 
-      // 3. Newer passing candidate 1.6.3 succeeds and supersedes 1.6.1 (previous = 1.6.1; kept has 1.6.0, 1.6.1, 1.6.3)
+      // 3a. A passing candidate without a recorded result is not adopted:
+      // 1.6.1 stays in use, nothing is refused, and the next run tries again.
       fx.publishAgy("1.6.3", "ok");
+      const resultsLog = checkResultsPath(home);
+      const savedLog = readFileSync(resultsLog);
+      rmSync(resultsLog);
+      mkdirSync(resultsLog);
+      const upHeld = await updateClients({
+        home,
+        place,
+        tools: ["antigravity"],
+        env,
+        allowLoopbackSource: true,
+        sources: { antigravityBaseUrl: fx.publisherUrl },
+        installLockRoot,
+      });
+      expect(upHeld.ok).toBe(true);
+      if (upHeld.ok) {
+        expect(upHeld.value.results[0]?.status).toBe("refused");
+        expect(upHeld.value.results[0]?.check).toBe("result");
+      }
+      const recHeld = readRecord(recPath, place.caller);
+      expect(
+        recHeld.ok &&
+          recHeld.value.tools.find((t) => t.id === "antigravity")
+            ?.clientVersion,
+      ).toBe("1.6.1");
+      const heldReport = readClientReport(home, place);
+      expect(
+        heldReport.ok &&
+          heldReport.value.tools.find((t) => t.tool === "antigravity")?.refused
+            ?.version,
+      ).toBe("1.6.2");
+      rmSync(resultsLog, { recursive: true });
+      writeFileSync(resultsLog, savedLog, { mode: 0o600 });
+
+      // 3. Newer passing candidate 1.6.3 succeeds and supersedes 1.6.1 (previous = 1.6.1; kept has 1.6.0, 1.6.1, 1.6.3)
       const up3 = await updateClients({
         home,
         place,

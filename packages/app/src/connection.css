@@ -27,6 +27,11 @@
   margin: 0 auto;
   background: var(--raised);
 }
+.connection-diagnostic:not([hidden]) {
+  display: block;
+  margin-block-start: 2px;
+  font-size: 12px;
+}
 @media (max-width: 920px) {
   .connection { gap: 5px; margin-inline-end: 4px; }
   .connection-detail[data-over] { inset-block-end: calc(80px + env(safe-area-inset-bottom, 0px)); }

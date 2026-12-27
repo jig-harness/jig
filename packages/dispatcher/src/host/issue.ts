@@ -1,11 +1,20 @@
 // Scope: what an offered issue says now, read from its forge with the host's
 // own gh. A worker sees it only through the attempt's snapshot.
+import type { AuthorTrust } from "@jig/protocol/author-trust";
 import {
   DEFAULT_HOLD_LABELS,
   matchedHoldLabel,
 } from "@jig/protocol/hold-labels";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
-import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
+import { ghCall, type GhArgs } from "../gh-calls.ts";
+import { ProgramFailed, runGh, ToolFailed } from "./process.ts";
+
+/** How one issue read runs its `gh` call: plain, or with the answer's headers
+ * (`--include`) for a reader of rate-limit headers. */
+export interface IssueReader {
+  readonly includeHeaders?: boolean;
+  readonly run: (args: GhArgs) => Promise<string>;
+}
 
 /** The issue can no longer be launched on as the forge shows it now. */
 export class IssueIneligible extends ProgramFailed {}
@@ -14,6 +23,7 @@ export type Issue = NonNullable<WorkerSnapshotFile["tracker"]>;
 
 const TITLE_LIMIT = 256;
 const BODY_LIMIT = 32_768;
+const COMMENT_LIMIT = 8_192;
 const LABEL_LIMIT = 64;
 export const CUT = "\n[The rest is cut off here.]";
 
@@ -21,6 +31,30 @@ export const clip = (text: string, limit: number, mark = "") =>
   text.length <= limit
     ? text.toWellFormed()
     : text.slice(0, limit - mark.length).toWellFormed() + mark;
+
+/** An issue's description as a worker's snapshot holds it. */
+export const snapshotBody = (text: string) => clip(text, BODY_LIMIT, CUT);
+
+/** A comment as a worker's snapshot holds it: its author's words alone, and
+ * beside them whether some are missing. One without a text is left out. */
+export function snapshotComment(
+  author: string,
+  written: string,
+  createdAtMs: number,
+  authorTrust: AuthorTrust,
+): NonNullable<Issue["comments"]> {
+  const body = written.trim();
+  if (!body) return [];
+  return [
+    {
+      author: clip(author, 128),
+      body: clip(body, COMMENT_LIMIT),
+      createdAtMs,
+      authorTrust,
+      ...(body.length > COMMENT_LIMIT ? { clipped: true as const } : {}),
+    },
+  ];
+}
 
 /** Why a GitHub pickup may not launch on the issue as GitHub shows it now. An
  * assignee is no reason: the Hub offers assigned issues too, and the host does
@@ -53,8 +87,9 @@ export async function readOpenIssueWithLabels(
   itemId: string,
   limits: Parameters<typeof readIssue>[3],
   holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
+  reader?: IssueReader,
 ) {
-  const snapshot = await readIssue(gh, repo, itemId, limits);
+  const snapshot = await readIssue(gh, repo, itemId, limits, false, reader);
   const refusal = issueClaimRefusal(
     { state: snapshot.issue.state, labels: snapshot.labels },
     holdLabels,
@@ -112,6 +147,9 @@ export async function readIssue(
   itemId: string,
   limits: { signal: AbortSignal; timeoutMs: number },
   mayBePull = false,
+  reader: IssueReader = {
+    run: (args) => runGh(gh, args, limits),
+  },
 ): Promise<{
   readonly issue: Issue;
   readonly labels: readonly string[];
@@ -120,12 +158,11 @@ export async function readIssue(
 }> {
   if (!/^[1-9][0-9]{0,7}$/.test(itemId))
     throw new ProgramFailed("The offer does not name an issue by its number");
-  const printed = await runTool(
-    gh,
-    ["api", "--method", "GET", `repos/${repo}/issues/${itemId}`],
-    limits,
+  const args = ghCall(
+    reader.includeHeaders ? "followupIssueRead" : "issueRead",
+    { repo, item: itemId },
   );
-  const shown = parsed(printed);
+  const shown = parsed(await reader.run(args));
   if (!isForgeIssue(shown))
     throw new ToolFailed("The forge's answer cannot be read as an issue");
   if (shown.pull_request && !mayBePull)
@@ -149,7 +186,7 @@ export async function readIssue(
       .sort((one, other) => (one < other ? -1 : 1))
       .slice(0, 64),
     title: clip(shown.title, TITLE_LIMIT) || "(no title)",
-    body: clip(shown.body ?? "", BODY_LIMIT, CUT),
+    body: snapshotBody(shown.body ?? ""),
   };
   const nativeType =
     typeof shown.type?.name === "string" ? shown.type.name : null;
@@ -168,14 +205,9 @@ export async function readIssueFields(
   itemId: string,
   limits: Parameters<typeof readIssue>[3],
 ): Promise<Readonly<Record<string, string>>> {
-  const output = await runTool(
+  const output = await runGh(
     gh,
-    [
-      "api",
-      "--method",
-      "GET",
-      `repos/${repo}/issues/${itemId}/issue-field-values?per_page=100`,
-    ],
+    ghCall("issueFieldsRead", { repo, item: itemId }),
     limits,
   );
   const fields = parsed(output);

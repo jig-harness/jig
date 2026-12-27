@@ -14,6 +14,7 @@ import type { ReadThread, TrustedReadCommit } from "../source-model.ts";
 import { boundaryReader } from "./boundary.ts";
 import { type Fact, keepFact, newestOf } from "./facts.ts";
 import { contentDigest, type Fields, readEvidence } from "./model.ts";
+import { type Change, evidenceChanged } from "./publish.ts";
 
 type PageFacts = Pick<
   WorldReadReply["payload"],
@@ -130,7 +131,11 @@ export function foldReviewPage(tx: Queries, page: ReviewPage) {
 /** Keep a thread when it says something new. The forge has no revision of a
  * thread, and resolving one or deleting a comment leaves every time in it as it
  * was, so the read that first shows a change dates it. */
-function keepReadThread(tx: Queries, fact: Omit<Fact, "revision">) {
+function keepReadThread(
+  tx: Queries,
+  fact: Omit<Fact, "revision">,
+  changed: (changes: readonly Change[]) => void,
+) {
   const known = newestOf(tx, boundaryReader(tx), fact);
   const digest = contentDigest({
     ...fact,
@@ -138,7 +143,7 @@ function keepReadThread(tx: Queries, fact: Omit<Fact, "revision">) {
   });
   if (known?.digest === digest) return "repeat";
   const revision = Math.max(fact.observedAtMs, (known?.revision ?? 0) + 1);
-  return keepFact(tx, { ...fact, revision });
+  return keepFact(tx, { ...fact, revision }, { changed });
 }
 
 function readThreadFact(
@@ -181,7 +186,11 @@ export function foldReviewRead(
   const threads = (reviewThreads ?? []).map((thread) =>
     readThreadFact(thread, { ...shared, coverage: "complete" }),
   );
-  const kept = threads.map((thread) => keepReadThread(tx, thread));
+  const changes: Change[] = [];
+  const kept = threads.map((thread) =>
+    keepReadThread(tx, thread, (some) => changes.push(...some)),
+  );
+  evidenceChanged(tx, partition, ["thread"], changes, observedAtMs);
   // A thread from before a purge stays out, and its later comments with it.
   const isWhole =
     reviewThreads !== null &&

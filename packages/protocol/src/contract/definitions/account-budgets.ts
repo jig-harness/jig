@@ -24,13 +24,16 @@ export const accountBudgetDefinitions = {
   ),
   accountBudgetWindow: Type.Object(
     {
-      name: Type.Enum(["short", "weekly"], { type: "string" }),
+      name: Type.Enum(["short", "weekly", "monthly"], { type: "string" }),
       group: Type.Optional(
         Type.Enum(["gemini", "claude-gpt"], { type: "string" }),
       ),
       applies: Type.Optional(Type.Boolean()),
       usedPercent: OneOf([percent, Type.Null()]),
       resetsAtMs: Type.Ref("#/$defs/nullableEpochMs"),
+      durationMs: Type.Optional(
+        Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+      ),
       reservePercent: OneOf([percent, Type.Null()]),
     },
     { additionalProperties: false },

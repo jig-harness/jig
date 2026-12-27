@@ -4,7 +4,7 @@
 // holds for a fact whose evidence has been trimmed since.
 import { sql } from "drizzle-orm/sql";
 import { HubStorageError, type Queries, storedInteger } from "../connection.ts";
-import { canonicalJson } from "../records.ts";
+import { canonicalJson, parseStoredJson } from "../records.ts";
 import {
   type BoundaryReader,
   boundaryKey,
@@ -16,10 +16,13 @@ import {
   contentDigest,
   countedAt,
   type Evidence,
+  type Fields,
+  fields,
   kindOf,
   readEvidence,
 } from "./model.ts";
-import { changeOf, evidenceChanged } from "./publish.ts";
+import { oldWorkAdded } from "./old-work.ts";
+import { type Change, changeOf, evidenceChanged } from "./publish.ts";
 
 export type Fact = Omit<
   Evidence,
@@ -64,6 +67,7 @@ export function insertFact(tx: Queries, fact: Fact) {
       ${fact.observedAtMs},${fact.coverage},${fact.workId ?? null},${fact.attempt ?? null},${fact.generation ?? null},
       ${fact.hostId ?? null},${fact.runId ?? null},${fact.parentRunId ?? null},${fact.externalActorId ?? null},NULL,
       ${boundary},${canonicalJson(fact.details)})`);
+  if (fact.partition === "work") oldWorkAdded(tx, countedAt(fact));
 }
 
 type Named = Pick<Fact, "partition" | "source" | "eventId">;
@@ -73,6 +77,8 @@ interface Trimmed {
   readonly digest: string;
   readonly boundary: string;
   readonly countedAtMs: number;
+  /** Only for a report whose own day has expired: the run it named. */
+  readonly expired: Fields | undefined;
 }
 
 /** What is left of a fact after its evidence was trimmed, newest first. */
@@ -86,8 +92,9 @@ export function trimmedFacts(
       digest: string;
       boundary: string;
       counted_ms: bigint;
+      lineage: string | null;
     }>(
-      sql`SELECT revision,digest,boundary,counted_ms FROM trimmed_evidence
+      sql`SELECT revision,digest,boundary,counted_ms,lineage FROM trimmed_evidence
         WHERE p=${partition} AND source=${source} AND event_id=${eventId} ORDER BY revision DESC`,
     )
     .map((row) => ({
@@ -95,6 +102,9 @@ export function trimmedFacts(
       digest: row.digest,
       boundary: row.boundary,
       countedAtMs: storedInteger(row.counted_ms, "trimmed_evidence.counted_ms"),
+      expired: fields(
+        fields(row.lineage && parseStoredJson(row.lineage))?.expired,
+      ),
     }));
 }
 
@@ -108,13 +118,22 @@ export function trimmedEventsOf(
   return sql`p=${partition} AND source=${source} AND event_id>=${`${stem},`} AND event_id<${`${stem}-`}`;
 }
 
+const REVISIONS = {
+  all: sql.raw("o.revision DESC"),
+  newest: sql.raw("o.revision DESC LIMIT 1"),
+  "newest-two": sql.raw("o.revision DESC LIMIT 2"),
+  oldest: sql.raw("o.revision LIMIT 1"),
+};
+
+/** The revisions stored of a fact, newest first, or only the ones asked for. */
 export function storedFacts(
   tx: Queries,
   { partition, source, eventId }: Named,
+  which: keyof typeof REVISIONS = "all",
 ): Evidence[] {
   return readEvidence(
     tx,
-    sql`o.p=${partition} AND o.source=${source} AND o.event_id=${eventId} ORDER BY o.revision DESC`,
+    sql`o.p=${partition} AND o.source=${source} AND o.event_id=${eventId} ORDER BY ${REVISIONS[which]}`,
   );
 }
 
@@ -143,7 +162,7 @@ export const isErased = (tx: Queries, fact: Fact) =>
 
 /** The newest revision known of a fact, stored or trimmed. */
 export function newestOf(tx: Queries, boundaries: BoundaryReader, fact: Named) {
-  const [stored] = storedFacts(tx, fact);
+  const [stored] = storedFacts(tx, fact, "newest");
   const [trimmed] = trimmedFacts(tx, fact);
   if (stored && stored.revision >= (trimmed?.revision ?? 0))
     return {
@@ -162,6 +181,9 @@ interface Arrival {
   /** The source left out something it can no longer report, which disputes
    * nothing. */
   readonly partial?: boolean;
+  /** Takes what the fact changes, for a caller that keeps several facts and
+   * brings the totals up to date once. */
+  readonly changed?: (changes: readonly Change[]) => void;
 }
 
 /** Compare a fact with what is known of it, and store what it adds. */
@@ -190,7 +212,7 @@ function settle(
 export function keepFact(
   tx: Queries,
   fact: Fact,
-  { nowMs = fact.observedAtMs, partial = false }: Arrival = {},
+  { nowMs = fact.observedAtMs, partial = false, changed }: Arrival = {},
 ): Kept {
   const kind = kindOf(fact.source, fact.eventId);
   if (!kind || kind === "report")
@@ -200,11 +222,22 @@ export function keepFact(
   const known = newestOf(tx, boundaries, fact);
   const kept = settle(tx, fact, known, partial);
   if (kept === "repeat" || kept === "older") return kept;
-  const changes = [
-    changeOf(boundaries, { ...fact, workId: fact.workId ?? null }),
+  // A dispute changes the stored statement, so only a new one is a plain move.
+  const adds =
+    kept === "stored" ? storedFacts(tx, fact, "newest")[0] : undefined;
+  const changes: Change[] = [
+    {
+      ...changeOf(boundaries, { ...fact, workId: fact.workId ?? null }),
+      ...(adds ? { move: { adds } } : {}),
+    },
   ];
   if (known)
-    changes.push({ atMs: known.countedAtMs, boundary: known.boundary });
-  evidenceChanged(tx, fact.partition, [kind], changes, nowMs);
+    changes.push({
+      atMs: known.countedAtMs,
+      boundary: known.boundary,
+      ...(adds && known.stored ? { move: { removes: known.stored } } : {}),
+    });
+  if (changed) changed(changes);
+  else evidenceChanged(tx, fact.partition, [kind], changes, nowMs);
   return kept;
 }

@@ -1031,6 +1031,32 @@
       "expect": "recorded"
     },
     {
+      "id": "settle-page-result-override",
+      "description": "Exit zero with the launch's own page result under its work and attempt overrides",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "workId": "work-other",
+          "attempt": 2,
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          }
+        }
+      ],
+      "reservationId": "r1",
+      "settlement": {
+        "kind": "launch-exited",
+        "exitCode": 0,
+        "pageResult": "own"
+      },
+      "expect": "recorded"
+    },
+    {
       "id": "settle-result-mismatch",
       "description": "A page result for a different assignment",
       "launches": [

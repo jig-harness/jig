@@ -58,7 +58,7 @@ async function outcome(
   if (!run.ok) return { reason: run.reason };
   const proof = await provenTargets(run.value.targets, () => ({
     ok: true,
-    value: { github: estate.github(), registries: [] },
+    value: { github: estate.github(), stated: estate.stated() },
   }));
   return proof.ok
     ? { reason: "starts", args: run.value.args }

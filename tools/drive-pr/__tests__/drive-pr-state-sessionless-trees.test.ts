@@ -3,7 +3,7 @@
  * Shared fixtures and probes live in drive-pr-harness.ts.
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 
 import { execFileSync } from "node:child_process";
 
@@ -47,6 +47,13 @@ import { createStateDurabilityFixtures } from "./drive-pr-state-durability-fixtu
 import { createStateSessionLeaseFixtures } from "./drive-pr-state-session-lease-fixtures.ts";
 
 useDrivePrSuite();
+
+// These cases spawn real drive-state commands and wait on their state locks.
+// Measured on an idle machine, the slowest case takes about 2 s; a shared
+// runner starved of CPU has taken these past the suite's 30s per-test default.
+// This is the end-to-end budget the suite's other driver cases declare.
+setDefaultTimeout(120_000);
+
 describe("drive-state.ts durability", () => {
   const stateDurabilityFixtures = createStateDurabilityFixtures();
   const {

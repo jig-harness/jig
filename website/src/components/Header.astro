@@ -1,0 +1,458 @@
+---
+// The site's header: the logo, the menu, search, the theme switch and the
+// repository. Everything that leads somewhere is a link that works without
+// JavaScript: the phone menu is a <details>. Search and the theme switch need
+// their script, so a page without JavaScript leaves them out.
+import { REPO_URL } from "../lib/routes.ts";
+import { type NavLink, placeOf, shownMenu } from "../lib/site.ts";
+import GithubMark from "./GithubMark.astro";
+import Logo from "./Logo.astro";
+import PageLinks from "./PageLinks.astro";
+
+const here = Astro.url.pathname;
+const menu = shownMenu();
+const place = placeOf(here, menu);
+/** `page` on the entry's own address, `true` on a page below it. */
+const mark = (href: string, within: boolean) =>
+  here.replace(/\/?$/, "/") === href ? "page" : within ? "true" : undefined;
+const markPage = (p: NavLink) => mark(p.href, place?.page === p);
+// A section with pages of its own shows them in a bar under the header on
+// each of its pages, so the reader always sees where they are among them.
+const section = place?.entry.pages ? place.entry : undefined;
+---
+
+<header class="top">
+  <div class="bar wrap">
+    <a class="home" href="/" aria-label="Jig home"><Logo width={88} height={44} /></a>
+    <nav class="nav wide-only" aria-label="Site">
+      {
+        menu.map((n) => (
+          <div class="nav-item">
+            <a
+              href={n.href}
+              class:list={["nav-top", { "has-sub": n.pages }]}
+              aria-current={mark(n.href, place?.entry === n)}
+            >
+              {n.label}
+            </a>
+            {n.pages && (
+              <div class="nav-sub">
+                <PageLinks pages={n.pages} mark={markPage} />
+              </div>
+            )}
+          </div>
+        ))
+      }
+    </nav>
+    <div class="tools">
+      <button type="button" class="tool search-open" data-search-open aria-haspopup="dialog" aria-label="Search Jig">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7" /><path d="m16 16 5 5" /></svg>
+        <span class="wide-only">Search</span><kbd class="wide-only">/</kbd>
+      </button>
+      <button type="button" class="tool theme" data-theme-switch aria-label="Theme: dark. Switch to light">
+        <svg class="icon theme-sun" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="4.5" />
+          <path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8" />
+        </svg>
+        <svg class="icon theme-moon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z" />
+        </svg>
+      </button>
+      <a class="tool repo" href={REPO_URL} aria-label="Jig on GitHub"><GithubMark /></a>
+      <details class="menu narrow-only" data-menu>
+        <summary class="tool">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" /></svg>
+          <span class="vh">Menu</span>
+        </summary>
+        <nav aria-label="Site, small screen">
+          <a href="/" aria-current={here === "/" ? "page" : undefined}>Home</a>
+          {
+            menu.map((n) => (
+              <a href={n.href} aria-current={mark(n.href, place?.entry === n)}>
+                {n.label}
+              </a>
+            ))
+          }
+          <a class="menu-minor" href="/adopt/#set-up-from-an-agent-session">Start with an audit</a>
+          <a class="menu-minor" href={REPO_URL}>GitHub ↗</a>
+        </nav>
+      </details>
+    </div>
+  </div>
+  {
+    section?.pages && (
+      <nav class="section-bar" aria-label={`${section.label} pages`}>
+        <div class="section-row wrap">
+          <PageLinks pages={section.pages} mark={markPage} />
+        </div>
+      </nav>
+    )
+  }
+</header>
+
+<dialog class="search" data-search aria-label="Search Jig">
+  <div class="search-field">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7" /><path d="m16 16 5 5" /></svg>
+    <input
+      type="search"
+      role="combobox"
+      aria-label="Search pages, modules, skills and terms"
+      placeholder="Pages, modules, skills, terms"
+      autocomplete="off"
+      aria-autocomplete="list"
+      aria-controls="search-results"
+      aria-expanded="false"
+      data-search-input
+    />
+    <button type="button" class="tool" data-search-close aria-label="Close search">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19" /></svg>
+    </button>
+  </div>
+  <div id="search-results" class="search-results" role="listbox" aria-label="Results" data-search-results></div>
+  <p class="search-status" role="status" data-search-status></p>
+</dialog>
+
+<noscript>
+  <style is:inline>
+    .top .search-open,
+    .top .theme {
+      display: none;
+    }
+  </style>
+</noscript>
+
+<script>
+  import "../scripts/header.ts";
+</script>
+
+<style>
+  .top {
+    position: relative;
+    z-index: 20;
+    background: color-mix(in srgb, var(--card) 40%, var(--bg));
+    border-bottom: 1px solid var(--line);
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: clamp(20px, 3vw, 54px);
+    min-height: 79px;
+  }
+  .home {
+    display: block;
+    flex: none;
+    margin-left: -5px;
+    text-decoration: none;
+  }
+  .nav {
+    display: flex;
+    align-self: stretch;
+    gap: clamp(4px, 1.1vw, 20px);
+    flex: 1 1 auto;
+  }
+  .nav-item {
+    position: relative;
+    display: flex;
+  }
+  .nav-top {
+    display: flex;
+    align-items: center;
+    padding: 0 9px;
+    font-size: 14px;
+    font-weight: 650;
+    color: var(--muted);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .nav-top:hover,
+  .nav-top[aria-current] {
+    color: var(--accent);
+  }
+  .nav-top[aria-current] {
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  /* A section's pages open under its entry on hover or keyboard focus;
+     Escape closes them (header.ts). */
+  .has-sub::after {
+    content: "";
+    width: 5px;
+    height: 5px;
+    margin: -3px 1px 0 8px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg);
+  }
+  .nav-sub {
+    display: none;
+    position: absolute;
+    top: calc(100% + 1px);
+    left: 0;
+    z-index: 30;
+    min-width: 230px;
+    padding: 6px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--r-card);
+    box-shadow: 0 10px 30px var(--shadow);
+  }
+  /* Carries the pointer from the entry to its menu without closing it. */
+  .nav-sub::before {
+    content: "";
+    position: absolute;
+    inset: -8px 0 auto;
+    height: 8px;
+  }
+  .nav-item:not(:global(.dismissed)):hover .nav-sub,
+  .nav-item:not(:global(.dismissed)):focus-within .nav-sub {
+    display: grid;
+  }
+  .nav-sub :global(a) {
+    font-size: 14.5px;
+    font-weight: 600;
+    padding: 9px 11px;
+    border-radius: var(--r);
+    color: var(--ink);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .nav-sub :global(a):hover {
+    background: var(--raised);
+  }
+  .nav-sub :global(a)[aria-current] {
+    background: var(--accent-soft);
+  }
+
+  /* The section's pages, in a line under the header. */
+  .section-bar {
+    border-top: 1px solid var(--line);
+    background: var(--bg);
+  }
+  .section-row {
+    position: relative;
+    display: flex;
+    gap: 2px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .section-bar :global(a) {
+    flex: none;
+    display: flex;
+    align-items: center;
+    min-height: var(--tap);
+    padding: 0 12px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--muted);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .section-bar :global(a):first-child {
+    margin-left: -12px;
+  }
+  .section-bar :global(a):hover {
+    color: var(--ink);
+  }
+  .section-bar :global(a)[aria-current] {
+    color: var(--accent);
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  .section-bar :global(a):focus-visible {
+    outline-offset: -3px;
+  }
+
+  .tools {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+  }
+  .tool {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    min-width: var(--tap);
+    height: var(--tap);
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--r);
+    background: transparent;
+    color: var(--muted);
+    font: 650 14px var(--sans);
+    cursor: pointer;
+  }
+  .tool:hover {
+    color: var(--accent);
+    background: var(--raised);
+  }
+  .icon {
+    display: block;
+    flex: none;
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.9;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .search-open {
+    margin-right: 4px;
+  }
+  kbd {
+    font: 500 11.5px var(--mono);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-tag);
+    padding: 1px 6px;
+  }
+
+  /* The icon names the theme in effect. */
+  .theme-sun,
+  :global([data-theme="light"]) .theme-moon {
+    display: none;
+  }
+  :global([data-theme="light"]) .theme-sun {
+    display: block;
+  }
+
+  .menu summary {
+    display: flex;
+  }
+  .menu[open] summary {
+    color: var(--accent);
+    background: var(--raised);
+  }
+  .menu nav {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    z-index: 1;
+    display: grid;
+    max-height: calc(100dvh - 67px);
+    overflow-y: auto;
+    background: var(--card);
+    border-bottom: 1px solid var(--line);
+    padding: 6px var(--gutter) 18px;
+    box-shadow: 0 28px 40px var(--shadow);
+  }
+  .menu nav a {
+    display: flex;
+    align-items: center;
+    min-height: 48px;
+    padding: 0 4px;
+    font-size: 17px;
+    font-weight: 650;
+    text-decoration: none;
+    border-bottom: 1px solid var(--line);
+  }
+  .menu nav a[aria-current] {
+    color: var(--accent);
+  }
+  .menu nav .menu-minor {
+    font-size: 15px;
+    font-weight: 550;
+    color: var(--muted);
+  }
+
+  /* Search opens over the page: under the top edge at full width on a phone,
+     as a centered panel on a wide window. */
+  .search {
+    width: min(94vw, 640px);
+    max-height: 80dvh;
+    margin: 10vh auto auto;
+    padding: 0;
+    color: var(--ink);
+    background: var(--card);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-panel);
+    box-shadow: 0 20px 70px var(--shadow);
+  }
+  .search[open] {
+    display: flex;
+    flex-direction: column;
+  }
+  .search::backdrop {
+    background: rgb(1 10 21 / 0.66);
+  }
+  .search-field {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 8px 8px 18px;
+    color: var(--muted);
+    border-bottom: 1px solid var(--line);
+  }
+  .search-field input {
+    flex: 1;
+    min-width: 0;
+    height: var(--tap);
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font: 500 17px var(--sans);
+  }
+  .search-field input::placeholder {
+    color: var(--muted);
+    opacity: 1;
+  }
+  .search-field input::-webkit-search-cancel-button {
+    display: none;
+  }
+  .search-field input:focus {
+    outline: none;
+  }
+  .search-field:has(input:focus-visible) {
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  .search-results {
+    overflow-y: auto;
+  }
+  .search-status {
+    margin: 0;
+    padding: 12px 18px;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  @media (max-width: 560px) {
+    .search {
+      width: 100vw;
+      max-width: 100vw;
+      max-height: 92dvh;
+      margin-top: 0;
+      border-width: 0 0 1px;
+      border-radius: 0 0 var(--r-panel) var(--r-panel);
+    }
+  }
+
+  /* Range queries: at a zoomed 999.5px, one menu shows and never both. */
+  @media (width >= 1000px) {
+    .narrow-only {
+      display: none;
+    }
+    .search-open {
+      padding: 0 12px;
+      background: var(--card);
+      border-color: var(--line-strong);
+    }
+  }
+  @media (width < 1000px) {
+    .wide-only {
+      display: none;
+    }
+    .bar {
+      min-height: 66px;
+    }
+    .bar,
+    .bar .tools {
+      gap: 2px;
+    }
+    .search-open {
+      margin-right: 0;
+    }
+    .repo {
+      display: none;
+    }
+  }
+</style>

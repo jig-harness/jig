@@ -4,6 +4,11 @@
 // keeps a target of at least `AIM_PX` (`TOUCH_AIM_PX` for a finger): within
 // that square around its centre it wins over any larger neighbour. The whole
 // panel listens, so a figure at the chart's edge keeps its square there too.
+// A part of a bar whose items Work can list links to them from its popover: the
+// link follows the chart for the keyboard, stands on the side of the figure,
+// and stays while a pointer crosses the gap to it. The rest of the popover
+// lets presses through to the figures under it.
+import { SHOW_ITEMS } from "./day-words.ts";
 import { h } from "./dom.ts";
 
 export const AIM_PX = 24;
@@ -11,6 +16,9 @@ export const TOUCH_AIM_PX = 44;
 /** The popover's distance from the figure and from the edge of the window. */
 const GAP_PX = 6;
 const EDGE_PX = 8;
+/** How far from its link a pointer on the way to it keeps the popover: the gap
+ * and the popover's padding. */
+const REACH_PX = 16;
 
 const FIGURE = "[data-tip]";
 
@@ -51,7 +59,10 @@ export function aimed(
 const CONTROL = "a, button, summary, input, select, textarea";
 
 export class DayTips {
-  readonly popover = h("div", "act-pop");
+  // The figure itself carries the same words for a screen reader.
+  readonly #text = h("span", "");
+  readonly #link = h("a", "act-pop-link", SHOW_ITEMS);
+  readonly popover = h("div", "act-pop", this.#text, this.#link);
   readonly #area: HTMLElement;
   readonly #chart: HTMLElement;
   /** The figure that takes the chart's one Tab stop. */
@@ -65,20 +76,23 @@ export class DayTips {
    * that focuses a figure opens it, and its own click must not close it. */
   #presses = 0;
   #openedIn = -1;
+  /** Focus goes back to the figure as the popover closes, and leaves it shut. */
+  #returning = false;
 
   constructor(area: HTMLElement, chart: HTMLElement) {
     this.#area = area;
     this.#chart = chart;
-    // The figure itself carries the same words for a screen reader.
-    this.popover.setAttribute("aria-hidden", "true");
+    this.#text.setAttribute("aria-hidden", "true");
     this.popover.hidden = true;
-    area.append(this.popover);
+    // Right after the chart, so that Tab from a figure reaches the link.
+    if (chart.parentElement === area) chart.after(this.popover);
+    else area.append(this.popover);
     area.addEventListener("pointerdown", (event) => {
       this.#touch = event.pointerType === "touch";
       this.#presses += 1;
     });
     area.addEventListener("pointermove", (event) => {
-      if (event.pointerType === "touch") return;
+      if (event.pointerType === "touch" || this.#reaching(event)) return;
       const figure = this.#point(event, AIM_PX);
       if (figure)
         this.#show(figure, this.#pinned && figure.dataset.tip === this.#open);
@@ -92,11 +106,17 @@ export class DayTips {
       const figure = (event.target as Element).closest<HTMLElement>(FIGURE);
       if (!figure) return;
       this.#rove(figure);
-      this.#show(figure, true);
+      if (!this.#returning) this.#show(figure, true);
     });
     chart.addEventListener("focusout", (event) => {
       const next = event.relatedTarget;
       if (!(next instanceof Node && area.contains(next))) this.close();
+    });
+    this.popover.addEventListener("focusout", (event) => {
+      const next = event.relatedTarget;
+      const within = (part: Node) =>
+        next instanceof Node && part.contains(next);
+      if (!within(chart) && !within(this.popover)) this.close();
     });
     chart.addEventListener("keydown", (event) => this.#key(event));
   }
@@ -149,6 +169,8 @@ export class DayTips {
     const target = event.target as Element;
     // Another control of the panel answers its own click.
     const control = target.closest(CONTROL);
+    // The popover's words take no click; its link answers its own.
+    if (!control && this.popover.contains(target)) return;
     if (control && !control.matches(FIGURE)) {
       this.close();
       return;
@@ -200,9 +222,26 @@ export class DayTips {
       other.tabIndex = other === figure ? 0 : -1;
   }
 
+  /** A pointer on the popover's link, or on its way there from the figure. */
+  #reaching(event: PointerEvent): boolean {
+    if (this.#link.hidden || this.popover.hidden) return false;
+    const box = this.#link.getBoundingClientRect();
+    const reach = REACH_PX;
+    return (
+      event.clientX >= box.left - reach &&
+      event.clientX <= box.right + reach &&
+      event.clientY >= box.top - reach &&
+      event.clientY <= box.bottom + reach
+    );
+  }
+
   #show(figure: HTMLElement, pinned: boolean): void {
     const says = figure.getAttribute("aria-label") ?? "";
-    if (this.popover.textContent !== says) this.popover.textContent = says;
+    if (this.#text.textContent !== says) this.#text.textContent = says;
+    const items = figure.dataset.items;
+    this.#link.hidden = !items;
+    if (items && this.#link.getAttribute("href") !== items)
+      this.#link.setAttribute("href", items);
     if (this.#open === undefined) {
       document.addEventListener("pointerdown", this.#elsewhere, true);
       document.addEventListener("keydown", this.#escape, true);
@@ -235,6 +274,8 @@ export class DayTips {
     const above = box.top - GAP_PX - height;
     const top =
       below + height > tall - EDGE_PX && above >= EDGE_PX ? above : below;
+    // The link stands next to the figure, whichever side the popover takes.
+    pop.classList.toggle("act-pop-above", top === above && top !== below);
     pop.style.left = `${Math.round(left - area.left)}px`;
     pop.style.top = `${Math.round(top - area.top)}px`;
   }
@@ -248,6 +289,12 @@ export class DayTips {
     if (event.key !== "Escape" || this.#open === undefined) return;
     // Escape closes the popover alone, not what holds it.
     event.stopPropagation();
+    const figure = this.popover.contains(document.activeElement)
+      ? this.#figure(this.#open)
+      : undefined;
     this.close();
+    this.#returning = true;
+    figure?.focus({ preventScroll: true });
+    this.#returning = false;
   };
 }

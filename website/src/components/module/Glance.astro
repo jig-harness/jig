@@ -1,0 +1,127 @@
+---
+// A module at a glance, above its text: the skills that run it, its job in
+// the scaffolding, its target per profile and its place in the default
+// adoption order.
+import { moduleMeta, modules, profiles, skillActor } from "../../lib/data/index.ts";
+import { LEVEL_NAME } from "../../lib/data/modules.ts";
+import { factoryPlace, jobTags, levelRank, ordinal } from "../../lib/view.ts";
+import ActorChip from "../ActorChip.astro";
+import LevelGlyph from "../LevelGlyph.astro";
+
+interface Props {
+  id: string;
+}
+const { id } = Astro.props;
+const meta = moduleMeta(id);
+const p = profiles();
+const targets = p.profiles.map((x) => {
+  const cond = x.conditional[id];
+  const level = x.targets[id] ?? cond?.level;
+  return {
+    name: x.name,
+    rank: level ? levelRank(level) : 0,
+    label: level ? LEVEL_NAME[level] : "not targeted",
+    when: x.targets[id] ? "" : (cond?.when ?? ""),
+  };
+});
+const condition = targets.find((t) => t.when)?.when;
+const jobs = jobTags(id);
+const place = factoryPlace(id);
+---
+
+<dl class="facts">
+  <div>
+    <dt>Run it with</dt>
+    <dd>
+      {meta.skills.length ? meta.skills.map((s) => <><ActorChip actor={skillActor(s)} />{" "}</>) : "No skill runs this module. A team adopts it from its templates and reference checks."}
+    </dd>
+  </div>
+  {
+    (jobs.length > 0 || place) && (
+      <div>
+        <dt>Where it works</dt>
+        <dd>
+          {jobs.map((j) => (
+            <span class="line"><a href={j.href}>{j.label}</a>: {j.note}</span>
+          ))}
+          {place && <span class="line"><a href={place.href}>{place.label}</a></span>}
+        </dd>
+      </div>
+    )
+  }
+  <div>
+    <dt>Target per <a class="term" href="/glossary/#profile" data-term="profile">profile</a></dt>
+    <dd class="targets">
+      {targets.map((t) => (
+        <span class="target">
+          {t.name}{" "}
+          <span class="level"><LevelGlyph rank={t.rank} />{t.label}{t.when && ", on a condition"}</span>
+        </span>
+      ))}
+      {condition && <span class="line">The condition: {condition}.</span>}
+    </dd>
+  </div>
+  <div>
+    <dt>Adoption order</dt>
+    <dd>{ordinal(p.order.indexOf(id) + 1)} of {modules().length} in the default order for an existing repository.</dd>
+  </div>
+</dl>
+
+<style>
+  .facts {
+    margin: 28px 0 0;
+    padding: 6px 24px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--card);
+    font-size: 15px;
+    line-height: 1.55;
+  }
+  .facts > div {
+    display: grid;
+    grid-template-columns: 130px minmax(0, 1fr);
+    gap: 4px 18px;
+    padding: 14px 0;
+  }
+  .facts > div + div {
+    border-top: 1px solid var(--line);
+  }
+  dt {
+    color: var(--muted);
+  }
+  dd {
+    margin: 0;
+  }
+  .line {
+    display: block;
+  }
+  .targets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 28px;
+  }
+  .targets .line {
+    flex: 1 1 100%;
+    color: var(--muted);
+  }
+  .target {
+    display: flex;
+    flex-direction: column;
+    font-weight: 650;
+  }
+  .level {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  @media (max-width: 560px) {
+    .facts {
+      padding-inline: 16px;
+    }
+    .facts > div {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

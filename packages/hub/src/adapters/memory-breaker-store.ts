@@ -1,5 +1,6 @@
 // Scope: the in-memory circuit-breaker store, for the checks that run before the Hub's
-// storage is open and for tests. A running Hub keeps its records in recovered-outbound.ts.
+// storage is open, for company sign-in's provider (oidc/transport.ts) and for tests. A
+// running Hub keeps its sources' records in recovered-outbound.ts.
 // A decision runs against the latest record with nothing between its read and its write,
 // as the serialized writer of the real stores guarantees; each write takes the next
 // revision.

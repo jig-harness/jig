@@ -238,7 +238,7 @@ test("a GitHub issue that gets the pickup label is read after the repository's s
   const pause = (ms: number) =>
     env.pass(() => false, ms).catch(() => undefined);
 
-  await using _running = intake.start();
+  // Delivered first, so that the first listing cannot spend the share alone.
   for (let index = 1; index <= 20; index += 1)
     await deliver({
       action: "completed",
@@ -248,6 +248,7 @@ test("a GitHub issue that gets the pickup label is read after the repository's s
         completed_at: at(),
       },
     });
+  await using _running = intake.start();
   await pause(30_000);
   const commits = reads("JigCommit").length;
   expect(commits).toBeGreaterThan(0);

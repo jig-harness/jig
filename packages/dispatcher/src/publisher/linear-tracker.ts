@@ -1,6 +1,7 @@
 // Scope: Linear-backed follow-up tracker adapter and Linear pickup title helper
 // for the publisher. Keeps GitHub merge verification alongside Linear reads,
 // comments (with pull request link + HMAC mark), and workflow state transitions.
+import { issueSourceKind } from "@jig/protocol/source-kind";
 import { issueItemOfBranch } from "@jig/protocol/attempt-branch";
 import { githubApi } from "./forge.ts";
 import {
@@ -22,27 +23,43 @@ import {
   type Written,
 } from "./tracker.ts";
 
+/** Whether the work is a Linear issue. One of a source without a tracker here
+ * is refused, so it never reads as GitHub's. */
+function isLinearIssue(workId: string): boolean {
+  const kind = issueSourceKind(workId);
+  if (kind === undefined || kind === "github") return false;
+  if (kind === "linear") return parseLinearWorkId(workId) !== undefined;
+  throw person(
+    "linear-work-invalid",
+    `Unsupported source: this host has no tracker of kind ${kind}`,
+  );
+}
+
 /** Resolve and validate a Linear route for a pickup or follow-up claim. */
 function requireLinearRoute(
   settings: PublisherSettings,
   workId: string,
   repo: string,
 ): LinearRoute | undefined {
-  if (!parseLinearWorkId(workId)) return undefined;
+  if (!isLinearIssue(workId)) return undefined;
   const checked = linearRoute(settings.linear, workId, repo);
   if ("refusal" in checked) throw person(checked.code, checked.detail);
   return checked.route;
 }
 
-/** Verify a Linear pickup issue's key from Linear and include it in the title. */
-export async function linearPickupTitle(
+/** Verify a Linear pickup issue's key from Linear and include it in the title.
+ * Says what the description is now, if Linear shows it. */
+export async function linearPickupIssue(
   settings: PublisherSettings,
   workId: string,
   repo: string,
   title: string,
-): Promise<string> {
+): Promise<
+  | { readonly title: string; readonly description: string | undefined }
+  | undefined
+> {
   const route = requireLinearRoute(settings, workId, repo);
-  if (!route) return title;
+  if (!route) return undefined;
   const client = linearClient(
     route.work.organizationId,
     route.org.endpoint,
@@ -51,7 +68,10 @@ export async function linearPickupTitle(
   const read = await client.readIssue(route.work.teamId, route.work.itemId, {
     openOnly: false,
   });
-  return withIssueKey(title, read.issueKey);
+  return {
+    title: withIssueKey(title, read.issueKey),
+    description: read.bodyIncomplete ? undefined : read.issue.body,
+  };
 }
 
 /** Tracker adapter for settling a Linear issue after its GitHub PR merges. */
@@ -100,6 +120,7 @@ function linearFollowupTracker(
         labels: state.labels,
         labelsIncomplete: state.labelsIncomplete,
         body: state.body,
+        bodyIncomplete: state.bodyIncomplete,
         ...(state.url ? { url: state.url } : {}),
       };
     },
@@ -183,7 +204,8 @@ export function linearAllowed(
   },
 ): boolean {
   const id = prepared.followup?.issueWorkId ?? prepared.workId;
-  if (!parseLinearWorkId(id)) return true;
+  const kind = issueSourceKind(id);
+  if (kind === undefined || kind === "github") return true;
   return !("refusal" in linearRoute(settings.linear, id, prepared.repo));
 }
 
@@ -279,6 +301,7 @@ export type FollowupTracker = Omit<
     readonly labels: readonly string[];
     readonly labelsIncomplete?: boolean;
     readonly body: string;
+    readonly bodyIncomplete?: boolean;
   }>;
   readonly close: (
     number: string,

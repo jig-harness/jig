@@ -83,12 +83,31 @@ function parsed(body: string): unknown {
   }
 }
 
+/** What an unsigned reply says, for a person only: nobody proved who sent it.
+ * A paused hub cannot sign, because another one may have taken its place. */
+function unsignedProblem(status: number, bytes: Buffer): string {
+  try {
+    const message: unknown = JSON.parse(bytes.toString("utf8"));
+    if (
+      status === 503 &&
+      isErrorEnvelope(message) &&
+      message.payload.code === "recovery-paused"
+    )
+      return "it is not signed, and says that the hub is paused (recovery-paused)";
+  } catch {
+    // Whoever sent it, it is no message of a hub.
+  }
+  return "it is not signed";
+}
+
 /** The expected message of a reply that verified, or the hub's refusal. */
 function answer<T>(body: string, isReply: Guard<T>): T {
   const message = parsed(body);
   if (isErrorEnvelope(message)) {
     const { code, reason, retryMs } = message.payload;
-    throw new HubRefusal(code, reason, retryMs);
+    // The hub names the wait in the meta that every reply carries.
+    const waitMs = retryMs ?? message.meta?.retryMs ?? undefined;
+    throw new HubRefusal(code, reason, waitMs);
   }
   if (!isReply(message)) throw unverified("it is not the expected answer");
   return message;
@@ -147,6 +166,7 @@ export function createHubClient(
     const key = readPublicKey("Ed25519", wireKey);
     const epoch = Number(field("x-jig-recovery-epoch"));
     const digest = createHash("sha256").update(bytes).digest("base64");
+    if (!wireKey) throw unverified(unsignedProblem(response.status, bytes));
     if (!key || keyFingerprint(wireKey) !== pin.hubKeyFingerprint)
       throw unverified("another key signed it");
     for (const [name, expected, problem] of [

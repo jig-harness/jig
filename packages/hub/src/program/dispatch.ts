@@ -32,12 +32,16 @@ import {
 import {
   type InTurn,
   type IssueSource,
+  isTrackerReadable,
+  isWorkReadable,
   issueWork,
   pickupTerms,
   repoName,
   repositorySubject,
   trackerBindingMatchesRepository,
   trackerIssueWork,
+  trackerOf,
+  trackerSources,
   trackerSubject,
 } from "./issue-offers.ts";
 import { readProviderPolicy, sameTestPostgres } from "./provider-policy.ts";
@@ -57,7 +61,15 @@ import {
   requireDispatchHost,
   requireStartable,
   resolveBase,
+  routedTarget,
 } from "../viewer/work-dispatch.ts";
+import {
+  type Obstacle,
+  forOperator,
+  obstacleOf,
+  offerObstacleAfterReading,
+  pullReaderOf,
+} from "../viewer/linked-pulls.ts";
 
 export interface DispatchOptions {
   readonly storage: RecoveredHubStorage;
@@ -92,6 +104,8 @@ const REASONS = {
   "grant-unavailable":
     "the host has not connected with its current grant; start it, then try again",
   "work-held": DISPATCH_HELD_REASON,
+  "reviewer-silent":
+    "The repository’s reviewer is silent. Work resumes after it reports.",
   "already-offered": "the issue is already offered to a host",
   "already-claimed": "a host already works on the issue",
   "work-completed": "an attempt has completed this issue",
@@ -105,6 +119,9 @@ const REASONS = {
   "recovery-paused":
     "the repository's binding ended meanwhile, or is being given back",
 } as const;
+
+const refusedFor = ({ code, reason }: Obstacle): RefusedCommand =>
+  reason === undefined ? refused(code) : new RefusedCommand(code, reason);
 
 function refused(code: string): RefusedCommand {
   return Object.hasOwn(REASONS, code)
@@ -254,6 +271,16 @@ async function resolveHoldLabels(
   return storage.repoHoldLabels(repositoryId);
 }
 
+const unknownKeyReason = (source: IssueSource | undefined) =>
+  source?.jira !== undefined
+    ? "no Linear team or Jira project that maps to a repository of this Hub has an issue with this key"
+    : "no Linear team that maps to a repository of this Hub has an issue with this key";
+
+const severalIssuesReason = (source: IssueSource | undefined) =>
+  source?.jira !== undefined
+    ? "the Hub has read several issues with this key; dispatch one from Work"
+    : "the Hub has read several Linear issues with this key; dispatch one from Work";
+
 export function createDispatch(options: DispatchOptions) {
   const { storage, clock, random, inTurn } = options;
 
@@ -262,18 +289,24 @@ export function createDispatch(options: DispatchOptions) {
     const issue = issueWork(source.forgeId, repository.repositoryId, number);
     const { partition, target } = issue.source;
     const { workId } = issue.work;
+    const signal = AbortSignal.timeout(READ_MS);
+    const reader = forOperator(pullReaderOf(source));
     /** Reading the issue again would end an offer or an attempt that rests on
      * it, so each read comes right after this check. */
-    function checkFree() {
-      const free = storage.offerObstacle(issue.work);
-      if (!free.ok) throw refused(free.code);
+    async function checkFree() {
+      const obstacle = await offerObstacleAfterReading(
+        storage,
+        reader,
+        issue.work,
+        signal,
+      );
+      if (obstacle) throw refusedFor(obstacle);
     }
 
-    checkFree();
+    await checkFree();
     requireHost(
       hostChoice(storage, clock.wallMs()).pick(repo, undefined, workId),
     );
-    const signal = AbortSignal.timeout(READ_MS);
     const base = await source.reader.base(repository, signal);
     const holdLabels = await resolveHoldLabels(
       storage,
@@ -284,7 +317,7 @@ export function createDispatch(options: DispatchOptions) {
     );
 
     for (let tries = 1; ; tries += 1) {
-      checkFree();
+      await checkFree();
       checkRead(
         await source.refresher.refresh({ partition, target }, signal, "pickup"),
       );
@@ -342,7 +375,7 @@ export function createDispatch(options: DispatchOptions) {
           baseSha,
         };
       if (offered.code !== "stale-evidence" || tries === MAX_TRIES)
-        throw refused(offered.code);
+        throw refusedFor(obstacleOf(offered.code, storage, reader, workId));
     }
   }
 
@@ -351,33 +384,42 @@ export function createDispatch(options: DispatchOptions) {
     const signal = AbortSignal.timeout(READ_MS);
     await checkAuthority(storage, signal);
     const source = options.source;
-    const linear = source?.linear;
-    const items = linear
-      ? storage.issuesKeyed(trackerPartition(linear.organizationId), key)
-      : [];
-    const targets = items.flatMap(({ namespace, itemId }) => {
-      const workId = `issue:${linear?.organizationId}:${namespace}:${itemId}`;
-      const target = source && dispatchTarget(workId, source);
-      return target ? [target] : [];
-    });
-    const [target, other] = targets;
-    if (!source || !target)
-      throw new RefusedCommand(
-        "not-found",
-        "no Linear team that maps to a repository of this Hub has an issue with this key",
-      );
+    const targets = trackerSources(source ?? {}).flatMap(({ organizationId }) =>
+      storage
+        .issuesKeyed(trackerPartition(organizationId), key)
+        .flatMap(({ namespace, itemId }) => {
+          const workId = `issue:${organizationId}:${namespace}:${itemId}`;
+          const target = source && dispatchTarget(workId, source, storage);
+          return target ? [target] : [];
+        }),
+    );
+    const [known, other] = targets;
+    if (!source || !known)
+      throw new RefusedCommand("not-found", unknownKeyReason(source));
     if (other)
-      throw new RefusedCommand(
-        "several-issues",
-        "the Hub has read several Linear issues with this key; dispatch one from Work",
-      );
-    const { repository, number, issue, label } = target;
-    const repo = repoName(repository);
+      throw new RefusedCommand("several-issues", severalIssuesReason(source));
     if (storage.quarantine().active)
       throw new RequestRefusal("quarantine-active");
+    const reader = forOperator(pullReaderOf(source));
+    const target = await routedTarget(
+      storage,
+      source,
+      known,
+      reader,
+      signal,
+      // The operator may see every repository.
+      () => undefined,
+    );
+    const { repository, number, issue, label } = target;
+    const repo = repoName(repository);
     await boundTarget(source, target, signal);
-    const free = storage.offerObstacle(issue.work);
-    if (!free.ok) throw mapDispatchRefusal(free.code);
+    const obstacle = await offerObstacleAfterReading(
+      storage,
+      reader,
+      issue.work,
+      signal,
+    );
+    if (obstacle) throw mapDispatchRefusal(obstacle.code, obstacle.reason);
     requireDispatchHost(
       hostChoice(storage, clock.wallMs()).pick(
         repo,
@@ -433,8 +475,18 @@ export function createDispatch(options: DispatchOptions) {
       checkTrackerQueue: true as const,
       ...(label ? { addedLabel: label } : {}),
     };
+    if (!isWorkReadable(source, issue.work.workId))
+      throw mapDispatchRefusal("dependency-unavailable");
     const offered = await storage.offerWork(terms, signal);
-    if (!offered.ok) throw mapDispatchRefusal(offered.code);
+    if (!offered.ok) {
+      const { code, reason } = obstacleOf(
+        offered.code,
+        storage,
+        reader,
+        issue.work.workId,
+      );
+      throw mapDispatchRefusal(code, reason);
+    }
     return {
       workId: issue.work.workId,
       offerId,
@@ -479,7 +531,7 @@ export async function reofferDispatches(
       ).host
     )
       return;
-    if (!(await stillBound(source, repository, workId))) return;
+    if (!(await stillBound(storage, source, repository, workId))) return;
     const policy = await readProviderPolicy(source, repository, signal);
     if (policy.reason)
       return keepWorkProviderRefusal(storage, workId, policy.reason);
@@ -499,6 +551,7 @@ export async function reofferDispatches(
       options,
       { repo, workId, allowedProviders, testPostgres },
       async (host, lifetimeMs) => {
+        if (!isWorkReadable(source, workId)) return { ok: false };
         const result = await storage.reofferDispatch({
           ...host,
           previous,
@@ -548,8 +601,7 @@ function readDispatchIssue(
   const [, tracker, namespace] = workId.split(":");
   if (tracker === source.forgeId)
     return issueWork(tracker, repository.repositoryId, number);
-  if (!tracker || !namespace || tracker !== source.linear?.organizationId)
-    return undefined;
+  if (!tracker || !namespace || !trackerOf(source, tracker)) return undefined;
   return trackerIssueWork(tracker, namespace, number, {
     sourceInstanceId: source.forgeId,
     repositoryId: repository.repositoryId,
@@ -593,7 +645,8 @@ async function renewDispatch(
     if (
       linear &&
       (!team ||
-        (await source.linear?.startOf?.(team, number, bounded)) !== "ready")
+        (await trackerOf(source, tracker)?.startOf?.(team, number, bounded)) !==
+          "ready")
     )
       return;
     if (!base.ok) return;
@@ -601,8 +654,9 @@ async function renewDispatch(
     const result = await offerToHost(
       options,
       { repo, workId, allowedProviders, testPostgres },
-      (host, lifetimeMs) =>
-        storage.offerWork({
+      async (host, lifetimeMs) => {
+        if (!isWorkReadable(source, workId)) return { ok: false };
+        return await storage.offerWork({
           ...pickupTerms(issue, host, {
             offerId: random(16).toString("hex"),
             watermark,
@@ -615,7 +669,8 @@ async function renewDispatch(
           }),
           lifetimeMs,
           ...(linear ? { checkTrackerQueue: true } : {}),
-        }),
+        });
+      },
     );
     if (result === "test-postgres-unavailable" && testPostgres)
       await keepWorkProviderRefusal(
@@ -629,6 +684,7 @@ async function renewDispatch(
 }
 
 async function stillBound(
+  storage: Pick<RecoveredHubStorage, "sourceItem">,
   source: IssueSource,
   repository: GithubRepository,
   workId: string,
@@ -640,19 +696,18 @@ async function stillBound(
   if (repo.kind !== "served") return false;
   const [, tracker, namespace] = workId.split(":");
   if (tracker === source.forgeId) return namespace === repository.repositoryId;
-  const linear = source.linear;
+  const known = trackerOf(source, tracker);
+  if (!known || !namespace || !isTrackerReadable(known)) return false;
+  const target = dispatchTarget(workId, source, storage);
+  // The labels may name another repository since the issue was dispatched.
   if (
-    !linear ||
-    tracker !== linear.organizationId ||
-    !namespace ||
-    !linear.teams.some(
-      ({ teamId, repository: target }) =>
-        teamId === namespace && target.repositoryId === repository.repositoryId,
-    )
+    !target ||
+    target.refusal ||
+    target.repository.repositoryId !== repository.repositoryId
   )
     return false;
   const bound = await source.scope.check(
-    trackerSubject(tracker, namespace),
+    trackerSubject(known.organizationId, namespace),
     true,
   );
   return (

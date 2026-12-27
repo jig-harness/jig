@@ -1,20 +1,28 @@
 ---
 import ActorChip from "../components/ActorChip.astro";
+import FormerAnchors from "../components/FormerAnchors.astro";
+import HubStatus from "../components/HubStatus.astro";
 import ModChip from "../components/ModChip.astro";
-import Plate from "../components/Plate.astro";
-import SideIndex from "../components/SideIndex.astro";
-import Base from "../layouts/Base.astro";
+import Reading from "../layouts/Reading.astro";
 import type { Actor } from "../lib/data/factory.ts";
-import { FEATURE_PLATES } from "../lib/data/features.ts";
 import { features, skillActor } from "../lib/data/index.ts";
+import { isHubStatus } from "../lib/hub-status.ts";
 import { md, mdInline } from "../lib/markdown.ts";
-import { REPO_URL } from "../lib/routes.ts";
 import { stationsRunBy } from "../lib/skills-view.ts";
+import { paragraphs } from "../lib/source.ts";
 import { headingId } from "../lib/view.ts";
 
 const FROM = "FEATURES.md";
+/** The feature that needs a hub, whose status stands under it. */
+const HUB = "work-that-starts-by-itself-with-a-hub";
+/** Anchors a feature had under an earlier heading. */
+const FORMER: Record<string, string[]> = {
+  [HUB]: ["a-line-that-runs-with-nobody-at-the-keyboard"],
+  "a-configuration-file-the-skills-share": ["one-configuration-file-read-in-layers"],
+  "gates-that-come-with-their-own-tests": ["gates-that-ship-with-their-tests-each-on-a-named-rung"],
+};
 const f = features();
-const introHtml = await md(f.intro, FROM);
+const [lead = "", ...intro] = paragraphs(f.intro);
 // The Practice field beside its module chips: what it says besides the module
 // links the chips already show.
 const besideModules = (practice: string) =>
@@ -23,17 +31,14 @@ const besideModules = (practice: string) =>
     .replace(/^[\s,;]+|[\s,;]+$/g, "")
     .replace(/(?:\s*,)+\s*/g, ", ");
 const list = await Promise.all(
-  f.features.map(async (x, i) => {
+  f.features.map(async (x) => {
     const id = headingId(x.title);
-    const plate = FEATURE_PLATES[id];
-    if (!plate) throw new Error(`features: no plate for #${id}`);
     return {
       ...x,
-      n: i + 1,
       id,
-      plate,
+      former: FORMER[id] ?? [],
       problemHtml: `“${await mdInline(x.problem, FROM)}”`,
-      bodyHtml: await md(x.body, FROM),
+      bodyHtml: await md(paragraphs(x.body).filter((p) => !isHubStatus(p)).join("\n\n"), FROM),
       practiceHtml: await mdInline(besideModules(x.practice), FROM),
       runs: x.skills.map(skillActor),
       stations: stationsRunBy(...x.skills),
@@ -48,341 +53,109 @@ const list = await Promise.all(
 );
 ---
 
-<Base title="What you get" description="What a team can run, install or copy from Jig today, each with the practice it carries out and what is on the roadmap.">
-  <section class="page wrap">
-    <div class="intro-row bleed" style="--bleed-w: min(50vw, 820px); --bleed-shift: 0">
-      <div class="intro">
-        <span class="eyebrow">What you get · FEATURES.md</span>
-        <h1 class="display">What a team gets from Jig, and what runs it.</h1>
-        <div class="prose" set:html={introHtml} />
-      </div>
-      <span class="intro-plate"><Plate name="toolwall" tone={0.66} /></span>
-    </div>
-    <nav class="glance" aria-labelledby="glance-head">
-      <h2 class="glance-head" id="glance-head">At a glance <span class="muted">· {list.length} things you get</span></h2>
-      <ol>
-        {
-          list.map((x) => (
-            <li class="card">
-              <span class="card-plate"><Plate name={x.plate} /></span>
-              <span class="card-text">
-                <span class="card-problem" set:html={x.problemHtml} />
-                <a class="card-link" href={`#${x.id}`}>
-                  <span class="num">{String(x.n).padStart(2, "0")}</span>
-                  <span class="card-title">{x.title}</span>
-                </a>
-                {x.runs.length > 0 && (
-                  <span class="card-chips">
-                    {x.runs.map((a) => (
-                      <ActorChip actor={a} />
-                    ))}
-                  </span>
-                )}
-              </span>
-            </li>
-          ))
-        }
-      </ol>
-    </nav>
-  </section>
-  <section class="page wrap with-side detail">
-    <SideIndex title={`${list.length} things you get`} items={list.map((x) => ({ label: x.title, href: `#${x.id}`, num: String(x.n) }))} />
-    <article class="main" style="--main-max:820px">
-      {
-        list.map((x) => (
-          <section class="feature" id={x.id}>
-            <div class="feature-head">
-              <h2>
-                <span class="num">{x.n}</span>
-                {x.title}
-              </h2>
-              <span class="feature-plate"><Plate name={x.plate} /></span>
+<Reading
+  title="What Jig includes"
+  description="What a team can run, install or copy from Jig today, the module and skills behind each part, and what is still on the roadmap."
+  lead={await md(lead, FROM)}
+  sections={list.map((x) => ({ label: x.title, href: `#${x.id}` }))}
+  source={FROM}
+>
+  <div class="prose" set:html={await md(intro.join("\n\n"), FROM)} />
+  {
+    list.map((x) => (
+      <section class="part" id={x.id}>
+        <FormerAnchors ids={x.former} />
+        <h2>{x.title}</h2>
+        <p class="problem" set:html={x.problemHtml} />
+        <div class="prose" set:html={x.bodyHtml} />
+        {x.id === HUB && <HubStatus />}
+        <dl>
+          {x.runs.length > 0 && (
+            <div>
+              <dt>Skills</dt>
+              <dd class="chips">{x.runs.map((a) => <ActorChip actor={a} />)}</dd>
             </div>
-            <blockquote class="problem">
-              <p set:html={x.problemHtml} />
-            </blockquote>
-            <div class="prose" set:html={x.bodyHtml} />
-            <dl class="rail">
-              {x.runs.length > 0 && (
-                <div class="row">
-                  <dt>Runs as</dt>
-                  <dd class="chips">
-                    {x.runs.map((a) => (
-                      <ActorChip actor={a} />
-                    ))}
-                  </dd>
-                </div>
-              )}
-              <div class="row">
-                <dt>Practice</dt>
-                <dd class="chips">
-                  {x.modules.map((m) => (
-                    <ModChip id={m} />
+          )}
+          <div>
+            <dt>Practice</dt>
+            <dd class="chips">
+              {x.modules.map((m) => <ModChip id={m} />)}
+              {x.practiceHtml && <span set:html={x.practiceHtml} />}
+            </dd>
+          </div>
+          {x.stations.length > 0 && (
+            <div>
+              <dt>Where it runs</dt>
+              <dd class="stations">{x.stations.map((s) => <a href={s.href}>{s.label}</a>)}</dd>
+            </div>
+          )}
+          {x.notBuilt.length > 0 && (
+            <div>
+              <dt>Still to come</dt>
+              <dd>
+                <ul>
+                  {x.notBuilt.map((e) => (
+                    <li>{e.todo.map((a) => <ActorChip actor={a} />)}{" "}<span set:html={e.html} /></li>
                   ))}
-                  {x.practiceHtml && <span class="practice" set:html={x.practiceHtml} />}
-                </dd>
-              </div>
-              {x.stations.length > 0 && (
-                <div class="row">
-                  <dt>In the factory</dt>
-                  <dd class="stations">
-                    {x.stations.map((s) => (
-                      <a href={s.href}>{s.label}</a>
-                    ))}
-                  </dd>
-                </div>
-              )}
-              {x.notBuilt.length > 0 && (
-                <div class="row">
-                  <dt>On the roadmap</dt>
-                  <dd>
-                    <ul class="todo">
-                      {x.notBuilt.map((e) => (
-                        <li>
-                          {e.todo.map((a) => (
-                            <ActorChip actor={a} />
-                          ))}{" "}
-                          <span set:html={e.html} />
-                        </li>
-                      ))}
-                    </ul>
-                  </dd>
-                </div>
-              )}
-            </dl>
-          </section>
-        ))
-      }
-      <p class="source"><a class="out" href={`${REPO_URL}/blob/main/${FROM}`}>Source: {FROM}</a></p>
-    </article>
-  </section>
-</Base>
+                </ul>
+              </dd>
+            </div>
+          )}
+        </dl>
+      </section>
+    ))
+  }
+</Reading>
 
 <style>
-  .intro .prose {
-    font-size: 16.5px;
-  }
-  .intro .prose :global(p + p) {
-    margin-top: 10px;
-  }
-  .glance {
-    margin-top: 8px;
-  }
-  .glance-head {
-    font-family: var(--sans);
-    font-size: 12px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    font-weight: 600;
-    border-top: 1px solid var(--line);
-    padding-top: 10px;
-    margin: 0 0 16px;
-  }
-  .glance-head .muted {
-    font-weight: 500;
-    letter-spacing: 0.04em;
-    text-transform: none;
-    font-size: 13.5px;
-  }
-  .glance ol {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 14px;
-  }
-  .card {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding: 16px 16px 14px;
-    background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: var(--r-card);
-  }
-  .card:hover,
-  .card:focus-within {
-    border-color: var(--line-strong);
-  }
-  .card-plate {
-    align-self: center;
-    width: 96px;
-  }
-  .card-text {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    min-width: 0;
-  }
-  .card-problem {
-    font-family: var(--serif);
-    font-size: 14.5px;
-    line-height: 1.4;
-    color: var(--muted);
-    text-wrap: pretty;
-  }
-  .card-link {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    text-decoration: none;
-    color: var(--ink);
-  }
-  /* The whole card follows the title's link; the chips sit above it. */
-  .card-link::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-  }
-  .card-link:hover .card-title {
-    color: var(--accent-hover);
-    text-decoration: underline;
-  }
-  .card-title {
-    font-family: var(--serif);
-    font-size: 17.5px;
-    line-height: 1.25;
-    text-wrap: balance;
-  }
-  .card-chips {
-    position: relative;
-    z-index: 1;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: auto;
-  }
-  .num {
-    font-family: var(--mono);
-    font-size: 13px;
-    color: var(--muted);
-  }
-  .detail {
-    padding-top: 12px;
-  }
-  .feature {
-    border-top: 1px solid var(--line);
-    padding: 28px 0 8px;
-  }
-  .feature-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 20px;
-    margin: 0 0 14px;
-  }
-  .feature h2 {
-    display: flex;
-    align-items: baseline;
-    gap: 12px;
-    font-family: var(--serif);
-    font-weight: 500;
-    font-size: clamp(22px, 2.2vw, 28px);
-    line-height: 1.2;
-    margin: 0;
-    text-wrap: balance;
-  }
-  .feature .num {
-    min-width: 1.6em;
-  }
-  .feature-plate {
-    flex: none;
-    width: 112px;
-  }
   .problem {
-    margin: 0 0 18px;
-    padding: 2px 0 2px 16px;
-    border-left: 3px solid var(--accent);
     max-width: 62ch;
-  }
-  .problem p {
-    margin: 0;
-    font-family: var(--serif);
-    font-size: 19px;
-    line-height: 1.4;
+    margin: 0 0 14px;
+    color: var(--muted);
+    font-size: 18px;
+    line-height: 1.5;
     text-wrap: pretty;
   }
-  .rail {
-    margin: 4px 0 18px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    font-size: 14.5px;
+  dl {
+    margin: 20px 0 0;
+    padding: 4px 22px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--card);
   }
-  .row {
+  dl > div {
     display: grid;
-    grid-template-columns: 120px 1fr;
-    gap: 10px;
-    align-items: baseline;
+    grid-template-columns: 130px minmax(0, 1fr);
+    gap: 4px 18px;
+    padding: 13px 0;
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  dl > div + div {
+    border-top: 1px solid var(--line);
   }
   dt {
-    font-family: var(--sans);
-    font-size: 12px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    font-weight: 600;
     color: var(--muted);
   }
   dd {
     margin: 0;
-    min-width: 0;
-  }
-  .chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px 10px;
-    align-items: center;
-  }
-  .practice {
-    font-size: 14.5px;
   }
   .stations {
     display: flex;
     flex-wrap: wrap;
     gap: 4px 16px;
-    font-size: 14px;
   }
-  .todo {
-    list-style: none;
+  ul {
     margin: 0;
     padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    color: var(--muted);
+    list-style: none;
   }
-  .source {
-    margin-top: 32px;
-    font-size: 14px;
+  li + li {
+    margin-top: 8px;
   }
-  @media (max-width: 1000px) {
-    .glance ol {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-  @media (max-width: 640px) {
-    .glance ol {
+  @media (max-width: 760px) {
+    dl > div {
       grid-template-columns: minmax(0, 1fr);
-      gap: 10px;
-    }
-    .card {
-      flex-direction: row;
-      align-items: flex-start;
-      padding: 12px;
-    }
-    .card-plate {
-      width: 64px;
-      flex: none;
-    }
-    .row {
-      grid-template-columns: 1fr;
-      gap: 4px;
-    }
-    .feature-plate {
-      width: 72px;
     }
   }
 </style>

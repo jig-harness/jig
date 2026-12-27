@@ -11,6 +11,7 @@ import {
 } from "@jig/protocol/web-push";
 import { awaitsApproval } from "../adapters/viewer/attempt-facts.ts";
 import { readinessOf } from "../adapters/viewer/merge-facts.ts";
+import { sharedCheckKey } from "../storage/standing-waits.ts";
 import type { StoredMergeWish } from "../storage/merge-wish-rows.ts";
 import type { WorkItem } from "../storage/work-items.ts";
 
@@ -106,6 +107,23 @@ function followupEvent(ctx: InspectContext): PushCandidateEvent | undefined {
   };
 }
 
+/** What a person is told of the repair rounds, once for each key. An expired
+ * wait names its deadline, so a card that comes back is told again. All pull
+ * requests that wait for one check of a base branch have the same key. */
+function repairKeys(work: WorkItem, repoId: string): readonly string[] {
+  const decision = work.repair?.decision;
+  if (decision?.kind !== "person") return [];
+  const key = `repair:${work.workId}:${work.attempt?.number ?? 0}:${decision.reason}`;
+  if (decision.reason !== "wait-expired") return [key];
+  const { waitingFor, deadlineAtMs } = decision;
+  if (waitingFor !== "base-red" || !decision.checks.length)
+    return [`${key}:${waitingFor}:${deadlineAtMs}`];
+  const { checks, baseBranch } = decision;
+  return checks.map(
+    (check) => `base-red:${sharedCheckKey(repoId, baseBranch, check)}`,
+  );
+}
+
 function parkedEvents(
   ctx: InspectContext,
   escalatedReservations: readonly string[],
@@ -135,17 +153,15 @@ function parkedEvents(
       serial,
     });
   }
-  if (work.repair?.decision.kind === "person") {
-    const attemptNo = work.attempt?.number ?? 0;
+  for (const key of repairKeys(work, repoId))
     events.push({
       workId: work.workId,
       kind: "need-parked",
-      dedupKey: `need-parked:repair:${work.workId}:${attemptNo}:${work.repair.decision.reason}`,
+      dedupKey: `need-parked:${key}`,
       repoId,
       path: `/#work/${encodedId}`,
       serial,
     });
-  }
   return events;
 }
 
@@ -197,9 +213,13 @@ const SINGLE_COPY: Record<
     title: "Result waits for approval",
     body: "An agent result is waiting for your approval.",
   },
+  "reviewer-silent": {
+    title: "A reviewer stopped reporting",
+    body: "Open Jig Health to see what is waiting.",
+  },
   "token-renewal": {
-    title: "GitHub token renewal alarm",
-    body: "Open Jig Health to check token renewal.",
+    title: "Source token alarm",
+    body: "Open Jig Health to see which token needs attention.",
   },
 };
 
@@ -209,6 +229,7 @@ const BURST_PATH: Record<PushEventKind, string> = {
   "followup-failed": "/#work",
   "publication-waiting": "/#work",
   "token-renewal": "/#health",
+  "reviewer-silent": "/#health",
 };
 
 function burstTitle(kind: PushEventKind, count: number): string {
@@ -221,8 +242,10 @@ function burstTitle(kind: PushEventKind, count: number): string {
       return `${count} follow-ups failed`;
     case "publication-waiting":
       return `${count} results wait for approval`;
+    case "reviewer-silent":
+      return `${count} reviewers stopped reporting`;
     case "token-renewal":
-      return `${count} GitHub token renewals need attention`;
+      return `${count} source tokens need attention`;
   }
 }
 
@@ -243,8 +266,8 @@ function singlePushPayload(
   const clear = first.kind === "token-renewal" && first.alert === "clear";
   const copy = clear
     ? {
-        title: "GitHub token renewal recovered",
-        body: "GitHub token renewal is working again.",
+        title: "Source token recovered",
+        body: "The token works again.",
       }
     : SINGLE_COPY[first.kind];
   return {
@@ -270,7 +293,7 @@ function burstPushPayload(
   const isToken = sameKind && kind === "token-renewal";
   const allClear = isToken && events.every((event) => event.alert === "clear");
   const title = allClear
-    ? `${events.length} GitHub token renewals recovered`
+    ? `${events.length} source tokens recovered`
     : sameKind
       ? burstTitle(kind, events.length)
       : `${events.length} items need your attention`;
@@ -282,9 +305,7 @@ function burstPushPayload(
     v: 1,
     kind,
     title,
-    body: allClear
-      ? "GitHub token renewal is working again."
-      : "Open Jig to review them.",
+    body: allClear ? "The token works again." : "Open Jig to review them.",
     tag: opaqueTag(instanceId, summaryKey),
     path: sameKind ? BURST_PATH[kind] : "/#work",
     ...(isToken ? { alert: allClear ? "clear" : "alarm" } : {}),

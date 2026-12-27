@@ -325,6 +325,63 @@ for (const [source, initial, changed] of [
   }, 60_000);
 }
 
+test("Work filters follow the viewport when the page returns", async () => {
+  using scratch = enrollmentScratch({ realTime: true });
+  const dir = join(scratch.directory, "relay");
+  const { digest } = await buildPackage(
+    join(import.meta.dirname, "../.."),
+    "packages/app",
+    dir,
+  );
+  await using hub = await openWork(scratch, { relay: loadRelay(dir, digest) });
+  await using browser = await chromium.launch(launchOptions());
+  const page = await browser.newPage({
+    viewport: { width: 900, height: 800 },
+    serviceWorkers: "block",
+  });
+  await routeAsAlice(page, hub);
+  await page.goto(`${ORIGIN}/#work`);
+  await page.getByText("Live", { exact: true }).waitFor({ timeout });
+  const sortOrder = 'select[aria-label="Sort order"]';
+  const desktopOrder = page.locator(`.work-query-bar ${sortOrder}`);
+  const phoneOrder = page.locator(`.work-query-form .facets ${sortOrder}`);
+  const original = await desktopOrder.elementHandle({ timeout });
+
+  for (const events of [
+    ["pagehide", "pageshow"],
+    ["freeze", "resume"],
+  ] as const) {
+    await page.evaluate(([leave, back]) => {
+      const window = globalThis as unknown as Window;
+      const target = leave === "pagehide" ? window : window.document;
+      target.dispatchEvent(new window.Event(leave));
+      target.dispatchEvent(new window.Event(back));
+    }, events);
+    await page.setViewportSize({ width: 760, height: 800 });
+    await phoneOrder.waitFor({ state: "attached", timeout });
+    expect(await original.evaluate((el) => !!el.closest(".facets"))).toBe(true);
+    await page.setViewportSize({ width: 761, height: 800 });
+    await desktopOrder.waitFor({ timeout });
+  }
+
+  await page
+    .getByRole("link", { name: "Merge", exact: true })
+    .click({ timeout });
+  await desktopOrder.waitFor({ state: "detached", timeout });
+  await page
+    .getByRole("link", { name: "Work", exact: true })
+    .click({ timeout });
+  await desktopOrder.waitFor({ timeout });
+  await page.setViewportSize({ width: 760, height: 800 });
+  await phoneOrder.waitFor({ state: "attached", timeout });
+  expect(
+    await original.evaluate((el) => [
+      el.isConnected,
+      !!el.closest(".work-query-bar"),
+    ]),
+  ).toEqual([false, true]);
+}, 60_000);
+
 test("phone Work filters share a row with full-size touch targets", async () => {
   using scratch = enrollmentScratch({ realTime: true });
   const dir = join(scratch.directory, "relay");
@@ -382,9 +439,14 @@ test("phone Work filters share a row with full-size touch targets", async () => 
     if (!mine || !repository) throw new Error("Missing Work filters");
     if (Math.abs(mine.y - repository.y) > 1)
       faults.push(`${width} px: scope and repository are on separate rows`);
-    if (mine.height < 44 || repository.height < 44)
+    if (
+      mine.width < 44 ||
+      mine.height < 44 ||
+      repository.width < 44 ||
+      repository.height < 44
+    )
       faults.push(
-        `${width} px: scope ${mine.height}px, repository ${repository.height}px`,
+        `${width} px: scope ${mine.width}×${mine.height}px, repository ${repository.width}×${repository.height}px`,
       );
     if (width === 390) {
       await checkFirstRowPosition(page, 174);
@@ -468,7 +530,9 @@ test("phone Work filters share a row with full-size touch targets", async () => 
     if (!mine || !repository) throw new Error("Missing enlarged Work filters");
     expect(Math.abs(mine.y - repository.y)).toBeLessThan(1);
     expect(repository.x + repository.width).toBeLessThanOrEqual(width);
+    expect(mine.width).toBeGreaterThanOrEqual(44);
     expect(mine.height).toBeGreaterThanOrEqual(44);
+    expect(repository.width).toBeGreaterThanOrEqual(44);
     expect(repository.height).toBeGreaterThanOrEqual(44);
     if (screenshots)
       await filterPictures(

@@ -26,6 +26,7 @@
  * field existed reads as no decisions.
  */
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
+import { isGithubRepositorySlug } from "../../../../../../../plugin/shared/forge-logins.ts";
 import {
   AUTONOMY_LEVELS,
   type AutonomyLevel,
@@ -292,7 +293,7 @@ async function recoveredReply(
     { stderr: "pipe", env: ghRepoEnv() },
   );
   const repoName = repo.stdout.trim();
-  if (repo.code !== 0 || !/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(repoName))
+  if (repo.code !== 0 || !isGithubRepositorySlug(repoName))
     fail(
       3,
       "record-decision: could not establish this repository for recovery evidence.",

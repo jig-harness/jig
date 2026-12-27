@@ -12,7 +12,9 @@ import {
   repoPartition,
   trackerPartition,
 } from "../../packages/hub/src/storage/index.ts";
+import { memoryScratchRoot } from "../design/memory-scratch.ts";
 import { observation } from "../design/hub-storage-fixture.ts";
+import { attemptOnHub } from "./hub-effects-fixture.ts";
 import { reserveLaunch } from "./hub-enrollment-effects.ts";
 import { isHostHelloReply } from "../../packages/protocol/src/contract/entry.ts";
 import traces from "../formal/fixtures/hub-storage-quint-traces.json";
@@ -26,10 +28,74 @@ import {
   scope,
   signedBy,
 } from "./hub-enrollment-fixture.ts";
+import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
 
 const DAY = 86_400_000;
 
 const refused = (code: string) => expect.objectContaining({ code });
+
+test("a host that attemptOnHub enrolls joins although the Hub stalled past the deadline", async () => {
+  using stalled = enrollmentScratch({
+    realTime: true,
+    parent: memoryScratchRoot(),
+  });
+  using anchor = openLocalRecoveryAnchor(
+    join(stalled.directory, "recovery.sqlite"),
+    { instanceId: "hub", partitions: ["directory", "work"] },
+  );
+  let stalls = 0;
+  const log: HostedRecoveryLog = {
+    ...anchor,
+    append(entry) {
+      // The Hub gives a join 2 s. A slow sync holds its thread like this.
+      if (stalls === 0) {
+        stalls += 1;
+        Bun.sleepSync(2_100);
+      }
+      return anchor.append(entry);
+    },
+  };
+  await using on = await attemptOnHub({
+    realTime: true,
+    recovery: { log, coordinator: anchor },
+  });
+  expect(stalls).toBe(1);
+  expect(on.hub.admin.hosts()).toHaveLength(1);
+  expect(on.hub.admin.hosts()[0]?.hostId).toBe(on.enrollment.hostId);
+}, 60_000);
+
+test("attemptOnHub asks no second join once the Hub enrolled its host too late", async () => {
+  using stalled = enrollmentScratch({
+    realTime: true,
+    parent: memoryScratchRoot(),
+  });
+  using anchor = openLocalRecoveryAnchor(
+    join(stalled.directory, "recovery.sqlite"),
+    { instanceId: "hub", partitions: ["directory", "work"] },
+  );
+  let commits = 0;
+  const log: HostedRecoveryLog = {
+    ...anchor,
+    append(entry) {
+      // The join, its approval, then the redemption, which the Hub gives 5 s
+      // and answers late after it enrolled the host.
+      if (commits++ === 2) Bun.sleepSync(5_200);
+      return anchor.append(entry);
+    },
+  };
+  const outcome = await attemptOnHub({
+    realTime: true,
+    recovery: { log, coordinator: anchor },
+  }).then(
+    async (on) => {
+      const hosts = on.hub.admin.hosts().length;
+      await on[Symbol.asyncDispose]();
+      return `enrolled ${hosts} hosts`;
+    },
+    (error: unknown) => String(error),
+  );
+  expect(outcome).toMatch(/enrolled \w+ but answered too late/);
+}, 60_000);
 
 test("a host joins, inspects its status and leaves", async () => {
   using scratch = enrollmentScratch();

@@ -9,14 +9,15 @@ const LINE_LIMIT = 512;
 const AFTER_ERROR = 2_048;
 const TAIL = "[Log tail]";
 /** A line that would read as one of the excerpt's own headings. */
-const HEADING = /^[ \t]*(?=\[(?:Failed job|Log tail)\b|Failed step:)/gm;
+const HEADING =
+  /^[ \t]*(?=\[(?:Failed job|Job log unavailable|Log tail)\b|Failed step:)/gm;
 
 /** The rest of a credential on the next line: alone there, or a run that has a
  * digit or is longer than most words. */
 const NEXT = String.raw`\n[ \t]*(?:[\w+/=.-]{4,}(?=\n|$)|(?=[\w+/=-]*\d)[\w+/=-]{8,}|[\w+/=-]{16,})`;
 /** What a credential starts with. Its length counts over all its lines. */
 const CREDENTIALS = [
-  String.raw`(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|glpat-|npm_(?![a-z]+_)|xox[abprs]-|AKIA|AIza|ya29\.|1\/\/|eyJ|sk-(?:ant-|proj-)?)`,
+  String.raw`(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|glpat-|npm_(?![a-z]+_)|lin_(?:api|oauth|wh)_|xox[abprs]-|AKIA|AIza|ya29\.|1\/\/|eyJ|sk-(?:ant-|proj-)?)`,
   String.raw`\b[Bb]earer\s+`,
   String.raw`\b(?:access_token|refresh_token|id_token|client_secret|oauth_token)\\?["']?\s*[:=]\s*\\?["']?`,
 ].map(
@@ -57,14 +58,14 @@ const NO_ERROR = /\b(?:0|no) (?:\w+ )?(?:failed|errors?)\b/i;
 const STEP_EXIT = /^##\[error\](?:Process completed with exit code|Exit \d)/;
 
 export type JobLog = {
-  log: string;
+  log: string | undefined;
   name?: string;
   failedSteps?: readonly string[];
 };
 
 /** Actions masks the values it knows. It misses one with a color inside, and one
  * nobody told it, so known shapes go before anything is selected or cut. */
-const masked = (text: string) =>
+export const maskedLog = (text: string) =>
   redactOAuthSecrets(
     [KEY_BLOCK, ...CREDENTIALS].reduce(
       (left, shape) => left.replace(shape, "***"),
@@ -76,18 +77,35 @@ function logText(log: string): string {
   const text = Bun.stripANSI(log)
     .replace(/\r\n?/g, "\n")
     .replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /gm, "");
-  return masked(text).replace(HEADING, "> ").trimEnd();
+  return maskedLog(text).replace(HEADING, "> ").trimEnd();
 }
 
 function label(value: string): string {
   return clip(
-    masked(Bun.stripANSI(value))
+    maskedLog(Bun.stripANSI(value))
       .replace(/[\r\n]+/g, " ")
       .trim(),
     128,
     CUT,
   );
 }
+
+const TIME = String.raw`(?: \(?\[?[\d.]+ ?m?s\]?\)?)?$`;
+const TEST_NAMES = [
+  new RegExp(String.raw`^\(fail\) (.+?)${TIME}`),
+  new RegExp(String.raw`^(?:FAIL|[×✕]|--- FAIL:)\s+(.+?)${TIME}`),
+  /^● (.* › .+)$/,
+  /^\d+\) (.* › .+?)(?:\s─+)?$/,
+  /^FAILED (\S+::\S+)/,
+];
+
+/** The tests that a log names as failed, in the words of their runner. */
+export const failedTests = (log: string): string[] =>
+  log.split("\n").flatMap((raw) => {
+    const line = matched(raw);
+    const name = TEST_NAMES.map((shape) => shape.exec(line)?.[1]).find(Boolean);
+    return name ? [name] : [];
+  });
 
 /** The part of a line that patterns see: some of them take quadratic time. */
 const matched = (line = "") => line.slice(0, LINE_LIMIT).trim();
@@ -212,7 +230,7 @@ function failureDetails(text: string, limit: number): string {
 }
 
 function partsOf({ log, name, failedSteps = [] }: JobLog, limit: number) {
-  const text = logText(log);
+  const text = log === undefined ? "[Job log unavailable]" : logText(log);
   const job = name ? `[Failed job: ${label(name)}]` : "";
   const steps = clip(
     failedSteps.map((step) => `Failed step: ${label(step)}`).join("\n"),

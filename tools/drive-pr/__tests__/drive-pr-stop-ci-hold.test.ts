@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -30,6 +30,13 @@ import {
 const PASS_FAIL = ["sh", "-c", "echo 'pass for 999 failed' >&2; exit 1"];
 
 useDrivePrSuite();
+
+// Every case starts a real driver that settles the CI hold on its stop or
+// park. Measured on an idle machine, the slowest case takes about 1 s; a
+// shared runner starved of CPU has taken these past the suite's 30s per-test
+// default. This is the end-to-end budget the suite's other driver cases
+// declare.
+setDefaultTimeout(120_000);
 
 const SPENT_CREDIT = readFileSync(
   join(
@@ -193,7 +200,7 @@ describe.skipIf(skipLongDriveFixture)(
         source: "drive",
       });
       expect(lastStopEvent(saved.events ?? [])?.ciHold).toBeUndefined();
-    }, 30_000);
+    });
 
     it("keeps an adopted CI hold on HITL_PARKED with reason and guarded release command in the stop record and status output", async () => {
       const { dir, stateDir } = writeFixture(
@@ -292,7 +299,7 @@ describe.skipIf(skipLongDriveFixture)(
       expect(text).toContain("CI hold kept");
       expect(text).toContain("adopted");
       expect(text).toContain(expectedArgs);
-    }, 30_000);
+    });
 
     it("releases a drive-owned CI hold on QUOTA_PARKED (wall-park.ts)", async () => {
       const { dir, stateDir } = writeFixture(
@@ -334,7 +341,7 @@ describe.skipIf(skipLongDriveFixture)(
         head: scratchClean.head,
         source: "drive",
       });
-    }, 30_000);
+    });
 
     it("releases a drive-owned CI hold on a pass error exit (INDETERMINATE)", async () => {
       const { dir, stateDir } = writeFixture(
@@ -363,7 +370,7 @@ describe.skipIf(skipLongDriveFixture)(
         head: scratchClean.head,
         source: "drive",
       });
-    }, 30_000);
+    });
 
     it("releases a drive-owned CI hold on an uncaught driver exception (failure-stop.ts)", async () => {
       const { dir, stateDir } = writeFixture(
@@ -396,7 +403,7 @@ describe.skipIf(skipLongDriveFixture)(
         head: scratchClean.head,
         source: "drive",
       });
-    }, 30_000);
+    });
 
     it("records the kept-hold reason and guarded release command when release fails on an error exit", async () => {
       const { dir, stateDir } = writeFixture(
@@ -427,7 +434,7 @@ describe.skipIf(skipLongDriveFixture)(
         head: scratchClean.head,
         transition: "LE_1",
       });
-    }, 30_000);
+    });
 
     it("keeps a drive-owned CI hold on PR_CONFLICTING with reason and release command in the stop record", async () => {
       const { dir, stateDir } = writeFixture(
@@ -461,6 +468,6 @@ describe.skipIf(skipLongDriveFixture)(
         head: scratchClean.head,
         transition: "LE_1",
       });
-    }, 30_000);
+    });
   },
 );

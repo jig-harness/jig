@@ -177,8 +177,8 @@ export async function settleConvergedReady(
   // and the one place it was unreachable.
   //
   // `mark-ready.ts` is the right place for that decision anyway: it
-  // reads the durable record first, and only then a live snapshot, so
-  // the call costs one state read on every round after the first.
+  // reads the durable record first, then confirms liveness and checks the
+  // current forge closing references before reporting durable success.
   //
   // NOT gated on `!keepDraft` ALONE: `--keep-draft` exists to suppress
   // the outward draft→Ready DISPATCH, not the harmless,

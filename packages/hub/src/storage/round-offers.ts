@@ -17,6 +17,7 @@ import {
   roundState,
   type RunningRound,
 } from "./drive-rounds.ts";
+import { stageOfRound } from "./host-stages.ts";
 import { announce } from "./offers.ts";
 import { takeoverOf } from "./pull-takeover.ts";
 import {
@@ -94,8 +95,8 @@ export function roundOfferOperations(
         return [...openRoundCandidates(read, forgeId, repositoryId)]
           .sort(([one], [other]) => (one < other ? -1 : one > other ? 1 : 0))
           .flatMap(([workId, openings]) =>
-            roundState(read, workId, nowMs, undefined, openings)?.decision
-              .kind === "round" && !isPullOffered(read, workId, nowMs)
+            roundState(read, workId, nowMs, { openings })?.decision.kind ===
+              "round" && !isPullOffered(read, workId, nowMs)
               ? [workId]
               : [],
           );
@@ -111,7 +112,7 @@ export function roundOfferOperations(
           safeInteger(now(), "Hub clock"),
         )?.decision;
         if (decision?.kind !== "round") return undefined;
-        return decision.round.task === "review.respond" ? "review" : "repair";
+        return stageOfRound(decision.round.task);
       });
     },
 

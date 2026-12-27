@@ -149,7 +149,7 @@ export async function withPull(
     world: Rounds,
     serve: (
       walk: (listeners: { auth: string; feed: string }) => Promise<void>,
-      options?: { crash?: boolean; overrides?: object },
+      options?: { crash?: boolean; overrides?: object; preload?: string },
     ) => Promise<unknown>,
   ) => Promise<void>,
   publisher: {

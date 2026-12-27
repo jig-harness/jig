@@ -1,5 +1,5 @@
 ---
-import Base from "../layouts/Base.astro";
+import Reading from "../layouts/Reading.astro";
 import { anchorFor } from "../lib/glossary.ts";
 import { codeStats, glossary, modules, skills } from "../lib/data/index.ts";
 import {
@@ -59,34 +59,26 @@ const parentLabel = (p: string) => (p ? `${p}/` : "top-level folders");
 const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
 ---
 
-<Base
+<Reading
   title="Code statistics"
   description="What Jig's repository is made of: its files by area, kind, language and module, counted by the code-stats skill at the commit the site was built from."
+  lead={`<p>What Jig's own repository is made of, counted by the <a href="/skills/code-stats/">code-stats skill</a>.</p>`}
+  wide
 >
-  <section class="page wrap">
-    <div class="intro">
-      <span class="eyebrow">Code statistics · Jig's own repository</span>
-      <h1 class="display">What Jig is made of.</h1>
-      <p>
-        The <a href="/skills/code-stats/">code-stats skill</a> measures a repository. It sorts every file git tracks by
-        what the file is for, what it is, its language and its module, then counts its lines. These are the skill's <a class="term" href={`/glossary/#${T.dimensions}`} data-term={T.dimensions}>dimensions</a>.
-        This page shows the skill's report on Jig's own repository.
-      </p>
-      <p>
-        The site's build runs the skill on the commit it builds, so the figures change with every deploy and no copy of
-        them sits in the repository. The page shows totals only and names no single file. A team gets the same report on
-        its own repository by running <code>/jig:code-stats</code>.
-      </p>
-      <p class="stamp muted">
-        Counted at commit {
-          commit.dirty ? (
-            <code>{commit.sha}</code>
-          ) : (
-            <a class="out" href={`${REPO_URL}/commit/${commit.sha}`}><code>{commit.sha}</code></a>
-          )
-        }{commit.dirty && " with uncommitted changes"} on {counted}.
-      </p>
-    </div>
+  <p class="about">
+    The skill sorts every file git tracks by what the file is for, what it is, its language and its module, then counts
+    its lines. These are the skill's <a class="term" href={`/glossary/#${T.dimensions}`} data-term={T.dimensions}>dimensions</a>. The site's build
+    runs the skill on the commit it builds, so the figures change with every deploy. They are totals and name no single file. Run <code>/jig:code-stats</code> to get the same report on your own repository.
+  </p>
+  <p class="note">
+    Counted at commit {
+      commit.dirty ? (
+        <code>{commit.sha}</code>
+      ) : (
+        <a class="out" href={`${REPO_URL}/commit/${commit.sha}`}><code>{commit.sha}</code></a>
+      )
+    }{commit.dirty && " with uncommitted changes"} on {counted}.
+  </p>
 
     <dl class="tiles">
       <div class="tile">
@@ -133,8 +125,8 @@ const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
       }
     </p>
 
-    <h2 class="h2" id="areas">By area: what each file is for</h2>
-    <p class="lead">
+    <h2 class="h2" id="areas">What each file is for</h2>
+    <p class="about">
       Jig's <a class="out" href={config}>configuration</a> names its areas, and the first area whose rule matches a file
       takes it. A file no rule places falls to the default area. Code and tests count the lines of code of the files
       that are code or tests. All counts every file, documents included.
@@ -178,8 +170,8 @@ const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
       </table>
     </div>
 
-    <h2 class="h2" id="kinds">By kind: what each file is</h2>
-    <p class="lead">
+    <h2 class="h2" id="kinds">What each file is</h2>
+    <p class="about">
       A kind says what a file is: code, a test, documentation or a <a class="term" href={`/glossary/#${T.fixture}`} data-term={T.fixture}>fixture</a>, among others.
       The skill detects it from the
       file itself, and the configuration corrects it where the detection is wrong.
@@ -218,8 +210,8 @@ const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
       </table>
     </div>
 
-    <h2 class="h2" id="languages">By language</h2>
-    <p class="lead">
+    <h2 class="h2" id="languages">Languages</h2>
+    <p class="about">
       The languages with the most lines of code, of every kind. The skill reads a file's language from its extension or
       its first line.
     </p>
@@ -268,8 +260,8 @@ const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
       </table>
     </div>
 
-    <h2 class="h2" id="modules">By module</h2>
-    <p class="lead">
+    <h2 class="h2" id="modules">Modules</h2>
+    <p class="about">
       A module is a part of the repository that is a unit of its own. Each skill of the plugin, each of its runtime
       parts, each practice module and each tool is one, and every other top-level folder is one. A module's lines of
       code count every file in it: its code, its tests, its documents and the data its tests read.
@@ -285,7 +277,7 @@ const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
         ))
       }
     </div>
-    <div class="scroll">
+    <div class="scroll" data-table>
       <table class="grid modules" data-sortable>
         <thead>
           <tr>
@@ -332,8 +324,7 @@ const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
       <a href="/skills/code-stats/">How the code-stats skill counts</a>
       <a class="out" href={config}>Jig's code-stats configuration</a>
     </p>
-  </section>
-</Base>
+</Reading>
 
 <script>
   // The module table's controls: sort by a column, and show the modules of
@@ -367,6 +358,20 @@ const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
       });
     }
     filter.hidden = false;
+    // The table keeps the height of its longest list, so a press moves
+    // nothing below it.
+    const place = document.querySelector<HTMLElement>("[data-table]");
+    const hold = () => {
+      if (!place) return;
+      place.style.minHeight = "";
+      const hiddenRows = rowsOf().filter((r) => r.hidden);
+      for (const row of hiddenRows) row.hidden = false;
+      const { height } = place.getBoundingClientRect();
+      for (const row of hiddenRows) row.hidden = true;
+      place.style.minHeight = `${height}px`;
+    };
+    hold();
+    window.addEventListener("resize", hold);
     const buttons = [...filter.querySelectorAll<HTMLButtonElement>("button[data-parent]")];
     for (const b of buttons)
       b.addEventListener("click", () => {
@@ -378,12 +383,10 @@ const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
 </script>
 
 <style>
-  .intro code,
-  .lead code {
-    font-size: 0.92em;
-  }
-  .stamp {
-    font-size: 14.5px;
+  .about {
+    max-width: 70ch;
+    margin: 0 0 14px;
+    text-wrap: pretty;
   }
   .tiles {
     display: grid;
@@ -401,11 +404,9 @@ const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
     gap: 2px;
   }
   .tile dt {
-    font-size: 12px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    font-weight: 600;
     color: var(--muted);
+    font-size: 14.5px;
+    font-weight: 600;
   }
   .tile dt a {
     color: inherit;
@@ -415,7 +416,8 @@ const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
   }
   .figure {
     font-family: var(--sans);
-    font-size: clamp(32px, 3.4vw, 44px);
+    font-size: clamp(27px, 2.3vw, 34px);
+    overflow-wrap: normal;
     font-weight: 600;
     line-height: 1.15;
     font-variant-numeric: tabular-nums;
@@ -429,20 +431,13 @@ const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
   .note {
     font-size: 14.5px;
     color: var(--muted);
-    margin: 0 0 8px;
+    margin: 0 0 18px;
   }
   .h2 {
-    font-family: var(--serif);
-    font-size: clamp(24px, 2.4vw, 32px);
-    font-weight: 500;
-    margin: 44px 0 8px;
-    padding-top: 12px;
-    border-top: 1px solid var(--line);
-  }
-  .lead {
-    max-width: 72ch;
-    margin: 0 0 14px;
-    font-size: 15.5px;
+    margin: 48px 0 10px;
+    font-size: clamp(27px, 2.4vw, 36px);
+    font-weight: 650;
+    letter-spacing: -0.045em;
   }
   .scroll {
     position: relative;
@@ -463,9 +458,7 @@ const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
     vertical-align: middle;
   }
   .grid thead th {
-    font: 600 12px/1.3 var(--sans);
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
+    font: 600 13.5px/1.3 var(--sans);
     color: var(--muted);
     border-bottom-color: var(--line-strong);
     vertical-align: bottom;
@@ -536,8 +529,6 @@ const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
   .tag {
     margin-left: 8px;
     font-size: 11.5px;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
     border: 1px solid var(--line-strong);
     border-radius: var(--r-tag);
     padding: 1px 5px;
@@ -577,15 +568,12 @@ const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
   .filter button[aria-pressed="true"] {
     background: var(--accent-soft);
     border-color: var(--accent);
-    font-weight: 600;
   }
   :global(.grid th .sort) {
     all: unset;
     cursor: pointer;
     color: inherit;
     font: inherit;
-    letter-spacing: inherit;
-    text-transform: inherit;
   }
   :global(.grid th .sort:focus-visible) {
     outline: 2px solid var(--focus);
@@ -594,8 +582,13 @@ const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
   :global(.grid th .sort:hover) {
     color: var(--ink);
   }
-  :global(.grid th[aria-sort="descending"] .sort::after) {
+  /* The arrow's place is kept in every column, so a sort moves no heading. */
+  :global(.grid th .sort::after) {
     content: " ↓";
+    opacity: 0;
+  }
+  :global(.grid th[aria-sort] .sort::after) {
+    opacity: 1;
   }
   :global(.grid th[aria-sort="ascending"] .sort::after) {
     content: " ↑";

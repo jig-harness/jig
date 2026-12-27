@@ -20,7 +20,8 @@ export const DRIVE_PR: Scripts = {
   "defect-escape": async () => (await import("../defect-escape.ts")).main,
   "dependency-install": async () =>
     (await import("../dependency-install.ts")).main,
-  "drive-local": async () => (await import("../drive-local.ts")).main,
+  "drive-local": async () =>
+    (await import("../drive-local.ts")).executeDriveLocal,
   "driver-presence": async () => {
     const { main } = await import("../driver-presence.ts");
     return () => main(process.argv.slice(2));
@@ -33,8 +34,8 @@ export const DRIVE_PR: Scripts = {
   "drive-status": async () =>
     (await import("../drive-status.ts")).executeDriveStatus,
   drives: async () => {
-    const { main } = await import("../drives.ts");
-    return () => main(process.argv.slice(2));
+    const { runDrives } = await import("../drives.ts");
+    return () => runDrives(process.argv.slice(2));
   },
   drive: async () => (await import("../drive.ts")).driveMain,
   "finish-round": async () => (await import("../finish-round.ts")).main,

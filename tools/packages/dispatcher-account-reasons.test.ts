@@ -176,3 +176,361 @@ test("a Hub that knows no reasons still gets the slots and the accounts", async 
   expect(tried[1]).toContain("Gateway");
   expect(client.acceptsExecutionPlace()).toBe(true);
 });
+
+test("a Hub that knows no window duration keeps the rest of the account report", async () => {
+  using scratch = enrollmentScratch();
+  const tried: string[] = [];
+  await using hub = await openHub(scratch, "old-duration", {
+    status: (handle) => (input) => {
+      tried.push(JSON.stringify(input.message));
+      if (tried.at(-1)?.includes("durationMs"))
+        throw new RequestRefusal("invalid-request");
+      return handle(input);
+    },
+  });
+  const host = openHost(scratch, hub);
+  await host.join();
+  const client = hostHub(host.state, scratch.clock);
+  await client.status({
+    hostSampleSeq: 1,
+    sampledAtMs: scratch.clock.now(),
+    availableSlots: 1,
+    activeAttempts: 0,
+    degraded: false,
+    usableSlots: 1,
+    stageSlots: { pickup: 1, repair: 0, review: 0, followup: 0 },
+    runnerSettingsRevision: 2,
+    runnerProviderRoutes: [
+      {
+        repo: "sample/widgets",
+        pickup: ["google"],
+        repair: [],
+        review: [],
+        followup: [],
+      },
+    ],
+    accountBudgets: [
+      {
+        name: "Studio",
+        provider: "google",
+        shared: false,
+        readAtMs: scratch.clock.now(),
+        limitUntilMs: null,
+        windows: [
+          {
+            name: "short",
+            group: "gemini",
+            durationMs: 18_000_000,
+            usedPercent: 50,
+            reservePercent: 10,
+            resetsAtMs: scratch.clock.now() + 3_600_000,
+          },
+        ],
+      },
+    ],
+  });
+  expect(tried).toHaveLength(2);
+  expect(tried[1]).toContain('"group":"gemini"');
+  expect(tried[1]).toContain('"runnerProviderRoutes"');
+  expect(tried[1]).toContain('"runnerSettingsRevision":2');
+  expect(tried[1]).toContain('"stageSlots"');
+  expect(tried[1]).toContain('"reservePercent":10');
+  expect(tried[1]).not.toContain("durationMs");
+  expect(client.acceptsExecutionPlace()).toBe(true);
+});
+
+test("an OpenCode Go account reports its three windows, and says when it could not read them", async () => {
+  const plain: Runner = {
+    ...RUNNER,
+    name: "go-broken",
+    kind: "opencode",
+    model: "opencode-go/kimi-k2",
+    signIn: join(scratch, "go-broken.key"),
+    baseUrl: "https://opencode.ai/zen/go/v1",
+  };
+  const go: Runner = {
+    ...plain,
+    name: "go",
+    signIn: join(scratch, "go.key"),
+    reserve: { weekly: 30 },
+  };
+  const broken = plain;
+  const zen: Runner = {
+    ...plain,
+    name: "zen",
+    signIn: join(scratch, "zen.key"),
+    baseUrl: "https://opencode.ai/zen/v1",
+  };
+  const reset = (hours: number) => nowMs + hours * 3_600_000;
+  const windows = [
+    { name: "short", usedPercent: 15, resetsAtMs: reset(2) },
+    {
+      name: "weekly",
+      usedPercent: 40,
+      resetsAtMs: reset(50),
+      durationMs: 7 * 86_400_000,
+    },
+    { name: "monthly", usedPercent: 12, resetsAtMs: reset(400) },
+  ];
+  const reading = JSON.stringify({
+    schema: "jig-runner-limits/v1",
+    state: "ok",
+    resetsAtMs: null,
+    reason: "read",
+    windows,
+  });
+  const seen = openRunners({
+    config: {
+      harness: harness(
+        `case "$JIG_OPENCODE_KEY_FILE" in *go.key) echo '${reading}';; *go-broken.key) exit 1;; *) ${said()};; esac`,
+      ),
+      runners: [go, broken, zen],
+    },
+    unitSignIn: {},
+    clock,
+    log: () => undefined,
+    changed: () => undefined,
+  });
+  for (const runner of [go, broken, zen])
+    expect(await seen.ready(runner, signal)).toBeDefined();
+  expect(seen.accountBudgets()).toEqual([
+    {
+      name: "go",
+      provider: "opencode",
+      shared: false,
+      models: [go.model],
+      readAtMs: nowMs,
+      limitUntilMs: null,
+      windows: [
+        {
+          name: "short",
+          usedPercent: 15,
+          resetsAtMs: reset(2),
+          reservePercent: null,
+        },
+        {
+          name: "weekly",
+          usedPercent: 40,
+          resetsAtMs: reset(50),
+          durationMs: 7 * 86_400_000,
+          reservePercent: 30,
+        },
+        {
+          name: "monthly",
+          usedPercent: 12,
+          resetsAtMs: reset(400),
+          reservePercent: null,
+        },
+      ],
+    },
+    {
+      name: "go-broken",
+      provider: "opencode",
+      shared: false,
+      models: [go.model],
+      readAtMs: null,
+      limitUntilMs: null,
+      windows: [],
+      noReading: "read-failed",
+    },
+    {
+      name: "zen",
+      provider: "opencode",
+      shared: false,
+      models: [go.model],
+      readAtMs: null,
+      limitUntilMs: null,
+      windows: [],
+      noReading: "no-limit-published",
+    },
+  ]);
+});
+
+test("a Hub that knows no monthly window keeps the rest of the account report", async () => {
+  using scratch = enrollmentScratch();
+  const tried: string[] = [];
+  await using hub = await openHub(scratch, "old-monthly", {
+    status: (handle) => (input) => {
+      tried.push(JSON.stringify(input.message));
+      if (tried.at(-1)?.includes('"monthly"'))
+        throw new RequestRefusal("invalid-request");
+      return handle(input);
+    },
+  });
+  const host = openHost(scratch, hub);
+  await host.join();
+  const client = hostHub(host.state, scratch.clock);
+  const resetsAtMs = scratch.clock.now() + 3_600_000;
+  await client.status({
+    hostSampleSeq: 1,
+    sampledAtMs: scratch.clock.now(),
+    availableSlots: 1,
+    activeAttempts: 0,
+    degraded: false,
+    usableSlots: 1,
+    stageSlots: { pickup: 1, repair: 0, review: 0, followup: 0 },
+    accountBudgets: [
+      {
+        name: "Go",
+        provider: "opencode",
+        shared: false,
+        readAtMs: scratch.clock.now(),
+        limitUntilMs: null,
+        windows: [
+          {
+            name: "weekly",
+            usedPercent: 40,
+            reservePercent: 30,
+            resetsAtMs,
+          },
+          {
+            name: "monthly",
+            usedPercent: 12,
+            reservePercent: null,
+            resetsAtMs,
+          },
+        ],
+      },
+    ],
+  });
+  expect(tried).toHaveLength(2);
+  expect(tried[1]).toContain('"name":"weekly"');
+  expect(tried[1]).toContain('"reservePercent":30');
+  expect(tried[1]).toContain('"stageSlots"');
+  expect(tried[1]).not.toContain('"monthly"');
+  expect(client.acceptsExecutionPlace()).toBe(true);
+});
+
+test("a Hub that knows window durations but no monthly window keeps the durations", async () => {
+  using scratch = enrollmentScratch();
+  const tried: string[] = [];
+  await using hub = await openHub(scratch, "old-monthly-durations", {
+    status: (handle) => (input) => {
+      tried.push(JSON.stringify(input.message));
+      if (tried.at(-1)?.includes('"monthly"'))
+        throw new RequestRefusal("invalid-request");
+      return handle(input);
+    },
+  });
+  const host = openHost(scratch, hub);
+  await host.join();
+  const client = hostHub(host.state, scratch.clock);
+  const resetsAtMs = scratch.clock.now() + 3_600_000;
+  await client.status({
+    hostSampleSeq: 1,
+    sampledAtMs: scratch.clock.now(),
+    availableSlots: 1,
+    activeAttempts: 0,
+    degraded: false,
+    usableSlots: 1,
+    stageSlots: { pickup: 1, repair: 0, review: 0, followup: 0 },
+    accountBudgets: [
+      {
+        name: "Claude",
+        provider: "anthropic",
+        shared: false,
+        readAtMs: scratch.clock.now(),
+        limitUntilMs: null,
+        windows: [
+          {
+            name: "weekly",
+            usedPercent: 20,
+            reservePercent: null,
+            resetsAtMs,
+            durationMs: 604_800_000,
+          },
+        ],
+      },
+      {
+        name: "Go",
+        provider: "opencode",
+        shared: false,
+        readAtMs: scratch.clock.now(),
+        limitUntilMs: null,
+        windows: [
+          {
+            name: "monthly",
+            usedPercent: 12,
+            reservePercent: null,
+            resetsAtMs,
+          },
+        ],
+      },
+    ],
+  });
+  expect(tried).toHaveLength(2);
+  expect(tried[1]).not.toContain('"monthly"');
+  expect(tried[1]).toContain('"durationMs":604800000');
+  expect(client.acceptsExecutionPlace()).toBe(true);
+});
+
+test("an idle OpenCode Go account is read again, and no other OpenCode address is taken for Go", async () => {
+  const reads = join(scratch, "go-idle-reads");
+  writeFileSync(reads, "");
+  const go: Runner = {
+    ...RUNNER,
+    name: "go-idle",
+    kind: "opencode",
+    model: "opencode-go/kimi-k2",
+    signIn: join(scratch, "go-idle.key"),
+    baseUrl: "https://opencode.ai/zen/go/v1",
+  };
+  const zen: Runner = {
+    ...go,
+    name: "zen-idle",
+    signIn: join(scratch, "zen-idle.key"),
+    baseUrl: "https://opencode.ai/zen/v1",
+  };
+  const elsewhere: Runner = {
+    ...go,
+    name: "elsewhere",
+    signIn: join(scratch, "elsewhere.key"),
+    baseUrl: "https://gateway.example/zen/go/v1",
+    account: { name: "Elsewhere", provider: "opencode", shared: false },
+  };
+  const reading = JSON.stringify({
+    schema: "jig-runner-limits/v1",
+    state: "ok",
+    resetsAtMs: null,
+    reason: "read",
+    windows: [
+      { name: "weekly", usedPercent: 20, resetsAtMs: nowMs + 86_400_000 },
+    ],
+  });
+  const seen = openRunners({
+    config: {
+      harness: harness(
+        `basename "$JIG_OPENCODE_KEY_FILE" >> ${reads}; echo '${reading}'`,
+      ),
+      runners: [go, zen, elsewhere],
+    },
+    unitSignIn: {},
+    clock,
+    log: () => undefined,
+    changed: () => undefined,
+  });
+  const started = nowMs;
+  try {
+    expect(await seen.refreshBudgets(signal)).toBe(true);
+    nowMs = started + 300_000;
+    await seen.refreshBudgets(signal);
+    expect(readFileSync(reads, "utf8")).toBe("go-idle.key\ngo-idle.key\n");
+    expect(
+      seen
+        .accountBudgets()
+        .map(({ name, readAtMs, noReading }) => [name, readAtMs, noReading]),
+    ).toEqual([
+      ["go-idle", nowMs, undefined],
+      ["zen-idle", null, "no-limit-published"],
+      ["Elsewhere", null, "no-limit-published"],
+    ]);
+    // A reading the gateway gives anyway is not shown as OpenCode Go's.
+    expect(await seen.ready(elsewhere, signal)).toBeDefined();
+    expect(seen.accountBudgets()[2]).toMatchObject({
+      windows: [],
+      noReading: "no-limit-published",
+    });
+  } finally {
+    nowMs = started;
+  }
+});

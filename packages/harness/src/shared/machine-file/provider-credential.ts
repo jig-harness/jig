@@ -178,23 +178,73 @@ function collidesWithMarker(value: string): boolean {
   );
 }
 
+/**
+ * Recognized positive rate-limit signals on one diagnostic line.
+ * Evaluated match by match so a negated diagnostic in one clause does not
+ * suppress an independent rate-limit signal elsewhere on the same line.
+ */
+const RATE_LIMIT_SIGNAL =
+  /\brate[ _-]+limited\b|\btoo many requests\b|\b(?:http(?: status)?|status(?: code)?)[ :]+429\b|\b(?:rate[ _-]+limit|daily (?:request )?(?:limit|cap)) (?:was |has been )?(?:exceeded|reached|exhausted)\b|\b(?:hit|reached|exceeded|exhausted) (?:the |a )?(?:daily )?(?:rate[ _-]+limit|request cap)\b/gi;
+
+/**
+ * How a matched rate-limit signal is negated immediately before the match:
+ * - a `non-` or `non ` prefix (`non-rate-limited`), or
+ * - a negative cue (`not`, `no`, `never`, `neither`, `nor`, `without`,
+ *   `cannot`, or an `n't` contraction), followed by up to three intervening
+ *   modifiers separated by spaces or hyphens: any `-ly` adverb of 5+ letters
+ *   other than additive focus adverbs (`merely`, `solely`, `simply`,
+ *   `exclusively`, `purely`; 4-letter `only` is also excluded by length),
+ *   closed-class temporal/degree adverbs and fixed phrases (`now`, `yet`,
+ *   `still`, `ever`, `even`, `once`, `longer`, `anymore`, `more`, `any`,
+ *   `again`, `at all`, `at present`, `at the moment`, `right now`, `so far`,
+ *   `as yet`, `for now`, `in fact`), or copular/aspectual auxiliaries (`be`,
+ *   `been`, `being`, `get`, `getting`, `got`, `gotten`, `become`, `becoming`,
+ *   `have`, `having`, `seem`, `seeming`, `appear`, `appearing`), then an
+ *   optional direct causal link (`due to`, `caused by`, `because of`, `from`)
+ *   and an optional article (`a`, `an`, `the`).
+ *
+ * Negation separated by punctuation or an unrelated verb, or introduced by an
+ * additive focus adverb (`not only rate limited`), is outside this boundary
+ * and does not suppress the matched signal.
+ */
+const NEGATED_BEFORE_SIGNAL = new RegExp(
+  [
+    "\\bnon[- ]+$",
+    "\\b(?:" +
+      "not|no|never|neither|nor|without|cannot|" +
+      "(?:is|are|was|were|has|have|had|did|do|does|wo|could|should|would)n['\u2019]t|" +
+      "(?:can|ain)['\u2019]t" +
+      ")(?:\\s+|-)" +
+      "(?:(?:" +
+      "(?!(?:only|merely|solely|simply|exclusively|purely)\\b)[a-z]{3,}ly|" +
+      "now|yet|still|ever|even|once|longer|anymore|more|any|again|" +
+      "at\\s+(?:all|present|the\\s+moment)|right\\s+now|so\\s+far|as\\s+yet|for\\s+now|in\\s+fact|" +
+      "be|been|being|get|getting|got|gotten|become|becoming|have|having|seem|seeming|appear|appearing" +
+      ")(?:\\s+|-)){0,3}" +
+      "(?:(?:due\\s+to|caused\\s+by|because\\s+of|from)\\s+)?" +
+      "(?:(?:a|an|the)\\s+)?$",
+  ].join("|"),
+  "i",
+);
+
+/** Whether one stderr line reports at least one unnegated rate-limit signal. */
+function lineReportsRateLimit(line: string): boolean {
+  for (const match of line.matchAll(RATE_LIMIT_SIGNAL)) {
+    const before = line.slice(0, match.index);
+    if (!NEGATED_BEFORE_SIGNAL.test(before)) return true;
+  }
+  return false;
+}
+
 /** Classify a child that exited unsuccessfully, without copying its diagnostics. */
 function failedCommandExit(
   done: Awaited<ReturnType<typeof run>>,
 ): Outcome<string, CredentialCode> {
   const flood = learnCommandOutput(done.stdout, done.stderrTail);
   if (flood !== null) return flood;
-  const limited = done.stderrTail.split(/\r?\n/).some((line) => {
-    if (
-      /\b(?:not|no)\s+(?:rate[ _-]+limited|too many requests)\b|\b(?:rate[ _-]+limit|request cap)\s+(?:was |is )?not\b/i.test(
-        line,
-      )
-    )
-      return false;
-    return /\brate[ _-]+limited\b|\btoo many requests\b|\b(?:http(?: status)?|status(?: code)?)[ :]+429\b|\b(?:rate[ _-]+limit|daily (?:request )?(?:limit|cap)) (?:was |has been )?(?:exceeded|reached|exhausted)\b|\b(?:hit|reached|exceeded|exhausted) (?:the |a )?(?:daily )?(?:rate[ _-]+limit|request cap)\b/i.test(
-      line,
-    );
-  });
+  const limited = done.stderrTail
+    .split(/\r?\n/)
+    .some((line) => lineReportsRateLimit(line));
   const status =
     done.spawnFailed === true
       ? "could not start"
@@ -286,8 +336,9 @@ function validateCredentialValue(
 /**
  * Resolve `reference` through the host's credential command; the value, or
  * why not. `env` is the environment the command runs with
- * (`credentialEnvOf`). An abort of `signal` stops the command; its time is
- * `credentialTimeoutMs` exactly, never rounded up.
+ * (`credentialEnvOf`). Repository callers supply their absolute checkout
+ * paths in `untrustedDirectories`. An abort of `signal` stops the command;
+ * its time is `credentialTimeoutMs` exactly, never rounded up.
  */
 export async function resolveCredential(
   settings: CredentialSettings | undefined,
@@ -315,6 +366,7 @@ export async function resolveCredential(
     timeoutSec,
     ...(signal === undefined ? {} : { signal }),
     cwd: launch.value.cwd,
+    argv0: launch.value.argv0,
     env: launch.value.env,
     // Error output never appears in the outcome reason.
     stderr: "pipe",

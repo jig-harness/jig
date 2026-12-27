@@ -6,6 +6,7 @@ import {
   type EpicIssue,
   issueIdentity,
   issueWorkId,
+  parentIssueOf,
 } from "./epic-graph.ts";
 import { hostedIssue } from "./personal-write.ts";
 import { relayHref } from "./routes.ts";
@@ -68,7 +69,8 @@ function waitsOf(issue: EpicIssue, issues: ReadonlyMap<string, EpicIssue>) {
   return { waits, partial };
 }
 
-function epicOf({ ref, epicId, parentIssueId }: EpicIssue) {
+function epicOf(issue: EpicIssue) {
+  const { ref, epicId } = issue;
   if (epicId)
     return JSON.stringify([
       "epic",
@@ -76,9 +78,8 @@ function epicOf({ ref, epicId, parentIssueId }: EpicIssue) {
       ref.namespace,
       epicId,
     ]);
-  return parentIssueId
-    ? issueIdentity({ ...ref, issueId: parentIssueId })
-    : undefined;
+  const parent = parentIssueOf(issue);
+  return parent && issueIdentity(parent);
 }
 
 type Named = Pick<Epic, "name" | "key" | "own" | "href">;
@@ -124,17 +125,17 @@ const isOpen = ({ issue, step }: EpicChild) =>
 
 /** An epic whose own issue nobody sees, as the Hub drops one that closed. It
  * is called by its number, or by a child where its tracker gives it none. */
-function untitled({ ref, issueKey, parentIssueId }: EpicIssue): Named {
-  const issueId = parentIssueId ?? "";
+function untitled(issue: EpicIssue): Named {
+  const parent = parentIssueOf(issue);
+  const issueId = parent?.issueId ?? "";
   const key = /^\d+$/.test(issueId)
     ? issueLabel(issueId)
-    : `Parent of ${issueLabel(issueKey)}`;
-  const parent = { ...ref, issueId };
+    : `Parent of ${issueLabel(issue.issueKey)}`;
   return {
     name: key.startsWith("#") ? `Epic ${key}` : key,
     key,
     own: undefined,
-    href: relayHref("work", issueWorkId(parent)),
+    href: relayHref("work", parent && issueWorkId(parent)),
   };
 }
 
@@ -160,8 +161,9 @@ function epicFrom(
       step: step === "open" && found.waits.length ? "blocked" : step,
     } as const;
   });
+  const local = members.filter(({ parentIssueRef }) => !parentIssueRef);
   const repoId =
-    named.own?.repoId ?? common(new Set(members.map(({ row }) => row?.repoId)));
+    named.own?.repoId ?? common(new Set(local.map(({ row }) => row?.repoId)));
   return { id, ...named, repoId, children, waits, partialWaits };
 }
 

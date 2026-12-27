@@ -1,6 +1,7 @@
 // Scope: `work.show` over the recovered storage. The viewer's repositories are
 // settled before anything is read, so a hidden item gives the answer of an
 // absent one.
+import { fleetScopeOn, hostsOn } from "../../core/viewer/access.ts";
 import {
   refuse,
   succeed,
@@ -40,7 +41,7 @@ export function createRecoveredWorkProjection({
   repositories,
   now,
 }: RecoveredWorkProjectionOptions) {
-  const { names, nameOf, visible, rowOf } = workRows({ storage, repositories });
+  const { nameOf, scope, rowOf } = workRows({ storage, repositories });
 
   function approvalHistory(item: SourceItemView): ApprovalHistory {
     const { approval } = item;
@@ -57,7 +58,8 @@ export function createRecoveredWorkProjection({
   }
 
   function ranOnOf(
-    attempt: WorkItem["attempt"],
+    { attempt }: WorkItem,
+    repoId: string,
     access: ViewerAccess,
   ): Reply<"work.show">["ranOn"] {
     if (!attempt) return undefined;
@@ -65,8 +67,8 @@ export function createRecoveredWorkProjection({
     if (!host) return undefined;
     const place = attempt.executionPlace;
     const canSeePersonal =
-      access.fleetScope === "all" ||
-      access.visibleHostIds.includes(attempt.hostId);
+      fleetScopeOn(access, repoId) === "all" ||
+      hostsOn(access, repoId).includes(attempt.hostId);
     if (host.hostKind === "personal" && !canSeePersonal)
       return { name: null, ...(place ? { place } : {}) };
     const name = safeDisplayLabel(host.label);
@@ -80,7 +82,7 @@ export function createRecoveredWorkProjection({
       { access }: Parameters<WorkReads["work.show"]>[1],
       atMs = now(),
     ) {
-      const work = storage.workItem(workId, visible(access));
+      const work = storage.workItem(workId, scope(access));
       const history = work && approvalHistory(work.item);
       const row =
         work &&
@@ -94,7 +96,7 @@ export function createRecoveredWorkProjection({
       if (!row)
         return refuse("not-found", "No such work is visible to the viewer.");
       const { attempt } = work;
-      const ranOn = ranOnOf(attempt, access);
+      const ranOn = ranOnOf(work, row.repoId, access);
       return succeed({
         row,
         ...(ranOn ? { ranOn } : {}),
@@ -108,7 +110,7 @@ export function createRecoveredWorkProjection({
     ...reads,
     /** The repository some work belongs to, or undefined when none is bound. */
     repositoryOf(workId: string): string | undefined {
-      const work = storage.workItem(workId, [...names.keys()]);
+      const work = storage.workItem(workId, scope());
       return work && nameOf(work.item);
     },
   };

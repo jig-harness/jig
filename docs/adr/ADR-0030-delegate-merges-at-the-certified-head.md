@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "A narrow opt-in exception to the human-merge default: the dispatcher may merge an eligible certified head through a dedicated repository-scoped GitHub App"
 lifecycle: permanent
-version: "1.1"
-last_updated: 2026-12-06
+version: "1.2"
+last_updated: 2026-12-24
 owner: maintainers
 decision_date: 2026-12-05
 supersedes: ~
@@ -27,9 +27,11 @@ A person merging by default protects the code that ships to Jig's consumers.
 For routine changes the review and the checks already establish the facts a
 person would use to merge. Repositories need a way to delegate that narrow
 decision while retaining separate approval for sensitive work and changes to
-the policy itself. This is a narrow exception to
-[ADR-0003](ADR-0003-a-person-merges.md), which remains the default for every
-pull request outside the eligible class rather than being superseded in full.
+the policy itself. This is a narrow exception to the default that a person
+merges. In Jig's own repository
+[ADR-0003](ADR-0003-a-person-merges.md#decision) governs an agent carrying
+out a merge, including after approval of a reserved change at the checked
+head. This authority does not admit a head for delegated merge.
 
 ## Decision
 
@@ -157,3 +159,8 @@ Review verifies those properties when the merge transport changes.
 
 **2026-12-05** — Adopted the pinned-head transport with a 60-second admission
 window and a post-merge verification stop.
+
+**2026-12-24** — Touches the Context section only.
+[ADR-0003 v1.5](ADR-0003-a-person-merges.md#decision) governs when an
+agent may merge a pull request to Jig, including an approved reserved
+change. Delegated merge, its admission and its exclusions are unchanged.

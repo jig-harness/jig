@@ -833,7 +833,13 @@ export async function worktreeProof(
     processOwned,
   );
   if (!local.ok) return local;
-  const facts = { ...local.value, agentTool, processOwned, inactive };
+  const facts = {
+    ...local.value,
+    detachedHead: identity.value.name === "HEAD",
+    agentTool,
+    processOwned,
+    inactive,
+  };
   const verification = policy.verifiedFiles?.evidence;
   const receipt = (proof: Proof, source?: string | null) =>
     withSetAside(facts, proof, source, verification?.results);

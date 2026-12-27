@@ -56,6 +56,7 @@
  * observed or added to the command line. The test suites set it, so a
  * fixture's fake refusal does not hold the forge for the tests after it.
  */
+import { currentMs } from "../time.ts";
 import {
   type AdmitOptions,
   type BudgetGovernor,
@@ -81,7 +82,7 @@ import {
   sqliteOwnerStore,
   unverifiedAccount,
 } from "./github-owner.ts";
-import { ghRunScope } from "./github-scope.ts";
+import { ghRunScope, ghRunScopeForCall } from "./github-scope.ts";
 import { apiRoute } from "./gh-route.ts";
 import { definedFields } from "../defined-fields.ts";
 import type { GithubBalances } from "./graph-poll-budget.ts";
@@ -283,16 +284,24 @@ export interface ForgeOwner {
  * remembered (`github-owner.ts`), for the client's stored login per
  * repository the run addresses (`github-scope.ts`); `undefined` for a run
  * that is not governed. A plain `gh api user` asks no owner first: it uses
- * the owner already known, else the host's unverified record.
+ * the owner already known, else the host's unverified record. Owner discovery
+ * shares the call's absolute deadline and cancellation.
  */
 export async function forgeOwner(
   args: readonly string[],
-  env: Record<string, string | undefined> = process.env,
-  deadlineMs?: number,
+  env: Record<string, string | undefined>,
+  deadlineAt: number,
   cwd?: string,
+  signal?: AbortSignal,
 ): Promise<ForgeOwner | undefined> {
   if (limitsOf(args) === null || !forgeBudgetOn(env)) return undefined;
-  return resolveForgeOwner(args, env, deadlineMs, cwd);
+  return resolveForgeOwner(
+    args,
+    env,
+    Math.max(0, deadlineAt - currentMs()),
+    cwd,
+    definedFields({ signal, deadlineAt }),
+  );
 }
 
 /** Resolve the credential a probe uses even while admission is disabled. */
@@ -313,11 +322,12 @@ async function resolveForgeOwner(
   env: Record<string, string | undefined>,
   deadlineMs?: number,
   cwd?: string,
-  options?: { admit?: boolean },
+  options?: { admit?: boolean; signal?: AbortSignal; deadlineAt?: number },
 ): Promise<ForgeOwner | undefined> {
   const owners = override === null ? machine().owners : overrideOwners;
   if (owners === null) return { owner: githubCredential(env) };
-  const scope = ghRunScope(args, env, cwd);
+  const scope = await ghRunScopeForCall(args, env, cwd, options ?? {});
+  if (options?.signal?.aborted) return undefined;
   const misattributed = (userId: number) =>
     owners.misattributed(env, scope, userId);
   const found = asksOwnIdentity(args)
@@ -348,12 +358,19 @@ export async function forgeLogin(
   deadlineMs?: number,
   env: Record<string, string | undefined> = process.env,
   cwd = process.cwd(),
+  signal?: AbortSignal,
 ): Promise<Outcome<string, FailureClass> | undefined> {
   if (!forgeBudgetOn(env) || installationToken(env)) return undefined;
   const owners = override === null ? machine().owners : overrideOwners;
   if (owners === null) return undefined;
   const scope = ghRunScope(["api", "user"], env, cwd);
-  const found = await owners.resolve(env, deadlineMs, scope, cwd);
+  const found = await owners.resolve(
+    env,
+    deadlineMs,
+    scope,
+    cwd,
+    definedFields({ signal }),
+  );
   return found.login === null
     ? {
         ok: false,

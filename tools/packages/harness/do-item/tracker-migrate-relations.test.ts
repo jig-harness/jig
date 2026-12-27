@@ -21,6 +21,22 @@ describe("migrate-relations exit code", () => {
     ).toBe(0);
   });
 
+  it("exits 1 when a rate limit stopped the run", () => {
+    expect(
+      exitOf?.({
+        stopped: {
+          issue: "#1",
+          related: ["#2"],
+          reason: "secondary rate limit",
+          retryAt: "2026-01-01T00:00:00.000Z",
+        },
+        unresolved: [],
+        unmarked: [],
+        skipped: [],
+      }),
+    ).toBe(1);
+  });
+
   it("exits 1 when any marker could not be verified", () => {
     expect(
       exitOf?.({

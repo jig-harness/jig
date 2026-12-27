@@ -1,6 +1,8 @@
+import { reviewerHold } from "./reviewer-health.ts";
 // Scope: offers of ordinary work to one host: the decision that records one
 // with its place in the host's feed, and the read that serves those still open.
 import type { HostStage } from "./host-stages.ts";
+import { closedPullStep, type StartOfWork } from "./closed-pulls.ts";
 import { linkedPullOpen } from "./linked-pulls.ts";
 import { madeEffect } from "./publication.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
@@ -8,6 +10,7 @@ import type { WorkOfferedEvent } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import type { OverlapWait, WaitingItem } from "../core/eligibility/index.ts";
 import {
+  type ClaimKeyConfig,
   type Decision,
   first,
   HubStorageError,
@@ -27,6 +30,7 @@ import {
   hostGrantMatches,
   parseStoredJson,
   quarantined,
+  repoPartition,
 } from "./records.ts";
 import {
   type DeclineInput,
@@ -40,15 +44,13 @@ import {
   offeredSources,
   sourceIds,
 } from "./source-bindings.ts";
-import {
-  hasRetrySlot,
-  retryPublicationObstacle,
-  retrySlotObstacle,
-} from "./retry.ts";
+import { hasRetrySlot } from "./retry-slot.ts";
+import { retryPublicationObstacle, retrySlotObstacle } from "./retry.ts";
 import { settlementOf } from "./pull-settlement.ts";
-import { coveredByTakeover } from "./pull-takeover.ts";
+import { takeoverInTheWay } from "./merged-rest.ts";
 import { closedSinceDispatch } from "./source.ts";
 import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
+import { targetHeld, targetKey } from "./exclusive-target.ts";
 import {
   blockingControls,
   decodeOffer,
@@ -57,7 +59,6 @@ import {
   offerBody,
   offeredEventRow,
   offerStands,
-  targetKey,
   type WorkOffer,
 } from "./work.ts";
 import { isolationVerified } from "./publication-record.ts";
@@ -131,6 +132,9 @@ export interface OfferPosition extends Omit<CheckedHost, "nowMs"> {
   readonly questions?: {
     /** The hosts whose agents cannot answer their own questions. */
     readonly verifiedHosts: readonly string[];
+    /** Whose questions the host said that it carries. */
+    readonly pickup: boolean;
+    readonly followup: boolean;
   };
 }
 
@@ -150,6 +154,7 @@ type OfferPage = {
 
 export interface PendingOffer {
   readonly work_id: string;
+  readonly offer_id?: string;
   readonly host_id: string;
   readonly boot: string;
   readonly grant_rev: bigint;
@@ -170,7 +175,14 @@ export function claimable(
   };
   return (
     hostGrantMatches(tx, "work", host) &&
-    offerStands(tx, offer.work_id, decodeOffer(offer.payload), nowMs)
+    offerStands(
+      tx,
+      offer.work_id,
+      decodeOffer(offer.payload),
+      nowMs,
+      true,
+      offer.offer_id,
+    )
   );
 }
 
@@ -181,7 +193,7 @@ function standingOf(
   offer: PendingOffer,
   nowMs: number,
 ): "ready" | "passed" | "waits" {
-  const publication = retrySlotObstacle(tx, offer.work_id);
+  const publication = retrySlotObstacle(tx, offer.work_id, nowMs);
   if (publication?.merged) return "passed";
   if (!publication && claimable(tx, offer, nowMs)) return "ready";
   const { followup } = decodeOffer(offer.payload);
@@ -197,7 +209,8 @@ function obstacle(
     workId,
     target,
     targets,
-  }: Pick<OfferTerms, "workId" | "target" | "targets">,
+    evaluated,
+  }: Pick<OfferTerms, "workId" | "target" | "targets" | "evaluated">,
   nowMs: number,
   keys = targets.map(targetKey),
 ): Decision {
@@ -207,16 +220,12 @@ function obstacle(
     tx,
     sql`SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId} AND terminal IS NULL`,
   );
-  const held = keys.some(({ kind, id }) =>
-    first(
-      tx,
-      sql`SELECT 1 FROM exclusive_target WHERE p='work' AND resource_kind=${kind} AND resource_id=${id}`,
-    ),
-  );
+  const held = keys.some((key) => targetHeld(tx, key));
   if (open || held) return refuse("already-claimed");
-  if (coveredByTakeover(tx, workId)) return refuse("already-published");
+  if (takeoverInTheWay(tx, workId, nowMs, evaluated !== undefined))
+    return refuse("already-published");
   if (hasRetrySlot(tx, workId)) {
-    const publication = retryPublicationObstacle(tx, workId);
+    const publication = retryPublicationObstacle(tx, workId, nowMs);
     if (publication) return refuse(publication.code);
   } else {
     if (
@@ -247,7 +256,7 @@ function obstacle(
   )
     return refuse("attempts-exhausted");
   const pending = tx.all<PendingOffer>(
-    sql`SELECT work_id,host_id,boot,grant_rev,payload FROM offer
+    sql`SELECT offer_id,work_id,host_id,boot,grant_rev,payload FROM offer
       WHERE p='work' AND work_id=${workId} AND status='pending' AND expires_ms>${nowMs}`,
   );
   return pending.some((offer) => claimable(tx, offer, nowMs))
@@ -320,6 +329,7 @@ function recordOffer(
   terms: OfferTerms,
   targets: WorkOffer["targets"],
   nowMs: number,
+  namesSource?: boolean,
 ): Decision {
   const { workId, offerId, grantRevision, evidenceRevision } = terms;
   const evaluation = nextEvaluation(tx, terms);
@@ -334,13 +344,12 @@ function recordOffer(
   const stored = insertOffer(
     tx,
     { ...terms, targets, evaluation, expiresAtMs, remaining: 1 },
-    canonicalJson(
-      offerBody({
-        ...terms,
-        targets,
-        ...(terms.evaluated ? { automatic: true } : {}),
-      }),
-    ),
+    offerBody({
+      ...terms,
+      targets,
+      ...(terms.evaluated ? { automatic: true } : {}),
+    }),
+    namesSource,
   );
   if (!stored.ok) return stored;
   if (terms.evaluated) {
@@ -377,12 +386,23 @@ function decide(
   terms: OfferTerms,
   nowMs: number,
   held: HeldSources,
+  namesSource?: boolean,
 ): Decision {
   if (quarantined(tx, nowMs)) return refuse("quarantine-active");
   if (!hostGrantMatches(tx, "work", { ...terms, nowMs }))
     return refuse("grant-unavailable");
   const targets = heldTargets(tx, terms);
   if (held(tx, sourceIds(targets))) return refuse("recovery-paused");
+  const { offered, publishTo } = terms;
+  if (
+    offered.targetKind === "pickup" &&
+    reviewerHold(
+      tx,
+      repoPartition(publishTo.sourceInstanceId, publishTo.repositoryId),
+      offered.baseBranch,
+    )
+  )
+    return refuse("reviewer-silent");
   const free = obstacle(tx, { ...terms, targets }, nowMs);
   if (!free.ok) return free;
   if (!terms.inputs.every((input) => offerEvidenceMatches(tx, input, true)))
@@ -390,7 +410,7 @@ function decide(
   const issueProblem = terms.checkTrackerQueue
     ? checkIssueReady(tx, terms)
     : undefined;
-  return issueProblem ?? recordOffer(tx, terms, targets, nowMs);
+  return issueProblem ?? recordOffer(tx, terms, targets, nowMs, namesSource);
 }
 
 function decodeEvent(delta: string, streamSeq: bigint): OfferedWork {
@@ -455,6 +475,7 @@ function replaceDeclined(
   input: Reoffer,
   nowMs: number,
   held: HeldSources,
+  namesSource?: boolean,
 ): Decision {
   const { previous, offerId, lifetimeMs } = input;
   const {
@@ -484,7 +505,8 @@ function replaceDeclined(
   // A close ended the dispatch. Stale evidence would have it renewed instead.
   if (body.inputs.some((position) => closedSinceDispatch(tx, position)))
     return refuse("work-unavailable");
-  if (!offerStands(tx, workId, body, nowMs)) return refuse("stale-evidence");
+  if (!offerStands(tx, workId, body, nowMs, true, previous.offerId))
+    return refuse("stale-evidence");
   const free = obstacle(
     tx,
     { workId, target: row.target, targets: [] },
@@ -507,7 +529,8 @@ function replaceDeclined(
       expiresAtMs,
       remaining: 1,
     },
-    row.payload,
+    body,
+    namesSource,
   );
   if (stored.ok) {
     clearBaseRefusal(tx, workId);
@@ -539,13 +562,15 @@ export function offerOperations(
   read: Queries,
   now: () => number,
   held: HeldSources,
+  { sourceInstanceClaimKeys: namesSource }: ClaimKeyConfig = {},
 ) {
   const viewerDispatch = viewerDispatchOperations(mutate, read, now, {
     held,
     heldTargets,
     offerSources,
     obstacle,
-    recordOffer,
+    recordOffer: (tx, terms, targets, nowMs) =>
+      recordOffer(tx, terms, targets, nowMs, namesSource),
   });
   return Object.assign(viewerDispatch, {
     declineOffer(input: DeclineInput) {
@@ -561,6 +586,7 @@ export function offerOperations(
         ? decodeOffer(row.payload).inputs.map(({ partition }) => partition)
         : [];
       const { offerId, workId, reason, hostId, nowMs } = input;
+      // The retry delay may shrink in transit. The first accepted decline owns its deadline.
       const identity = replayIdentity(
         hostId,
         "OP-HOST-21",
@@ -628,7 +654,13 @@ export function offerOperations(
         "work",
         ["directory", hostPartition(input.hostId), ...sources],
         (tx) =>
-          replaceDeclined(tx, input, decidedNow({ nowMs: 0 }, now).nowMs, held),
+          replaceDeclined(
+            tx,
+            input,
+            decidedNow({ nowMs: 0 }, now).nowMs,
+            held,
+            namesSource,
+          ),
       );
     },
 
@@ -638,13 +670,28 @@ export function offerOperations(
     offerObstacle: (work: Pick<OfferTerms, "workId" | "target" | "targets">) =>
       readQuery(() => obstacle(read, work, now())),
 
+    /** The next write that carries a closed pull request of this work over to
+     * the work partition, and the time to name with it. */
+    closedPullStep(workId: string, start: StartOfWork) {
+      return readQuery(() => {
+        const position = closedPullStep(read, workId, start);
+        return position && { position, atMs: now() };
+      });
+    },
+
     /** Record one offer and its place in the host's feed in one decision. */
     offerWork(terms: OfferTerms, signal?: AbortSignal) {
       const sources = offerSources(terms);
       return mutate("work", ["directory", ...sources], (tx) =>
         signal?.aborted
           ? refuse("deadline-passed")
-          : decide(tx, terms, safeInteger(now(), "Hub clock"), held),
+          : decide(
+              tx,
+              terms,
+              safeInteger(now(), "Hub clock"),
+              held,
+              namesSource,
+            ),
       );
     },
 
@@ -736,7 +783,7 @@ function* pendingInFeed(read: Queries, position: OfferPosition, nowMs: number) {
   const size = Math.max(32, position.limit);
   for (;;) {
     const pending = read.all<FeedOffer>(
-      sql`SELECT o.work_id,o.host_id,o.boot,o.grant_rev,o.payload,s.stream_seq,s.delta
+      sql`SELECT o.offer_id,o.work_id,o.host_id,o.boot,o.grant_rev,o.payload,s.stream_seq,s.delta
         FROM offer AS o JOIN stream_delta AS s ON s.p=o.p AND s.audience=${AUDIENCE}
           AND s.binding=o.host_id AND json_extract(s.delta,'$.offerId')=o.offer_id
         WHERE o.p='work' AND o.host_id=${hostId} AND o.status='pending'
@@ -751,6 +798,17 @@ function* pendingInFeed(read: Queries, position: OfferPosition, nowMs: number) {
   }
 }
 
+/** An older host refuses a follow-up target with a field it does not know. */
+function withoutLabels(event: OfferedWork): OfferedWork {
+  if (event.target.targetKind !== "followup") return event;
+  const {
+    clearStateLabels: _cleanup,
+    pickupLabel: _unread,
+    ...target
+  } = event.target;
+  return { ...event, target };
+}
+
 function offerForHost(
   read: Queries,
   offer: FeedOffer,
@@ -763,21 +821,14 @@ function offerForHost(
   const event = decodeEvent(offer.delta, offer.stream_seq);
   // A newer dispatcher may resume this cursor with takeover support.
   if (!takesOver && "takenOver" in event.target) return "waits";
-  if (event.target.targetKind === "followup" && !readsPickupLabel) {
-    // An older host refuses a target with a field it does not know.
-    const {
-      clearStateLabels: _cleanup,
-      pickupLabel: _unread,
-      ...target
-    } = event.target;
-    return { ...event, target };
-  }
-  if (event.target.targetKind !== "pickup") return event;
+  const { targetKind } = event.target;
+  if (targetKind !== "pickup" && targetKind !== "followup") return event;
+  const known = readsPickupLabel ? event : withoutLabels(event);
   const { mayAsk, answers } = questionsForOffer(read, event.workId);
   // An older host cannot read the answers, and must not work without them.
-  if (!questions) return answers.length ? "waits" : event;
+  if (!questions?.[targetKind]) return answers.length ? "waits" : known;
   return {
-    ...event,
+    ...known,
     ...(mayAsk && verified ? { mayAsk: true as const } : {}),
     ...(answers.length ? { answers } : {}),
   };

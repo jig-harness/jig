@@ -3,9 +3,8 @@
 // of it is enough to know it again. Some evidence stays longer, because later
 // reads are compared with it or later facts rest on it.
 import { type SQL, sql } from "drizzle-orm/sql";
-import { trimApprovalReceipts } from "../approval-receipt.ts";
 import type { Queries } from "../connection.ts";
-
+import { canonicalJson, parseStoredJson } from "../records.ts";
 import {
   type BoundaryReader,
   boundaryKey,
@@ -17,18 +16,26 @@ import { storedFacts } from "./facts.ts";
 import {
   contentDigest,
   countedAt,
+  countedOrder,
   countedSql,
   type Evidence,
+  fields,
   type MeasuredKind,
   newestSql,
   readEvidence,
 } from "./model.ts";
+import { expiredLineage, lineageOf } from "./lineage.ts";
+import { countedFor } from "./other-report.ts";
 import { horizons } from "./periods.ts";
 import { progressOf } from "./publish.ts";
 import { checkDigest, isDisputed } from "./samples.ts";
+import { nextOldWork, oldWorkGoes } from "./old-work.ts";
 
-/** How many facts one decision removes, so that its log entry stays small. */
-const BATCH = 100;
+/** How many facts one decision removes. Each takes several writes, and nothing
+ * else is answered meanwhile. */
+const BATCH = 40;
+/** How many batches of old work one decision looks at while all of it stays. */
+const LOOKS = 5;
 
 interface Remains {
   readonly partition: string;
@@ -40,22 +47,27 @@ interface Remains {
   readonly digest: string;
   readonly countedAtMs: number;
   readonly disputed: boolean;
+  /** The run it was about, the run above it and what it counted for the other
+   * report of its attempt, as `lineageOf` writes them. */
+  readonly lineage: string;
 }
 
 function remember(tx: Queries, fact: Remains) {
-  tx.run(sql`INSERT INTO trimmed_evidence(p,source,event_id,revision,kind,boundary,digest,counted_ms,disputed)
+  tx.run(sql`INSERT INTO trimmed_evidence(p,source,event_id,revision,kind,boundary,digest,counted_ms,disputed,lineage)
     VALUES (${fact.partition},${fact.source},${fact.eventId},${fact.revision},${fact.kind},${fact.boundary},
-      ${fact.digest},${fact.countedAtMs},${Number(fact.disputed)})
+      ${fact.digest},${fact.countedAtMs},${Number(fact.disputed)},${fact.lineage})
     ON CONFLICT(p,source,event_id,revision) DO UPDATE SET
       boundary=excluded.boundary,digest=excluded.digest,counted_ms=excluded.counted_ms,
-      disputed=max(trimmed_evidence.disputed,excluded.disputed)
+      disputed=max(trimmed_evidence.disputed,excluded.disputed),lineage=excluded.lineage
     WHERE trimmed_evidence.boundary<>excluded.boundary OR trimmed_evidence.digest<>excluded.digest
-      OR trimmed_evidence.counted_ms<>excluded.counted_ms OR trimmed_evidence.disputed<excluded.disputed`);
+      OR trimmed_evidence.counted_ms<>excluded.counted_ms OR trimmed_evidence.disputed<excluded.disputed
+      OR trimmed_evidence.lineage IS NOT excluded.lineage`);
 }
 
 /** Delete a fact with its earlier revisions. The rows that belong to it go
  * first, because replay applies every deletion on its own. */
 export function removeFact(tx: Queries, fact: Evidence) {
+  if (fact.partition === "work") oldWorkGoes(tx, fact);
   const rows = sql`p=${fact.partition} AND source=${fact.source} AND event_id=${fact.eventId}
     AND revision IN (SELECT revision FROM observation WHERE p=${fact.partition} AND source=${fact.source}
       AND event_id=${fact.eventId} AND run_id IS ${fact.runId} AND revision<=${fact.revision})`;
@@ -93,21 +105,30 @@ const NEWEST_SCOPE =
 
 /** What later evidence counts on: a run above a later one, another claim of a
  * charge that was claimed later, the other report of one attempt. Without it
- * the later evidence would count again. */
+ * the later evidence would count again. Each question goes to an index with the
+ * row `o`, because there are 28 days of later evidence to look through. Each
+ * names its index and its order: SQLite would go through all of it by time. */
 function neededLater(beforeMs: number) {
-  const later = sql`o.p='work' AND ${countedSql}>=${beforeMs}`;
-  const charge = sql.raw("json_extract(o.event_id,'$[1]','$[2]','$[3]')");
-  const attempt = sql.raw("o.source,o.work_id,o.attempt_no");
-  const isCharge = sql.raw(`substr(o.event_id,1,10)='["charge",'`);
-  const isResult = sql.raw(`substr(o.event_id,1,10)='["result",'`);
-  return sql`(ifnull(o.run_id IN (
-      WITH RECURSIVE above(run) AS (
-        SELECT o.parent_id FROM observation AS o WHERE ${later} AND o.parent_id IS NOT NULL
-        UNION SELECT r.parent_id FROM above JOIN observation AS r ON r.p='work' AND r.run_id=above.run
-          WHERE r.parent_id IS NOT NULL)
-      SELECT run FROM above),0)
-    OR (${isCharge} AND ${charge} IN (SELECT ${charge} FROM observation AS o WHERE ${later} AND ${isCharge}))
-    OR (${isResult} AND (${attempt}) IN (SELECT ${attempt} FROM observation AS o WHERE ${later} AND ${isResult})))`;
+  const later = sql`l.p='work' AND COALESCE(l.occurred_ms,l.observed_ms)>=${beforeMs}`;
+  // The event of a claim goes on after the charge with a comma, the character
+  // before the hyphen.
+  const charge = sql.raw(
+    `'["charge",' || substr(json_extract(o.event_id,'$[1]','$[2]','$[3]'),2,
+      length(json_extract(o.event_id,'$[1]','$[2]','$[3]'))-2)`,
+  );
+  return sql`(EXISTS (
+      WITH RECURSIVE below(run) AS (
+        SELECT o.run_id
+        UNION SELECT r.run_id FROM below CROSS JOIN observation AS r INDEXED BY observation_parent
+          ON r.p='work' AND r.parent_id=below.run
+          WHERE r.run_id IS NOT NULL)
+      SELECT 1 FROM below CROSS JOIN observation AS l INDEXED BY observation_parent
+        ON l.parent_id=below.run AND ${later})
+    OR (substr(o.event_id,1,10)='["charge",' AND EXISTS (SELECT 1 FROM observation AS l INDEXED BY observation_event
+      WHERE ${later} AND l.event_id>=${charge} || ',' AND l.event_id<${charge} || '-'))
+    OR (substr(o.event_id,1,10)='["result",' AND EXISTS (SELECT 1 FROM observation AS l INDEXED BY work_history
+      WHERE ${later} AND l.work_id=o.work_id AND l.attempt_no=o.attempt_no AND l.source=o.source
+        AND substr(l.event_id,1,10)='["result",')))`;
 }
 
 interface Cut {
@@ -117,10 +138,14 @@ interface Cut {
   readonly dailyMs: number;
 }
 
+const factKey = ({ source, eventId, revision }: Evidence) =>
+  canonicalJson([source, eventId, revision]);
+
 function trimFacts(
   tx: Queries,
   { partition, beforeMs, dailyMs }: Cut,
   boundaries: BoundaryReader,
+  range = sql`${countedSql}<${beforeMs}`,
 ) {
   const kept =
     partition === "work"
@@ -128,13 +153,20 @@ function trimFacts(
       : sql`(${OPEN_ITEM} OR ${NEWEST_SCOPE})`;
   const old = readEvidence(
     tx,
-    sql`o.p=${partition} AND o.source NOT IN ('tracker','forge','ci') AND ${countedSql}<${beforeMs}
-      AND ${newestSql} AND NOT ${kept} ORDER BY ${countedSql} LIMIT ${BATCH}`,
+    sql`o.p=${partition} AND o.source NOT IN ('tracker','forge','ci') AND ${range}
+      AND ${newestSql} AND NOT ${kept} ${countedOrder} LIMIT ${BATCH}`,
   );
+  const going = new Set(old.map(factKey));
+  const stays = (fact: Evidence) => !going.has(factKey(fact));
   for (const fact of old) {
     const countedAtMs = countedAt(fact);
-    // A day whose total has expired has nothing left to count twice.
-    if (fact.kind !== "report" && countedAtMs >= dailyMs)
+    const counted = countedFor(tx, fact, stays);
+    // A day whose total has expired has nothing left to count twice, unless
+    // the report counted something for one that stays.
+    if (
+      fact.kind !== "report" &&
+      (countedAtMs >= dailyMs || counted.length > 0)
+    )
       remember(tx, {
         ...fact,
         kind: fact.kind,
@@ -142,26 +174,51 @@ function trimFacts(
         digest: contentDigest(fact),
         countedAtMs,
         disputed: isDisputed(fact),
+        lineage:
+          countedAtMs >= dailyMs
+            ? lineageOf(fact, counted)
+            : expiredLineage(fact.runId, counted),
       });
     removeFact(tx, fact);
   }
+  return old;
+}
+
+/** Remove the next batch of old work. Rows that have to stay are looked at
+ * once. Answers true while there may be more to look at. */
+function trimWork(tx: Queries, cut: Cut, boundaries: BoundaryReader) {
+  for (let look = 0; look < LOOKS; look++) {
+    const next = nextOldWork(tx, cut.beforeMs, BATCH);
+    if (!next) return false;
+    const gone = trimFacts(tx, cut, boundaries, next.range);
+    // The next step looks at this batch again, since the decision may be undone.
+    if (gone.length > 0) return true;
+    next.stay();
+    if (next.isLast) return false;
+  }
+  return true;
 }
 
 const LATER =
   sql.raw(`EXISTS (SELECT 1 FROM observation AS n WHERE n.p=o.p AND n.source=o.source
   AND n.event_id=o.event_id AND n.revision>o.revision)`);
+const EARLIER =
+  sql.raw(`EXISTS (SELECT 1 FROM observation AS n WHERE n.p=o.p AND n.source=o.source
+  AND n.event_id=o.event_id AND n.revision<o.revision)`);
 
 /** A whole report goes when a later one replaced it. It has no totals. */
 function trimReports(tx: Queries, { partition }: Cut, evidenceMs: number) {
-  // The revision key can reject the latest report without fetching its row.
-  // CASE makes that check precede a read of the unindexed observation date.
+  // Source snapshots have no occurrence time, so observation_counted can seek
+  // straight to the old reports. Check supersession before taking any away.
   tx.run(sql`DELETE FROM observation WHERE rowid IN (
-    SELECT o.rowid FROM observation AS o WHERE o.p=${partition} AND o.source IN ('tracker','forge')
-      AND CASE WHEN ${LATER} THEN o.observed_ms<${evidenceMs} ELSE 0 END LIMIT ${BATCH})`);
+    SELECT o.rowid FROM observation AS o INDEXED BY observation_counted
+      WHERE o.p=${partition} AND o.source IN ('tracker','forge')
+      AND ${countedSql}<${evidenceMs} AND ${LATER} LIMIT ${BATCH})`);
 }
 
 /** A check goes when a later report replaced it, or when its commit is not the
- * head of a pull. The last report of a head still decides that pull. */
+ * head of a pull. The last report of a head still decides that pull. The first
+ * report of a check goes before the others, because it stays as a remnant. */
 function trimChecks(
   tx: Queries,
   { partition, beforeMs }: Cut,
@@ -171,17 +228,11 @@ function trimChecks(
     tx,
     sql`o.p=${partition} AND o.source='ci' AND ${countedSql}<${beforeMs} AND (${LATER} OR o.binding NOT IN (
         SELECT '["commit","' || head_sha || '"]' FROM source_item WHERE p=${partition} AND head_sha IS NOT NULL))
-      ORDER BY o.event_id,o.revision LIMIT ${BATCH}`,
+      AND NOT ${EARLIER} ${countedOrder} LIMIT ${BATCH}`,
   );
   for (const report of old) {
-    const reports = storedFacts(tx, report);
-    const [newest = report] = reports;
-    const first = reports.at(-1);
-    if (
-      report.eventId.startsWith("trusted:") &&
-      first?.revision === report.revision &&
-      !isRemembered(tx, report)
-    )
+    const [newest = report] = storedFacts(tx, report);
+    if (report.eventId.startsWith("trusted:") && !isRemembered(tx, report))
       remember(tx, {
         ...report,
         kind: "check",
@@ -189,6 +240,7 @@ function trimChecks(
         digest: checkDigest(newest),
         countedAtMs: countedAt(report),
         disputed: isDisputed(newest),
+        lineage: "{}",
       });
     removeFact(tx, report);
   }
@@ -218,6 +270,7 @@ function trimCharges(
       boundary: boundaryKey(boundaries.ofWork(charge)),
       digest: chargeDigest(charge),
       disputed: charge.conflicted,
+      lineage: "{}",
     };
     for (const kind of ["charge", "merged"] as const)
       remember(tx, {
@@ -234,7 +287,7 @@ function trimCharges(
 }
 
 /** Remove one batch of evidence that has had its time. Nothing goes before the
- * totals of its day are stored. */
+ * totals of its day are stored. Answers true while old work is left to look at. */
 export function trimEvidence(tx: Queries, partition: string, nowMs: number) {
   const { evidenceMs, dailyMs } = horizons(nowMs);
   const { dayMs } = progressOf(tx, partition);
@@ -244,12 +297,16 @@ export function trimEvidence(tx: Queries, partition: string, nowMs: number) {
     dailyMs,
   };
   const boundaries = boundaryReader(tx);
+  if (partition === "work") {
+    // Work has no checks and no reports of a source.
+    const more = trimWork(tx, cut, boundaries);
+    trimCharges(tx, cut, boundaries);
+    return more;
+  }
   trimFacts(tx, cut, boundaries);
   trimChecks(tx, cut, boundaries);
   trimReports(tx, cut, evidenceMs);
-  if (partition.startsWith("repo:"))
-    trimApprovalReceipts(tx, partition, evidenceMs, BATCH);
-  if (partition === "work") trimCharges(tx, cut, boundaries);
+  return false;
 }
 
 const batchOf = (table: string, where: SQL) =>
@@ -269,11 +326,39 @@ export function expireTotals(tx: Queries, partition: string, nowMs: number) {
         OR (resolution='month' AND start_ms<${monthlyMs}))`,
     ),
   );
-  tx.run(
-    batchOf(
-      "trimmed_evidence",
-      sql`p=${partition} AND counted_ms<${days} AND NOT EXISTS (SELECT 1 FROM observation AS o
-        WHERE o.p=trimmed_evidence.p AND o.source=trimmed_evidence.source AND o.event_id=trimmed_evidence.event_id)`,
-    ),
+  expireRemains(tx, partition, days);
+}
+
+const storedAs = (event: SQL) => sql`EXISTS (SELECT 1 FROM observation AS o
+  WHERE o.p=t.p AND o.source=t.source AND o.event_id IN (${event}))`;
+const OWN = storedAs(sql`t.event_id`);
+/** For any event but a report this is the event itself. */
+const OTHER = storedAs(sql`replace(t.event_id,',"proposal"]',',"terminal"]'),
+  replace(t.event_id,',"terminal"]',',"proposal"]')`);
+
+/** End what is left of the evidence of expired days. While the other report of
+ * its attempt is stored, a report leaves what that one still asks for. */
+function expireRemains(tx: Queries, partition: string, beforeMs: number) {
+  const rows = tx.all<{
+    rowid: bigint;
+    lineage: string | null;
+    is_asked: bigint;
+  }>(
+    sql`SELECT rowid,lineage,CASE WHEN ${OTHER} THEN 1 ELSE 0 END AS is_asked FROM trimmed_evidence AS t
+      WHERE t.p=${partition} AND t.counted_ms<${beforeMs} AND NOT ${OWN}
+        AND (t.lineage IS NULL OR json_extract(t.lineage,'$.expired') IS NULL OR NOT ${OTHER}) LIMIT ${BATCH}`,
   );
+  const gone: number[] = [];
+  for (const { rowid, lineage, is_asked } of rows) {
+    const said = fields(lineage && parseStoredJson(lineage));
+    // Rows from before the Hub kept lineage have nothing to tell.
+    if (Number(is_asked) === 0 || !said || said.unknown === true)
+      gone.push(Number(rowid));
+    else
+      tx.run(sql`UPDATE trimmed_evidence SET lineage=${expiredLineage(said.run, said.countedFor)}
+        WHERE rowid=${rowid}`);
+  }
+  if (gone.length > 0)
+    tx.run(sql`DELETE FROM trimmed_evidence
+      WHERE rowid IN (SELECT value FROM json_each(${canonicalJson(gone)}))`);
 }

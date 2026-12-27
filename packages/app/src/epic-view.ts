@@ -19,6 +19,7 @@ import {
   type EpicDependency,
   type EpicIssue,
   issueIdentity,
+  parentIssueOf,
 } from "./epic-graph.ts";
 import { initialQuery, type ListQuery, makeFacets } from "./facets.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
@@ -150,10 +151,9 @@ function issueDependencies(
     issue.closedAtMs != null &&
       h("span", "muted", "Closed ", timestamp(issue.closedAtMs)),
   );
-  if (issue.parentIssueId != null) {
-    const parent = graph.issues.get(
-      issueIdentity({ ...issue.ref, issueId: issue.parentIssueId }),
-    );
+  const parentRef = parentIssueOf(issue);
+  if (parentRef) {
+    const parent = graph.issues.get(issueIdentity(parentRef));
     if (parent)
       item.append(h("p", "muted", "Child of ", issueLink(parent, epicId)));
   }

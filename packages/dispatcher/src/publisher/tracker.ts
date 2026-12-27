@@ -2,6 +2,7 @@
 // follows, what carries a mark, a new comment or issue, and closing an issue.
 import { issueOfBranch } from "@jig/protocol/attempt-branch";
 import { githubApi, object } from "./forge.ts";
+import { issueAuthors } from "./issue-authors.ts";
 import { person, StateStays, Unanswered } from "./problem.ts";
 
 const PAGE = 100;
@@ -45,6 +46,21 @@ export const labelsOf = ({ labels }: Json): string[] =>
         return typeof name === "string" ? [name] : [];
       })
     : [];
+
+/** Whether a tracker showed an issue's description: text, or null when it is
+ * empty. An omitted field or a value of another shape was not shown. */
+export const descriptionShown = (value: unknown): boolean =>
+  value === null || typeof value === "string";
+
+/** Whether the issue's labels were not all readable: a label list that is
+ * missing or holds a label without a name is not an empty one. */
+const labelsIncomplete = ({ labels }: Json): boolean =>
+  !Array.isArray(labels) ||
+  labels.some(
+    (label) =>
+      typeof (typeof label === "string" ? label : object(label).name) !==
+      "string",
+  );
 
 /** The old state labels that still need to be removed. */
 export function remainingStateLabels(
@@ -105,13 +121,23 @@ export function githubTracker(
 ) {
   const forge = githubApi(api, repo, token);
   const { ask, readable } = forge;
+  const ownIssues = issueAuthors(api, token);
 
-  /** The first entry that carries the mark, from a list that has several
-   * pages. `isOver` says that no later entry can. */
+  /** The first of these issues that this account wrote. */
+  async function firstOwn(shown: readonly Json[]): Promise<Json | undefined> {
+    const own = await ownIssues(shown.map(({ node_id: id }) => String(id)));
+    return shown.find(({ node_id: id }) => own.has(String(id)));
+  }
+
+  /** The first entry that carries the mark and that `pick` takes, from a list
+   * that has several pages. `isOver` says that no later entry can. */
   async function marked(
     path: string,
     mark: string,
     isOver: (entry: Json) => boolean = () => false,
+    pick: (carrying: readonly Json[]) => Promise<Json | undefined> = async ([
+      first,
+    ]) => first,
   ): Promise<ObservedWrite | undefined> {
     for (let page = 1; ; page += 1) {
       const shown = readable(
@@ -119,9 +145,11 @@ export function githubTracker(
       );
       if (!Array.isArray(shown)) throw new Unanswered("GitHub sent no list");
       const entries = shown.map(object);
-      const found = entries.find(
-        ({ body, pull_request: pull }) =>
-          !pull && typeof body === "string" && body.includes(mark),
+      const found = await pick(
+        entries.filter(
+          ({ body, pull_request: pull }) =>
+            !pull && typeof body === "string" && body.includes(mark),
+        ),
       );
       if (found) return observed(found);
       const last = entries.at(-1);
@@ -161,11 +189,10 @@ export function githubTracker(
       ...observed(shown),
       isClosed,
       labels,
+      ...(labelsIncomplete(shown) ? { labelsIncomplete: true } : {}),
       body: typeof shown.body === "string" ? shown.body : "",
       // GitHub shows an empty description as null.
-      ...(typeof shown.body === "string" || shown.body === null
-        ? {}
-        : { bodyIncomplete: true }),
+      ...(descriptionShown(shown.body) ? {} : { bodyIncomplete: true }),
       ...(targetState === undefined || targetState === CLOSED
         ? {}
         : {
@@ -355,13 +382,14 @@ export function githubTracker(
         mark,
       ),
 
-    /** Issues are listed newest first, so none that is older than the merge is
-     * read. */
+    /** The issue with the mark that this account filed. Issues are listed newest
+     * first, so none that is older than the merge is read. */
     filed: (mark: string, sinceMs: number) =>
       marked(
         "/issues?state=all&sort=created&direction=desc",
         mark,
         ({ created_at: at }) => momentOf(at) < sinceMs,
+        firstOwn,
       ),
 
     comment: (number: string, body: string) =>

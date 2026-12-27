@@ -134,7 +134,15 @@ function windowsOf(limits: Fields): readonly LimitsWindow[] {
       return [];
     const minutes = numberOf(window.windowDurationMins);
     const short = minutes === undefined ? slot === "primary" : minutes <= 1_440;
-    return { name: short ? "short" : "weekly", usedPercent, resetsAtMs };
+    const durationMs = (minutes ?? 0) * 60_000;
+    return {
+      name: short ? "short" : "weekly",
+      usedPercent,
+      resetsAtMs,
+      ...(durationMs > 0 && Number.isSafeInteger(durationMs)
+        ? { durationMs }
+        : {}),
+    };
   });
 }
 

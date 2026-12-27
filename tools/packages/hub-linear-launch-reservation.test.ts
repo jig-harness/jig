@@ -6,6 +6,7 @@ import {
   EnrollmentFailure,
   HubRefusal,
 } from "../../packages/protocol/src/enrollment-failure.ts";
+import { untilAnswered } from "../../packages/dispatcher/src/host/lease.ts";
 import {
   type ClaimWorld,
   openClaimWorld,
@@ -48,8 +49,8 @@ const retries = (world: ClaimWorld) =>
 test.each([true, false])(
   "a lost launch reservation keeps its claim (Hub reserved: %s)",
   async (accepted) => {
-    // The stub records its order before it waits at this gate. Stop it there
-    // so a refusal from the stub cannot undo the claim after the launch.
+    // The stub records its order and waits so the test can inspect the claim
+    // while the agent still runs, before shutting down the host.
     const harness = { gateFile: "" };
     await using world = await openClaimWorld({}, harness);
     harness.gateFile = join(world.dir, "open-launch-gate");
@@ -100,15 +101,26 @@ test.each([true, false])(
           }),
         }),
       ]);
+      expect(host.events.map(({ event }) => event)).not.toContain(
+        "claim-undone",
+      );
+      expect(world.linear.mutations).toMatchObject({
+        stateUpdates: 1,
+        assignUpdates: 1,
+      });
     } finally {
       host.shutdown.abort();
       writeFileSync(harness.gateFile, "");
       await taken.ended;
     }
-    expect(host.events.map(({ event }) => event)).not.toContain("claim-undone");
+    expect(released(world)).toMatchObject({
+      attempt: 1,
+      reason: "host-shutdown",
+    });
+    expect(host.events.map(({ event }) => event)).toContain("claim-undone");
     expect(world.linear.mutations).toMatchObject({
-      stateUpdates: 1,
-      assignUpdates: 1,
+      stateUpdates: 2,
+      assignUpdates: 2,
     });
   },
   30_000,
@@ -270,7 +282,12 @@ test.each(["reserve", "status by key", "status by id"])(
           ++lookups === 1
         )
           throw new HubRefusal("stale-revision", "The issue changed");
-        return signed(path, message, ...rest);
+        const send = () => signed(path, message, ...rest);
+        // A slow disk can outlast the Hub's limit for one request. Asked again
+        // under the same key, it answers with the reservation it stored.
+        return path === launchPath
+          ? untilAnswered(send, host.shutdown.signal)
+          : send();
       },
     );
     await host.takeNewest();
@@ -290,5 +307,5 @@ test.each(["reserve", "status by key", "status by id"])(
       reason: "source-ineligible",
     });
   },
-  20_000,
+  60_000,
 );

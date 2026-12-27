@@ -237,7 +237,12 @@ export async function claudeLimits(
   const idleWindows = observed.flatMap(({ name, usedPercent, resetsAtMs }) =>
     resetsAtMs === 0 ? [{ name, usedPercent }] : [],
   );
-  const windows = observed.filter(({ resetsAtMs }) => resetsAtMs > 0);
+  const windows = observed
+    .filter(({ resetsAtMs }) => resetsAtMs > 0)
+    .map((window) => ({
+      ...window,
+      durationMs: (window.name === "weekly" ? 7 * 24 : 5) * 3_600_000,
+    }));
   const reading = {
     windows,
     readAtMs: atMs,

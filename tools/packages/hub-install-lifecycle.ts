@@ -250,6 +250,7 @@ function startupAuthority(
     quarantine: () => ({ active: false, endsAtMs: null }),
     ready: async () => isReady(),
     sign: async (emit) => ({ ok: true as const, value: emit() }),
+    claimOwnerLive: ({ target }) => !("dutyKind" in target),
     signAdmission: async (receipt, emit) => ({
       ok: true as const,
       value: emit(receipt),

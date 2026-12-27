@@ -13,6 +13,7 @@ import { inventoryOperations } from "./inventory.ts";
 import { outboundOperations } from "./outbound.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { sourceGapOperations } from "./source-gaps.ts";
+import { deliveryReceiptOperations } from "./delivery-receipts.ts";
 import { linearListingOperations } from "./linear-listing-progress.ts";
 import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
@@ -27,6 +28,7 @@ export {
   type LeftOpen,
 } from "./source-give-back.ts";
 export {
+  type ConfiguredRepository,
   type Decision,
   HubStorageError,
   type HubStorageErrorCode,
@@ -47,10 +49,11 @@ export type {
   WebhookDelivery,
 } from "./source.ts";
 export * from "./source-model.ts";
-export { inventoryTarget } from "./inventory.ts";
+export type { LinkedPull } from "./linked-pulls.ts";
+export { inventoryTarget } from "./inventory-records.ts";
+export type { OwnerLease } from "./owner-leases.ts";
 export type {
   ExclusiveTarget,
-  OwnerLease,
   WorkClaim,
   WorkControl,
   WorkOffer,
@@ -72,12 +75,13 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...sourceReadOperations(db, mutate),
     ...sourceItemOperations(db),
     ...sourceGapOperations(db),
+    ...deliveryReceiptOperations(db),
     ...sourceListingOperations(db),
     ...linearListingOperations(db, mutate),
     ...pullReadinessOperations(db),
     ...inventoryOperations(db, mutate),
     ...hostOperations(mutate),
-    ...workOperations(db, mutate),
+    ...workOperations(db, mutate, undefined, config),
     breakerRecord,
     decideBreaker,
     grantOutbound,
@@ -89,7 +93,8 @@ export function openHubStorage(config: ListenerStorageConfig) {
 
 export type HubStorage = ReturnType<typeof openHubStorage>;
 
-export { type HubRecoveryOptions, rehearseRecovery } from "./recover.ts";
+export type { HubRecoveryOptions } from "./recover.ts";
+export { rehearseRecovery } from "./rehearsal.ts";
 export { recoverHubStorage, type RecoveredHubStorage } from "./recovered.ts";
 export type {
   ConnectorOutcome,
@@ -107,6 +112,10 @@ export type {
   OfferTerms,
   PickupRecord,
 } from "./offers.ts";
+export type {
+  InboxMessageTerms,
+  StoredInboxMessage,
+} from "./inbox-messages.ts";
 export type {
   OwnerPriorities,
   OwnerPrioritiesTerms,
@@ -160,6 +169,7 @@ export type {
   WorkItem,
   WorkItems,
 } from "./work-items.ts";
+export { asksOneMoreRound } from "./one-more-round.ts";
 export { sourceItemOf, workIdOf } from "./work-id.ts";
 export type { StoredSession, StoredViewer, ViewerTerms } from "./viewers.ts";
 export type {
@@ -167,6 +177,7 @@ export type {
   MeasurementReader,
 } from "./measurement/boundary.ts";
 export type { ConfirmedCharge } from "./measurement/charges.ts";
+export type { MedianValue } from "./measurement/cycle-times.ts";
 export type { MeasuredRow } from "./measurement/measured-row.ts";
 export type {
   EvidenceQuery,

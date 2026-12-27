@@ -3,14 +3,19 @@
 // for one credential, so it belongs to the repositories that are read with it,
 // and a viewer of none of them is told nothing about it.
 import type { ViewerHealthSummary } from "@jig/protocol/contract";
+import { sourceKindOf } from "@jig/protocol/source-kind";
 import type { BreakerRecord } from "../core/breaker.ts";
 import type { BreakerRegistry } from "../core/breaker-registry.ts";
-import type { ConfiguredSource } from "../intake/index.ts";
+import { type ConfiguredSource, mappedRepositories } from "../intake/index.ts";
 import { projectHolds } from "../core/health-holds.ts";
 import { HubStorageError, type RecoveredHubStorage } from "../storage/index.ts";
 import type { GappedSource } from "../storage/source-gaps.ts";
 import { ownerKey } from "./source-owners.ts";
-import { GITHUB_FORGE, type SourcesConfig } from "./sources-config.ts";
+import {
+  GITHUB_FORGE,
+  namespaceMapping,
+  type SourcesConfig,
+} from "./sources-config.ts";
 import { inspectTokenRenewals } from "./token-renewal-health.ts";
 
 /** Sources that a health summary may name, as the contract allows. */
@@ -19,7 +24,7 @@ const MAX_SOURCES = 64;
 export type SourceHealth = Required<
   Pick<ViewerHealthSummary, "hubCircuitBreakers" | "degradedSources">
 > &
-  Pick<ViewerHealthSummary, "tokenRenewals">;
+  Pick<ViewerHealthSummary, "tokenRenewals" | "sourceReads">;
 
 export interface SourceHealthOptions {
   readonly config: SourcesConfig;
@@ -30,11 +35,21 @@ export interface SourceHealthOptions {
   >;
   /** The keys that one owner's requests take, before the owner's name. */
   readonly perOwner: readonly string[];
+  /** The key that every request to each tracker takes. */
   readonly linear: string;
+  readonly jira?: string;
+  readonly legacyKeys?: ReadonlyMap<string, string>;
   readonly sources: readonly ConfiguredSource[];
   /** The sources that are not read now. They leave no gap of their own. */
   readonly short: () => readonly ConfiguredSource[];
   readonly nowMs?: () => number;
+  /** Since when GitHub refuses an owner's token, if it does now. */
+  readonly refusedSince?: (ownerId: string) => number | undefined;
+  /** Whether the reads of these repositories' sources work, and how old they
+   * are. */
+  readonly reads?: (
+    seen: ReadonlySet<string>,
+  ) => NonNullable<ViewerHealthSummary["sourceReads"]>;
 }
 
 export function sourceHealth({
@@ -43,16 +58,26 @@ export function sourceHealth({
   storage,
   perOwner,
   linear,
+  jira,
+  legacyKeys,
   sources,
   short,
   nowMs = () => Temporal.Now.instant().epochMilliseconds,
+  refusedSince,
+  reads,
 }: SourceHealthOptions) {
   const repositories = config.github?.repositories ?? [];
 
   /** The repositories whose reads stop while this key is held. */
   function readWith(key: string): readonly string[] {
+    if (key === jira)
+      return (config.jira?.projects ?? []).map(
+        ({ repositoryId }) => repositoryId,
+      );
     if (key === linear)
-      return Object.values(config.linear?.teamRepositories ?? {});
+      return Object.values(config.linear?.teamRepositories ?? {}).flatMap(
+        mappedRepositories,
+      );
     const bases = perOwner.filter(
       (base) => key === base || key.startsWith(`${base}.`),
     );
@@ -74,7 +99,12 @@ export function sourceHealth({
     for (const { key, destination } of registry.list()) {
       if (!readWith(key).some((id) => seen.has(id))) continue;
       try {
-        const record = storage.breakerRecord({ key, destination });
+        const legacyKey = legacyKeys?.get(key);
+        const record = storage.breakerRecord(
+          legacyKey === undefined
+            ? { key, destination }
+            : { key, destination, legacyKey },
+        );
         if (record) records.push(record);
       } catch (error) {
         if (!(error instanceof HubStorageError)) throw error;
@@ -101,26 +131,40 @@ export function sourceHealth({
           subject.kind === "repository"
             ? {
                 source: "forge",
+                trackerInstanceId: null,
                 repositoryId: subject.repoId,
                 namespace: null,
               }
             : {
                 source: "tracker",
+                trackerInstanceId: subject.trackerInstanceId,
                 repositoryId: null,
                 namespace: subject.trackerNamespace,
               },
       )
       .concat(storage.gappedSources(GITHUB_FORGE))
-      .flatMap(({ source, repositoryId, namespace }) => {
-        // An issue that was never read belongs to the repository of its team.
-        const id =
-          repositoryId ?? config.linear?.teamRepositories?.[namespace ?? ""];
-        const repository = repositories.find(
-          (known) => known.repositoryId === id,
-        );
-        if (!repository || !seen.has(repository.repositoryId)) return [];
-        const name = `${repository.owner}/${repository.name}`;
-        return [source === "forge" ? name : `linear:${name}`];
+      .flatMap((entry) => {
+        const { repositoryId, namespace } = entry;
+        const tracker =
+          entry.source === "forge"
+            ? null
+            : sourceKindOf(entry.trackerInstanceId);
+        // An issue that was never read may belong to any repository of its team.
+        const ids = repositoryId
+          ? [repositoryId]
+          : tracker === null
+            ? []
+            : mappedRepositories(
+                namespaceMapping(config, namespace ?? "", tracker),
+              );
+        return repositories
+          .filter((known) => ids.includes(known.repositoryId))
+          .filter((known) => seen.has(known.repositoryId))
+          .map(({ owner, name }) =>
+            tracker === null
+              ? `${owner}/${name}`
+              : `${tracker}:${owner}/${name}`,
+          );
       });
     return [...new Set(names)]
       .sort((a, b) => a.localeCompare(b))
@@ -131,7 +175,12 @@ export function sourceHealth({
   function renewals(
     seen: ReadonlySet<string>,
   ): ViewerHealthSummary["tokenRenewals"] {
-    const visible = inspectTokenRenewals(config, nowMs())
+    const visible = inspectTokenRenewals(
+      config,
+      nowMs(),
+      undefined,
+      refusedSince,
+    )
       .filter(({ repositoryIds }) => repositoryIds.some((id) => seen.has(id)))
       .slice(0, MAX_SOURCES)
       .map(({ ownerId, owner, state, checkedAtMs, endsAtMs, reason }) => ({
@@ -148,10 +197,12 @@ export function sourceHealth({
   return (repositoryIds: readonly string[]): SourceHealth => {
     const seen = new Set(repositoryIds);
     const tokenRenewals = renewals(seen);
+    const sourceReads = reads?.(seen);
     return {
       hubCircuitBreakers: holds(seen),
       degradedSources: degraded(seen),
       ...(tokenRenewals ? { tokenRenewals } : {}),
+      ...(sourceReads?.length ? { sourceReads } : {}),
     };
   };
 }

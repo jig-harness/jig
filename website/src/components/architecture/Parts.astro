@@ -1,0 +1,172 @@
+---
+// What runs where: Jig in your session over Jig with a hub, each on one
+// wire, with a light for what travels. Every part is a button; the panel
+// beside the maps, on a phone between them, says what the chosen one does, holds and may not do. What
+// proves it: EVIDENCE.parts in lib/architecture.ts.
+import { HUB_PARTS, type Part, SESSION_PARTS } from "../../lib/architecture.ts";
+import Facts from "../Facts.astro";
+import PauseButton from "../PauseButton.astro";
+import Rail from "../scene/Rail.astro";
+import StationMark from "../scene/StationMark.astro";
+
+/** Where each part stands, in per cent: wide page, then phone. */
+const AT: Record<string, readonly [number, number, number, number]> = {
+  you: [7.5, 37.5, 15, 37.5],
+  agent: [51, 37.5, 50, 37.5],
+  forge: [92, 37.5, 85, 37.5],
+  viewer: [7.5, 42.2, 15, 21.2],
+  hub: [27, 42.2, 50, 21.2],
+  worker: [51, 42.2, 28, 69.2],
+  publisher: [71, 42.2, 66, 69.2],
+  "forge-hub": [92, 42.2, 85, 21.2],
+};
+const place = (p: Part) => {
+  const [x, y, mx, my] = AT[p.id] ?? [0, 0, 0, 0];
+  return `--x:${x}%;--y:${y}%;--mx:${mx}%;--my:${my}%`;
+};
+---
+
+<div class="board beside parts" data-picks data-loop data-hold data-start="hub" role="group" aria-label="What runs in your session, and with a hub">
+  <div class="field session">
+    <p class="head">In your session</p>
+    <span class="frame yours"><b>Your machine</b></span>
+    <Rail class="wide-only" view={{ w: 800, h: 176 }} lines={[{ d: "M60 66H736", tone: "accent", seconds: 6 }]} />
+    <Rail class="narrow-only" view={{ w: 360, h: 176 }} lines={[{ d: "M54 66H306", tone: "accent", seconds: 6 }]} />
+    {SESSION_PARTS.map((p) => <StationMark class="at" name={p.name} sign={p.sign} tone={p.tone} pick={p.id} style={place(p)} />)}
+  </div>
+  <div class="field managed">
+    <p class="head">With a hub</p>
+    <span class="frame server"><b>Your team's server</b></span>
+    <span class="frame machine"><b>A machine</b></span>
+    <Rail
+      class="wide-only"
+      view={{ w: 800, h: 256 }}
+      lines={[
+        { d: "M60 108H736", tone: "accent", seconds: 7 },
+        { d: "M736 108V52Q736 26 710 26H242Q216 26 216 52V108", tone: "blue", dashed: true, seconds: 8 },
+        { d: "M568 108V206Q568 232 542 232H242Q216 232 216 206V108", tone: "amber", seconds: 5 },
+      ]}
+    />
+    <Rail
+      class="narrow-only"
+      view={{ w: 360, h: 312 }}
+      lines={[
+        { d: "M54 66H168V146Q168 162 152 162H117Q101 162 101 178V216H290Q306 216 306 200V66", tone: "accent", seconds: 8 },
+        { d: "M306 66V30Q306 14 290 14H196Q180 14 180 30V66", tone: "blue", dashed: true, seconds: 8 },
+        { d: "M238 216V178Q238 162 222 162H212Q196 162 196 146V66", tone: "amber", seconds: 5 },
+      ]}
+    />
+    <span class="callout blue-sign wide-only" style="left:59.5%;top:10.2%">The hub reads what changed</span>
+    <span class="callout amber-sign wide-only" style="left:49%;top:90.6%">← May I write this?</span>
+    {HUB_PARTS.map((p) => <StationMark class="at" name={p.name} sign={p.sign} tone={p.tone} pick={p.id} style={place(p)} />)}
+  </div>
+  <div class="legend">
+    <span>The work</span>
+    <span class="amber-sign">Permission for each write</span>
+    <span class="blue-sign dashed">News from GitHub</span>
+    <PauseButton text />
+  </div>
+  <div class="stack">
+    {[...SESSION_PARTS, ...HUB_PARTS].map((p) => <Facts id={`part-${p.id}`} for={p.id} eyebrow={p.where} title={p.title} text={p.text} facts={p.facts} />)}
+  </div>
+</div>
+
+<script>
+  import "../../scripts/hold.ts";
+</script>
+
+<style>
+  .session {
+    height: 176px;
+  }
+  .managed {
+    height: 256px;
+    border-top: 1px solid var(--line);
+  }
+  .head {
+    position: absolute;
+    left: 20px;
+    top: 11px;
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .frame {
+    position: absolute;
+    border: 1px solid var(--line-strong);
+    border-radius: 17px;
+    background: color-mix(in srgb, var(--card) 70%, transparent);
+  }
+  .frame b {
+    position: absolute;
+    z-index: 1;
+    left: 50%;
+    bottom: 7px;
+    transform: translateX(-50%);
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: var(--card);
+    white-space: nowrap;
+    color: var(--muted);
+    font: 500 12px/1.3 var(--mono);
+  }
+  .yours {
+    inset: 20px 41% 10px;
+  }
+  .server {
+    inset: 60px 63% 50px 17%;
+  }
+  .machine {
+    inset: 60px 18.5% 50px 40.5%;
+  }
+  .field :global(.at) {
+    --r: 52px;
+    left: var(--x);
+    top: var(--y);
+  }
+  @media (width > 1080px) and (scripting: enabled) {
+    .parts {
+      grid-template-rows: auto auto 1fr;
+    }
+  }
+  /* On a phone the text stands between the maps, near the parts of both. */
+  @media (width <= 760px) {
+    .parts {
+      display: flex;
+      flex-direction: column;
+    }
+    .managed,
+    .legend {
+      order: 1;
+    }
+    .legend {
+      border-top: 1px solid var(--line);
+      border-bottom: 0;
+    }
+    .parts .stack {
+      border-top: 1px solid var(--line);
+    }
+    .managed {
+      height: 312px;
+    }
+    .head {
+      left: 16px;
+      top: 9px;
+    }
+    .field :global(.at) {
+      --r: 46px;
+      left: var(--mx);
+      top: var(--my);
+    }
+    .yours {
+      inset: 22px 33% 12px;
+    }
+    .server {
+      inset: 34px 29% 162px;
+    }
+    .machine {
+      inset: 172px 18% 14px 12%;
+    }
+  }
+</style>

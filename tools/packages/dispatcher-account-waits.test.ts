@@ -135,6 +135,59 @@ describe("dispatcher account waits", () => {
     expect(runners.skippedRunners()).toEqual([]);
   });
 
+  test("a spend cap holds back the runners that would get the same answer, and names itself", () => {
+    const account = { name: "Cedar", provider: "anthropic", shared: false };
+    const config = parseHostConfig({
+      ...BASE_CONFIG,
+      state: mkdtempSync(join(scratch, "spend-cap-")),
+      runners: [
+        { ...claude, account, metered: true },
+        { ...claude, name: "peer", account },
+        { ...claude, name: "other-model", model: "claude-opus-5-5", account },
+        { ...claude, name: "spare" },
+      ],
+    });
+    const [capped, peer, otherModel, spare] = config.runners;
+    if (!capped || !peer || !otherModel || !spare)
+      throw new Error("four runners");
+    let time = nowMs;
+    const runners = openRunners({
+      config,
+      unitSignIn: {},
+      clock: { ...clock, now: () => time },
+      log: () => undefined,
+      changed: () => undefined,
+    });
+    runners.spendCapped(capped, "Spent for today", 600_000);
+    expect(config.runners.map(runners.isUsable)).toEqual([
+      false,
+      false,
+      true,
+      true,
+    ]);
+    expect(runners.spendCapOn([capped, peer])).toBe("Spent for today");
+    // The cap may have a price for the account's other model.
+    expect(runners.spendCapOn([capped, otherModel])).toBeUndefined();
+    expect(runners.capacityUntil([capped, peer])).toBe(nowMs + 600_000);
+    time += 600_000;
+    expect(runners.isUsable(capped)).toBe(true);
+    expect(runners.spendCapOn([capped])).toBeUndefined();
+  });
+
+  test("a metered runner names the account it bills", () => {
+    const read = (runner: object) => () =>
+      parseHostConfig({
+        ...BASE_CONFIG,
+        state: scratch,
+        runners: [{ ...claude, ...runner }],
+      }).runners[0];
+    const account = { name: "Cedar", provider: "anthropic" };
+    expect(read({ account, metered: true })()).toMatchObject({ metered: true });
+    expect(read({ account, metered: false })()).not.toHaveProperty("metered");
+    expect(read({ metered: true })).toThrow("needs the public");
+    expect(read({ account, metered: "yes" })).toThrow("true or false");
+  });
+
   test("a cleared but unsettled refusal does not revive", async () => {
     const state = mkdtempSync(join(scratch, "independent-"));
     let time = nowMs;

@@ -11,6 +11,7 @@ import type {
 } from "../storage/index.ts";
 import { faultKind, reportReadFailure } from "./defect.ts";
 import { type DrainStorage, notifyWork, type WorkNotice } from "./drain.ts";
+import type { ReadFirst } from "./read-first.ts";
 import {
   readSent,
   type ReadOutcome,
@@ -19,6 +20,14 @@ import {
 } from "./read.ts";
 import type { StoragePort } from "./storage-port.ts";
 import { parseTarget, targetNamespace } from "./targets.ts";
+
+/** The writes that keep what one read found, or why it found nothing. */
+type ReadWrites = StoragePort<
+  | "recordTrustedRead"
+  | "recordTrustedAbsence"
+  | "recordCoverageGap"
+  | "recordReadinessAttempt"
+>;
 
 export type RefreshStorage = StoragePort<
   | "captureSourceTarget"
@@ -29,6 +38,9 @@ export type RefreshStorage = StoragePort<
   | "recordReadinessAttempt"
 > & {
   readonly recordRepoHoldLabels?: RecoveredHubStorage["recordRepoHoldLabels"];
+  /** Keep the writes that `build` asks for as one decision for each
+   * partition, each with its own outcome. */
+  readonly recordReadsTogether?: <T>(build: (writes: ReadWrites) => T) => T;
 } & DrainStorage;
 
 export interface RefreshOptions extends WorkNotice {
@@ -36,6 +48,10 @@ export interface RefreshOptions extends WorkNotice {
   readonly readers: readonly SourceReader[];
   /** The most reads one refresh makes when the source keeps moving. */
   readonly maxReads?: number;
+  /** Told once a read is durable, with the capture that names the deliveries
+   * it made good. It answers at once and never throws, so no read and no stop
+   * waits for it. */
+  readonly onCovered?: (captured: CapturedTarget) => void;
 }
 
 export type RefreshResult =
@@ -51,6 +67,11 @@ export type RefreshResult =
     }
   /** The storage could not take the answer, nor a gap. */
   | { readonly kind: "refused"; readonly code: StorageRefusal };
+
+export type ConfirmResult = RefreshResult & {
+  /** False when the read was refused before a request left the Hub. */
+  readonly sent?: boolean;
+};
 
 export type RefreshPass = readonly (SourceTarget & {
   readonly result: RefreshResult;
@@ -75,6 +96,7 @@ export interface SourceRefresher {
   recordSkippedReadiness(
     captures: readonly CapturedTarget[],
     reason: CoverageGapReason,
+    holdUntilAtMs: number | null,
   ): Promise<void>;
   /** Read a target once, if `captured` is still its newest evidence, and keep
    * the answer only while that holds. Undefined when it moved. */
@@ -83,6 +105,13 @@ export interface SourceRefresher {
     signal?: AbortSignal,
     priority?: "pickup" | "poll",
   ): Promise<RefreshResult | undefined>;
+  /** Read a target once before an offer, and keep what the answer says of the
+   * item. A read that says nothing of it keeps nothing, so no gap holds the next
+   * one back: the caller spaces its tries. Undefined when it was overtaken. */
+  confirm(
+    target: SourceTarget,
+    signal?: AbortSignal,
+  ): Promise<ConfirmResult | undefined>;
   /** Commit an answer read since `captured`, or the gap it leaves. Undefined
    * when a newer delivery overtook it. */
   settle(
@@ -93,7 +122,11 @@ export interface SourceRefresher {
    * whose hold has not ended. A spent quota ends the pass for its owner's. */
   refreshPending(
     partition: string,
-    options: { readonly limit: number; readonly signal?: AbortSignal },
+    options: {
+      readonly limit: number;
+      readonly signal?: AbortSignal;
+      readonly readFirst?: ReadFirst | undefined;
+    },
   ): Promise<RefreshPass>;
 }
 
@@ -178,6 +211,11 @@ export function createSourceRefresher(
   const { storage, readers, nowMs } = options;
   const maxReads = options.maxReads ?? MAX_READS;
   const inFlight = new Map<string, Promise<RefreshResult>>();
+  /** The answers of one shared read wait for the disk once, not once each. */
+  const together = <T>(build: (writes: ReadWrites) => T): T =>
+    storage.recordReadsTogether
+      ? storage.recordReadsTogether(build)
+      : build(storage);
   /** Failed reads in a row of each pull. A restart starts them anew. */
   const failures = new Map<string, number>();
 
@@ -190,6 +228,7 @@ export function createSourceRefresher(
     named: number | null,
     sent: boolean,
     readinessRequestAtMs?: number | null | false,
+    writes: ReadWrites = storage,
   ): Promise<RefreshResult> {
     const { partition, target } = item;
     const observedAtMs = nowMs();
@@ -198,7 +237,7 @@ export function createSourceRefresher(
       ? (failures.get(key) ?? 0)
       : undefined;
     const holdUntilAtMs = holdFor(reason, named, observedAtMs, failed);
-    const decision = await storage.recordCoverageGap({
+    const decision = await writes.recordCoverageGap({
       partition,
       target,
       reason,
@@ -218,13 +257,15 @@ export function createSourceRefresher(
   async function settleAbsence(
     captured: CapturedTarget,
     readinessRequestAtMs?: number | null | false,
+    writes: ReadWrites = storage,
   ): Promise<RefreshResult | undefined> {
-    const decision = await storage.recordTrustedAbsence({
+    const decision = await writes.recordTrustedAbsence({
       captured,
       verifiedAtMs: nowMs(),
     });
     if (decision.ok) {
       failures.delete(keyOf(captured));
+      options.onCovered?.(captured);
       return { kind: "absent" };
     }
     if (decision.code === "stale-evidence") return undefined;
@@ -253,9 +294,12 @@ export function createSourceRefresher(
       );
   }
 
+  /** `writes` takes the first write only. What follows from its outcome is
+   * decided alone. */
   async function settle(
     captured: CapturedTarget,
     answer: ReadOutcome<TargetAnswer>,
+    writes: ReadWrites = storage,
   ): Promise<RefreshResult | undefined> {
     const { readinessRequestAtMs } = answer;
     if (!answer.ok) {
@@ -269,33 +313,27 @@ export function createSourceRefresher(
           holdUntilAtMs,
           readSent(answer.failure),
           readinessRequestAtMs,
+          writes,
         ),
       );
     }
     if (answer.value.kind === "absent")
-      return await settleAbsence(captured, readinessRequestAtMs);
+      return await settleAbsence(captured, readinessRequestAtMs, writes);
     const {
-      sourceUpdatedAtMs,
-      coverage,
-      reads,
-      links,
-      pullReadiness,
-      reviewThreads,
+      kind: _kind,
+      repoHoldLabels: _repoHoldLabels,
+      ...facts
     } = answer.value;
-    const decision = await storage.recordTrustedRead({
+    const decision = await writes.recordTrustedRead({
+      ...facts,
       captured,
-      sourceUpdatedAtMs,
-      coverage,
-      reads,
-      ...(pullReadiness ? { pullReadiness } : {}),
       ...(readinessRequestAtMs === undefined || readinessRequestAtMs === false
         ? {}
         : { readinessRequestAtMs }),
-      ...(reviewThreads === undefined ? {} : { reviewThreads }),
-      ...(links.length === 0 ? {} : { links }),
     });
     if (decision.ok) {
       failures.delete(keyOf(captured));
+      options.onCovered?.(captured);
       await keepHoldLabels(answer.value);
       return { kind: "refreshed" };
     }
@@ -385,10 +423,32 @@ export function createSourceRefresher(
     const now = await storage.captureSourceTarget({ partition, target });
     return now.watermark === captured.watermark
       ? await settle(
-          captured,
+          now.trackerRevision === undefined ? captured : now,
           await reader.read({ partition, target }, signal, priority),
         )
       : undefined;
+  }
+
+  async function readToConfirm(
+    { partition, target }: SourceTarget,
+    signal: AbortSignal | undefined,
+    began: (captured: CapturedTarget) => void,
+  ): Promise<ConfirmResult | undefined> {
+    const reader = readerOf({ partition, target });
+    if (!reader) return undefined;
+    const captured = await storage.captureSourceTarget({ partition, target });
+    began(captured);
+    const answer = await reader.read({ partition, target }, signal, "offer");
+    if (answer.ok || answer.failure.code === "not-visible")
+      return await settle(captured, answer);
+    const { code: reason, holdUntilAtMs } = answer.failure;
+    reportReadFailure(options.onDefect, partition, target, answer.failure);
+    return {
+      kind: "unread",
+      reason,
+      holdUntilAtMs,
+      sent: readSent(answer.failure),
+    };
   }
 
   /** Run one read, tell the work partition of its facts, and leave a gap where
@@ -445,16 +505,22 @@ export function createSourceRefresher(
     captured: CapturedTarget,
     answer: ReadOutcome<TargetAnswer>,
     beganAtMs: number,
+    writes: ReadWrites = storage,
   ): Promise<RefreshResult | undefined> {
     if (answer.ok || !waitsForQuota(answer.failure.code))
-      return settle(captured, answer);
+      return settle(captured, answer, writes);
     // The poll takes this hold, but a delivery can still use the reserve.
-    const { code: reason, holdUntilAtMs } = answer.failure;
-    const atMs = nowMs();
-    const recorded = await storage.recordReadinessAttempt({
+    const { code: reason } = answer.failure;
+    const holdUntilAtMs = holdFor(
+      reason,
+      answer.failure.holdUntilAtMs,
+      nowMs(),
+    );
+    const recorded = await writes.recordReadinessAttempt({
       ...captured,
       atMs: beganAtMs,
       sent: readSent(answer.failure),
+      holdUntilAtMs,
       ...(typeof answer.readinessRequestAtMs === "number"
         ? { askedAtMs: answer.readinessRequestAtMs }
         : {}),
@@ -465,7 +531,7 @@ export function createSourceRefresher(
     return {
       kind: "unread",
       reason,
-      holdUntilAtMs: holdFor(reason, holdUntilAtMs, atMs),
+      holdUntilAtMs,
     };
   }
 
@@ -485,16 +551,31 @@ export function createSourceRefresher(
     });
     // When capture itself fails, no attempt reaches the shared read.
     void answers.catch(() => undefined);
+    // Each answer's first write goes into one decision for the whole batch.
+    // A target named twice shares the first one's attempt.
+    const keys = idle.map(keyOf);
+    const settled = Promise.all([captured, answers]).then(
+      ([known, { atMs, outcomes }]) =>
+        together((writes) =>
+          keys.map((key, index) => {
+            const capture = known[index];
+            const answer = outcomes[index];
+            return capture && answer && keys.indexOf(key) === index
+              ? settleBackground(capture, answer, atMs, writes)
+              : undefined;
+          }),
+        ),
+    );
+    void settled.catch(() => undefined);
     return Promise.all(
       idle.map((target, index) =>
         share(target, async (began) => {
           const known = (await captured)[index];
           if (!known) return OVERTAKEN;
           began(known);
-          const { atMs, outcomes } = await answers;
-          const answer = outcomes[index];
-          if (!answer) return OVERTAKEN;
-          const result = await settleBackground(known, answer, atMs);
+          const first = (await settled)[index];
+          if (!first) return OVERTAKEN;
+          const result = await first;
           if (signal?.aborted) return result ?? OVERTAKEN;
           if (!result)
             return readAndSettle(
@@ -523,32 +604,65 @@ export function createSourceRefresher(
     };
   }
 
+  /** Let what waits for its first full read go before the pulls of one pass.
+   * Answers whether a target is not to be read now: it was among them, or it
+   * is a pull and others still wait. The rest of the pass goes on, and the
+   * next one takes the next turn. */
+  function yieldingTo({
+    readFirst,
+    signal,
+  }: Parameters<SourceRefresher["refreshPending"]>[1]) {
+    const done = new Set<string>();
+    let waits = false;
+    return async (pending: SourceTarget): Promise<boolean> => {
+      if (!readFirst || parseTarget(pending)?.kind !== "pull") return false;
+      if (!waits && !done.has(pending.target)) {
+        const { read, more } = await readFirst(pending.partition, signal);
+        for (const target of read) done.add(target);
+        waits = more;
+      }
+      return waits || done.has(pending.target);
+    };
+  }
+
   return {
     refresh,
     refreshBatch,
-    async recordSkippedReadiness(captures, reason) {
+    async recordSkippedReadiness(captures, reason, holdUntilAtMs) {
       if (!waitsForQuota(reason) && reason !== "breaker-open") return;
       const atMs = nowMs();
-      for (const captured of captures) {
-        const recorded = await storage.recordReadinessAttempt({
-          ...captured,
-          atMs,
-          sent: false,
-        });
-        if (!recorded.ok && recorded.code !== "stale-evidence")
+      const recorded = await Promise.all(
+        together((writes) =>
+          captures.map((captured) =>
+            writes.recordReadinessAttempt({
+              ...captured,
+              atMs,
+              sent: false,
+              holdUntilAtMs,
+            }),
+          ),
+        ),
+      );
+      for (const [index, { partition }] of captures.entries()) {
+        const decision = recorded[index];
+        if (decision && !decision.ok && decision.code !== "stale-evidence")
           options.onDefect?.({
             stage: "refresh",
-            partition: captured.partition,
-            cause: recorded.code,
+            partition,
+            cause: decision.code,
           });
       }
     },
     refreshUnmoved: (captured, signal, priority) =>
       attempt(captured, () => readUnmoved(captured, signal, priority)),
+    confirm: (target, signal) =>
+      attempt(target, (began) => readToConfirm(target, signal, began)),
     settle,
-    async refreshPending(partition, { limit, signal }) {
+    async refreshPending(partition, pass) {
+      const { limit, signal } = pass;
       const results: RefreshPass[number][] = [];
       const spent = new Set<string>();
+      const yields = yieldingTo(pass);
       // Collect the whole due set before reading any target, so a read that
       // records an attempt or a gap does not shift a later page under us.
       const now = nowMs();
@@ -575,6 +689,7 @@ export function createSourceRefresher(
         // It would only meet the same spent quota as the one before it.
         if (spent.has(quota)) continue;
         const pending = { partition, target };
+        if (await yields(pending)) continue;
         const result = await refresh(pending, signal, priority);
         results.push({ ...pending, result });
         if (isSpent(result)) spent.add(quota);

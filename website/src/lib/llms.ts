@@ -9,8 +9,8 @@
  * The glossary is not included: it is large, and most of it is not about Jig.
  */
 import { plain } from "./data/modules.ts";
+import { readmeOpening } from "./data/readme.ts";
 import { SITE_ORIGIN } from "./origin.ts";
-import { paragraphs } from "./source.ts";
 
 export interface Link {
   title: string;
@@ -61,37 +61,52 @@ export const SECTIONS: readonly SectionEntry[] = [
   {
     slug: "factory",
     summary:
-      "Jig as a software factory: the line every work item travels, the dispatcher that keeps it moving, and the scaffolding it stands on.",
+      "Jig as a software factory: the line every work item travels, the hub that can start the work, and the scaffolding it stands on.",
     title: "Software factory",
-    note: "the line, the dispatcher, the design pipeline, the scaffolding and the learning loop",
+    note: "the line, the step with a hub, the design pipeline, the scaffolding and the learning loop",
   },
   {
     slug: "adopt",
     summary:
       "How to adopt Jig: set up the plugin and run a first audit, follow the guide for an existing repository or a new project, and the plugin's reference.",
     title: "Adopt",
-    note: "getting started, the adoption guides, and installing, configuring and extending the plugin",
+    note: "installing Jig, the adoption guides, and installing, configuring and extending the plugin",
   },
 ];
 
 /** Where an agent asked to set Jig up in a repository begins. */
 const START_PAGE: Link = {
-  title: "Get started with Jig",
+  title: "Install Jig",
   route: "/adopt/",
-  note: "the steps an agent follows to set Jig up in a repository with its person, and the first audit",
+  note: "the prompt an agent follows to set Jig up in a repository with its person, the install commands, and the first audit",
 };
 
 /** Pages that belong to no section's file, listed in the root index. */
 const ROOT_PAGES: readonly Link[] = [
   {
-    title: "What you get",
+    title: "Dashboard",
+    route: "/dashboard/",
+    note: "what a team does in the hub's dashboard, with a live version on sample data for a browser",
+  },
+  {
+    title: "Docs",
+    route: "/docs/",
+    note: "every document by what you want to do, and the reference by kind",
+  },
+  {
+    title: "What Jig includes",
     route: "/features/",
     note: "what a team can run, install or copy from Jig today, and what is on the roadmap",
   },
   {
     title: "What's new",
     route: "/whats-new/",
-    note: "every release of the jig plugin, and the open roadmap",
+    note: "the latest releases of the jig plugin, and the open roadmap",
+  },
+  {
+    title: "Earlier releases",
+    route: "/whats-new/earlier/",
+    note: "the notes of every release before the latest ones",
   },
   {
     title: "Code statistics",
@@ -125,56 +140,56 @@ export const FIXED_PAGES: Readonly<Record<string, readonly Link[]>> = {
   ],
   factory: [
     {
-      title: "Jig as a software factory",
+      title: "How it works",
       route: "/factory/",
-      note: "the line every work item travels, what keeps it moving with nobody at the keyboard, and the scaffolding every station stands on",
+      note: "several changes on their way at once, what comes before a change, what the agents share, and how a missed mistake becomes a check",
     },
     {
       title: "The line",
       route: "/factory/line/",
-      note: "the stations one work item passes from pickup to follow-up, who runs each and what each hands on, and the pull-request loop they run",
+      note: "the stations every change passes from pickup to follow-up: what arrives at each, what it hands on and who acts",
     },
     {
-      title: "With nobody at the keyboard",
+      title: "With a hub",
       route: "/factory/unattended/",
-      note: "the dispatcher: what it starts every few minutes, what reaches a person, the outcome log and its dashboard, accounts and their usage limits, and what it never does",
+      note: "a server the team runs starts the work: which issue starts next, what happens when a machine disappears, and what stays with a person",
     },
     {
-      title: "Deciding what to build",
-      route: "/factory/design/",
-      note: "the feature pipeline, from research to an epic of planned work items",
+      title: "Architecture",
+      route: "/factory/architecture/",
+      note: "what runs where in your session and with a hub, what each part may do, what one issue leaves behind, and what happens when a part is out of reach",
     },
     {
-      title: "What it stands on",
-      route: "/factory/scaffolding/",
-      note: "the jobs a repository's scaffolding does, the modules that build each, and what Jig provides",
+      title: "How it works, in full",
+      route: "/docs/how-it-works/",
+      note: "the exact rules: the stations, what a hub starts and never does, deciding what to build, the scaffolding, the learning loop, and what stays with a person",
     },
     {
-      title: "The loop that sharpens it",
-      route: "/factory/learning-loop/",
-      note: "how a miss a station should have caught becomes a proven check",
+      title: "Tests and proofs",
+      route: "/docs/evidence/",
+      note: "the tests, proofs and documents that hold what the architecture page says",
     },
   ],
   adopt: [
     {
-      title: "Get started with Jig",
+      title: "Install Jig",
       route: "/adopt/",
-      note: "hand the setup to your agent, or do it yourself: from nothing installed to a first audit",
+      note: "the commands for Claude Code and Codex, a prompt for your agent, and what the audit does and reports",
     },
     {
       title: "Adopt Jig in an existing repository",
       route: "/adopt/existing/",
-      note: "decide how far to go, then climb one rung at a time: the audit, the ladder and the profiles",
+      note: "choose a profile, run the audit, then add one module at a time",
     },
     {
       title: "Adopt Jig in a new project",
       route: "/adopt/greenfield/",
-      note: "run the kickoff, and hand each phase to the module that governs it",
+      note: "the kickoff phase by phase, and the module that takes over after each",
     },
     {
-      title: "The jig plugin",
+      title: "Plugin guide",
       route: "/adopt/plugin/",
-      note: "the plugin once installed: the drive loop, Codex notes, updating, where it works and troubleshooting",
+      note: "requirements, installing, the drive loop, Codex notes, updating, where it works and troubleshooting",
     },
     {
       title: "Configuration",
@@ -193,10 +208,6 @@ export const FIXED_PAGES: Readonly<Record<string, readonly Link[]>> = {
     },
   ],
 };
-
-/** The line on each factory page, by its route, which the overview lists too. */
-export const FACTORY_PAGE_NOTES: Readonly<Record<string, string>> =
-  Object.fromEntries((FIXED_PAGES.factory ?? []).map((l) => [l.route, l.note]));
 
 /** The file's route: `/llms.txt`, or `/modules/llms.txt` for a section. */
 const llmsRoute = (slug?: string): string =>
@@ -218,19 +229,11 @@ export function render(file: LlmsFile): string {
   return `${out.join("\n")}\n`;
 }
 
-/** README's bold tagline and the paragraph before it, which says what Jig is. */
+/** README's headline and what Jig is, as the root file's summary and opening. */
 export function readmeLead(readme: string): { summary: string; intro: string } {
-  const tagline = /^\*\*(.+?)\*\*\s*$/m.exec(readme)?.[1] ?? "Jig";
-  const before = readme
-    .slice(0, readme.indexOf(tagline))
-    .replace(/\*\*\s*$/, "");
-  const statement =
-    paragraphs(before)
-      .filter((p) => !/^!\[/.test(p))
-      .at(-1)
-      ?.replace(/\s*\n\s*/g, " ") ?? "";
+  const { headline, statement } = readmeOpening(readme);
   return {
-    summary: plain(tagline).replace(/\.$/, ""),
+    summary: plain(headline).replace(/\.$/, ""),
     intro: plain(statement),
   };
 }
@@ -240,7 +243,7 @@ export function rootFile(summary: string, intro: string): LlmsFile {
   return {
     title: "Jig Harness",
     summary,
-    intro: `${intro} An agent asked to set Jig up in a repository starts with the getting-started page under Start here. Each section below has its own llms.txt listing its pages. Every page is also served as Markdown, at its address with index.md added or to a request that asks for text/markdown.`,
+    intro: `${intro} An agent asked to set Jig up in a repository starts with the page under Start here. Each section below has its own llms.txt listing its pages. Every page is also served as Markdown, at its address with index.md added or to a request that asks for text/markdown.`,
     groups: [
       { heading: "Start here", links: [START_PAGE] },
       {

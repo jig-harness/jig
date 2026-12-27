@@ -25,15 +25,11 @@
  * inside the call's deadline (`shared/outbound/retry.ts`); a write never is.
  */
 
-import type { RetryAfter } from "../../../../../../plugin/shared/tracker/unavailable.ts";
 import {
   answerClass,
-  type FailureClass,
   type OutboundFailure,
-  OutboundError,
   outboundFailure,
   retryAfterMs,
-  statusClass,
 } from "../../../../../../plugin/shared/outbound/failure.ts";
 import { guarded } from "../../../../../../plugin/shared/outbound/hold.ts";
 import { publicationRefusal } from "../../../../../../plugin/shared/outbound/publication.ts";
@@ -49,11 +45,8 @@ import {
 import {
   type BudgetGovernor,
   defaultGovernor,
-  FALLBACK_LIMIT_MS,
   TrackerRateLimited,
 } from "../../../../../../plugin/shared/outbound/budget.ts";
-import { swallow } from "../../../../../../plugin/shared/errors.ts";
-import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import type { Outcome } from "../../../../../../plugin/shared/outcome.ts";
 import {
   type CredentialCode,
@@ -65,6 +58,26 @@ import {
 } from "./credential.ts";
 import { currentMs } from "../../../../../../plugin/shared/time.ts";
 import {
+  abortedError,
+  cancelled,
+  httpFailure,
+  JIRA_CREDENTIAL_HELP,
+  JIRA_TIMEOUT_MS,
+  JiraApiError,
+  type JiraRequest,
+  type JiraTransport,
+  limitedUntil,
+} from "./core/error.ts";
+
+export {
+  httpFailure,
+  JIRA_TIMEOUT_MS,
+  JiraApiError,
+  type JiraRequest,
+  type JiraTransport,
+} from "./core/error.ts";
+export { searchPages } from "./core/pages.ts";
+import {
   admitJira,
   holdJiraQuota,
   jiraBudgetKeys,
@@ -72,199 +85,12 @@ import {
   observeJiraQuota,
 } from "./quota.ts";
 
-/** How to repair an absent or refused Jira credential. */
-export const JIRA_CREDENTIAL_HELP =
-  "Check JIRA_BEARER_TOKEN or JIRA_TOKEN_COMMAND, or JIRA_EMAIL and JIRA_API_TOKEN. Create an API token at https://id.atlassian.com/manage-profile/security/api-tokens and ensure the account or token has access to the Jira site.";
-
-/**
- * The scopes a scoped or OAuth token needs to read the account it acts as
- * (`myself`), which the adapter does before any issue or search read.
- */
-const JIRA_ACCOUNT_SCOPE_HELP =
-  "A scoped API token or an OAuth access token also needs the classic read:jira-user scope, or all of the granular read:application-role:jira, read:group:jira, read:user:jira and read:avatar:jira scopes, to read the account it acts as.";
-
-export const JIRA_TIMEOUT_MS = 30_000;
-
-/** The page size a listing asks for unless its call names another. */
-export const PAGE = 100;
-
-export interface JiraRequest {
-  method: "GET" | "POST" | "PUT" | "DELETE";
-  /** Under `/rest/api/3/`, without a leading slash: `issue/ENG-1`. */
-  path: string;
-  query?: Record<string, string | number | boolean>;
-  body?: unknown;
-  /** A read-only POST, such as search/jql; GETs are reads by definition. */
-  idempotent?: boolean;
-  /** A probe's single search, charged in estimated Jira points. */
-  probe?: true;
-  /** A multipart form sent instead of `body`: a file upload, which Jira takes only with its no-check header. */
-  form?: FormData;
-  /** Resolve to the answer's body as bytes rather than JSON: a file's content. */
-  bytes?: boolean;
-}
-
-/**
- * One REST request; resolves to the response's JSON body, `null` when it has
- * none. An aborted `signal` ends the request in flight and refuses to start
- * one.
- */
-export type JiraTransport = (
-  request: JiraRequest,
-  signal?: AbortSignal,
-) => Promise<unknown>;
-
-/**
- * Jira answered with an error, or could not be asked. Its `code` is the
- * failure class, read from `status` when none is given (`invalid` with
- * neither). `notFound` is a `not-found` answer; `unavailable` a class that
- * clears by waiting (no answer, a rate limit, a server fault), which a
- * caller may report as "try later". `errorMessages` and `errors` are Jira's
- * own error body, also carried in the message.
- */
-export class JiraApiError extends OutboundError implements RetryAfter {
-  override name = "JiraApiError";
-  // Declared fields, not parameter properties: the repository's TypeScript
-  // settings allow erasable syntax only.
-  readonly status: number | null;
-  readonly errorMessages: string[];
-  readonly errors: Record<string, string>;
-  constructor(
-    message: string,
-    opts: {
-      status?: number | null;
-      code?: FailureClass;
-      /** The request left and no usable answer came back, so a write may have landed. */
-      sent?: boolean;
-      until?: number | null;
-      retryAfterMs?: number | null;
-      errorMessages?: string[];
-      errors?: Record<string, string>;
-    } = {},
-  ) {
-    const status = opts.status ?? null;
-    super(
-      opts.code ?? (status === null ? null : statusClass(status)) ?? "invalid",
-      message,
-      opts,
-    );
-    this.status = status;
-    this.errorMessages = opts.errorMessages ?? [];
-    this.errors = opts.errors ?? {};
-  }
-  get notFound(): boolean {
-    return this.code === "not-found";
-  }
-  get unavailable(): boolean {
-    return this.clearsByWaiting;
-  }
-  /** The request left and no usable answer came back, so a write may have landed. */
-  get answerLost(): boolean {
-    return this.sent;
-  }
-  get retryAfterSec(): number | null {
-    return this.retryAfterMs === null ? null : this.retryAfterMs / 1000;
-  }
-}
-
-/**
- * Has the caller cancelled? A function, not an inline test, so a check after
- * an `await` is not narrowed away by the one before it.
- */
-function cancelled(signal: AbortSignal | undefined): signal is AbortSignal {
-  return signal?.aborted === true;
-}
-
-/** `sent`: the request had been dispatched, so a write may have landed. */
-export function abortedError(signal: AbortSignal, sent = false): JiraApiError {
-  const reason: unknown = signal.reason;
-  return new JiraApiError(
-    `Jira request cancelled: ${reason instanceof Error ? reason.message : String(reason)}`,
-    { code: "unreachable", ...(sent ? { sent: true } : {}) },
-  );
-}
-
 /** The address of a request, its query encoded. */
 function requestUrl(base: string, request: JiraRequest): string {
   const url = new URL(`${base}/rest/api/3/${request.path}`);
   for (const [k, v] of Object.entries(request.query ?? {}))
     url.searchParams.set(k, String(v));
   return url.toString();
-}
-
-/** Jira's error body: `{errorMessages: string[], errors: {field: message}}`. */
-function errorBody(body: unknown): {
-  errorMessages: string[];
-  errors: Record<string, string>;
-} {
-  if (!isRecord(body)) return { errorMessages: [], errors: {} };
-  const errorMessages = Array.isArray(body.errorMessages)
-    ? body.errorMessages.filter((m): m is string => typeof m === "string")
-    : [];
-  const errors: Record<string, string> = {};
-  if (isRecord(body.errors))
-    for (const [k, v] of Object.entries(body.errors))
-      if (typeof v === "string") errors[k] = v;
-  return { errorMessages, errors };
-}
-
-function parsedOrNull(text: string): unknown {
-  if (text.trim() === "") return null;
-  try {
-    return JSON.parse(text);
-  } catch (err) {
-    swallow(err, "an error response's body is not JSON; its status says why");
-    return null;
-  }
-}
-
-/** The longest a `Retry-After` may limit a credential; a larger ask is not believed. */
-const MAX_LIMIT_MS = 24 * 3_600_000;
-
-/** When a 429 limits the credential until: the header's wait, bounded, else the fallback. */
-function limitedUntil(now: number, headers: Headers): number {
-  const wait = retryAfterMs(headers, () => now);
-  const ms = wait === null ? FALLBACK_LIMIT_MS : wait;
-  return now + (ms > MAX_LIMIT_MS ? FALLBACK_LIMIT_MS : ms);
-}
-
-/** What an error status means, with Jira's own words and credential recovery guidance when refused. */
-export function httpFailure(
-  status: number,
-  headers: Headers,
-  text: string,
-  what: string,
-  tookMs = 0,
-): JiraApiError {
-  const { errorMessages, errors } = errorBody(parsedOrNull(text));
-  const said = [
-    ...errorMessages,
-    ...Object.entries(errors).map(([k, v]) => `${k}: ${v}`),
-  ].join("; ");
-  const message = `Jira API HTTP ${status} on ${what}: ${said === "" ? text.slice(0, 300) : said}`;
-  const refused = status === 401 || status === 403;
-  // Atlassian's gateway says only "scope does not match" when a token lacks
-  // a scope; a dead or invalid token is refused without those words, even on
-  // the profile read every client sends first. The account scopes are the
-  // ones that read answers for: another request refused this way lacks a
-  // scope of its own, which this hint would misname.
-  const scopes =
-    refused &&
-    what === "GET myself" &&
-    /scope does not match/i.test(`${said} ${text}`);
-  return new JiraApiError(
-    refused
-      ? `${message}; ${JIRA_CREDENTIAL_HELP}${scopes ? ` ${JIRA_ACCOUNT_SCOPE_HELP}` : ""}`
-      : message,
-    {
-      status,
-      code: answerClass(status, tookMs) ?? "invalid",
-      ...(status === 429 ? { until: limitedUntil(currentMs(), headers) } : {}),
-      retryAfterMs: retryAfterMs(headers),
-      errorMessages,
-      errors,
-    },
-  );
 }
 
 /** The `fetch` options of a request, bounded by `bound`, the call's deadline. */
@@ -741,122 +567,4 @@ function bearerOnSite(credential: JiraCredential, base: string): string | null {
   if (!new URL(base).hostname.toLowerCase().endsWith(".atlassian.net"))
     return null;
   return `${variable} gives a Bearer token, which Atlassian Cloud accepts only through its API gateway, not at ${new URL(base).hostname}: set issue_tracker.jira.api_base to https://api.atlassian.com/ex/jira/<cloud id>`;
-}
-
-// ── Pagers ─────────────────────────────────────────────────────────────────
-
-export function shape(where: string, what: string): JiraApiError {
-  return new JiraApiError(`${where}: ${what}`);
-}
-
-/** An item's id as a key, `null` for an id that tells nothing apart. */
-export function idKey(id: unknown): string | null {
-  const key = typeof id === "number" ? String(id) : id;
-  return typeof key === "string" ? key : null;
-}
-
-/** Remembers the ids a read has seen, refusing one seen before. */
-export function idGuard(where: string): (id: unknown) => void {
-  const seen = new Set<string>();
-  return (id) => {
-    const key = idKey(id);
-    if (key === null) return;
-    if (seen.has(key)) throw shape(where, `${key} repeated across pages`);
-    seen.add(key);
-  };
-}
-
-/** The issues of one search page, each with a key. */
-function searchIssues(page: unknown, where: string): Record<string, unknown>[] {
-  if (!isRecord(page) || !Array.isArray(page.issues))
-    throw shape(where, "a search page has no issues list");
-  return page.issues.map((issue) => {
-    if (!isRecord(issue) || typeof issue.key !== "string")
-      throw shape(where, "a search result has no key");
-    return issue;
-  });
-}
-
-/** The token of the page after `page`, `null` at the end. */
-function nextToken(
-  page: Record<string, unknown>,
-  seen: Set<string>,
-  where: string,
-): string | null {
-  if (typeof page.isLast !== "boolean")
-    throw shape(where, "a search page does not say whether it is the last");
-  if (page.isLast) return null;
-  const token = page.nextPageToken;
-  if (typeof token !== "string" || seen.has(token))
-    throw shape(where, "the next page token is missing or repeated");
-  seen.add(token);
-  return token;
-}
-
-/**
- * Jira's estimate of how many issues a JQL query selects, through
- * `POST search/approximate-count`: one request, whatever the population, and
- * no issue read. An answer without a non-negative safe integer `count` fails the read.
- * The request is idempotent, so a transient failure is resent by the governed
- * transport (and once more after a credential renewal): one request is the
- * normal case, not the ceiling.
- */
-export async function approximateCount(
-  transport: JiraTransport,
-  jql: string,
-  where: string,
-  signal?: AbortSignal,
-): Promise<number> {
-  const answer = await transport(
-    {
-      method: "POST",
-      path: "search/approximate-count",
-      body: { jql },
-      idempotent: true,
-    },
-    signal,
-  );
-  const count = (answer as Record<string, unknown> | null)?.count;
-  if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0)
-    throw shape(
-      where,
-      "the approximate count is missing, or not a non-negative whole number within the safe integer range",
-    );
-  return count;
-}
-
-/**
- * Every issue a JQL query selects, through `POST search/jql`. Pages follow
- * `nextPageToken` until `isLast`; a page without `isLast`, a token seen
- * twice, or a key repeated across pages fails the read.
- */
-export async function searchPages(
-  transport: JiraTransport,
-  jql: string,
-  fields: ReadonlyArray<string>,
-  where: string,
-  signal?: AbortSignal,
-): Promise<Record<string, unknown>[]> {
-  const out: Record<string, unknown>[] = [];
-  const guard = idGuard(where);
-  const tokens = new Set<string>();
-  let token: string | null = null;
-  do {
-    const body = {
-      jql,
-      fields,
-      maxResults: PAGE,
-      ...(token === null ? {} : { nextPageToken: token }),
-    };
-    const page = await transport(
-      { method: "POST", path: "search/jql", body, idempotent: true },
-      signal,
-    );
-    for (const issue of searchIssues(page, where)) {
-      guard(issue.key);
-      out.push(issue);
-    }
-    token = nextToken(page as Record<string, unknown>, tokens, where);
-  } while (token !== null);
-  return out;
 }

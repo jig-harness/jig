@@ -589,10 +589,12 @@ function saveArchiveReferenceRead(
       "the follow-up restarted during the tracker read. Run references again.",
     );
   run.archivedReferences = read.archived;
+  run.closedAtMergeReferences = read.closedAtMerge;
   run.archiveReferenceFailures = read.failures;
   writeRun(dir, {
     ...current,
     archivedReferences: read.archived,
+    closedAtMergeReferences: read.closedAtMerge,
     archiveReferenceFailures: read.failures,
   });
 }
@@ -643,6 +645,7 @@ async function referencesCommand(args: string[]): Promise<number> {
           run.facts,
           run.archivedReferences,
           run.archiveReferenceFailures,
+          run.closedAtMergeReferences,
         ),
       ),
     );
@@ -654,6 +657,7 @@ async function referencesCommand(args: string[]): Promise<number> {
         run.facts,
         run.archivedReferences,
         run.archiveReferenceFailures,
+        run.closedAtMergeReferences,
       ),
     ),
   );

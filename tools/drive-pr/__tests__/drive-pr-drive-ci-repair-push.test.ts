@@ -7,8 +7,11 @@
  */
 
 import { describe, expect, it, setDefaultTimeout } from "bun:test";
+import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { settleFailedRepair } from "../../../packages/harness/src/skills/drive-pr/lib/driver/ci-repair-pass.ts";
+import { PUSH_HOLD_TIMEOUT_EXIT } from "../../../packages/harness/src/skills/drive-pr/lib/driver/settings.ts";
+import { appendDirective } from "../../../packages/harness/src/skills/drive-pr/lib/state/mailbox.ts";
 import type { DriveRoundContext } from "../../../packages/harness/src/skills/drive-pr/lib/driver/round-context.ts";
 import { readProbeStop } from "../../../packages/harness/src/skills/drive-pr/lib/status/probe-stop.ts";
 import { ok } from "../../../plugin/shared/outcome.ts";
@@ -35,7 +38,15 @@ for name in pr-view check-runs issue-comments; do
 done`;
 
 /** Drive a converged red head with a pass that runs `body`. */
-async function driveRepair(name: string, body: string, ...flags: string[]) {
+async function driveRepair(
+  name: string,
+  body: string,
+  opts: {
+    flags?: string[];
+    env?: Record<string, string>;
+    holdPush?: boolean;
+  } = {},
+) {
   const tree = makeScratchRepo(name);
   const git = (...args: string[]) => {
     const spawn = Bun.spawnSync(["git", ...args], {
@@ -58,13 +69,20 @@ async function driveRepair(name: string, body: string, ...flags: string[]) {
     tree.dir,
   );
   const green = writeFixture({ head: pushedHead }, tree.dir);
+  if (opts.holdPush === true)
+    await appendDirective(
+      join(red.dir, "drive-mailbox"),
+      "999",
+      "test",
+      "hold-push",
+    );
   const result = await runDriveIn(
     red.dir,
     red.stateDir,
     [
       "--keep-draft",
       "--no-head-sync",
-      ...flags,
+      ...(opts.flags ?? []),
       "--",
       "sh",
       "-c",
@@ -77,6 +95,7 @@ async function driveRepair(name: string, body: string, ...flags: string[]) {
         DRIVE_PR_CI_REPAIR_ROUNDS: "2",
         FIXED_HEAD: pushedHead,
         FIXED_EVIDENCE: green.dir,
+        ...(opts.env ?? {}),
       },
     },
   );
@@ -88,8 +107,7 @@ describe("drive.ts after a failed CI-repair pass", () => {
     const { result, head, pushedHead } = await driveRepair(
       "ci-repair-push-kill",
       `${PUSH_FIX}\nsleep 120`,
-      "--pass-timeout",
-      "15",
+      { flags: ["--pass-timeout", "15"] },
     );
     expect(result.stderr).toContain(
       `ended with exit 124, but the pull request moved from ${head} to ${pushedHead}`,
@@ -151,5 +169,59 @@ describe("drive.ts after a failed CI-repair pass", () => {
     );
     expect(outcome).toBe(1);
     expect(reads).toBe(0);
+  });
+
+  it("waits out and retries a CI-repair push held by a hold-push directive, without charging it", async () => {
+    const writer = join(
+      import.meta.dir,
+      "drive-pr-push-held-finish-fixtures.ts",
+    );
+    const heldFinish = `'${process.execPath}' '${writer}' || exit 70`;
+    const body = [
+      'if [ ! -e "$DRIVE_PR_FIXTURES/repair-runs" ]; then',
+      '  echo run > "$DRIVE_PR_FIXTURES/repair-runs"',
+      `  ${heldFinish}`,
+      '  echo "HELD_REPAIR_PASS" >&2',
+      "  exit 17",
+      "fi",
+      'echo run >> "$DRIVE_PR_FIXTURES/repair-runs"',
+      'echo "RETRIED_REPAIR_PASS" >&2',
+      PUSH_FIX,
+      "exit 0",
+    ].join("\n");
+    const { result } = await driveRepair("ci-repair-held", body, {
+      env: { DRIVE_PR_CI_REPAIR_ROUNDS: "1" },
+    });
+    expect(result.stderr).toContain("CI-repair pass's push on round");
+    expect(result.stderr).toContain(
+      "was held by a mailbox hold-push directive; hold already cleared — re-running the round",
+    );
+    expect(result.stderr).toContain("HELD_REPAIR_PASS");
+    expect(result.stderr).toContain("RETRIED_REPAIR_PASS");
+    expect(result.stderr.match(/Charged CI repair/g)?.length).toBe(1);
+    expect(result.stderr.match(/Running CI-repair pass 1\/1/g)?.length).toBe(2);
+    expectSpawnExit({ ...result, stdout: null }, 0);
+  });
+
+  it("ends a held CI-repair push wait with PUSH_HOLD_TIMEOUT without charging it", async () => {
+    const writer = join(
+      import.meta.dir,
+      "drive-pr-push-held-finish-fixtures.ts",
+    );
+    const heldFinish = `'${process.execPath}' '${writer}' || exit 70`;
+    const { result } = await driveRepair(
+      "ci-repair-held-timeout",
+      `${heldFinish}; exit 17`,
+      {
+        holdPush: true,
+        env: {
+          DRIVE_PR_CI_REPAIR_ROUNDS: "1",
+          DRIVE_PR_PAUSE_MAX_SEC: "1",
+        },
+      },
+    );
+    expectSpawnExit({ ...result, stdout: null }, PUSH_HOLD_TIMEOUT_EXIT);
+    expect(result.stderr).toContain("push remained held");
+    expect(result.stderr).not.toContain("Charged CI repair");
   });
 });

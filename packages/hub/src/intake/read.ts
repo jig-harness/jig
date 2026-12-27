@@ -10,9 +10,11 @@ import {
 import { bounded } from "../core/bounded-wait.ts";
 import { type Deadline, startDeadline } from "../core/clock.ts";
 import { type Outcome, failed, ok } from "../core/outcome.ts";
+import type { TrackerBinding } from "../core/source-bindings/mode-record.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import {
   type CoverageGapReason,
+  type EpicWorkEvidence,
   type InventoryScope,
   type LinkAssertion,
   type SourceCoverage,
@@ -24,19 +26,42 @@ import {
 import { faultKind } from "./defect.ts";
 import type { SourceScope } from "./scope.ts";
 
-/** One GraphQL request. The transport adds the credential and the HTTP layer. */
-export interface SourceRequest {
-  readonly destination: string;
+/** One page of a source whose API is GraphQL. */
+export interface PageRequest {
   /** The query's operation name. */
   readonly operation: string;
   readonly query: string;
   readonly variables: Readonly<Record<string, unknown>>;
+}
+
+/** One page of a source whose API is REST: a read of a path under the one
+ * address its transport was built with. */
+export interface RestPage {
+  /** A name for the read, as a query has one. */
+  readonly operation: string;
+  /** From the slash on, encoded, without a query. */
+  readonly path: string;
+  readonly query?: Readonly<Record<string, string>>;
+}
+
+/** What the Hub adds to a page it asks for. */
+export interface PageCall {
+  readonly destination: string;
   readonly deadline: Deadline;
   readonly budgetKey?: string | undefined;
   readonly priority?: boolean | undefined;
+  /** A failure speaks for this page only: it opens no circuit breaker. */
+  readonly isolated?: boolean | undefined;
+  /** A refusal for a spent quota that names no end holds nothing else back. */
+  readonly isolateQuota?: boolean | undefined;
+  /** Send at most one attempt without repeating on outage. */
+  readonly singleAttempt?: boolean | undefined;
   /** A transport that tracks sends first reports null, then timestamps each send. */
   readonly onSend?: ((atMs: number | null) => void) | undefined;
 }
+
+/** One GraphQL request. The transport adds the credential and the HTTP layer. */
+export interface SourceRequest extends PageRequest, PageCall {}
 
 /** The decoded answer, as the source sent it. */
 export interface SourceAnswer {
@@ -47,6 +72,8 @@ export interface SourceAnswer {
 /** An answer, with the authority generation the source was verified at. */
 export interface SourcePage extends SourceAnswer {
   readonly authorityGeneration: number;
+  /** What the source's binding says of a tracker namespace at that generation. */
+  readonly trackerBinding?: TrackerBinding;
 }
 
 /** Sends one request and classifies what came back. Errors about an item leave
@@ -55,16 +82,16 @@ export interface SourcePage extends SourceAnswer {
  * an error in an HTTP success: a spent rate limit is `quota-wait`, and an
  * unavailable service a `remote-failure`. Give a spent quota its `resetAtMs`
  * when the source states it. */
-export type SourceTransport = (
-  request: SourceRequest,
+export type SourceTransport<Page = PageRequest> = (
+  request: Page & PageCall,
 ) => Promise<SendResult<SourceAnswer>>;
 
 /** What a reader needs to ask one source. */
-export interface GovernedSource {
+export interface GovernedSource<Page = PageRequest> {
   readonly governed: GovernedDependencies;
   /** The breaker and budget key registered for this source. */
   readonly key: string;
-  readonly transport: SourceTransport;
+  readonly transport: SourceTransport<Page>;
   readonly scope: SourceScope;
   /** A new durable identity for one attempt. */
   readonly requestId: () => string;
@@ -74,6 +101,8 @@ export interface GovernedSource {
   readonly pageCost?: number;
   readonly budgetKey?: string | undefined;
   readonly priority?: boolean | undefined;
+  /** What `PageCall` says of it, for every page of a read. */
+  readonly isolated?: boolean;
   readonly timeoutMs?: number;
   readonly backgroundBudgetKey?: string | undefined;
   readonly additionalSubjects?: readonly SourceSubject[];
@@ -128,8 +157,14 @@ export type TargetAnswer =
       readonly coverage: SourceCoverage;
       readonly reads: readonly TrustedRead[];
       readonly links: readonly LinkAssertion[];
-      readonly pullReadiness?: TrustedReadCommit["pullReadiness"];
-      readonly reviewThreads?: TrustedReadCommit["reviewThreads"];
+      readonly pullReadiness?: NonNullable<TrustedReadCommit["pullReadiness"]>;
+      readonly reviewThreads?: Exclude<
+        TrustedReadCommit["reviewThreads"],
+        undefined
+      >;
+      readonly epicWork?: EpicWorkEvidence;
+      readonly issueType?: string | null;
+      readonly issueTypeUnread?: true;
       readonly repoHoldLabels?: {
         readonly repositoryId: string;
         readonly holdLabels: readonly string[] | null;
@@ -161,7 +196,7 @@ export interface SourceReader {
   read(
     target: SourceTarget,
     signal?: AbortSignal,
-    priority?: "pickup" | "repair" | "poll",
+    priority?: "pickup" | "offer" | "repair" | "poll",
   ): Promise<ReadOutcome<TargetAnswer>>;
   /** One page of every item in a scope, from `cursor`. */
   list(
@@ -188,19 +223,24 @@ export function unread(
   });
 }
 
-export interface PageRequest {
-  readonly operation: string;
-  readonly query: string;
-  readonly variables: SourceRequest["variables"];
+/** Per-page controls for isolation, retries, and timeout handling. */
+export interface PageOptions {
+  readonly isolated?: boolean | undefined;
+  readonly singleAttempt?: boolean | undefined;
+  readonly timeoutMs?: number | undefined;
+  /** Treat a page-level timeout (while the outer call is still live) as an
+   * exhausted unreachable failure that opens the circuit breaker. */
+  readonly timeoutOpensBreaker?: boolean | undefined;
 }
 
-export interface PageReader {
+export interface PageReader<Page = PageRequest> {
   /** When the read began: the source's facts are at least this fresh. */
   readonly startedAtMs: number;
   readonly authorityGeneration: number | undefined;
   page(
-    request: PageRequest,
+    request: Page,
     lane?: "background",
+    isolated?: boolean | PageOptions,
   ): Promise<ReadOutcome<SourcePage>>;
 }
 
@@ -216,12 +256,15 @@ interface ReadOrigin {
  * under another authority generation, ends the read. A pull whose first page
  * came in a batch keeps that evidence time and generation for its own reads.
  */
-export function startRead(
-  source: GovernedSource,
+export function startRead<Page = PageRequest>(
+  source: GovernedSource<Page>,
   subject: SourceSubject,
   signal: AbortSignal | undefined,
   origin?: ReadOrigin,
-): PageReader & { readonly lastSentAtMs: number | null } {
+): PageReader<Page> & {
+  readonly lastSentAtMs: number | null;
+  readonly deadline: Deadline;
+} {
   const { clock } = source.governed;
   const deadline = startDeadline(clock, {
     allowancesMs: [source.timeoutMs ?? READ_TIMEOUT_MS],
@@ -229,7 +272,14 @@ export function startRead(
   });
   let generation = origin?.authorityGeneration;
   let lastSentAtMs = origin?.lastSentAtMs ?? null;
+  let trackerBinding: TrackerBinding | undefined;
   let additionalGenerations: readonly number[] | undefined;
+
+  /** What an answer says of the binding that it was read under. */
+  const provedBy = (authorityGeneration: number) => ({
+    authorityGeneration,
+    ...(trackerBinding === undefined ? {} : { trackerBinding }),
+  });
 
   /** The generation the source is served at, which no page may change. */
   async function verified(
@@ -276,41 +326,145 @@ export function startRead(
       return unread("outside-scope", null, undefined, false);
     generation ??= answer.authorityGeneration;
     additionalGenerations ??= answer.generations;
+    trackerBinding ??= answer.trackerBinding;
     return generation === answer.authorityGeneration
       ? ok(generation)
       : unread("outside-scope", null, undefined, false);
   }
 
+  async function sendBounded(
+    request: Page,
+    callDeadline: Deadline,
+    input: {
+      readonly destination: string;
+      readonly budgetKey: string | undefined;
+      readonly priority: boolean | undefined;
+      readonly isolated: boolean | undefined;
+      readonly isolateQuota: boolean | undefined;
+      readonly singleAttempt: boolean | undefined;
+      readonly timeoutMs: number;
+      readonly opensBreaker: boolean;
+      readonly onSend: (atMs: number | null) => void;
+      readonly onThrow: (error: unknown) => void;
+    },
+  ): Promise<SendResult<SourceAnswer>> {
+    const reserveMs = input.opensBreaker ? 1_000 : 0;
+    const limitMs = Math.min(
+      input.timeoutMs,
+      Math.max(1, callDeadline.remainingMs() - reserveMs),
+    );
+    const pageDeadline = startDeadline(clock, {
+      allowancesMs: [limitMs],
+      ...(callDeadline.signal === undefined
+        ? {}
+        : { signal: callDeadline.signal }),
+    });
+    let caught: { readonly error: unknown } | undefined;
+    const attempt = await bounded(clock, pageDeadline, async (innerSignal) => {
+      try {
+        return await source.transport({
+          ...request,
+          destination: input.destination,
+          budgetKey: input.budgetKey,
+          priority: input.priority,
+          isolated: input.isolated,
+          ...(input.isolateQuota === undefined
+            ? {}
+            : { isolateQuota: input.isolateQuota }),
+          ...(input.singleAttempt === undefined
+            ? {}
+            : { singleAttempt: input.singleAttempt }),
+          deadline: {
+            remainingMs: () =>
+              innerSignal.aborted ? 0 : pageDeadline.remainingMs(),
+            expired: () => innerSignal.aborted || pageDeadline.expired(),
+            aborted: () => innerSignal.aborted,
+            signal: innerSignal,
+          },
+          onSend: input.onSend,
+        });
+      } catch (error) {
+        input.onThrow(error);
+        caught = { error };
+        throw error;
+      }
+    });
+    if (caught !== undefined) throw caught.error;
+    if (attempt.kind === "cancelled")
+      return { kind: "refused", code: "cancelled" };
+    const timedOut =
+      !callDeadline.aborted() &&
+      !callDeadline.expired() &&
+      (attempt.kind === "deadline" ||
+        (attempt.kind === "done" &&
+          attempt.value.kind === "refused" &&
+          attempt.value.code === "cancelled" &&
+          pageDeadline.expired()));
+    if (timedOut)
+      return {
+        kind: "remote-failure",
+        cause: "unreachable",
+        exhausted: input.opensBreaker,
+      };
+    if (attempt.kind !== "done") return { kind: "refused", code: "cancelled" };
+    return attempt.value;
+  }
+
   async function sendPage(
-    request: PageRequest,
+    request: Page,
     budgetKey: string | undefined,
     priority: boolean | undefined,
+    pageOptions: PageOptions,
   ) {
+    const { isolated, singleAttempt, timeoutMs, timeoutOpensBreaker } =
+      pageOptions;
     let thrown: string | undefined;
     let sentAtMs: number | null = null;
+    const onSend = (atMs: number | null) => {
+      sentAtMs = atMs;
+    };
+    const onThrow = (error: unknown) => {
+      thrown = faultKind(error);
+    };
     const call: CallRequest<SourceAnswer> = {
       key: source.key,
       budgetKey,
       cost: source.pageCost ?? 1,
       deadline,
       requestId: source.requestId(),
-      async send({ destination, deadline }) {
+      async send({ destination, deadline: callDeadline }) {
         // A transport without its own clock evidence starts here.
         sentAtMs = clock.wallMs();
+        if (timeoutMs !== undefined)
+          return await sendBounded(request, callDeadline, {
+            destination,
+            budgetKey,
+            priority,
+            isolated,
+            isolateQuota: source.isolated,
+            singleAttempt,
+            timeoutMs,
+            opensBreaker: timeoutOpensBreaker === true && !isolated,
+            onSend,
+            onThrow,
+          });
         try {
           return await source.transport({
             ...request,
             destination,
             budgetKey,
             priority,
-            deadline,
-            onSend: (atMs) => {
-              sentAtMs = atMs;
-            },
+            isolated,
+            ...(source.isolated === undefined
+              ? {}
+              : { isolateQuota: source.isolated }),
+            ...(singleAttempt === undefined ? {} : { singleAttempt }),
+            deadline: callDeadline,
+            onSend,
           });
         } catch (error) {
           // The governed call answers only that something was thrown.
-          thrown = faultKind(error);
+          onThrow(error);
           throw error;
         }
       },
@@ -321,50 +475,57 @@ export function startRead(
     return { outcome, thrown, sentAtMs };
   }
 
+  async function finishPage(
+    served: number,
+    priority: boolean | undefined,
+    { outcome, thrown, sentAtMs }: Awaited<ReturnType<typeof sendPage>>,
+  ): Promise<ReadOutcome<SourcePage>> {
+    if (outcome.ok) {
+      // Keep the answer only if the source is still served at the same
+      // authority generation now that it has arrived, on any page.
+      const still = await verified(priority);
+      if (!still.ok)
+        return { ...still, failure: { ...still.failure, sent: true } };
+      if (deadline.aborted()) return unread("cancelled", null, undefined, true);
+      if (deadline.expired())
+        return unread("deadline-passed", null, undefined, true);
+      return ok({ ...outcome.value, ...provedBy(served) });
+    }
+    const { code, held, waitMs, requests } = outcome.failure;
+    return unread(
+      held ? "breaker-open" : code,
+      waitMs === null ? null : clock.wallMs() + waitMs,
+      thrown,
+      sentAtMs !== null && requests === 1,
+    );
+  }
+
   return {
     startedAtMs: origin?.startedAtMs ?? clock.wallMs(),
+    deadline,
     get lastSentAtMs() {
       return lastSentAtMs;
     },
     get authorityGeneration() {
       return generation;
     },
-    async page(request, lane) {
-      const priority = lane === "background" ? false : source.priority;
-      const budgetKey =
-        lane === "background" ? source.backgroundBudgetKey : source.budgetKey;
+    async page(request, lane, isolated) {
+      const isBackground = lane === "background";
+      const priority = isBackground ? false : source.priority;
+      const budgetKey = isBackground
+        ? source.backgroundBudgetKey
+        : source.budgetKey;
       const served = await verified(priority);
       if (!served.ok) return served;
       const reset = source.quotaResetAtMs?.();
       if (reset !== undefined)
         return unread("quota-wait", reset, undefined, false);
-      const { outcome, thrown, sentAtMs } = await sendPage(
-        request,
-        budgetKey,
-        priority,
-      );
-      if (outcome.ok) {
-        // Keep the answer only if the source is still served at the same
-        // authority generation now that it has arrived, on any page.
-        const still = await verified(priority);
-        if (!still.ok)
-          return {
-            ...still,
-            failure: { ...still.failure, sent: true },
-          };
-        if (deadline.aborted())
-          return unread("cancelled", null, undefined, true);
-        if (deadline.expired())
-          return unread("deadline-passed", null, undefined, true);
-        return ok({ ...outcome.value, authorityGeneration: served.value });
-      }
-      const { code, held, waitMs, requests } = outcome.failure;
-      return unread(
-        held ? "breaker-open" : code,
-        waitMs === null ? null : clock.wallMs() + waitMs,
-        thrown,
-        sentAtMs !== null && requests === 1,
-      );
+      const pageOptions: PageOptions =
+        typeof isolated === "object"
+          ? { ...isolated, isolated: isolated.isolated ?? source.isolated }
+          : { isolated: isolated ?? source.isolated };
+      const sent = await sendPage(request, budgetKey, priority, pageOptions);
+      return await finishPage(served.value, priority, sent);
     },
   };
 }

@@ -179,7 +179,7 @@ export function gitHub(
   overlay: TrackerOptions = {},
   /** A transport to send through instead of `answer`, such as the real one over a fake fetch. */
   transport?: GitHubTransport,
-): { t: Tracker; calls: Call[] } {
+): { t: Tracker; calls: Call[]; client: ReturnType<typeof gitHubClient> } {
   const config = parseTrackerConfig({
     issue_tracker: {
       adapter: "github",
@@ -195,19 +195,19 @@ export function gitHub(
     overlay.taxonomy === undefined
       ? null
       : { path: "label-taxonomy.yaml", ...overlay.taxonomy };
+  const client = gitHubClient({
+    home: HOME,
+    model: gitHubModel(config.states, config.github),
+    settings: config.github,
+    transport: transport ?? f.transport,
+    facets: resolveFacets(facetInputs(config), taxonomy),
+    credential: CREDENTIAL,
+    permissionStore: overlay.permissionStore ?? null,
+  });
   return {
-    t: gitHubTracker(
-      gitHubClient({
-        home: HOME,
-        model: gitHubModel(config.states, config.github),
-        settings: config.github,
-        transport: transport ?? f.transport,
-        facets: resolveFacets(facetInputs(config), taxonomy),
-        credential: CREDENTIAL,
-        permissionStore: overlay.permissionStore ?? null,
-      }),
-    ),
+    t: gitHubTracker(client),
     calls: f.calls,
+    client,
   };
 }
 

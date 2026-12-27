@@ -1,12 +1,14 @@
 /**
- * Variables a drive or its pass really sets, written out here rather than
- * taken from the list the scrubber removes (`PASS_ENV_PREFIXES` and
- * `PASS_ENV_VARIABLES` in ../test-env.ts): a name dropped from that list is
- * still seeded and still looked for, so the test that seeds it fails. The
- * names include a representative of every family and synthetic keys to
- * verify that each family also covers keys it has never seen.
+ * Variables a drive, its pass or the agent harness really sets, written out
+ * here rather than taken from the list the scrubber removes
+ * (`PASS_ENV_PREFIXES` and `PASS_ENV_VARIABLES` in ../test-env.ts): a name
+ * dropped from that list is still seeded and still looked for, so the test
+ * that seeds it fails. The names include a representative of every family and
+ * synthetic keys to verify that each family also covers keys it has never
+ * seen.
  */
 export const CARRIED_PASS_KEYS = [
+  "CLAUDE_PID",
   "DRIVE_PR_SESSION",
   "DRIVE_PR_STATE_DIR",
   "DRIVE_PR_TARGET",

@@ -3487,8 +3487,8 @@
       "mutation": [
         {
           "file": "packages/hub/src/storage/work.ts",
-          "find": "    body.targets.some(({ kind, id }) =>\n      first(\n        tx,\n        sql`SELECT 1 FROM exclusive_target WHERE p='work' AND resource_kind=${kind} AND resource_id=${id}`,\n      ),\n    )\n  )\n    return refuse(\"exclusive-target-conflict\");",
-          "replace": "false\n  )\n    return refuse(\"exclusive-target-conflict\");"
+          "find": "if (body.targets.some((target) => targetHeld(tx, target)))\n    return refuse(\"exclusive-target-conflict\");",
+          "replace": "if (false) return refuse(\"exclusive-target-conflict\");"
         },
         {
           "file": "packages/hub/src/storage/work.ts",

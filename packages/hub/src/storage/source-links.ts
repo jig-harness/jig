@@ -1,5 +1,6 @@
 // Scope: `item_edge`: one row per assertion, replaced only by the producer
 // that made it, with every change of a producer's set kept as a link event.
+import { itemFacts, sourceKey } from "./item-facts.ts";
 import { sql } from "drizzle-orm/sql";
 import {
   HubStorageError,
@@ -201,6 +202,8 @@ export function itemLinks(
   partition: string,
   item: string,
 ): readonly SourceLink[] {
+  const known = itemFacts(db)?.edges.get(sourceKey(partition, item));
+  if (known) return collapseItemLinks(known);
   const rows = db.all<AssertedEdge>(
     sql`SELECT relation,0 AS incoming,peer_p AS partition,peer AS item,assertion_source,source_rev
         FROM item_edge WHERE p=${partition} AND item=${item}

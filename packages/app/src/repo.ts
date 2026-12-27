@@ -1,37 +1,10 @@
 // Scope: how a repository is shown wherever its name stands: with the icon
-// the Hub read from the repository when available, or a deterministic sign
-// from its full name as a fallback.
+// the Hub read from the repository when one is known, or else one neutral
+// mark that no repository's icon is mistaken for.
 import { isRepoIconDataUrl } from "@jig/protocol/repo-icon";
 import { h, svg } from "./dom.ts";
 
 export type RepoIcons = ReadonlyMap<string, string>;
-
-const shapes = [
-  "M12 2.5 21 8v8l-9 5.5L3 16V8z M12 7l-5 3v4l5 3 5-3v-4z",
-  "M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2",
-  "M4 5h16v15H4z M7 10v7h10v-7z",
-  "M4 7l2-2 7 7-7 7-2-2 5-5z M12 16h8v3h-8z",
-  "M4 13h4v7H4zm6-5h4v12h-4zm6-4h4v16h-4z",
-  "M12 2 22 12 12 22 2 12z M12 8l-4 4 4 4 4-4z",
-  "M14 2 4 14h6v8l10-13h-6z",
-] as const;
-const colours = [
-  "#64ebce",
-  "#d1acff",
-  "#ffb673",
-  "#b2ddff",
-  "#ffadbf",
-  "#ffe28b",
-  "#a9e67c",
-] as const;
-
-/** The same number for the same name, on every page and every visit. */
-function numberOf(name: string): number {
-  let hash = 2_166_136_261;
-  for (const char of name.toLowerCase())
-    hash = Math.imul(hash ^ (char.codePointAt(0) ?? 0), 16_777_619) >>> 0;
-  return hash;
-}
 
 /** The icons of one view that were checked. A list draws the same one often. */
 const checked = new WeakMap<RepoIcons, Map<string, boolean>>();
@@ -46,8 +19,9 @@ function iconUriFor(repoId: string, icons?: RepoIcons): string | undefined {
   return safe ? candidate : undefined;
 }
 
-function generatedBadge(repoId: string): SVGSVGElement {
-  const number = numberOf(repoId);
+/** Until a repository's icon is known: the same quiet outline for every
+ * repository, in the icon's own box, so it is never taken for one's icon. */
+function neutralMark(): SVGSVGElement {
   const node = svg("svg", {
     class: "repo-icon",
     viewBox: "0 0 24 24",
@@ -57,15 +31,15 @@ function generatedBadge(repoId: string): SVGSVGElement {
   });
   node.append(
     svg("rect", {
-      width: 24,
-      height: 24,
-      rx: 6,
-      fill: colours[number % colours.length] ?? colours[0],
-    }),
-    svg("path", {
-      fill: "#101c2a",
-      "fill-rule": "evenodd",
-      d: shapes[(number >>> 8) % shapes.length] ?? shapes[0],
+      x: 3,
+      y: 3,
+      width: 18,
+      height: 18,
+      rx: 5,
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-opacity": 0.4,
+      "stroke-width": 2,
     }),
   );
   return node;
@@ -85,14 +59,12 @@ export function repoIcon(
     img.height = 16;
     img.decoding = "async";
     img.setAttribute("aria-hidden", "true");
-    img.addEventListener(
-      "error",
-      () => img.replaceWith(generatedBadge(repoId)),
-      { once: true },
-    );
+    img.addEventListener("error", () => img.replaceWith(neutralMark()), {
+      once: true,
+    });
     return img;
   }
-  return generatedBadge(repoId);
+  return neutralMark();
 }
 
 /** `brief` is for a list, where the owner would only repeat on every line. The

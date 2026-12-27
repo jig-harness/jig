@@ -5,11 +5,11 @@
 # Windows is rare enough that finding it within a day is soon enough.
 #
 # The website parser tests run in their own job on both platforms, with the
-# website dependencies installed. The drive-pr suite runs in its own jobs, one
-# per platform, split into parallel shards; the POSIX-only procedures suite
-# runs in its own job on macOS; the do-item suite runs inside the gate set on
-# both. On Windows the gate script leaves out only the POSIX-only and separate
-# suites. Its test legs each take one part of the test files, while the
+# root's and the website's dependencies installed. The drive-pr suite runs in
+# its own jobs, one per platform, split into parallel shards; the POSIX-only
+# procedures suite runs in its own job on macOS; the do-item suite runs inside
+# the gate set on both. On Windows the gate script leaves out only the
+# POSIX-only and separate suites. Its test legs each take one part of the test files, while the
 # dedicated checks leg runs the non-test gates once.
 # Before its gates, Windows exercises the documented pickup and drive
 # commands in PowerShell against local fake services. The normal gate set
@@ -290,9 +290,15 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-website-${{ runner.os }}-${{ hashFiles('mise.toml', 'website/bun.lock') }}
+          key: bun-website-${{ runner.os }}-${{ hashFiles('mise.toml', 'bun.lock', 'website/bun.lock') }}
           restore-keys: |
             bun-website-${{ runner.os }}-
+      # The site's live dashboard is built from packages/app, and its tests
+      # use the protocol's generated files, which are not in Git.
+      - name: Install the repository's locked dependencies, scripts off
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Generate the protocol's files
+        run: bun run --cwd packages/protocol generate
       - name: Install the website's locked dependencies, scripts off
         working-directory: website
         run: bun install --frozen-lockfile --ignore-scripts

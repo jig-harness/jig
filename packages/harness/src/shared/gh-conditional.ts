@@ -90,6 +90,7 @@ import { githubCredential } from "../../../../plugin/shared/outbound/github-cred
 import type { OutboundFailure } from "../../../../plugin/shared/outbound/failure.ts";
 import { ghRunFailure } from "../../../../plugin/shared/outbound/github.ts";
 import {
+  conditionalArgs,
   createObservedPages,
   namedRepository,
 } from "./outbound/observed-pages.ts";
@@ -144,6 +145,8 @@ export type ConditionalGet =
       ok: false;
       reason: string;
       budgetSpent?: true;
+      /** The caller cancelled this read before it could be accepted. */
+      aborted?: true;
       /** The failure's class, where the request was sent and answered as one (`outbound/github.ts`). */
       failure?: OutboundFailure;
     };
@@ -431,11 +434,18 @@ export function createConditionalCache({
     ctx: CallContext,
     keepBody: boolean,
   ): Promise<ConditionalGet> {
+    const aborted = {
+      ok: false,
+      reason: `gh api ${path}: aborted by the caller`,
+      aborted: true,
+    } as const;
+    if (ctx.signal?.aborted) return aborted;
     const startMs = currentMs();
     // Distinct request identity per mode: the entry key AND the in-entry guard.
     const request = keepBody ? path : `etag-only ${path}`;
     const dir = ghCacheDir();
     const file = await resolveCacheEntryFile(dir, path, request, ctx);
+    if (ctx.signal?.aborted) return aborted;
 
     let cached: { etag: string; body: string } | null = null;
     if (ctx.unconditional === true) {
@@ -462,17 +472,15 @@ export function createConditionalCache({
       };
     }
     const r = await ghCall(
-      [
-        "api",
-        "-i",
-        ...(cached ? ["-H", `If-None-Match: ${cached.etag}`] : []),
-        ...(ctx.caller ? ["-H", `X-Drive-Pr-Caller: ${ctx.caller}`] : []),
-        path,
-      ],
-      {
-        ...definedFields({ cwd: ctx.cwd, env: ctx.env, timeoutSec: left }),
-      },
+      conditionalArgs(path, cached?.etag ?? null, ctx.caller),
+      definedFields({
+        cwd: ctx.cwd,
+        env: ctx.env,
+        timeoutSec: left,
+        signal: ctx.signal,
+      }),
     );
+    if (ctx.signal?.aborted) return aborted;
     // A request the shared budget held was never sent: say so, not that
     // its (absent) answer did not parse.
     if (r.held !== undefined)

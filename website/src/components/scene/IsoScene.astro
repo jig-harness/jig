@@ -1,0 +1,224 @@
+---
+// The isometric scene: machines on a floor, joined by glowing routes. Three
+// drawings of one size lie over each other, so that a light can travel above
+// the floor and pass behind the machines without either being drawn again.
+//
+// The default slot holds the lights (Light.astro), in the view box's own
+// units. The slot "labels" holds what stands over the drawing, placed in
+// per cent of the view box.
+//
+// A script lights one station: class "on" on its `[data-station]`, "dim" on
+// the others.
+import { DUST, EMBLEMS, type IsoRoute, type IsoStation } from "../../lib/scene.ts";
+
+interface Props {
+  view: { w: number; h: number };
+  stations: readonly IsoStation[];
+  routes: readonly IsoRoute[];
+  /** The centre and radii of the floor's fade; outside it the floor is gone. */
+  fade?: { cx: number; cy: number; rx: number; ry: number };
+  /** Sets the ids of the drawing's gradients apart when a page has two scenes. */
+  uid?: string;
+  /** What the drawing shows, for a reader who does not see it. Without it the drawing is hidden from them. */
+  alt?: string;
+  class?: string;
+}
+const { view, stations, routes, uid = "iso", alt, class: cls } = Astro.props;
+const fade = Astro.props.fade ?? { cx: view.w * 0.52, cy: view.h * 0.51, rx: view.w * 0.73, ry: view.h * 0.6 };
+const box = `0 0 ${view.w} ${view.h}`;
+const id = (name: string) => `${uid}-${name}`;
+const url = (name: string) => `url(#${id(name)})`;
+
+const FLOOR = "M-220 200l315 -182q15 -9 30 0l180 104q15 9 30 0l340 -196";
+const PIPES =
+  "M-135 412l196 -113M116 289l84 48q15 9 30 0l41 -23M265 174l90 -52q15 -9 30 0l85 49M563 165l80 -46q15 -9 30 0l210 121M672 276l84 48q15 9 30 0l230 -133M654 290l-152 87q-15 9 0 18l280 162";
+const floors = [
+  [0, 0],
+  [210, 0],
+  [0, 400],
+].flatMap(([x = 0, y = 0]) => [0, 10, 20, 30].map((d) => `translate(${x},${y + d})`));
+const VENTS = [-47, -43, -39, -35, -31, -27].map((x) => `M${x} ${(-21 + (x + 47) * 0.5875).toFixed(2)}v4`).join("");
+---
+
+<div class:list={["iso", cls]} style={`aspect-ratio:${view.w}/${view.h}`} role={alt ? "img" : undefined} aria-label={alt}>
+  <svg viewBox={box} aria-hidden="true" focusable="false">
+    <defs>
+      <pattern id={id("grid")} width="92" height="53.12" patternUnits="userSpaceOnUse">
+        <path d="M0 0 92 53.12M0 53.12 92 0" fill="none" stroke="currentColor" stroke-width=".75" opacity=".21"></path>
+        <path d="M42 26.56h8m-4-4v8" stroke="currentColor" opacity=".42"></path>
+      </pattern>
+      <radialGradient id={id("veil")}><stop stop-color="white"></stop><stop offset=".62" stop-color="white"></stop><stop offset="1" stop-color="white" stop-opacity="0"></stop></radialGradient>
+      <mask id={id("fade")} x="-35%" y="-15%" width="180%" height="130%"><ellipse {...fade} fill={url("veil")}></ellipse></mask>
+      <linearGradient id={id("plate")} x1="0" x2="1" y1="0" y2="1"><stop class="p1"></stop><stop class="p2" offset=".54"></stop><stop class="p3" offset="1"></stop></linearGradient>
+      <linearGradient id={id("side")}><stop class="s1"></stop><stop class="s2" offset=".42"></stop><stop class="s3" offset=".5"></stop><stop class="s4" offset=".53"></stop><stop class="s5" offset="1"></stop></linearGradient>
+      <filter id={id("neon")} x="-200%" y="-200%" width="500%" height="500%"><feGaussianBlur stdDeviation="5"></feGaussianBlur></filter>
+      <filter id={id("haze")} x="-200%" y="-200%" width="500%" height="500%"><feGaussianBlur stdDeviation="16"></feGaussianBlur></filter>
+      <path id={id("tile")} d="M-52 -5 -8 -30Q0 -34 8 -30L52 -5Q60 0 52 5L8 30Q0 34 -8 30L-52 5Q-60 0 -52 -5Z"></path>
+      <path id={id("edge")} d="M-56 0Q-56 3 -52 5L-8 30Q0 34 8 30L52 5Q56 2 56 0V12Q56 15 52 17L8 42Q0 46 -8 42L-52 17Q-56 15 -56 12Z"></path>
+    </defs>
+    <g mask={url("fade")} fill="none">
+      <rect class="blue" x="-200" y="-40" width="1240" height="650" fill={url("grid")}></rect>
+      <g class="blue" stroke="currentColor" opacity=".17">{floors.map((t) => <path d={FLOOR} transform={t} />)}</g>
+      <g class="blue" stroke="currentColor" opacity=".3" stroke-width="1.25">{[0, 10, 20].map((d) => <path d={PIPES} transform={`translate(0,${d})`} />)}</g>
+      <g class="accent" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">{DUST.map((s) => <path d={s.d} opacity={s.opacity} />)}</g>
+      {
+        routes.map((r) => (
+          <g class={r.tone} stroke="currentColor">
+            <path d={r.d} transform="translate(0 -9)" stroke-width="1.25" opacity=".54" />
+            <path d={r.d} transform="translate(0 9)" stroke-width="1.25" opacity=".54" />
+            <path d={r.d} stroke-width="24" opacity=".2" filter={url("haze")} />
+            <path d={r.d} stroke-width="10" opacity=".55" filter={url("neon")} />
+            <path d={r.d} stroke-width="4" opacity=".84" />
+            <path d={r.d} stroke-width="2" class="beam" />
+            <path d={r.d} stroke-width="8" stroke-dasharray=".8 15" opacity=".57" />
+          </g>
+        ))
+      }
+    </g>
+  </svg>
+  <svg class="lights" viewBox={box} aria-hidden="true" focusable="false"><slot /></svg>
+  <svg viewBox={box} aria-hidden="true" focusable="false">
+    {
+      stations.map((m) => (
+        <g class:list={["machine", m.tone]} data-station={m.id} transform={`translate(${m.x} ${m.y})`}>
+          <ellipse class="shade" cy="19" rx="57" ry="27" filter={url("neon")} />
+          <use href={`#${id("tile")}`} stroke="currentColor" stroke-width=".85" fill="none" transform="scale(1.16)" opacity=".58" />
+          <g class="glass">
+            <use href={`#${id("edge")}`} y="-12" fill={url("side")} class="rim" />
+            <use href={`#${id("tile")}`} y="-12" class="well rim" />
+            <use href={`#${id("tile")}`} y="-17" stroke="currentColor" fill="currentColor" opacity=".75" filter={url("neon")} />
+            <use href={`#${id("tile")}`} y="-17" stroke="currentColor" class="glow" stroke-width="2" />
+            <use href={`#${id("edge")}`} y="-32" fill={url("side")} class="rim" />
+            <use href={`#${id("tile")}`} y="-32" fill={url("plate")} stroke="currentColor" stroke-width="1.8" />
+            <use href={`#${id("tile")}`} transform="translate(0,-32) scale(.86)" fill="currentColor" fill-opacity=".09" stroke-opacity=".46" stroke="currentColor" />
+            <path d={VENTS} stroke="currentColor" opacity=".66" />
+            <path d="M18 -3l27 -15" class="slot" stroke-width="4" stroke-linecap="round" />
+            <path d="M19 -4l13 -7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
+            <g class:list={["emblem", { lower: m.lower }]} fill="none" stroke="currentColor">
+              <ellipse class="halo" cy="-61" rx="23" ry="23" fill="currentColor" stroke="none" filter={url("haze")} />
+              <path d="M-18 -46V-24M18 -46V-24M0 -46V-16" stroke-dasharray="2 4" opacity=".68" />
+              <g transform="translate(0 -61)" stroke-width="3.3" stroke-linejoin="round" stroke-linecap="round">
+                <path class="halo-line" d={EMBLEMS[m.emblem]} filter={url("neon")} />
+                <path d={EMBLEMS[m.emblem]} />
+              </g>
+            </g>
+          </g>
+        </g>
+      ))
+    }
+  </svg>
+  <slot name="labels" />
+</div>
+
+<style>
+  .iso {
+    position: relative;
+  }
+  svg {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+  .lights {
+    will-change: transform;
+  }
+  .accent {
+    color: var(--accent);
+  }
+  .amber {
+    color: var(--amber);
+  }
+  .blue {
+    color: var(--blue);
+  }
+  .red {
+    color: var(--red);
+  }
+  /* The machines' own surfaces: the one place outside the tokens where the
+     drawing needs its own values, one light and one dark each. */
+  .p1 {
+    stop-color: light-dark(#fcffff, #28596c);
+  }
+  .p2 {
+    stop-color: light-dark(#dbeff6, #142d40);
+  }
+  .p3 {
+    stop-color: light-dark(#a6c5d3, #102636);
+  }
+  .s1 {
+    stop-color: light-dark(#5a8898, #132637);
+  }
+  .s2 {
+    stop-color: light-dark(#5a8898, #103245);
+  }
+  .s3 {
+    stop-color: light-dark(#34546a, #275266);
+  }
+  .s4 {
+    stop-color: light-dark(#34546a, #142a3d);
+  }
+  .s5 {
+    stop-color: light-dark(#34546a, #091521);
+  }
+  .rim {
+    stroke: light-dark(#6692a2, #497184);
+  }
+  .well {
+    fill: #091e30;
+  }
+  .glow {
+    fill: light-dark(#dbeff6, #203849);
+  }
+  .slot {
+    stroke: #040d1d;
+  }
+  .shade {
+    fill: #010810;
+    opacity: 0.72;
+  }
+  .halo {
+    opacity: 0.32;
+  }
+  .halo-line {
+    opacity: 0.6;
+  }
+  .beam {
+    stroke: light-dark(currentColor, #fff);
+  }
+  :global([data-theme="light"]) :is(.shade, .halo, .halo-line) {
+    opacity: 0.23;
+  }
+  .machine {
+    transition: opacity 0.4s;
+  }
+  .emblem.lower {
+    translate: 0 12px;
+  }
+  /* One station is explained: it glows and its emblem lifts, the others
+     step back. */
+  .machine:global(.dim) {
+    filter: saturate(0.88) brightness(0.86);
+  }
+  :global([data-theme="light"]) .machine:global(.dim) {
+    filter: saturate(0.75);
+  }
+  .machine:global(.on) .glass {
+    filter: drop-shadow(0 0 9px color-mix(in srgb, currentColor 55%, transparent));
+  }
+  .machine:global(.on) .emblem:not(.lower) {
+    animation: lift 3s ease-in-out infinite;
+  }
+  @keyframes lift {
+    50% {
+      transform: translateY(-10px);
+    }
+  }
+  @media (max-width: 550px) {
+    .emblem.lower {
+      translate: 0 21px;
+    }
+  }
+</style>

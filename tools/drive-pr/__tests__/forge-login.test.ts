@@ -59,3 +59,50 @@ for (const budget of ["on", "off"]) {
     ).toHaveLength(1);
   });
 }
+
+for (const mode of [
+  "queued-branch",
+  "pre-aborted-branch",
+  "login-discovery",
+  "before-spawn-deadline",
+  "before-spawn-cancel",
+]) {
+  test(`the drive reader stops before sending on ${mode}`, async () => {
+    const forge = fakeForge([], { login: "drive-bot" });
+    try {
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          join(import.meta.dir, "fixtures/forge-reader-bound.ts"),
+          mode,
+        ],
+        {
+          cwd: forge.repo,
+          env: {
+            ...forge.env,
+            GH_TOKEN: "drive-fixture-token",
+            JIG_GITHUB_TRANSPORT: "gh",
+            JIG_READ_TEST_DB: join(forge.dir, "budget.sqlite"),
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      const [stdout, stderr, exitCode] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expectSpawnExit({ stdout, stderr, exitCode }, 0);
+      expect(forge.calls()).toEqual(
+        mode.endsWith("branch") ? [expect.stringContaining("api user")] : [],
+      );
+      expect(JSON.parse(stdout)).toEqual({
+        ok: false,
+        waited: mode === "queued-branch",
+      });
+    } finally {
+      forge.close();
+    }
+  });
+}

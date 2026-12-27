@@ -19,7 +19,10 @@ import { statusViewFlags } from "./final-regate.ts";
 
 import { infraRecoveryBudget } from "./infra-recovery.ts";
 
-import { mailboxCheckpointOrExit } from "./mailbox.ts";
+import {
+  mailboxCheckpointOrExit,
+  pushHoldCheckpointOrExit,
+} from "./mailbox.ts";
 
 import type { DriveRoundContext } from "./round-context.ts";
 
@@ -194,7 +197,13 @@ export async function runDriverRounds({
   // forge read.
   const mailboxCheckpoint = async (opts?: {
     beforePass?: boolean;
+    gate?: "pause" | "hold-push";
   }): Promise<"clear" | "resumed" | number> => {
+    if (opts?.gate === "hold-push")
+      return pushHoldCheckpointOrExit(
+        { dir: mailboxDir, pr, generation },
+        ledgerRenewal(pr),
+      );
     const outcome = await mailboxOnly();
     if (outcome !== "clear" || opts?.beforePass !== true) return outcome;
     return (await standDownOnNewerClaim(pr, { beforePass: true })) ?? outcome;

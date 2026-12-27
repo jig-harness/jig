@@ -34,6 +34,28 @@ export interface IssueStart extends SourceItemRef {
   readonly atMs: number;
   /** It is offered now, and no host took it yet. */
   readonly pending: boolean;
+  /** The repository it was offered in, whatever its labels say since. */
+  readonly repositoryId?: string;
+}
+
+interface StartRow {
+  readonly work_id: string;
+  readonly at: bigint;
+  /** The payload of the offer it started from, when that was recorded. */
+  readonly offer: string | null;
+}
+
+/** The repository whose branches an offer may write. */
+function offeredRepositoryId(offer: string | null): string | undefined {
+  if (offer === null) return undefined;
+  const { targets = [] } = parseStoredJson(offer) as {
+    readonly targets?: readonly {
+      readonly kind: string;
+      readonly id: string;
+    }[];
+  };
+  const branch = targets.find(({ kind }) => kind === "branch");
+  return branch && (parseStoredJson(branch.id) as readonly string[])[1];
 }
 
 const MAX_DEPTH = 32;
@@ -51,9 +73,13 @@ export function priorityFactOperations(read: Queries, now: () => number) {
     const seen = new Set([issue.item]);
     let child = issue;
     for (;;) {
-      const { presence, parentId, partition, item } = child;
+      const { presence, parentId, parentIssueRef, partition, item } = child;
       if (parentId === null)
-        return { above, parentUnread: presence.parentIssueId === "absent" };
+        return {
+          above,
+          parentUnread:
+            parentIssueRef !== undefined || presence.parentIssueId === "absent",
+        };
       const name = parseStoredJson(item);
       const namespace = Array.isArray(name) ? name[0] : null;
       const parent = canonicalJson([namespace, parentId]);
@@ -87,34 +113,47 @@ export function priorityFactOperations(read: Queries, now: () => number) {
       const since = safeInteger(sinceMs, "start of the week");
       return readQuery(() => {
         const nowMs = safeInteger(now(), "Hub clock");
-        const taken = read.all<{ work_id: string; at: bigint }>(
-          sql`SELECT work_id,granted_ms AS at FROM attempt
-            WHERE p='work' AND work_id>='issue:' AND work_id<'issue;' AND granted_ms>=${since}
-            ORDER BY granted_ms,work_id,attempt_no`,
+        const taken = read.all<StartRow>(
+          sql`SELECT a.work_id,a.granted_ms AS at,o.payload AS offer FROM attempt AS a
+            LEFT JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
+            LEFT JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
+            WHERE a.p='work' AND a.work_id>='issue:' AND a.work_id<'issue;' AND a.granted_ms>=${since}
+            ORDER BY a.granted_ms,a.work_id,a.attempt_no`,
         );
         // Offers from older releases have no clock record. Use their expiry
         // less the longest regular lifetime as a stable lower bound.
-        const offered = read.all<{ work_id: string; at: bigint }>(
-          sql`SELECT o.work_id, COALESCE(c.occurred_ms, max(0, o.expires_ms - 600000)) AS at
+        const offered = read.all<StartRow>(
+          sql`SELECT o.work_id, COALESCE(c.occurred_ms, max(0, o.expires_ms - 600000)) AS at, o.payload AS offer
             FROM offer o LEFT JOIN event_record c ON c.p=o.p AND c.family='issue-offer-clock'
               AND c.entity=o.work_id AND c.revision=1 AND c.binding=o.offer_id
             WHERE o.p='work' AND o.work_id>='issue:' AND o.work_id<'issue;'
               AND o.status='pending' AND o.expires_ms>${nowMs} ORDER BY o.work_id`,
         );
         return [
-          ...taken.map(({ work_id, at }) => ({
+          ...taken.map(({ work_id, at, offer }) => ({
             workId: work_id,
+            offer,
             atMs: storedInteger(at, "attempt.granted_ms"),
             pending: false,
           })),
-          ...offered.map(({ work_id, at }) => ({
+          ...offered.map(({ work_id, at, offer }) => ({
             workId: work_id,
+            offer,
             atMs: storedInteger(at, "offer start time"),
             pending: true,
           })),
-        ].flatMap(({ workId, ...start }) => {
+        ].flatMap(({ workId, offer, ...start }) => {
           const ref = sourceItemOf(workId);
-          return ref ? [{ ...ref, workId, ...start }] : [];
+          if (!ref) return [];
+          const repositoryId = offeredRepositoryId(offer);
+          return [
+            {
+              ...ref,
+              workId,
+              ...start,
+              ...(repositoryId === undefined ? {} : { repositoryId }),
+            },
+          ];
         });
       });
     },

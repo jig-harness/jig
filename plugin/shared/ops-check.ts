@@ -2,8 +2,8 @@
  * The check that an issue's operator steps after a merge are complete. Jig
  * keeps no ledger of such steps: a repository that has one declares
  * `plan_epic.ops_check_command`. The planner asks it about a child waiting on
- * such a step, and everything that closes a merged issue asks it first
- * (`operator-steps.ts`).
+ * such a step, and everything that closes a merged issue asks it when the
+ * issue's own evidence shows a step is owed (`operator-steps.ts`).
  *
  * The command runs without a shell, gets the issue's key as its one
  * argument, runs for a bounded time and prints one JSON line:

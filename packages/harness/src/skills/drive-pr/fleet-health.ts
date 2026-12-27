@@ -103,6 +103,7 @@ import {
   fetchWindowIssues,
   graphqlBudget,
   listCandidatePrs,
+  listingGaps,
   makeClassifier,
   type PrFileStat,
   type PrListing,
@@ -266,16 +267,7 @@ export async function runFleetHealth(
   const candidates: Candidates = aborted
     ? { prs: [], capped: false, floorStopped: false }
     : await deps.listCandidates(win, opts.limit, restReserve);
-  if (candidates.capped) {
-    gaps.push(
-      `a PR listing holds more than --limit ${opts.limit}; the oldest were not read, so every figure is a lower bound`,
-    );
-  }
-  if (candidates.floorStopped) {
-    gaps.push(
-      "the shared REST budget reached the floor reserved for the other agents during the PR listing, so pull requests deeper in the update-ordered list were not read and every figure is a lower bound",
-    );
-  }
+  gaps.push(...listingGaps(candidates, opts.limit));
   const asOf = untilMs <= nowMs ? isoFromMs(untilMs) : undefined;
   if (!aborted) caveats.push(...budgetCaveats(budgets));
   const failed: number[] = [];

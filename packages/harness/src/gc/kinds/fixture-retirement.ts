@@ -6,9 +6,12 @@ import { retiredFixtureRemainders } from "../../shared/fixture-registry-index.ts
 import { attempt } from "../../../../../plugin/shared/outcome.ts";
 import { processTable } from "../../../../../plugin/shared/process-table.ts";
 import {
-  cachedFixtureEnclosure,
-  withoutRetired,
+  type CachedFixtureEnclosure,
   type FixtureEnclosureIndex,
+  withoutRetired,
+} from "../../shared/fixture-registry-index.ts";
+import {
+  cachedFixtureEnclosure,
   fixtureRetirementProof,
   fixtureRootGone,
   retireFixtureRegistrations,
@@ -107,7 +110,7 @@ export function fixtureRetirement(store: string, batchSize = BATCH) {
   const malformed = new Map<string, string>();
   const proved = new Map<string, string[]>();
   const remainders = new Map<string, string>();
-  let cached: ReturnType<typeof cachedFixtureEnclosure> | undefined;
+  let cached: CachedFixtureEnclosure | undefined;
   return {
     /** List a page: its root-keeping scopes for the scratch proof, and a resource per batch and per malformed folder. */
     list(page: FixtureRegistryPage): {

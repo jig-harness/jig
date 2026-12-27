@@ -22,6 +22,7 @@ import {
   propagate,
   sourcePosition,
   trusted,
+  onPostgres,
 } from "./hub-storage-fixture.ts";
 import {
   hold,
@@ -30,163 +31,168 @@ import {
   recoveryFixture,
 } from "./hub-storage-recovery-fixture.ts";
 
-test("wraps non-contention SQLite constraint, read-only, corrupt and closed-connection failures as HubStorageError", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
-  f.db.exec(`CREATE TRIGGER fail_constraint BEFORE INSERT ON control_request
+test.skipIf(onPostgres)(
+  "wraps non-contention SQLite constraint, read-only, corrupt and closed-connection failures as HubStorageError",
+  () => {
+    using f = fixture();
+    using store = openHubStorage(f.config);
+    f.db.exec(`CREATE TRIGGER fail_constraint BEFORE INSERT ON control_request
     BEGIN SELECT RAISE(ABORT, 'constraint check failed'); END`);
-  let constraintError: unknown;
-  try {
-    store.recordWorkControl({
-      requestId: "req-1",
-      target: "work-1",
-      action: "hold",
-      actor: "admin",
-      revision: 1,
-    });
-  } catch (error) {
-    constraintError = error;
-  }
-  expect(constraintError).toBeInstanceOf(HubStorageError);
-  expect(constraintError).toMatchObject({
-    name: "HubStorageError",
-    code: "storage-error",
-  });
-  expect((constraintError as HubStorageError).cause).toBeInstanceOf(
-    SQLiteError,
-  );
-  expect((constraintError as HubStorageError).cause).toHaveProperty(
-    "message",
-    "constraint check failed",
-  );
-  f.db.exec("DROP TRIGGER fail_constraint");
-
-  // Force a read-only write failure (SQLITE_READONLY) on a gated writer.
-  {
-    const { db, sqlite } = connect(f.config);
-    using connection = sqlite;
-    connection.exec("PRAGMA query_only=ON");
-    const write = gatedWriter(db);
-    let readonlyError: unknown;
+    let constraintError: unknown;
     try {
-      write("work", [], () => accepted);
-    } catch (error) {
-      readonlyError = error;
-    }
-    expect(readonlyError).toBeInstanceOf(HubStorageError);
-    expect(readonlyError).toMatchObject({
-      name: "HubStorageError",
-      code: "storage-error",
-    });
-    expect((readonlyError as HubStorageError).cause).toBeInstanceOf(
-      SQLiteError,
-    );
-    expect((readonlyError as HubStorageError).cause).toMatchObject({
-      code: "SQLITE_READONLY",
-    });
-  }
-
-  // Corrupting uncached pages in place reports SQLITE_CORRUPT as invalid-database.
-  {
-    using corruptFixture = fixture();
-    using corruptStore = openHubStorage(corruptFixture.config);
-    for (let i = 0; i < 40; i += 1)
-      corruptFixture.db
-        .query(
-          "INSERT INTO control_request VALUES ('work',?,?,'hold','admin',1,?,NULL)",
-        )
-        .run(`r-${i}`, `t-${i}`, "x".repeat(400));
-    corruptFixture.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-    const size = statSync(corruptFixture.config.databasePath).size;
-    const fd = openSync(corruptFixture.config.databasePath, "r+");
-    try {
-      writeSync(fd, Buffer.alloc(8192, 0xff), 0, 8192, size - 8192);
-    } finally {
-      closeSync(fd);
-    }
-    let corruptError: unknown;
-    try {
-      corruptStore.recordWorkControl({
-        requestId: "r-39",
-        target: "t-39",
+      store.recordWorkControl({
+        requestId: "req-1",
+        target: "work-1",
         action: "hold",
         actor: "admin",
         revision: 1,
       });
     } catch (error) {
-      corruptError = error;
+      constraintError = error;
     }
-    expect(corruptError).toBeInstanceOf(HubStorageError);
-    expect(corruptError).toMatchObject({
-      name: "HubStorageError",
-      code: "invalid-database",
-    });
-    expect((corruptError as HubStorageError).cause).toBeInstanceOf(SQLiteError);
-    expect((corruptError as HubStorageError).cause).toMatchObject({
-      code: "SQLITE_CORRUPT",
-    });
-  }
-
-  // Corrupt stored delivery JSON reports invalid-database rather than SyntaxError.
-  {
-    const delivery = {
-      partition: "tracker:tracker",
-      target: '[null,"item"]',
-      receivedAtMs: 100,
-      bodyDigest: `sha256:${"a".repeat(64)}`,
-      authenticatedIdentity: "corrupt-delivery",
-    };
-    expect(store.recordWebhookDelivery(delivery)).toEqual(accepted);
-    f.db.exec(
-      "UPDATE event_record SET body='{' WHERE family='delivery' AND entity='corrupt-delivery'",
-    );
-    let deliveryError: unknown;
-    try {
-      store.recordWebhookDelivery(delivery);
-    } catch (error) {
-      deliveryError = error;
-    }
-    expect(deliveryError).toBeInstanceOf(HubStorageError);
-    expect(deliveryError).toMatchObject({
-      name: "HubStorageError",
-      code: "invalid-database",
-      message: "invalid stored Hub delivery event",
-    });
-    expect((deliveryError as HubStorageError).cause).toBeInstanceOf(
-      SyntaxError,
-    );
-  }
-
-  // Closed connection failures on reads and claim pre-reads also wrap cleanly.
-  const closedStore = openHubStorage(f.config);
-  closedStore[Symbol.dispose]();
-  for (const op of [
-    () => closedStore.partitionHead("work"),
-    () => closedStore.pendingDirectoryGrants("work"),
-    () => closedStore.outstandingDirectoryGrants("runner", 1),
-    () => closedStore.nextSourceInvalidation("tracker:tracker"),
-    () => closedStore.claimWork(claimInput("missing")),
-  ]) {
-    let closedError: unknown;
-    try {
-      op();
-    } catch (error) {
-      closedError = error;
-    }
-    expect(closedError).toBeInstanceOf(HubStorageError);
-    expect(closedError).toMatchObject({
+    expect(constraintError).toBeInstanceOf(HubStorageError);
+    expect(constraintError).toMatchObject({
       name: "HubStorageError",
       code: "storage-error",
     });
-    expect((closedError as HubStorageError).cause).toBeInstanceOf(Error);
-  }
-});
+    expect((constraintError as HubStorageError).cause).toBeInstanceOf(
+      SQLiteError,
+    );
+    expect((constraintError as HubStorageError).cause).toHaveProperty(
+      "message",
+      "constraint check failed",
+    );
+    f.db.exec("DROP TRIGGER fail_constraint");
+
+    // Force a read-only write failure (SQLITE_READONLY) on a gated writer.
+    {
+      const { db, sqlite } = connect(f.config);
+      using connection = sqlite;
+      connection.exec("PRAGMA query_only=ON");
+      const write = gatedWriter(db);
+      let readonlyError: unknown;
+      try {
+        write("work", [], () => accepted);
+      } catch (error) {
+        readonlyError = error;
+      }
+      expect(readonlyError).toBeInstanceOf(HubStorageError);
+      expect(readonlyError).toMatchObject({
+        name: "HubStorageError",
+        code: "storage-error",
+      });
+      expect((readonlyError as HubStorageError).cause).toBeInstanceOf(
+        SQLiteError,
+      );
+      expect((readonlyError as HubStorageError).cause).toMatchObject({
+        code: "SQLITE_READONLY",
+      });
+    }
+
+    // Corrupting uncached pages in place reports SQLITE_CORRUPT as invalid-database.
+    {
+      using corruptFixture = fixture();
+      using corruptStore = openHubStorage(corruptFixture.config);
+      for (let i = 0; i < 40; i += 1)
+        corruptFixture.db
+          .query(
+            "INSERT INTO control_request VALUES ('work',?,?,'hold','admin',1,?,NULL)",
+          )
+          .run(`r-${i}`, `t-${i}`, "x".repeat(400));
+      corruptFixture.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      const size = statSync(corruptFixture.config.databasePath).size;
+      const fd = openSync(corruptFixture.config.databasePath, "r+");
+      try {
+        writeSync(fd, Buffer.alloc(8192, 0xff), 0, 8192, size - 8192);
+      } finally {
+        closeSync(fd);
+      }
+      let corruptError: unknown;
+      try {
+        corruptStore.recordWorkControl({
+          requestId: "r-39",
+          target: "t-39",
+          action: "hold",
+          actor: "admin",
+          revision: 1,
+        });
+      } catch (error) {
+        corruptError = error;
+      }
+      expect(corruptError).toBeInstanceOf(HubStorageError);
+      expect(corruptError).toMatchObject({
+        name: "HubStorageError",
+        code: "invalid-database",
+      });
+      expect((corruptError as HubStorageError).cause).toBeInstanceOf(
+        SQLiteError,
+      );
+      expect((corruptError as HubStorageError).cause).toMatchObject({
+        code: "SQLITE_CORRUPT",
+      });
+    }
+
+    // Corrupt stored delivery JSON reports invalid-database rather than SyntaxError.
+    {
+      const delivery = {
+        partition: "tracker:tracker",
+        target: '[null,"item"]',
+        receivedAtMs: 100,
+        bodyDigest: `sha256:${"a".repeat(64)}`,
+        authenticatedIdentity: "corrupt-delivery",
+      };
+      expect(store.recordWebhookDelivery(delivery)).toEqual(accepted);
+      f.db.exec(
+        "UPDATE event_record SET body='{' WHERE family='delivery' AND entity='corrupt-delivery'",
+      );
+      let deliveryError: unknown;
+      try {
+        store.recordWebhookDelivery(delivery);
+      } catch (error) {
+        deliveryError = error;
+      }
+      expect(deliveryError).toBeInstanceOf(HubStorageError);
+      expect(deliveryError).toMatchObject({
+        name: "HubStorageError",
+        code: "invalid-database",
+        message: "invalid stored Hub delivery event",
+      });
+      expect((deliveryError as HubStorageError).cause).toBeInstanceOf(
+        SyntaxError,
+      );
+    }
+
+    // Closed connection failures on reads and claim pre-reads also wrap cleanly.
+    const closedStore = openHubStorage(f.config);
+    closedStore[Symbol.dispose]();
+    for (const op of [
+      () => closedStore.partitionHead("work"),
+      () => closedStore.pendingDirectoryGrants("work"),
+      () => closedStore.outstandingDirectoryGrants("runner", 1),
+      () => closedStore.nextSourceInvalidation("tracker:tracker"),
+      () => closedStore.claimWork(claimInput("missing")),
+    ]) {
+      let closedError: unknown;
+      try {
+        op();
+      } catch (error) {
+        closedError = error;
+      }
+      expect(closedError).toBeInstanceOf(HubStorageError);
+      expect(closedError).toMatchObject({
+        name: "HubStorageError",
+        code: "storage-error",
+      });
+      expect((closedError as HubStorageError).cause).toBeInstanceOf(Error);
+    }
+  },
+);
 
 const unixPermissions =
   process.platform !== "win32" && process.getuid?.() !== 0;
 
 // Opening a read-only database is an operational failure, not damage.
-test.skipIf(!unixPermissions)(
+test.skipIf(!unixPermissions || onPostgres)(
   "reports opening a read-only database as storage-error",
   () => {
     using readonlyFixture = fixture();
@@ -443,7 +449,7 @@ test("the recovery coordinator reports driver failures and damaged records with 
     BEGIN SELECT RAISE(ABORT, 'constraint check failed'); END`);
   const refused = await failed(() => hub.recordWorkControl(hold("first")));
   expect(refused.code).toBe("storage-error");
-  expect(refused.cause).toBeInstanceOf(SQLiteError);
+  expect(refused.cause).toBeInstanceOf(onPostgres ? Error : SQLiteError);
   f.db.exec("DROP TRIGGER fail_control");
   // Nothing reached the recovery log, so the coordinator keeps serving.
   expect(await hub.recordWorkControl(hold("first"))).toEqual(accepted);

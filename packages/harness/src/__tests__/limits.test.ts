@@ -129,8 +129,18 @@ test("Claude limits reuses the recorded subscription windows without running a m
         state: "ok",
         resetsAtMs: null,
         windows: [
-          { name: "short", usedPercent: 18.5, resetsAtMs: short },
-          { name: "weekly", usedPercent: 61, resetsAtMs: weekly },
+          {
+            name: "short",
+            usedPercent: 18.5,
+            resetsAtMs: short,
+            durationMs: 18_000_000,
+          },
+          {
+            name: "weekly",
+            usedPercent: 61,
+            resetsAtMs: weekly,
+            durationMs: 604_800_000,
+          },
         ],
       });
       expect(await lookup(fetchImpl)).toBe(first);

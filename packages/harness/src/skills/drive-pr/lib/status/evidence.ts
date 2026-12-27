@@ -43,10 +43,12 @@ import {
   PASSING_CONCLUSIONS,
   rerunningSuites,
   unreplacedRerunJobs,
+  type WithoutSupersededOptions,
   type WorkflowRun,
   withoutSuperseded,
   workflowRunsBehind,
 } from "./workflow-runs.ts";
+import { skipPreservedOptions } from "../skip-evidence.ts";
 import { type ReviewerSticky, reviewerStickyIn } from "./reviewer-sticky.ts";
 export type { ReviewerSticky } from "./reviewer-sticky.ts";
 import {
@@ -411,9 +413,10 @@ function readChecks(
   runs: CheckRun[],
   workflowRuns: readonly WorkflowRun[] | null,
   suppressedIds: ReadonlySet<number> = new Set(),
+  supersededOpts?: WithoutSupersededOptions,
 ): CheckReading {
   const own = runs.filter((r) => !isReviewerCheck(r));
-  const counted = withoutSuperseded(own, workflowRuns);
+  const counted = withoutSuperseded(own, workflowRuns, supersededOpts);
   const absent = (r: CheckRun) => r.conclusion === "cancelled";
   const rerunning = rerunningSuites(workflowRuns);
   const cancelledSuites = new Set(
@@ -492,6 +495,7 @@ export function ciVerdictOf(
   head: string,
   workflowRuns: readonly WorkflowRun[] | null = null,
   suppressedIds: ReadonlySet<number> = new Set(),
+  supersededOpts?: WithoutSupersededOptions,
 ): string {
   if (runsUnreadable) {
     // An empty stand-in for an unread set is not evidence of a clean one — the
@@ -499,7 +503,7 @@ export function ciVerdictOf(
     // PR_CONFLICTING, never to manufacture a green verdict from a failed query.
     return `unknown: could not read check-runs for ${head}`;
   }
-  const reading = readChecks(runs, workflowRuns, suppressedIds);
+  const reading = readChecks(runs, workflowRuns, suppressedIds, supersededOpts);
   const namesOf = (list: CheckRun[]) => list.map((r) => r.name).join(", ");
   const failingChecks = namesOf(reading.failing);
   const pendingChecks = namesOf(reading.pending);
@@ -557,11 +561,15 @@ export function failingCheckRunNames(
   runsUnreadable: boolean,
   workflowRuns: readonly WorkflowRun[] | null = null,
   suppressedIds: ReadonlySet<number> = new Set(),
+  supersededOpts?: WithoutSupersededOptions,
 ): string[] | null {
   if (runsUnreadable) return null;
-  return readChecks(runs, workflowRuns, suppressedIds).failing.map(
-    (r) => r.name,
-  );
+  return readChecks(
+    runs,
+    workflowRuns,
+    suppressedIds,
+    supersededOpts,
+  ).failing.map((r) => r.name);
 }
 
 /**
@@ -573,9 +581,10 @@ export function failingRunsOf(
   runs: CheckRun[],
   workflowRuns: readonly WorkflowRun[] | null,
   suppressedIds: ReadonlySet<number> = new Set(),
+  supersededOpts?: WithoutSupersededOptions,
 ): FailedRun[] | null {
   return failedRunsOf(
-    readChecks(runs, workflowRuns, suppressedIds).failing,
+    readChecks(runs, workflowRuns, suppressedIds, supersededOpts).failing,
     workflowRuns,
   );
 }
@@ -646,11 +655,17 @@ export function failingNames(
   runsUnreadable: boolean,
   workflowRuns: readonly WorkflowRun[] | null = null,
   suppressedIds: ReadonlySet<number> = new Set(),
+  supersededOpts?: WithoutSupersededOptions,
 ): string[] | null {
   if (runsUnreadable || statuses === null) return null;
   const failingChecks =
-    failingCheckRunNames(runs, runsUnreadable, workflowRuns, suppressedIds) ??
-    [];
+    failingCheckRunNames(
+      runs,
+      runsUnreadable,
+      workflowRuns,
+      suppressedIds,
+      supersededOpts,
+    ) ?? [];
   const failingStatuses = failingStatusNames(statuses) ?? [];
   return [...failingChecks, ...failingStatuses];
 }
@@ -728,8 +743,14 @@ export async function ciReportFor(
     runs,
     "observed",
   );
+  const ownRuns = runs.filter((r) => !isReviewerCheck(r));
+  const supersededOpts = await skipPreservedOptions(
+    runsUnreadable ? [] : ownRuns,
+    workflowRuns,
+    { owner, repo, pr, head },
+  );
   const held = pr === undefined ? [] : await liveHeldChecks(pr);
-  const reduced = readChecks(runs, workflowRuns);
+  const reduced = readChecks(runs, workflowRuns, new Set(), supersededOpts);
   const heldRuns = reduced.failing.filter((r) => held.includes(r.name));
   // The held check is suppressed from the already-reduced reading only, so its
   // predecessors stay superseded and unrelated pending reruns stay visible.
@@ -741,6 +762,7 @@ export async function ciReportFor(
     head,
     workflowRuns,
     heldIds,
+    supersededOpts,
   );
   // A later attempt in the held run's own group still answers the hold. It is
   // read separately and used only when the preserved reading found no
@@ -749,10 +771,9 @@ export async function ciReportFor(
     heldRuns.map((run) => [JSON.stringify([run.app, run.name]), run.id]),
   );
   const retainedIds = new Set(
-    withoutSuperseded(
-      runs.filter((run) => !isReviewerCheck(run)),
-      workflowRuns,
-    ).map((run) => run.id),
+    withoutSuperseded(ownRuns, workflowRuns, supersededOpts).map(
+      (run) => run.id,
+    ),
   );
   // Every unreplaced witness is retained: a newer skipped check cannot replace
   // a passing one's workflow evidence, and re-reducing only selected runs would
@@ -771,14 +792,15 @@ export async function ciReportFor(
     runsUnreadable,
     head,
     workflowRuns,
+    new Set(),
+    supersededOpts,
   );
-  const ownRuns = runs.filter((r) => !isReviewerCheck(r));
   const reading = runsUnreadable
     ? null
-    : readChecks(runs, workflowRuns, heldIds);
+    : readChecks(runs, workflowRuns, heldIds, supersededOpts);
   const laterReading =
     heldRuns.length > 0 && !runsUnreadable
-      ? readChecks(laterRuns, workflowRuns)
+      ? readChecks(laterRuns, workflowRuns, new Set(), supersededOpts)
       : null;
   const laterPending = laterReading?.pending.map((r) => r.name) ?? [];
   const unsettled = new Set([
@@ -794,7 +816,8 @@ export async function ciReportFor(
     unsettled,
     runsUnreadable
       ? []
-      : latestPerName(withoutSuperseded(ownRuns, workflowRuns)),
+      : latestPerName(withoutSuperseded(ownRuns, workflowRuns, supersededOpts)),
+    supersededOpts,
   );
   const verdict =
     preservedVerdict === "green" ? laterVerdict : preservedVerdict;
@@ -809,12 +832,14 @@ export async function ciReportFor(
       runsUnreadable,
       workflowRuns,
       heldIds,
+      supersededOpts,
     ),
     failingCheckRunNames: failingCheckRunNames(
       runs,
       runsUnreadable,
       workflowRuns,
       heldIds,
+      supersededOpts,
     ),
     failingStatusNames: failingStatusNames(statuses),
     pendingCheckRunNames: pendingCheckRunNamesFrom(
@@ -827,7 +852,7 @@ export async function ciReportFor(
     unsettledStatusNames: unsettledStatusNames(statuses),
     completedCheckRunNames: runCompletion.completed,
     completedStatusNames: completedStatusNames(statuses),
-    failingRuns: failingRunsOf(runs, workflowRuns, heldIds),
+    failingRuns: failingRunsOf(runs, workflowRuns, heldIds, supersededOpts),
     failingStatuses: failingStatusesOf(statuses),
   };
 }

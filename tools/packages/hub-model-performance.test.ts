@@ -231,3 +231,58 @@ test("the report reads the opened pulls once and the tokens of each attempt alon
     expect.stringMatching(/^SEARCH o USING INDEX work_history /),
   );
 });
+
+test("separates runs that got different brief guidance texts", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  db.run(
+    `INSERT INTO work_order(p,work_id,target,evidence_rev,evaluation,remaining,eligibility)
+    VALUES ('work',?,?,1,1,1,'{}')`,
+    [ISSUE, ISSUE],
+  );
+  const target = (briefProfile: string | undefined) =>
+    JSON.stringify({
+      model: MODEL,
+      workflow: "pickup",
+      route: {
+        runner: "private-runner",
+        tier: "standard",
+        effort: "medium",
+        supplier: "anthropic",
+        ...(briefProfile === undefined ? {} : { briefProfile }),
+      },
+    });
+  for (const [attempt, profile] of [
+    [1, undefined],
+    [2, `sha256:${"b".repeat(64)}`],
+  ] as const) {
+    db.run(
+      `INSERT INTO attempt(p,work_id,attempt_no,host_id,boot,generation,lease_id,expires_ms,terminal,granted_ms)
+      VALUES('work',?,?,'private-host','boot',1,?,999999,'released:completed',1)`,
+      [ISSUE, attempt, `${ISSUE}-${attempt}`],
+    );
+    db.run(
+      `INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
+      VALUES ('work',?,?,?,?, 'launch',?,'digest',999999,'settled',?,90)`,
+      [
+        `${ISSUE}-${attempt}`,
+        ISSUE,
+        attempt,
+        `9${attempt}`.padStart(32, "0"),
+        target(profile),
+        JSON.stringify({
+          startedAtMs: 100,
+          appliedProof: { exitedAtMs: 100 + 60_000 },
+        }),
+      ],
+    );
+  }
+  const rows = modelPerformanceOperations(
+    drizzle(db),
+    () => 600_000,
+  ).modelPerformance().rows;
+  expect(rows.map(({ briefProfile }) => briefProfile)).toEqual([
+    `sha256:${"b".repeat(64)}`,
+    null,
+  ]);
+});

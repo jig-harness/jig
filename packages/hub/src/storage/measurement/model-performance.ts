@@ -173,7 +173,11 @@ function median(values: readonly (number | null)[]) {
 function group(attempts: readonly Attempt[]) {
   const groups = new Map<string, { first: Attempt; attempts: Attempt[] }>();
   for (const attempt of attempts) {
-    const key = JSON.stringify([attempt.model, attempt.kind]);
+    const key = JSON.stringify([
+      attempt.model,
+      attempt.kind,
+      attempt.briefProfile ?? null,
+    ]);
     const group = groups.get(key) ?? { first: attempt, attempts: [] };
     group.attempts.push(attempt);
     groups.set(key, group);
@@ -189,6 +193,7 @@ function summarize(first: Attempt, attempts: readonly Attempt[]) {
   return {
     model: first.model,
     kind: first.kind,
+    briefProfile: first.briefProfile ?? null,
     attempts: attempts.length,
     configuredModelAttempts: attempts.filter(
       ({ modelEvidence }) => modelEvidence === "configured",

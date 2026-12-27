@@ -97,14 +97,25 @@ export const pullDelivery = (
 export const issueDelivery = (
   updatedAt = "2026-12-16T10:00:00Z",
   number = 12,
+  body = "",
 ) =>
   githubDelivery(
     {
       action: "edited",
-      issue: { number, updated_at: updatedAt },
+      issue: { number, updated_at: updatedAt, body },
       repository: repository(REPO_ID),
     },
     { secret: SECRETS.github[0], deliveryId: `delivery-issue-${updatedAt}` },
+  );
+
+/** At most 60 events of one issue, a second apart, each with a text of one MiB. */
+export const longIssueDeliveries = (count: number) =>
+  Array.from({ length: count }, (_, n) =>
+    issueDelivery(
+      `2026-12-16T11:00:${String(n).padStart(2, "0")}Z`,
+      12,
+      "x".repeat(1024 * 1024),
+    ),
   );
 
 /** The same event of a repository this Hub does not read. */
@@ -361,12 +372,12 @@ const ANSWERS: Readonly<
   }),
 };
 
-const REPOSITORY: SourceSubject = {
+const REPOSITORY = {
   kind: "repository",
   forgeId: LOCATION.forgeId,
   ownerId: LOCATION.ownerId,
   repoId: String(REPO_ID),
-};
+} as const satisfies SourceSubject;
 const TEAM_ISSUES: SourceSubject = {
   kind: "tracker",
   trackerInstanceId: WORKSPACE,
@@ -384,11 +395,22 @@ async function bind(
   registry: ReturnType<typeof githubRegistry>,
   instanceId: string,
   readme = "Source bindings.\n",
+  unmanaged: readonly string[] = [],
 ) {
+  const records = await Promise.all(
+    unmanaged.map(
+      async (repoId) =>
+        [
+          await registryPath({ ...REPOSITORY, repoId }),
+          unmanagedRecordText(),
+        ] as const,
+    ),
+  );
   seed(registry.repository, [
     {
       "README.md": readme,
       [await registryPath(REPOSITORY)]: unmanagedRecordText(),
+      ...Object.fromEntries(records),
     },
   ]);
   const bindings = ownerOf(registry);
@@ -418,12 +440,20 @@ async function bind(
 export async function openSources(
   instanceId: string,
   appLog?: (request: Request) => Promise<Response> | Response,
-  { bound = true } = {},
+  {
+    bound = true,
+    unmanaged = [],
+  }: {
+    bound?: boolean;
+    /** More repositories that the registry has a record of, bound to nobody. */
+    unmanaged?: readonly string[];
+  } = {},
 ) {
   const registry = githubRegistry();
-  if (bound) await bind(registry, instanceId);
+  if (bound) await bind(registry, instanceId, undefined, unmanaged);
   else seed(registry.repository, [{ "README.md": "Source bindings.\n" }]);
   const asked: string[] = [];
+  const refused: string[] = [];
   const state: SourceState = {
     down: false,
     issue: {},
@@ -447,6 +477,14 @@ export async function openSources(
     return answers[operation]?.(state, variables) ?? { data: null };
   }
 
+  /** Refuse a request for its credential. It need not be a query, so its body
+   * is not parsed. */
+  function refuse(body: string): Response {
+    const operation = /"query":"query (\w+)/.exec(body)?.[1];
+    if (operation !== undefined) refused.push(operation);
+    return Response.json({ message: "Bad credentials" }, { status: 401 });
+  }
+
   async function answer(request: Request): Promise<Response> {
     const { pathname, search } = new URL(request.url);
     const [, host = "", ...path] = pathname.split("/");
@@ -467,8 +505,7 @@ export async function openSources(
           ...(body === "" ? {} : { body }),
         },
       );
-    if (token !== `Bearer ${TOKENS[source]}`)
-      return Response.json({ message: "Bad credentials" }, { status: 401 });
+    if (token !== `Bearer ${TOKENS[source]}`) return refuse(body);
     if (request.method === "GET")
       return state.rest?.(path.join("/")) ?? Response.json({});
     const { query, variables } = JSON.parse(body);
@@ -492,6 +529,8 @@ export async function openSources(
   });
   return {
     registry,
+    /** What each source query is answered with, by operation name. */
+    answers,
     /** The owner moves the repository to another Hub, and leaves the team. */
     async moveRepository() {
       const moved = await ownerOf(registry).transfer(REPOSITORY, {
@@ -507,6 +546,8 @@ export async function openSources(
     rewrite: () => bind(registry, instanceId, "Another history.\n"),
     /** The source queries so far, by operation name. */
     asked,
+    /** The source queries refused for their credential, by operation name. */
+    refused,
     state,
     /** What GitHub says of each pull request, beside the sample's fields. Only
      * the open ones are listed. */

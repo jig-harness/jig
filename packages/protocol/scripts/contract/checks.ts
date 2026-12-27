@@ -453,24 +453,60 @@ function kindProblems(value: unknown, at: string): string[] {
   );
 }
 
+/** A kind needs its schema reference, and agrees with the kind the definition fixes. */
+function kindPairProblems(
+  at: string,
+  kindKey: string,
+  refKey: string,
+  entry: Json,
+  kindOf: (ref: string) => unknown,
+): string[] {
+  const kind = entry[kindKey];
+  const ref = entry[refKey];
+  if (kind === undefined) return [];
+  const problems: string[] = [];
+  if (ref === undefined) problems.push(`${at}: ${kindKey} has no ${refKey}`);
+  const wire = typeof ref === "string" ? kindOf(ref) : undefined;
+  if (wire !== undefined && wire !== kind)
+    problems.push(
+      `${at}: ${kindKey} ${JSON.stringify(kind)} differs from the kind ${JSON.stringify(wire)} that ${String(ref)} fixes`,
+    );
+  return problems;
+}
+
+/** Every kind-and-schema reference pair in one list field. */
+function kindRefProblems(
+  field: string,
+  items: unknown,
+  at: string,
+  kindOf: (ref: string) => unknown,
+): string[] {
+  if (!Array.isArray(items)) return [];
+  return items.flatMap((item, i) =>
+    isPlainJson(item)
+      ? kindPairProblems(
+          `${at}/${field}/${i}`,
+          "kind",
+          "schemaRef",
+          item,
+          kindOf,
+        )
+      : [],
+  );
+}
+
 /** A message kind needs its schema reference, and agrees with the kind the definition fixes. */
 function messageProblems(
   entry: Json,
   at: string,
   kindOf: (ref: string) => unknown,
 ): string[] {
-  const problems: string[] = [];
-  for (const role of ["request", "reply"]) {
-    const kind = entry[`${role}Kind`];
-    const ref = entry[`${role}SchemaRef`];
-    if (kind !== undefined && ref === undefined)
-      problems.push(`${at}: ${role}Kind has no ${role}SchemaRef`);
-    const wire = typeof ref === "string" ? kindOf(ref) : undefined;
-    if (kind !== undefined && wire !== undefined && wire !== kind)
-      problems.push(
-        `${at}: ${role}Kind ${JSON.stringify(kind)} differs from the kind ${JSON.stringify(wire)} that ${String(ref)} fixes`,
-      );
-  }
+  const problems: string[] = [
+    ...kindPairProblems(at, "requestKind", "requestSchemaRef", entry, kindOf),
+    ...kindPairProblems(at, "replyKind", "replySchemaRef", entry, kindOf),
+    ...kindRefProblems("alternateReplies", entry.alternateReplies, at, kindOf),
+    ...kindRefProblems("feedEvents", entry.feedEvents, at, kindOf),
+  ];
   const subs = Array.isArray(entry.subOperations) ? entry.subOperations : [];
   subs.forEach((sub, i) => {
     if (isPlainJson(sub))
@@ -523,6 +559,15 @@ function registryProblems(
       problems.push(`${at}: frame ${entry.name} is listed twice`);
     frames.add(entry.name);
     problems.push(...kindProblems(entry, at));
+    problems.push(
+      ...kindPairProblems(
+        at,
+        "kind",
+        "schemaRef",
+        entry as unknown as Json,
+        kindOf,
+      ),
+    );
     refs(entry, at);
   });
   return problems;

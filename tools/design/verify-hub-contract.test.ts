@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DOCUMENTS } from "../../packages/protocol/src/contract/index.ts";
 import { derived, type Json } from "./hub-contract-samples.ts";
@@ -188,6 +197,110 @@ describe("the samples reach what a validator could ignore", () => {
     };
     expect(fraction.n).toBe(0.5);
   });
+
+  test("a fraction that isolates the type inside a positive minimum", () => {
+    const positive: Json = {
+      type: "object",
+      additionalProperties: false,
+      required: ["s"],
+      properties: { s: { type: "integer", minimum: 1, maximum: 9 } },
+    };
+    const fraction = derived(positive, { s: 4 }, new Map()).hostile.find(
+      (h) => h.label === "/s: fraction in an integer",
+    )?.value as { s: number };
+    expect(fraction.s).toBeGreaterThanOrEqual(1);
+    expect(fraction.s).toBeLessThanOrEqual(9);
+    expect(Number.isInteger(fraction.s)).toBe(false);
+  });
+
+  test("a duplicate item that keeps a list at its maxItems", () => {
+    const bounded: Json = {
+      type: "object",
+      additionalProperties: false,
+      required: ["l"],
+      properties: {
+        l: {
+          type: "array",
+          uniqueItems: true,
+          minItems: 1,
+          maxItems: 2,
+          items: { type: "integer", minimum: 0, maximum: 9 },
+        },
+      },
+    };
+    const list = derived(bounded, { l: [1, 2] }, new Map()).hostile.find(
+      (h) => h.label === "/l: a duplicate item",
+    )?.value as { l: number[] };
+    expect(list.l).toHaveLength(2);
+    expect(new Set(list.l).size).toBe(1);
+  });
+});
+
+describe("the regenerated files match an in-process run", () => {
+  test("a hand edit to the messages output fails the inventory", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "jig-contract-inventory-"));
+    try {
+      const protocol = join(ROOT, "packages", "protocol");
+      for (const sub of ["scripts", "schema", "src", "package.json"])
+        cpSync(
+          join(protocol, sub),
+          join(scratch, "packages", "protocol", sub),
+          {
+            recursive: true,
+          },
+        );
+      symlinkSync(
+        join(ROOT, "node_modules"),
+        join(scratch, "node_modules"),
+        "junction",
+      );
+      mkdirSync(join(scratch, "design", "hub-protocol", "schemas"), {
+        recursive: true,
+      });
+      writeFileSync(join(scratch, ".gitignore"), "packages/*/generated/\n");
+      const generate = join(
+        scratch,
+        "packages",
+        "protocol",
+        "scripts",
+        "generate.ts",
+      );
+      const text = readFileSync(generate, "utf8");
+      const anchor = "prune(dir);";
+      if (!text.includes(anchor))
+        throw new Error("generate.ts has no prune anchor to hand-edit around");
+      writeFileSync(
+        generate,
+        text.replace(
+          anchor,
+          `writeFileSync(join(dir, "messages.ts"), \`\${readFileSync(join(dir, "messages.ts"), "utf8")}// hand edit\\n\`);\n${anchor}`,
+        ),
+      );
+      const git = (...args: string[]) => {
+        const run = Bun.spawnSync([
+          "git",
+          "-C",
+          scratch,
+          "-c",
+          "commit.gpgsign=false",
+          ...args,
+        ]);
+        if (run.exitCode !== 0)
+          throw new Error(`git ${args.join(" ")}: ${run.stderr.toString()}`);
+      };
+      git("init", "-q");
+      git("config", "user.email", "fixture@example.invalid");
+      git("config", "user.name", "Fixture");
+      git("add", "-A");
+      git("commit", "-q", "-m", "fixture");
+      const report = await verifyHubContract(scratch);
+      expect(report.failures.join("\n")).toContain(
+        "generated/messages.ts differs from a second run of the generator",
+      );
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
 
 describe("the comparison catches a validator that edits its input", () => {

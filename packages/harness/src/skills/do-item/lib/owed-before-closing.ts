@@ -53,7 +53,12 @@ export async function owedBeforeClosing(
   )
     return null;
   const answer = await closingAnswer(
-    { labels: issue.labels, body: issue.description },
+    {
+      labels: issue.labels,
+      body: issue.description,
+      labelsIncomplete: issue.labelsIncomplete === true,
+      bodyIncomplete: issue.descriptionIncomplete === true,
+    },
     manualOpsLabel,
     command === null
       ? undefined

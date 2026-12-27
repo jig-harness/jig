@@ -695,3 +695,29 @@ describe("the repository a run addresses", () => {
     ).toBeNull();
   });
 });
+
+it("does not consume the drive's single lookup when a user arrives after cancellation", async () => {
+  const path = databasePath();
+  const release = Promise.withResolvers<void>();
+  let lookups = 0;
+  const owners = githubOwnerResolver({
+    owners: sqliteOwnerStore(path),
+    budget: sqliteBudgetStore(path),
+    singleLookup: () => true,
+    discover: async () => {
+      const id = ++lookups;
+      if (id === 1) await release.promise;
+      return { user: { id, login: `user${id}` } };
+    },
+  });
+  const env = { GH_TOKEN: "token-b" };
+  const controller = new AbortController();
+  const first = owners.resolve(env, undefined, null, undefined, {
+    signal: controller.signal,
+  });
+  controller.abort();
+  release.resolve();
+  expect((await first).verified).toBe(false);
+  expect((await owners.resolve(env)).login).toBe("user2");
+  expect(lookups).toBe(2);
+});

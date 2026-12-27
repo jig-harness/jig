@@ -49,6 +49,7 @@ const releases = {
   "tracker-rate-limited": true,
   "source-ineligible": true,
   "runner-budget-exhausted": true,
+  "runner-tool-unavailable": true,
 } satisfies Record<Release, boolean>;
 const attempts = [
   ...Object.entries(results),

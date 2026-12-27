@@ -42,6 +42,7 @@ export {
 } from "./scope.ts";
 export type {
   GovernedSource,
+  RestPage,
   SourceAnswer,
   SourceReader,
   SourceRequest,
@@ -59,6 +60,8 @@ export {
   type GithubRepository,
   type ManagedBase,
 } from "./github-reader.ts";
+export { createFirstReads, type FirstReadOptions } from "./first-reads.ts";
+export type { ReadFirst } from "./read-first.ts";
 export {
   createIssueLister,
   createPullLister,
@@ -66,13 +69,28 @@ export {
   type IssueListerOptions,
   type ListingResult,
 } from "./issue-listing.ts";
+export type { JiraProject } from "./jira-facts.ts";
 export type { LinkedForge } from "./linear-facts.ts";
 export {
   createLinearReader,
   type LinearReader,
   type LinearReaderOptions,
 } from "./linear-reader.ts";
-export { issueTarget, parseTarget } from "./targets.ts";
+export {
+  confirmedIds,
+  type LabelledRepositories,
+  mappedRepositories,
+  type RouteRefusal,
+  routeIssue,
+  routeRefusalText,
+  type TeamRepositories,
+} from "./team-repositories.ts";
+export {
+  issueTarget,
+  parseTarget,
+  scopeNamespace,
+  targetNamespace,
+} from "./targets.ts";
 export {
   createSourceRefresher,
   type RefreshOptions,

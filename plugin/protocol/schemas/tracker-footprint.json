@@ -89,7 +89,8 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 200
-        }
+        },
+        "holder": true
       },
       "required": ["source", "base", "paths", "areas"],
       "additionalProperties": true

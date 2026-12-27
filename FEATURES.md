@@ -1,25 +1,25 @@
-# What you get
+# What Jig includes
 
-The [modules](modules/README.md) state Jig's practices as rules that name no
-tool. This page is the other view: what a team can run, install or copy from
-Jig, and the practice each one carries out. The
+This page lists what a team can run, install or copy from Jig, with the
+practice behind each part. The [modules](modules/README.md) state those
+practices as rules that name no tool. The
 [skills and commands](plugin/README.md) come from one plugin, installed once
 per machine user. The [quality gates](GLOSSARY.md) (checks a change must pass),
 templates and reference tools ship with their modules. A team's own values,
 such as its gate command, reviewers and issue-tracker labels, live in one
 [configuration](plugin/CONFIGURATION.md) file the skills read when they run.
 
-Jig comes in two steps. In your session, on a repository no hub manages, a
-person starts the skills, and no server runs. With a hub, Jig starts the
-work by itself, on one machine or many
-([what that takes](#a-line-that-runs-with-nobody-at-the-keyboard)).
+You can run Jig in your own session or with a hub. In your session, on a
+repository no hub manages, a person starts the skills and no server runs. With
+a hub, Jig starts the work by itself, on one machine or many
+([what that takes](#work-that-starts-by-itself-with-a-hub)).
 
 Everything here keeps a person on the decisions that matter: the intent, the
 merge by default, promotion to production and any change agents propose to
 their own rules ([FACTORY.md](FACTORY.md#what-stays-with-a-person)). In
 release v0.442.6, a repository may opt in to
 [delegated merge](https://github.com/jig-harness/jig/blob/v0.442.6/plugin/CONFIGURATION.md#delegated-merge)
-for an eligible change at its certified commit.
+for an eligible change at the commit Jig checked.
 
 Each section below opens with the problem it solves, as a team would say it.
 It ends with the skills that run it, the modules that state the practice,
@@ -74,22 +74,21 @@ merge or rebase so both sides' intent survives. When continuous integration
 ([CI](GLOSSARY.md)) turns red, the drive runs a repair round of its own,
 within a budget. The drive stops in one named end state, such as converged,
 waiting on a person or conflicting. A person merges by default. In release
-v0.442.6, an approved opt-in policy lets Jig merge an eligible certified
-commit. Outside a drive, an agent fixes a failed CI run from its log. After
+v0.442.6, an approved opt-in policy lets Jig merge an eligible commit it has
+checked. Outside a drive, an agent fixes a failed CI run from its log. After
 the merge, an agent settles what the merge still owes, from the tracker item
 to the release, with the evidence for each.
 
-A drive survives its driver. Its state lives in a
+A drive does not depend on the session that started it. Its state lives in a
 [drive ledger](GLOSSARY.md) on the pull request, so a drive started on one
 machine resumes on another. A driver that dies, or stays alive without
 progress, can be taken over from any clone, and a driver that is making
 progress never is. A drive stops for a person only on the decisions the
 repository reserves for one. Each stop carries its question framed: the
-options, what each costs, and the one the agent recommends. Where the
-workspace runs in Orca, the question reaches a person's phone. The answer is
-a comment on the pull request, and with the line running
-[unattended](#a-line-that-runs-with-nobody-at-the-keyboard), that comment
-restarts the drive.
+options, what each costs, and the one the agent recommends. In your session,
+the answer is a comment on the pull request. [With a hub](#work-that-starts-by-itself-with-a-hub),
+a person answers in the dashboard's Inbox, once the team has turned questions
+on, and the work goes on.
 
 - **Skills:** [`file-issue`](plugin/skills/file-issue/README.md),
   [`accept-epic`](plugin/skills/accept-epic/README.md),
@@ -102,30 +101,32 @@ restarts the drive.
   [`followup`](plugin/skills/followup/README.md)
 - **Practice:** [M7](modules/M7-pr-lifecycle-review/),
   [M9](modules/M9-tasks-memory/)
-- **On the roadmap:** hardening opt-in delegated merge (roadmap item 9); the
-  drive's CI-repair round running `fix-ci` (Later)
+- **On the roadmap:** hardening opt-in delegated merge (roadmap item 9); a
+  `fix-ci` mode that stops before pushing (Later)
 
-## A line that runs with nobody at the keyboard
+## Work that starts by itself, with a hub
 
 "At six the line stops. Assigned items wait for someone to open a session; a
-drive that hit a usage limit waits for morning."
+review that hit a usage limit waits for morning."
 
 With a [hub](GLOSSARY.md#hub), a server the team runs, Jig starts the work
-by itself. It reads the issue tracker and the pull requests, offers each task
-to a [machine](GLOSSARY.md#machine) with room for it, and shows the work in
-Jig's dashboard. On each machine, a separate program runs the agents,
-designed for a system user of its own because it holds that machine's
-accounts and credentials. Running both services under one account shares that
-account's credential access. The hub runs on a person's machine or on a
-team's server. For each source, it hears of a change through
-[webhooks](GLOSSARY.md) or by looking on a schedule. The hub on `main` that
-schedules work has no public release.
+by itself. It reads the issue tracker and the pull requests and offers each
+piece of work to a [machine](GLOSSARY.md#machine) with room for it. An isolated
+agent makes the change there. A separate program on the machine holds the
+credentials and publishes the result.
 
-The published release, v0.442.6, starts the same stages from a timer program
-on one machine, with an optional service that does not schedule work. Without
-either, on a repository no hub manages, a person or a scheduler of their own
-runs the same stages. `do-item` picks up an item, `drive-pr` drives its pull
-request, and `followup` settles what the merge owes.
+Jig's dashboard shows the work in flight, what waits for a person and what
+starts next. A person answers an agent's question there, on a phone or a
+computer, and may hold, stop or retry the work. The hub runs on a person's
+machine or on a team's server
+([what it starts, and what it never does](FACTORY.md#with-a-hub)).
+
+The hub runs Jig's own development and has no public release. The
+[version you can install](CHANGELOG.md) runs Jig in your session.
+
+In your session, `do-item` picks up an item, `drive-pr` drives its pull
+request, and `followup` settles what the merge owes. A person starts each one,
+or a scheduler of their own does.
 
 - **Skills:** [`do-item`](plugin/skills/do-item/SKILL.md),
   [`drive-pr`](plugin/skills/drive-pr/README.md),
@@ -170,7 +171,7 @@ escalate to a person. It reads code and never edits.
 "The session worked something out at two in the morning. By nine it was
 gone."
 
-[Reflection](GLOSSARY.md) is a step in the process, not a meeting. `reflect`
+[Reflection](GLOSSARY.md) happens while the work is being done. `reflect`
 runs at a natural end: a converged drive, an addressed review, the end of a
 session, or before a worktree is removed. It reads what the session recorded
 about the repository's scaffolding, merges duplicates, names each finding's
@@ -199,8 +200,8 @@ before it may block anything.
 way."
 
 `adr` creates, updates and checks [decision records](GLOSSARY.md) and the
-machine-readable rules derived from them, so a settled decision becomes
-something a review can test rather than a document nobody reopens. `decide`
+machine-readable rules derived from them, so a review can test whether a
+change keeps to what was decided. `decide`
 settles a technical dilemma by searching the repository's precedent first,
 then ruling or escalating to a person with a cited decision sheet. `explain`
 writes a cited, commit-dated explainer of how part of the system works
@@ -243,7 +244,7 @@ changes.
 - **Practice:** [M6](modules/M6-feature-delivery-pipeline/)
 - **On the roadmap:** the greenfield kickoff as skills (roadmap item 3)
 
-## Gates that ship with their tests, each on a named rung
+## Gates that come with their own tests
 
 "The pull request looked fine, merged, and main went red."
 
@@ -337,7 +338,7 @@ report for each repository and kind.
 - **On the roadmap:** a runnable workspace lifecycle for other runtimes
   (Later); collecting what is only reported, and more kinds (roadmap item 24)
 
-## One configuration file, read in layers
+## A configuration file the skills share
 
 "We copied the scripts and typed our gate command and tracker labels into
 each one. Every upgrade since has been a merge by hand."
@@ -350,8 +351,8 @@ single run. Every field is documented with its default and the skills that
 read it, and the audit checks the configuration against the repository.
 Each binding to a named tool stands behind an interface. The skills reach
 the issue tracker through a small [tracker interface](GLOSSARY.md), with
-adapters for Linear, GitHub Issues and Jira. Another tracker is a new
-adapter, not a change to the skills. [EXTENDING.md](plugin/EXTENDING.md)
+adapters for Linear, GitHub Issues and Jira. To support another tracker,
+someone writes a new adapter, and the skills stay as they are. [EXTENDING.md](plugin/EXTENDING.md)
 lists every point where an organization plugs in its own commands, skills,
 reviewers and stores.
 `/jig:jig` tells an agent which skill fits a task and where a value or a

@@ -1,8 +1,13 @@
 // Scope: the operations a viewer's own session serves: hello, its tokens, and
 // the browser session itself (OP-VIEW-01, OP-ID-13 and OP-EXT-10).
+import {
+  holds,
+  operatesOn,
+  repositoriesWith,
+  wholeFleetAccess,
+} from "../core/viewer/access.ts";
 import { cli } from "@jig/protocol/bindings/cli";
 import type { ViewerHelloRequest } from "@jig/protocol/contract";
-import { viewerDecisionFailure } from "../adapters/viewer/recovered-directory.ts";
 import {
   type ViewerAccess,
   type ViewerSession,
@@ -23,8 +28,9 @@ import {
   type TokenMessage,
 } from "../viewer/token-routes.ts";
 import type { IdentityContext } from "./context.ts";
+import { endViewerSessions } from "./end-sessions.ts";
 import { reply } from "./joins.ts";
-import { viewerRefusal, viewerValue } from "./refusals.ts";
+import { viewerValue } from "./refusals.ts";
 import type { ViewerSessions } from "./viewer-sessions.ts";
 
 const TOKEN_OPERATIONS = [
@@ -61,11 +67,22 @@ function workAccounts(access: ViewerAccess, requested: boolean | undefined) {
   return workIdentities.length ? { workIdentities } : {};
 }
 
+/** Where the viewer may act, unless that is wherever they may read. Only the
+ * parts of an access can differ in it. */
+function operateRepositories(access: ViewerAccess) {
+  const reads = repositoriesWith(access, "work.read");
+  const acts = reads.filter((repoId) => operatesOn(access, repoId));
+  return acts.length < reads.length && holds(access, "work.operate")
+    ? { operateRepositories: acts }
+    : {};
+}
+
 export function viewerHandlers(
   context: IdentityContext,
-  { tokens }: ViewerSessions,
+  viewers: ViewerSessions,
 ): Required<Pick<HubHandlers, "feed" | "auth">> {
-  const { hub, instance, now, githubPickupLabel } = context;
+  const { instance, now, githubPickupLabel } = context;
+  const { tokens } = viewers;
 
   const serveHello: HubHandler = (request) => {
     const { access, csrfToken } = sessionOf(request);
@@ -80,14 +97,24 @@ export function viewerHandlers(
       serverTimeMs: now(),
       ...(csrfToken ? { csrfToken } : {}),
       ...workAccounts(access, request.workIdentity),
-      ...(request.activeWork && access.audience === "browser"
-        ? { repositories: access.repositories }
+      // The repositories this viewer may see, for a page that shows its
+      // active work or a command line that asks where it can start work.
+      ...(request.activeWork &&
+      (access.audience === "browser" || access.audience === "cli")
+        ? { repositories: repositoriesWith(access, "work.read") }
+        : {}),
+      ...(request.operateRepositories && access.audience === "browser"
+        ? operateRepositories(access)
         : {}),
       ...(githubPickupLabel &&
       access.audience === "browser" &&
       access.principalKind === "human" &&
       access.capabilities.includes("work.operate")
         ? { githubPickupLabel }
+        : {}),
+      // Only a reader of the whole fleet's day may ask for its items.
+      ...(wholeFleetAccess(access)
+        ? { workFilters: ["endedOn" as const] }
         : {}),
     });
   };
@@ -110,11 +137,10 @@ export function viewerHandlers(
     { access }: ViewerSession,
     all: boolean,
   ): Promise<HubReply> {
-    const { sessionHash } = access;
+    const { principalId, sessionHash } = access;
     if (!sessionHash) throw new RequestRefusal("unauthorized");
-    const ended = await hub.endSessions(access.principalId, sessionHash, all);
-    if (!ended.ok) throw viewerRefusal(viewerDecisionFailure(ended));
-    context.onSessionsEnded?.(access.principalId, sessionHash, all);
+    const session = { principalId, sessionHash };
+    await endViewerSessions(context, viewers, session, all);
     return { status: 200, message: { signedOut: true }, clearSession: true };
   }
 

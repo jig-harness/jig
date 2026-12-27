@@ -172,6 +172,8 @@ export async function openTakeover(
     ...on,
     store,
     host,
+    /** The enrolled host as the feed fixture signs for it. */
+    hostState: on.host,
     offer,
     at: (seconds = 0) =>
       Temporal.Instant.fromEpochMilliseconds(
@@ -202,8 +204,14 @@ export async function openTakeover(
     },
     rounds: () => store().roundsToOffer(FORGE, String(REPO_ID)),
     followups: () => store().followupsToOffer(FORGE, String(REPO_ID)),
-    async claim(workId = PULL_WORK): Promise<Lease | string> {
-      const { events } = await on.feed.poll(null, { takenOverPulls });
+    async claim(
+      workId = PULL_WORK,
+      carries: object = {},
+    ): Promise<Lease | string> {
+      const { events } = await on.feed.poll(null, {
+        takenOverPulls,
+        ...carries,
+      });
       const offered = events
         .flatMap((event) => (event.kind === "work.offered" ? [event] : []))
         .find(({ payload }) => payload.workId === workId)?.payload;

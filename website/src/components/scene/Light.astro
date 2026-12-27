@@ -1,0 +1,60 @@
+---
+// The light that travels a route: a small bright square in a glow. It stands
+// inside a drawing (IsoScene's default slot, or any <svg>), in that drawing's
+// units. With `seconds` it runs round and round, so its figure needs
+// `data-loop` and a PauseButton; without, a script moves it by
+// `offset-distance` (scripts/steps.ts). It is absent when nothing moves.
+import type { Tone } from "../../lib/scene.ts";
+
+interface Props {
+  d: string;
+  tone?: Tone;
+  seconds?: number;
+  /** Seconds of its way it has already gone at the start. */
+  ahead?: number;
+  size?: number;
+}
+const { d, tone = "accent", seconds, ahead = 0, size = 10 } = Astro.props;
+---
+
+<g
+  class:list={["light", tone, { runs: seconds }]}
+  data-light
+  style={`offset-path:path('${d}');${seconds ? `animation-duration:${seconds}s;animation-delay:-${ahead}s` : ""}`}
+>
+  <circle class="wide" r={size * 1.9}></circle>
+  <circle class="near" r={size * 1.15}></circle>
+  <rect x={-size / 2} y={-size / 2} width={size} height={size} rx={size / 5}></rect>
+</g>
+
+<style>
+  .light {
+    fill: var(--accent);
+    will-change: offset-distance;
+  }
+  .amber {
+    fill: var(--amber);
+  }
+  .blue {
+    fill: var(--blue);
+  }
+  .red {
+    fill: var(--red);
+  }
+  .wide {
+    opacity: 0.2;
+  }
+  .near {
+    opacity: 0.45;
+  }
+  .light rect {
+
+    fill: light-dark(var(--ink), #fff);
+  }
+  .runs {
+    animation: travel linear infinite;
+  }
+  :global(:root:not([data-motion])) .light {
+    display: none;
+  }
+</style>

@@ -4,11 +4,14 @@
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
 import {
+  accessSync,
   chmodSync,
+  constants,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -17,6 +20,8 @@ import type { Held, Offer } from "../../packages/dispatcher/src/host/slot.ts";
 import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
 import type { HubHandler } from "../../packages/hub/src/server/types.ts";
 import { measureProgram } from "../../packages/protocol/src/package-digest.ts";
+import { swallow } from "../../plugin/shared/errors.ts";
+import { memoryScratchRoot } from "../design/memory-scratch.ts";
 import { git, gitEnv, runChecked } from "../plugin/artifact.ts";
 import {
   FORGE_HOST,
@@ -26,6 +31,7 @@ import {
 } from "./harness/suite.ts";
 import {
   enrollmentScratch,
+  joinUntilAnswered,
   openHost,
   openHub,
   request,
@@ -33,7 +39,12 @@ import {
 } from "./hub-enrollment-fixture.ts";
 import { OFFER, workIdOf, workOffers } from "./hub-offer-fixture.ts";
 
-import { registerPackageTestUnit } from "./package-test-units.ts";
+import {
+  fixtureUnitLimits,
+  startGuardedUnit,
+} from "./package-test-unit-owner.ts";
+
+export { joinUntilAnswered };
 
 const REPO = "acme/app";
 const ITEM = 12;
@@ -187,18 +198,29 @@ export async function eventually<T>(
   }
 }
 
+/** Memory that programs may run from, or nothing. A host test keeps its `gh`
+ * beside its files, and containers often mount /dev/shm with `noexec`. */
+function programScratchRoot(): string | undefined {
+  const root = memoryScratchRoot();
+  if (!root) return undefined;
+  const probe = join(root, `jig-exec-${crypto.randomUUID()}`);
+  try {
+    writeFileSync(probe, "", { mode: 0o700 });
+    accessSync(probe, constants.X_OK);
+    return root;
+  } catch (error) {
+    swallow(error, "tmpfs that runs no programs is no place for a host test");
+    return undefined;
+  } finally {
+    rmSync(probe, { force: true });
+  }
+}
+
 interface FleetFixture {
   readonly hub: TestHub;
   readonly feeds: Map<string, HubHandler>;
   readonly offerWork: Awaited<ReturnType<typeof workOffers>>;
-  readonly rememberTarget: (
-    offerId: string,
-    target: {
-      targetKind: "pickup";
-      itemId: string;
-      baseSha: string;
-    },
-  ) => void;
+  readonly rememberTarget: (offerId: string, target: Offer["target"]) => void;
 }
 
 /** `files` are in the repository beside its README. `rollout` is what the Hub
@@ -216,11 +238,29 @@ export async function openExecutionHost(
     fleet?: FleetFixture;
     totalSlots?: number;
     liveRepo?: string;
+    repositories?: NonNullable<Parameters<typeof openHub>[2]>["repositories"];
+    spendCaps?: NonNullable<Parameters<typeof openHub>[2]>["spendCaps"];
+    watched?: NonNullable<Parameters<typeof openHub>[2]>["watched"];
+    recovery?: NonNullable<Parameters<typeof openHub>[2]>["recovery"];
   } = {},
 ) {
-  const { fleet, totalSlots, liveRepo } = options;
+  const {
+    fleet,
+    totalSlots,
+    liveRepo,
+    repositories,
+    spendCaps,
+    watched,
+    recovery,
+  } = options;
   const repo = liveRepo ?? REPO;
-  const scratch = enrollmentScratch({ realTime: true });
+  // The Hub and the dispatcher flush each commit to disk, and on a busy disk
+  // that alone passes the deadlines between them. Nothing here loses power, so
+  // the files are kept in memory where the machine has it.
+  const scratch = enrollmentScratch({
+    realTime: true,
+    parent: programScratchRoot(),
+  });
   const at = (...parts: string[]) => join(scratch.directory, ...parts);
   const home = await installInto(suite, `host-${name}`);
   expectSpawnExit(home.ran, 0, "jig install");
@@ -233,7 +273,7 @@ export async function openExecutionHost(
     itemId: String(item),
     baseSha,
   });
-  const targets = new Map<string, ReturnType<typeof targetOf>>();
+  const targets = new Map<string, Offer["target"]>();
   const feed = scriptedFeed();
   const hostPackage = measureProgram(program);
   const feeds = fleet?.feeds ?? new Map<string, HubHandler>();
@@ -246,6 +286,10 @@ export async function openExecutionHost(
     fleet?.hub ??
     (await openHub(scratch, "hub", {
       hostPackage,
+      ...(repositories ? { repositories } : {}),
+      ...(spendCaps ? { spendCaps } : {}),
+      ...(watched ? { watched } : {}),
+      ...(recovery ? { recovery } : {}),
       ...(liveRepo
         ? {}
         : {
@@ -264,7 +308,7 @@ export async function openExecutionHost(
       ...(rollout ? { rollout: () => rollout(`sha256:${hostPackage}`) } : {}),
     }));
   const host = openHost(scratch, hub, "host", hostPackage);
-  const enrolled = await host.join({
+  const enrolled = await joinUntilAnswered(host, {
     ...request,
     ...(totalSlots !== undefined
       ? { scope: { repositories: [repo], queues: ["default"] } }
@@ -355,13 +399,9 @@ export async function openExecutionHost(
   writeFileSync(callsFile, "");
 
   const started: Bun.Subprocess[] = [];
-  const units: string[] = [];
-  const command = [
-    process.execPath,
-    "--no-env-file",
-    `${program}/main.js`,
-    configFile,
-  ];
+  const units = new Map<string, Disposable>();
+  const executable = join(program, "main.js");
+  const command = [process.execPath, "--no-env-file", executable, configFile];
   const eventIn = (output: string) => (event: string) =>
     eventually(`the event ${event}`, () =>
       readLines(output, names("event")).find((each) => each.event === event),
@@ -370,30 +410,33 @@ export async function openExecutionHost(
   /** Start the dispatcher as its unit does, under a name of this test's own. */
   function startUnit() {
     const output = at("events-unit.jsonl");
-    const unit = `jig-host-test-${crypto.randomUUID()}`;
-    units.push(unit);
-    registerPackageTestUnit(`${unit}.service`);
-    const { exitCode, stdout, stderr } = Bun.spawnSync([
-      "systemd-run",
-      "--user",
-      "--quiet",
-      "--collect",
-      `--unit=${unit}`,
-      ...Object.entries(homeEnv(suite, home.home)).map(
-        ([name, value]) => `--setenv=${name}=${value}`,
-      ),
-      ...[
-        ...unitProperties(),
-        `StandardOutput=append:${output}`,
-        `StandardError=append:${at("errors-unit.txt")}`,
-      ].flatMap((property) => ["-p", property]),
-      ...command,
-    ]);
-    expectSpawnExit(
-      { exitCode, stdout: String(stdout), stderr: String(stderr) },
-      0,
-      "systemd-run",
+    const unit = `jig-host-test-${crypto.randomUUID()}.service`;
+    const owner = startGuardedUnit(
+      unit,
+      { directory: scratch.directory, program: executable },
+      (dependencies) => {
+        const ran = Bun.spawnSync([
+          "systemd-run",
+          "--user",
+          "--quiet",
+          "--collect",
+          `--unit=${unit}`,
+          ...Object.entries(homeEnv(suite, home.home)).map(
+            ([name, value]) => `--setenv=${name}=${value}`,
+          ),
+          ...[
+            ...unitProperties(),
+            ...dependencies,
+            ...fixtureUnitLimits,
+            `StandardOutput=append:${output}`,
+            `StandardError=append:${at("errors-unit.txt")}`,
+          ].flatMap((property) => ["-p", property]),
+          ...command,
+        ]);
+        expectSpawnExit(ran, 0, "systemd-run");
+      },
     );
+    units.set(unit, owner);
     return {
       event: eventIn(output),
       /** Kill the dispatcher alone. The rest is left to systemd. */
@@ -439,6 +482,8 @@ export async function openExecutionHost(
     reportPackages: () =>
       configure({}, undefined, { installation: home.recordFile }),
     manifestDigest: manifest.digest,
+    /** The harness as `jig install` recorded it. */
+    installed: harness,
     configFile,
     planCodex,
     /** What the stand-in for Codex was asked. */
@@ -504,12 +549,17 @@ export async function openExecutionHost(
         remaining?: number;
         labels?: readonly string[];
         evidence?: number;
+        /** What is asked for, unless it is the pickup of the item. */
+        target?: Extract<
+          Offer["target"],
+          { targetKind: "pickup" | "followup" }
+        >;
       } = {},
     ) {
-      const { evidence = 1, ...stored } = edit;
+      const { evidence = 1, target: named, ...stored } = edit;
       await offerWork(host, stored);
       const { item = ITEM, offerId = OFFER, evaluation = 1 } = edit;
-      const target = targetOf(item);
+      const target = named ?? targetOf(item);
       rememberTarget(offerId, target);
       const labels = edit.labels?.map((name) => ({ name }));
       if (item !== ITEM) setIssue(labels && { labels }, item);
@@ -517,7 +567,8 @@ export async function openExecutionHost(
         offerId,
         workId: workIdOf(item),
         repo,
-        actionKind: "pickup",
+        actionKind:
+          target.targetKind === "followup" ? "followup.execute" : "pickup",
         target,
         evidenceRevision: evidence,
         evaluationGeneration: evaluation,
@@ -531,7 +582,8 @@ export async function openExecutionHost(
       // With a failed test these say how far the host came.
       for (const index of started.keys())
         console.error(readFileSync(at(`events-${index}.jsonl`), "utf8"));
-      for (const unit of units) {
+      for (const [unit, owner] of units) {
+        owner[Symbol.dispose]();
         userManager("stop", unit);
         userManager("reset-failed", unit);
       }

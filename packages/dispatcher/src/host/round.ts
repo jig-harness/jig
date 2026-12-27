@@ -3,15 +3,20 @@
 // its own gh. A worker sees them only in the attempt's snapshot, as data that
 // other people wrote.
 import type { WorldReadReply } from "@jig/protocol/contract";
+import { githubAuthorTrust } from "@jig/protocol/author-trust";
 import {
   DEFAULT_HOLD_LABELS,
   matchedHoldLabel,
 } from "@jig/protocol/hold-labels";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
+import { decodeUnfencedBacklog } from "../../../../plugin/shared/review-summary/backlog.ts";
+import { dropped } from "../../../../plugin/shared/dropped.ts";
+import { ghCall, type GhCallName, type GhCallValues } from "../gh-calls.ts";
 import type { HostConfig } from "./config.ts";
-import { clip, CUT, IssueIneligible } from "./issue.ts";
+import { hubUnreachable } from "./hub.ts";
+import { IssueIneligible, snapshotComment } from "./issue.ts";
 import { pause } from "./lease.ts";
-import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
+import { ProgramFailed, runGh, ToolFailed } from "./process.ts";
 import { logExcerpt, type JobLog } from "./round-log.ts";
 import type { Offer } from "./slot.ts";
 
@@ -43,31 +48,99 @@ export function roundOf({ actionKind, target }: Offer) {
 }
 
 const BODY_LIMIT = 8_192;
+/** The longest path that a checkout can hold. */
+const RAW_PATH_LIMIT = 4_096;
 /** The log of a whole job, and the texts of every thread of a round. */
 const MAX_BYTES = 64 << 20;
 const MAX_COMMENTS = 50;
 const MAX_OTHER_JOBS = 3;
 const PATH = /^(?!.*\.\.)[A-Za-z0-9._/-]{1,256}$/;
 
-const OF_PULL =
-  "pullRequest { number state labels(first: 64) { nodes { name } pageInfo { hasNextPage } } repository { nameWithOwner } }";
-const COMMENT = "author { login } body createdAt";
-const QUERY = `query JigRound($ids: [ID!]!) { nodes(ids: $ids) { id
-  ... on PullRequestReviewThread { ${OF_PULL} path line comments(first: 100) { nodes { ${COMMENT} } } }
-  ... on PullRequestReview { ${OF_PULL} ${COMMENT} } } }`;
-
 const object = (value: unknown): Json =>
   typeof value === "object" && value !== null ? (value as Json) : {};
 const list = (value: unknown): readonly Json[] =>
   Array.isArray(value) ? value.map(object) : [];
 
-function comment({ author, body, createdAt }: Json): Comment {
-  const written = typeof body === "string" ? body.trim() : "";
-  return {
-    author: clip(String(object(author).login ?? "ghost"), 128) || "ghost",
-    body: clip(written, BODY_LIMIT, CUT) || "(no text)",
-    createdAtMs: Temporal.Instant.from(String(createdAt)).epochMilliseconds,
-  };
+/** Keep the excerpt bounded while including early and late failures. */
+function sampleJobs(jobs: readonly Json[]): readonly Json[] {
+  if (jobs.length <= MAX_OTHER_JOBS) return jobs;
+  const stride = (jobs.length - 1) / (MAX_OTHER_JOBS - 1);
+  return Array.from({ length: MAX_OTHER_JOBS }, (_, index) =>
+    jobs.at(Math.round(index * stride)),
+  ).filter((job) => job !== undefined);
+}
+
+function comment(node: Json): Comment[] {
+  const { author, body, createdAt } = node;
+  return snapshotComment(
+    String(object(author).login ?? "") || "ghost",
+    typeof body === "string" ? body : "",
+    Temporal.Instant.from(String(createdAt)).epochMilliseconds,
+    githubAuthorTrust(node),
+  );
+}
+
+/** The severe findings that the reviewer recorded in a comment that no reader of
+ * the page sees, each as the record has it. The Hub counts them, so the worker
+ * needs their words. */
+function recordedFindings(body: string): readonly string[] {
+  try {
+    return decodeUnfencedBacklog(body)
+      .filter(({ severity }) => /^(?:blocker|high)$/i.test(severity))
+      .map(
+        ({ path, line, severity, comment: said }) =>
+          `${JSON.stringify({ path, line, severity, comment: said })}\n`,
+      );
+  } catch (error) {
+    dropped(error, "the text a reader sees is still the round's evidence");
+    return [];
+  }
+}
+
+/** A text in pieces that each fit one comment of the snapshot, with every line
+ * that fits one whole. GitHub's limit on a comment keeps them well below the
+ * most comments a thread may have. */
+function pieces(text: string): readonly string[] {
+  const parts: string[] = [];
+  let part = "";
+  const chunks = text
+    .split(/(?<=\n)/)
+    .flatMap((line) =>
+      line.trimEnd().length <= BODY_LIMIT
+        ? line
+        : (line.match(/[\s\S]{1,4000}/gu) ?? []),
+    );
+  for (const chunk of chunks) {
+    if (part && part.length + chunk.length > BODY_LIMIT) {
+      parts.push(part);
+      part = "";
+    }
+    part += chunk;
+  }
+  return [...parts, part];
+}
+
+/** The text that a reader of the page sees. A comment without an end hides
+ * all that follows it, up to the next one. */
+function withoutComments(text: string): string {
+  const [first = "", ...hidden] = text.split("<!--");
+  const seen = hidden.map((part) => {
+    const end = part.indexOf("-->");
+    return end === -1 ? "" : part.slice(end + 3);
+  });
+  return [first, ...seen].join("");
+}
+
+/** A summary whole, in as many comments as it needs, and nothing but its
+ * author's words. The hidden comments stay out, except the severe findings they
+ * record, which come first. */
+function summaryParts(node: Json): Comment[] {
+  const written = typeof node.body === "string" ? node.body : "";
+  const text = [
+    ...recordedFindings(written),
+    withoutComments(written).trim(),
+  ].join("");
+  return pieces(text).flatMap((body) => comment({ ...node, body }));
 }
 
 function pullLabelNames(raw: unknown): readonly string[] {
@@ -106,6 +179,13 @@ function checkGraphqlPull(pull: Json, holdLabels: readonly string[]) {
     throw new ToolFailed("The pull request has too many labels to check holds");
 }
 
+/** A path in another form than a snapshot's `path`, whole or not at all: a part
+ * of one would name another file. */
+const rawPathOf = (path: unknown): Pick<Thread, "rawPath"> =>
+  typeof path === "string" && path && path.length <= RAW_PATH_LIMIT
+    ? { rawPath: path.toWellFormed() }
+    : {};
+
 /** A thread as the hub counted it: a comment that came later is for the next
  * round. */
 function threadOf(
@@ -124,25 +204,22 @@ function threadOf(
     throw new ProgramFailed("A thread of the round is not on the pull request");
   checkGraphqlPull(pull, holdLabels);
   const { path, line, comments } = node;
-  const written = comments ? list(object(comments).nodes) : [node];
-  const kept = written
-    .slice(0, threadRevision)
-    .map(comment)
-    .slice(-MAX_COMMENTS);
+  const kept = comments
+    ? list(object(comments).nodes)
+        .slice(0, threadRevision)
+        .flatMap(comment)
+        .slice(-MAX_COMMENTS)
+    : summaryParts(node);
   const isPath = typeof path === "string" && PATH.test(path);
   return {
     threadId,
     threadRevision,
     ...(isPath ? { path } : {}),
+    ...(isPath ? {} : rawPathOf(path)),
+    ...(comments ? {} : { isSummary: true as const }),
     ...(typeof line === "number" ? { line } : {}),
     resolved: false,
-    comments:
-      typeof path === "string" && !isPath
-        ? kept.map((one) => ({
-            ...one,
-            body: clip(`[On the file ${path}]\n${one.body}`, BODY_LIMIT, CUT),
-          }))
-        : kept,
+    comments: kept,
   };
 }
 
@@ -160,17 +237,16 @@ export function roundReader(
   limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
   holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
 ) {
-  const api = (...args: string[]) =>
-    runTool(gh, ["api", ...args], { ...limits, maxBytes: MAX_BYTES });
+  const call = (name: GhCallName, values: GhCallValues) =>
+    runGh(gh, ghCall(name, values), { ...limits, maxBytes: MAX_BYTES });
 
   /** One GitHub read for rounds that fetch no review threads (`ci.repair` and
    * `conflict.resolve`), refusing closed or held pull requests before launch. */
   async function checkPullState(target: PullTarget) {
-    const printed = await api(
-      "--method",
-      "GET",
-      `repos/${repo}/pulls/${target.prNumber}`,
-    );
+    const printed = await call("roundPullRead", {
+      repo,
+      pr: String(target.prNumber),
+    });
     let raw: unknown;
     try {
       raw = JSON.parse(printed);
@@ -190,8 +266,9 @@ export function roundReader(
 
   async function threadsOf(asked: readonly Thread[], target: PullTarget) {
     if (!asked.length) return [];
-    const ids = asked.flatMap(({ threadId }) => ["-f", `ids[]=${threadId}`]);
-    const printed = await api("graphql", "-f", `query=${QUERY}`, ...ids);
+    const printed = await call("roundThreadsRead", {
+      thread: asked.map(({ threadId }) => threadId),
+    });
     const { data } = object(JSON.parse(printed));
     const nodes = list(object(data).nodes);
     return asked.map((thread) =>
@@ -206,9 +283,12 @@ export function roundReader(
   }
 
   /** Undefined when GitHub or gh does not give it. */
-  async function given(...args: string[]): Promise<string | undefined> {
+  async function given(
+    name: GhCallName,
+    values: GhCallValues,
+  ): Promise<string | undefined> {
     try {
-      return await api(...args);
+      return await call(name, values);
     } catch (error) {
       if (!(error instanceof ProgramFailed) || limits.signal.aborted)
         throw error;
@@ -218,10 +298,19 @@ export function roundReader(
 
   /** A job's log has colors, which gh prints only when it is told to. A gh
    * that is too old to be told prints them anyway. */
-  async function jobLog(id: string): Promise<string> {
-    const path = `repos/${repo}/actions/jobs/${id}/logs`;
-    const log = await given("--allow-escape-sequences", path);
-    return log ?? (await given(path)) ?? "";
+  async function jobLog(id: string): Promise<string | undefined> {
+    const log = await given("roundJobLogWithEscape", { repo, job: id });
+    return log ?? (await given("roundJobLog", { repo, job: id }));
+  }
+
+  async function attemptJobs(run: number, attempt: number) {
+    const values = { repo, run: String(run), attempt: String(attempt) };
+    const pages = await given("roundAttemptJobsPaged", values);
+    if (pages !== undefined)
+      return list(JSON.parse(pages)).flatMap((page) => list(page.jobs));
+    // Keep diagnostics from the first page even when later pages are unavailable.
+    const first = await given("roundAttemptJobsFirstPage", values);
+    return list(first && object(JSON.parse(first)).jobs);
   }
 
   /** The log of a job, and of the jobs that failed in the same run: a required
@@ -233,21 +322,19 @@ export function roundReader(
     asked: ReadonlySet<string>,
   ): Promise<JobLog[]> {
     const own = await jobLog(id);
-    const printed = await given(`repos/${repo}/actions/jobs/${id}`);
+    const printed = await given("roundJobRead", { repo, job: id });
     const job = object(printed && JSON.parse(printed));
     // Somebody may have run the failed jobs again since.
     const { run_id: run, run_attempt: tried } = job;
     const jobs =
-      typeof run === "number" &&
-      typeof tried === "number" &&
-      (await given(
-        `repos/${repo}/actions/runs/${run}/attempts/${tried}/jobs?per_page=100`,
-      ));
-    const others = list(jobs && object(JSON.parse(jobs)).jobs)
-      .filter(
+      typeof run === "number" && typeof tried === "number"
+        ? await attemptJobs(run, tried)
+        : [];
+    const others = sampleJobs(
+      jobs.filter(
         (one) => one.conclusion === "failure" && !asked.has(String(one.id)),
-      )
-      .slice(0, MAX_OTHER_JOBS);
+      ),
+    );
     const logs: JobLog[] = [
       {
         log: own,
@@ -274,7 +361,7 @@ export function roundReader(
     if (provider === "github-actions")
       return logExcerpt(await runLogs(runId, checkName, asked));
     const { output } = object(
-      JSON.parse(await api(`repos/${repo}/check-runs/${runId}`)),
+      JSON.parse(await call("roundCheckRunRead", { repo, check: runId })),
     );
     const { title, summary, text } = object(output);
     return logExcerpt([
@@ -329,7 +416,7 @@ export function roundReader(
 export function readRoundEvidence(
   config: Pick<HostConfig, "gh">,
   repo: string,
-  world: () => Promise<World>,
+  world: (signal: AbortSignal) => Promise<World>,
   target: PullTarget,
   withHolds: <T>(
     repo: string,
@@ -355,8 +442,9 @@ export function readRoundEvidence(
             const read = roundReader(config, repo, remaining, holdLabels);
             for (let attempt = 1; !found; attempt += 1)
               try {
-                found = await read(await world(), target);
+                found = await read(await world(remaining.signal), target);
               } catch (error) {
+                if (hubUnreachable(error)) throw error;
                 if (error instanceof IssueIneligible) throw error;
                 if (remaining.signal.aborted || attempt === tries)
                   throw new ProgramFailed(

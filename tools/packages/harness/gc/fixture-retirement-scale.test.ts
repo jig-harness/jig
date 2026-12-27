@@ -4,6 +4,7 @@ import {
   linkSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -15,6 +16,8 @@ import {
   ownIdentity,
 } from "../../../../plugin/shared/liveness.ts";
 import { currentIso } from "../../../../plugin/shared/time.ts";
+import { scratchKind } from "../../../../packages/harness/src/gc/kinds/scratch.ts";
+import { runCollection } from "../../../../packages/harness/src/gc/runner.ts";
 
 // The store stays well past the bound, so two bounded pages cannot drain it,
 // and the bound differs from the built-in limit, so the child proves it read
@@ -26,7 +29,7 @@ const PAGE_SIZE = (INITIAL - BOUND) / 2;
 const RUN_DEADLINE_MS = 25_000;
 
 /** Standalone v1 folders model a legacy store with no sidecar or cursor. */
-function populate(base: string, store: string): void {
+function populate(base: string, store: string, total = INITIAL): void {
   mkdirSync(store);
   const root = join(base, "removed");
   const scope = `scope-${createHash("sha256").update(root).digest("hex")}.json`;
@@ -45,13 +48,10 @@ function populate(base: string, store: string): void {
     parent: null,
     identity,
   });
-  for (let i = 0; i < INITIAL; i++) {
+  for (let i = 0; i < total; i++) {
     // The order of names does not follow insertion order. Replicate the
     // files across hard-link families to stay under filesystem link limits.
-    const registry = join(
-      store,
-      String((i * 65537) % INITIAL).padStart(6, "0"),
-    );
+    const registry = join(store, String((i * 65537) % total).padStart(6, "0"));
     const nodes = join(registry, "nodes");
     mkdirSync(registry);
     mkdirSync(nodes);
@@ -98,6 +98,29 @@ test("successive collections drain a large legacy registry in bounded pages", as
   // The backstop for the setup and two bounded runs, not an assertion: the
   // runs' own deadline is what the test holds them to.
 }, 180_000);
+
+test("one collection with its own bounds retires more than a day of test runs adds", async () => {
+  const base = mkdtempSync(join(tmpdir(), "gc-retire-day-"));
+  try {
+    const store = join(base, "registrations");
+    populate(base, store, 12_000);
+    const kind = scratchKind(
+      base,
+      [join(base, "scratch-")],
+      "fixture declaration",
+      0,
+      store,
+    );
+    const { receipt } = await runCollection([kind], {
+      collect: true,
+      receiptRoot: join(base, "receipts"),
+    });
+    expect(receipt.exitStatus).toBe(0);
+    expect(readdirSync(store)).toEqual([]);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+}, 120_000);
 
 async function runScale(base: string, store: string) {
   const index = import.meta.resolve(

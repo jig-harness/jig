@@ -227,6 +227,22 @@ describe("a pass's cost", () => {
     ).toMatchObject({ ok: true, value: { model: "a" } });
   });
 
+  test("a Claude Code transcript with no requests makes its launch's usage unavailable", () => {
+    const whole = fixture("claude-code-transcript-usage.jsonl");
+    const none = JSON.stringify({ type: "user", message: { content: "Hi" } });
+    expect(claudeCode.usageBySource?.([whole, none])).toMatchObject({
+      ok: false,
+      failure: { code: "not-supplied" },
+    });
+    expect(claudeCode.usageBySource?.([whole, whole])).toMatchObject({
+      ok: true,
+      value: {
+        usage: { inputTokens: 400_000, outputTokens: 40_000 },
+        shares: [440_000, 0],
+      },
+    });
+  });
+
   test("a Codex rollout with no total makes its launch's usage unavailable", () => {
     const whole = fixture("codex-rollout-usage.jsonl");
     const none = JSON.stringify({ type: "session_meta", payload: {} });
@@ -642,11 +658,17 @@ describe("the day's spend", () => {
     expect(next.passes).toBe(0);
   });
 
-  test("a reservation still running after the retention window keeps holding its room", () => {
+  test("a procedure reservation still running after the retention window keeps holding its room", () => {
     const path = store();
     const first = parseMs("2026-11-01T10:00:00Z");
     reservePass(
-      { ...reservation, launch: "old", reservedMicros: 3_000_000, at: first },
+      {
+        ...reservation,
+        stage: "procedure",
+        launch: "old",
+        reservedMicros: 3_000_000,
+        at: first,
+      },
       path,
     );
     const later = parseMs("2026-11-12T10:00:00Z");
@@ -662,6 +684,42 @@ describe("the day's spend", () => {
         path,
       ),
     ).toBe(false);
+  });
+
+  test("a capped admission prunes old dispatcher reservations before checking room", () => {
+    const path = store();
+    const earlier = parseMs("2026-11-01T10:00:00Z");
+    const today = parseMs("2026-11-12T10:00:00Z");
+    for (const [launch, stage, at] of [
+      ["orphan", "Rearm", earlier],
+      ["procedure", "procedure", earlier],
+      ["recent", "Followup", today - 86_400_000],
+    ] as const) {
+      expect(
+        reservePass(
+          { ...reservation, launch, stage, reservedMicros: 2_000_000, at },
+          path,
+        ),
+      ).toBe(true);
+    }
+    expect(
+      reservePass(
+        {
+          ...reservation,
+          launch: "new",
+          stage: "procedure",
+          at: today,
+          reservedMicros: 1_000_000,
+          capMicros: 5_000_000,
+        },
+        path,
+      ),
+    ).toBe(true);
+    expect(launchPass("orphan", path)).toBeNull();
+    expect(daySpend(ACCOUNT, "2026-11-12", path)).toMatchObject({
+      runningMicros: 5_000_000,
+      passes: 0,
+    });
   });
 
   test("a capped reservation is refused when the day's room, read as it is written, does not cover it", () => {

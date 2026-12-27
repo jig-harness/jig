@@ -3,7 +3,7 @@
  * Shared fixtures and probes live in drive-pr-harness.ts.
  */
 
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 
 import {
   existsSync,
@@ -41,6 +41,15 @@ import { readState, writeState } from "./state-rows.ts";
 import { CONTEXT_PATTERN } from "../../../packages/harness/src/skills/drive-pr/lib/context-ignore.ts";
 
 useDrivePrSuite();
+
+// These cases run finish-round.ts against real git and the stub gh. Measured
+// on an idle machine, the slowest case takes about 2 s apart from the two
+// listing-stop cases that deliberately wait out a 12 s or 5 s deadline and
+// declare 60 s each; a shared runner starved of CPU can take these past the
+// suite's 30s per-test default. This is the end-to-end budget the suite's
+// other driver cases declare.
+setDefaultTimeout(120_000);
+
 describe("finish-round.ts", () => {
   const findingsFinishRoundFixtures = createFindingsFinishRoundFixtures();
   const {
@@ -319,7 +328,7 @@ describe("finish-round.ts", () => {
       { cwd: repo.dir, env: gitCleanEnv(), stdout: "pipe", stderr: "pipe" },
     );
     const r = await finishRound({ repo });
-    expectSpawnExit(r, 3);
+    expectSpawnExit(r, 3, "sequencer refusal");
     expect(r.report.state).toBe("REFUSED_UNCLEAN");
     expect(String(r.report.reason)).toContain("sequencer/todo");
     expect(String(r.report.reason)).toContain("git cherry-pick --continue");
@@ -452,7 +461,7 @@ describe("finish-round.ts", () => {
       "push-fails",
       "push-resolves-conflict",
     ]);
-    expectSpawnExit(failed, 1);
+    expectSpawnExit(failed, 1, "conflicting PR resolution");
     expect(failed.report.state).toBe("PUSH_FAILED");
     expect(failed.stderr).toContain("conflicts with its base");
     // No hold was taken for the push, so a failed one has none to roll back.
@@ -463,7 +472,7 @@ describe("finish-round.ts", () => {
       fixtureDir: failed.fixtureDir,
       stateDir: failed.stateDir,
     });
-    expectSpawnExit(r, 0);
+    expectSpawnExit(r, 0, "conflicting PR resolution retry");
     expect(r.pushed).not.toBe("");
     const timeline = JSON.parse(
       readFileSync(join(r.fixtureDir, "timeline.json"), "utf8"),
@@ -498,7 +507,7 @@ describe("finish-round.ts", () => {
       fixture: { threads: [], checkRunsHang: true },
       env: { GH_CALL_TIMEOUT: "3" },
     });
-    expectSpawnExit(r, 25);
+    expectSpawnExit(r, 25, "check-runs listing stop");
     expect(r.report.state).toBe("CHECK_RUNS_UNREADABLE");
     expect(r.report).toHaveProperty("listingPagesRead");
     expect(r.pushed).toBe("");
@@ -522,7 +531,7 @@ describe("finish-round.ts", () => {
           JIG_GH_CACHE_DIR: cacheDir,
         },
       });
-      expectSpawnExit(r, 25);
+      expectSpawnExit(r, 25, "check-runs listing stop page count");
       expect(r.report.state).toBe("CHECK_RUNS_UNREADABLE");
       expect(r.report.listingPagesRead).toBe(1);
       expect(r.pushed).toBe("");
@@ -551,7 +560,7 @@ describe("finish-round.ts", () => {
         writeFileSync(runsPath, JSON.stringify(runs));
       },
     });
-    expectSpawnExit(r, 0);
+    expectSpawnExit(r, 0, "conflicting PR push");
     expect(r.pushed).not.toBe("");
     expect(r.stderr).toContain("conflicts with its base");
     expect(

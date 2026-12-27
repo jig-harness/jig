@@ -121,7 +121,7 @@ handoff is described in
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `plan_epic.ops_check_command` | none | Checks that an operator's step after a merge is complete, for a child waiting on one. Runs without a shell, gets the child's key as its one argument, is stopped after 60 seconds, and prints one JSON line `{"complete": true, "evidence": "..."}`. Only `complete: true` with evidence lets the planner propose closing such a child; without the command it never closes one |
+| `plan_epic.ops_check_command` | none | Checks that an operator's step after a merge is complete, for a child waiting on one. Runs without a shell, gets the child's key as its one argument, is stopped after 60 seconds, and prints one JSON line `{"complete": true, "evidence": "..."}`. Only `complete: true` with evidence lets the planner propose closing such a child; without the command it never closes one. For a merged issue, the post-merge close asks it only when the issue's own label, operator checklist or an unread label or description shows a step is owed; an issue that owes none closes without asking, and an answer short of complete with evidence keeps it open |
 | `plan_epic.max_plan_age_days` | 30 | Age after which `lint` calls a plan old |
 | `plan_epic.scope.candidates` | `propose` | `propose` accepts a `moves` entry for a child the scope does not need; `report` only lists candidates |
 | `plan_epic.scope.destination` | `follow_up_epic` | Where a moved child goes: a follow-up epic, or `backlog` with no parent |

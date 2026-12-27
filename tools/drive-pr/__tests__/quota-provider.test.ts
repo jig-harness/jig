@@ -40,16 +40,21 @@ const CLAUDE = resolve(
   import.meta.dir,
   "../../../packages/harness/src/skills/drive-pr/lib/quota/claude.ts",
 );
+const QUOTA = resolve(
+  import.meta.dir,
+  "../../../packages/harness/src/skills/drive-pr/lib/quota/index.ts",
+);
 const SEEN = parseMs("2026-11-29T09:00:05.000Z");
 /** The session every fixture record carries, the id an exact resume binds to. */
 const SESSION = "0b6d8f2e-1c3a-4e5f-9a7b-2d4c6e8f0a1b";
 
-/** A work line carrying no timestamp field, as a torn or foreign-shaped record could. */
-function workLineWithoutTimestamp(): string {
+/** A model turn, optionally missing its timestamp as a torn record could. */
+function workLine(timestamp?: string): string {
   return JSON.stringify({
     type: "assistant",
     cwd: "/work/tree",
     sessionId: SESSION,
+    timestamp,
     message: {
       role: "assistant",
       content: [{ type: "text", text: "A turn." }],
@@ -68,30 +73,45 @@ function record(name: string): Record<string, unknown> {
   return JSON.parse(lines.at(-1) as string) as Record<string, unknown>;
 }
 
-/** What the Claude reader finds in a transcript this test writes, run in a child with `env`, correlated to the exact session `correlation` names when it names one. */
+/** What the Claude reader finds in a transcript this test writes, run in a child with `env`. */
 function detectWritten(
   content: string,
   env: Record<string, string>,
-  correlation?: string,
+  resume?: {
+    since: string;
+    priorContent?: string;
+  },
 ): unknown {
   const root = mkdtempSync(join(tmpdir(), "quota-provider-"));
   roots.push(root);
   const project = join(root, "projects", "work-tree");
   mkdirSync(project, { recursive: true });
   const file = join(project, "0b6d8f2e-1c3a-4e5f-9a7b-2d4c6e8f0a1b.jsonl");
-  writeFileSync(file, content);
   const written = (SEEN + 1_000) / 1_000;
-  utimesSync(file, written, written);
+  if (resume === undefined || resume.priorContent !== undefined) {
+    writeFileSync(file, resume?.priorContent ?? content);
+    utimesSync(file, written, written);
+  }
   const script = `
     import { claudeAdapter } from ${JSON.stringify(CLAUDE)};
+    import { snapshotQuotaSessions } from ${JSON.stringify(QUOTA)};
+    import { appendFileSync, utimesSync } from "node:fs";
+    const snapshot = ${resume === undefined ? "null" : "snapshotQuotaSessions()"};
+    if (snapshot !== null) {
+      const path = ${JSON.stringify(file)};
+      appendFileSync(path, ${JSON.stringify(resume === undefined ? "" : content)});
+      utimesSync(path, ${written}, ${written});
+    }
     const block = claudeAdapter.detect({
       cwd: "/work/tree",
-      since: Temporal.Instant.from("2026-11-29T09:00:00Z"),
+      since: Temporal.Instant.from(${JSON.stringify(resume?.since ?? "2026-11-29T09:00:00Z")}),
       now: Temporal.Instant.from("2026-11-29T09:01:00Z"),
       ${
-        correlation === undefined
+        resume === undefined
           ? ""
-          : `correlation: { vendor: "claude", sessionId: ${JSON.stringify(correlation)} },`
+          : `correlation: claudeAdapter.prepareSpawn(["claude", "--resume", ${JSON.stringify(SESSION)}], {})?.correlation,
+             preexistingSessions: snapshot.files,
+             preexistingTranscripts: snapshot.transcripts,`
       }
     });
     console.log(JSON.stringify(block === null ? null : { ...block, resetAt: block.resetAt?.toString() ?? null, observedAt: block.observedAt.toString() }));
@@ -118,16 +138,8 @@ function detectWritten(
 }
 
 /** What the Claude reader finds in `fixture`, run in a child with `env`. */
-function detect(
-  fixture: string,
-  env: Record<string, string>,
-  correlation?: string,
-): unknown {
-  return detectWritten(
-    readFileSync(join(FIXTURES, fixture), "utf8"),
-    env,
-    correlation,
-  );
+function detect(fixture: string, env: Record<string, string>): unknown {
+  return detectWritten(readFileSync(join(FIXTURES, fixture), "utf8"), env);
 }
 
 const PROVIDER = { JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab" };
@@ -225,8 +237,103 @@ describe("on a subscription account", () => {
     // this pass met before its own first turn still parks, because those
     // turns are not this pass's work.
     expect(
-      detect("claude-code-transcript-sign-in-resumed.jsonl", {}, SESSION),
+      detectWritten(
+        `${JSON.stringify(record("claude-code-transcript-sign-in-resumed.jsonl"))}\n`,
+        {},
+        {
+          since: "2026-11-29T09:00:00Z",
+          priorContent: `${workLine("2026-11-29T08:59:59Z")}\n`,
+        },
+      ),
     ).toMatchObject({ window: "unauthorized", atStartup: true });
+  });
+
+  test("a resumed session ignores a refusal recorded earlier in the spawn second", () => {
+    const refusal = {
+      ...record("claude-code-transcript-sign-in.jsonl"),
+      timestamp: "2026-11-29T09:00:00.100Z",
+    };
+    expect(
+      detectWritten(
+        "",
+        {},
+        {
+          since: "2026-11-29T09:00:00.500Z",
+          priorContent: `${JSON.stringify(refusal)}\n`,
+        },
+      ),
+    ).toBeNull();
+  });
+
+  test.each([
+    // Written before the spawn, precisely stamped.
+    "2026-11-29T09:00:00.100Z",
+    // Rounded to the same millisecond as the spawn.
+    "2026-11-29T09:00:00.500Z",
+    // Stamped with only the spawn second: either side of the spawn.
+    "2026-11-29T09:00:00Z",
+  ])(
+    "a refusal appended after the snapshot and stamped %s, before the spawn, is ignored",
+    (timestamp) => {
+      const refusal = {
+        ...record("claude-code-transcript-sign-in.jsonl"),
+        timestamp,
+      };
+      expect(
+        detectWritten(
+          `${JSON.stringify(refusal)}\n`,
+          {},
+          {
+            since: "2026-11-29T09:00:00.500Z",
+            priorContent: "\n",
+          },
+        ),
+      ).toBeNull();
+    },
+  );
+
+  test("a refusal from a resumed transcript first seen after the snapshot must still postdate spawn", () => {
+    const refusal = record("claude-code-transcript-sign-in.jsonl");
+    expect(
+      detectWritten(
+        `${JSON.stringify({ ...refusal, timestamp: "2026-11-29T09:00:00.100Z" })}\n`,
+        {},
+        { since: "2026-11-29T09:00:00.500Z" },
+      ),
+    ).toBeNull();
+  });
+
+  test("a resumed session's work earlier in the spawn second leaves startup open", () => {
+    const refusal = {
+      ...record("claude-code-transcript-sign-in.jsonl"),
+      timestamp: "2026-11-29T09:00:00.600Z",
+    };
+    expect(
+      detectWritten(
+        `${JSON.stringify(refusal)}\n`,
+        {},
+        {
+          since: "2026-11-29T09:00:00.500Z",
+          priorContent: `${workLine("2026-11-29T09:00:00Z")}\n`,
+        },
+      ),
+    ).toMatchObject({ window: "unauthorized", atStartup: true });
+  });
+
+  test("a model turn appended by the resumed pass in the same second ends startup", () => {
+    const refusal = JSON.stringify(
+      record("claude-code-transcript-sign-in.jsonl"),
+    );
+    expect(
+      detectWritten(
+        `${workLine("2026-11-29T09:00:00Z")}\n${refusal}\n`,
+        {},
+        {
+          since: "2026-11-29T09:00:00.500Z",
+          priorContent: `${workLine("2026-11-29T08:59:59Z")}\n`,
+        },
+      ),
+    ).toBeNull();
   });
 
   test("a transcript whose beginning the bounded tail omitted reads as after the startup", () => {
@@ -263,10 +370,8 @@ describe("on a subscription account", () => {
   });
 
   test("a work line whose timestamp cannot be read counts as work, never as the startup", () => {
-    expect(workLineOfThisPass(workLineWithoutTimestamp(), 0)).toBe(true);
-    expect(
-      workLineOfThisPass(workLineWithoutTimestamp(), Number.MAX_SAFE_INTEGER),
-    ).toBe(true);
+    expect(workLineOfThisPass(workLine(), 0)).toBe(true);
+    expect(workLineOfThisPass(workLine(), Number.MAX_SAFE_INTEGER)).toBe(true);
   });
 });
 
@@ -289,6 +394,29 @@ test("a provider's refused credential parks only before the pass's first model t
     detect("claude-code-transcript-sign-in-recovered.jsonl", PROVIDER),
   ).toBeNull();
 });
+
+test.each([
+  { env: {}, window: "unknown" },
+  { env: PROVIDER, window: "rate-limited" },
+])(
+  "a recovered sign-in leaves an earlier $window usage wall",
+  ({ env, window }) => {
+    const usageWall = {
+      ...record("claude-code-transcript-429.jsonl"),
+      timestamp: "2026-11-29T09:00:02Z",
+    };
+    const recovered = readFileSync(
+      join(FIXTURES, "claude-code-transcript-sign-in-recovered.jsonl"),
+      "utf8",
+    );
+    expect(
+      detectWritten(`${JSON.stringify(usageWall)}\n${recovered}`, env),
+    ).toMatchObject({
+      window,
+      observedAt: "2026-11-29T09:00:02Z",
+    });
+  },
+);
 
 describe("a refused sign-in", () => {
   const signIn = record("claude-code-transcript-sign-in.jsonl");

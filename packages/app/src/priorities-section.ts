@@ -9,6 +9,7 @@ import { h, link, paint } from "./dom.ts";
 import { reported } from "./health-model.ts";
 import { type Fact, facts } from "./host-card.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
+import { laneName } from "./priority-words.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
 import { recordId } from "./record-presentation.ts";
 import { relayHref } from "./routes.ts";
@@ -17,13 +18,6 @@ const readMs = 30_000;
 const unservedMs = 20 * readMs;
 
 type Rows = NonNullable<LiveState["view"]>["rows"];
-
-const lanes: Record<PrioritiesObjective["lane"], string> = {
-  core: "Core",
-  tactical: "Tactical",
-  peripheral: "Peripheral",
-  "bug-other": "Other bugs",
-};
 
 const day = new Intl.DateTimeFormat("en-US", {
   month: "short",
@@ -62,7 +56,7 @@ function objectiveRow(objective: PrioritiesObjective, rows: Rows): HTMLElement {
         h(
           "small",
           "muted",
-          `${lanes[lane]} · ${sharePercent}% of the lane over all repositories`,
+          `${laneName[lane]} · ${sharePercent}% of the lane over all repositories`,
         ),
       ),
       h("span", "", `${reported(started)} started or offered`),
@@ -104,7 +98,7 @@ function card(
   const counted: Fact[] = [
     ...status.lanes.map(
       ({ lane, sharePercent, started }): Fact => [
-        `${lanes[lane]}, ${sharePercent}% of the starts in lanes`,
+        `${laneName[lane]}, ${sharePercent}% of the starts in lanes`,
         `${reported(started)} started or offered`,
       ],
     ),

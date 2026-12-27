@@ -7,13 +7,17 @@
  * (`bun --cwd <tree> …`).
  *
  * Usage:
- *   arm-drive.ts <PR> [--mode auto|tab|background|print] [--pass-model M]
+ *   arm-drive.ts <PR> [--mode auto|tab|background|print] [--detach] [--local] [--pass-model M]
  *                [--pass-args "WORDS"] [--max-rounds N] [--keep-draft]
  *                [--handoff-at V] [--rearm-budget] [--past-ceiling]
  *                [--targeted-checks | --no-targeted-checks]
  *
  *   --mode        overrides `do_item.arm_drive` (default `auto`) for this arm;
  *                 `print` where a human checkpoint withholds the drive
+ *   --detach      start a background drive in its own session. Dispatched
+ *                 passes keep their existing handoff when no tab opens.
+ *   --local       arm the level-1 loop for unmanaged work. The same preference
+ *                 selects the launch method. Background starts detached.
  *   --pass-model  the model each pass runs on, for this drive: a model id, a
  *                 Claude Code alias or a routing tier; default
  *                 `drive.pass_model`, else `sonnet`. The model it resolves to
@@ -67,7 +71,9 @@
  * execution; `fallback` says why when `auto` meant a tab), `print` (emit
  * `command` only, for the `reason` given), `failed` (`reason` says why, and
  * `command` is still built where the tree is known).
- * `DRIVE_PR_ARM_CONFIRM_SEC` (default 45) bounds the wait for a tab's drive.
+ * With `--detach`, the background launch reports `armed`, `already-live`,
+ * `unconfirmed`, `finished` (exit 0 before confirmation) or `failed`.
+ * `DRIVE_PR_ARM_CONFIRM_SEC` (default 45) bounds the wait for a drive's claim.
  *
  * Exit codes: 0 decided (and, for a tab, opened); 1 `tab` could not be
  * honoured, or a setting (`drive.pass_args` and `drive.codex_pass_args`
@@ -88,6 +94,7 @@ import {
 } from "../../../../../plugin/shared/drive/cli.ts";
 import {
   arm,
+  armDetached,
   type ArmInputs,
   type ArmModel,
   type ArmReport,
@@ -95,10 +102,13 @@ import {
   failedReport,
   type LiveDrive,
   liveDriveIn,
-  sessionVendor,
   type TabDeps,
   tabTitle,
 } from "./lib/arm.ts";
+import { confirmSeconds } from "./lib/detached-drive.ts";
+import { launchLocalLoop } from "./lib/local/detach.ts";
+import { liveLocalLoop } from "./lib/state/local-loops.ts";
+import { resolveStateDir } from "./lib/state/store.ts";
 import { drives } from "./lib/driver/paths.ts";
 import type { HarnessName } from "../../../../../plugin/shared/agent-harness/index.ts";
 import {
@@ -116,11 +126,10 @@ import {
   reviewerEvidenceProblem,
 } from "../../../../../plugin/shared/drive/overlay.ts";
 import {
-  chosenPassArgs,
-  configuredCodexPassArgs,
+  harnessPassArgs,
+  sessionVendor,
   type PassArgs,
   PassArgsUsageError,
-  parsePassArgsFlag,
 } from "./lib/pass-args.ts";
 import {
   configuredCodexModel,
@@ -142,13 +151,16 @@ import {
   recordRunTab,
 } from "../../shared/orca-tabs.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
+import { dispatchedFrom } from "../../../../../plugin/shared/launched-session.ts";
 
 const USAGE =
-  'usage: arm-drive.ts <PR> [--mode auto|tab|background|print] [--pass-model M] [--pass-args "WORDS"] [--max-rounds N] [--keep-draft] [--handoff-at V] [--rearm-budget] [--past-ceiling] [--targeted-checks | --no-targeted-checks]';
+  'usage: arm-drive.ts <PR> [--mode auto|tab|background|print] [--detach] [--local] [--pass-model M] [--pass-args "WORDS"] [--max-rounds N] [--keep-draft] [--handoff-at V] [--rearm-budget] [--past-ceiling] [--targeted-checks | --no-targeted-checks]';
 
 interface Args {
   pr: string;
   mode: ArmDriveMode | undefined;
+  detach: boolean;
+  local: boolean;
   passModel: string | undefined;
   passArgs: string | undefined;
   forward: string[];
@@ -168,6 +180,8 @@ const DASHED_VALUES = new Set(["--pass-args"]);
 
 /** The flags of this command line, which a dashed value may not be mistaken for. */
 const SWITCHES = new Set([
+  "--detach",
+  "--local",
   "--keep-draft",
   "--rearm-budget",
   "--past-ceiling",
@@ -228,25 +242,54 @@ function refuseContradictoryChecks(forward: readonly string[]): void {
     );
 }
 
+const ARM_SWITCHES = new Map<string, "detach" | "local">([
+  ["--detach", "detach"],
+  ["--local", "local"],
+]);
+
 function parseArgs(argv: string[]): Args {
   const args: Args = {
     pr: "",
     mode: undefined,
+    detach: false,
+    local: false,
     passModel: undefined,
     passArgs: undefined,
     forward: [],
   };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i] as string;
+    const armSwitch = ARM_SWITCHES.get(flag);
     if (VALUE_FLAGS.has(flag)) takeValue(args, flag, value(argv, i++));
+    else if (armSwitch !== undefined) args[armSwitch] = true;
     else if (SWITCHES.has(flag)) args.forward.push(flag);
     else if (flag.startsWith("-") || args.pr !== "") fail(2, USAGE);
     else args.pr = flag;
   }
+  validateArmArgs(args);
+  return args;
+}
+
+function validateArmArgs(args: Args): void {
   refuseContradictoryChecks(args.forward);
+  if (args.local) refuseFullDriveFlags(args.forward);
   if (!isDigits(args.pr) || BigInt(args.pr).toString() !== args.pr)
     fail(2, "arm-drive.ts: the PR is a number without leading zeros", USAGE);
-  return args;
+}
+
+const FULL_DRIVE_ONLY = new Set([
+  "--keep-draft",
+  "--handoff-at",
+  "--rearm-budget",
+  "--past-ceiling",
+  "--targeted-checks",
+  "--no-targeted-checks",
+]);
+
+function refuseFullDriveFlags(forward: readonly string[]): void {
+  const fullOnly = forward.find((flag) => FULL_DRIVE_ONLY.has(flag));
+  if (fullOnly !== undefined)
+    fail(2, fullOnly + " requires the full drive", USAGE);
 }
 
 /** The working tree this runs in, where the drive runs; an error when there is none. */
@@ -304,11 +347,11 @@ async function readInputs(
   const vendor = sessionVendor(process.env) ?? defaultHarness().name;
   const armDrive = attempt(() => setting(args.mode));
   const model = attempt(() => passModel(args.passModel, vendor));
-  const passArgs = attempt(() => extraPassArgs(args.passArgs, vendor));
+  const passArgs = attempt(() => harnessPassArgs(args.passArgs, vendor));
   const codexBypass = attempt(
     () => harnessFor(vendor).capabilities.bypassOptIn && codexBypassSetting(),
   );
-  const evidence = readableReviewer();
+  const evidence = readableReviewer(args.local);
   const problems = [tree, armDrive, model, passArgs, codexBypass, evidence];
   const problem = problems.find((v) => v instanceof Error);
   if (
@@ -320,7 +363,7 @@ async function readInputs(
     !(codexBypass instanceof Error)
   )
     return {
-      request: { pr: args.pr, tree, forward: args.forward },
+      request: { pr: args.pr, tree, forward: args.forward, local: args.local },
       setting: armDrive,
       model,
       passArgs,
@@ -338,7 +381,12 @@ async function readInputs(
   );
   return {
     report: failedReport(
-      { pr, tree: tree instanceof Error ? null : tree, forward },
+      {
+        pr,
+        tree: tree instanceof Error ? null : tree,
+        forward,
+        local: args.local,
+      },
       armDrive instanceof Error ? null : armDrive,
       {
         model: model instanceof Error ? fallbackModel(vendor) : model,
@@ -362,7 +410,8 @@ async function readInputs(
  * reviewer whose evidence it cannot read waits in `AWAITING_REVIEWER` until
  * its timeout.
  */
-function readableReviewer(): true | Error {
+function readableReviewer(local: boolean): true | Error {
+  if (local) return true;
   const problem = attempt(reviewerEvidenceProblem);
   if (problem === null) return true;
   return problem instanceof Error
@@ -409,31 +458,6 @@ function passModel(flag: string | undefined, vendor: HarnessName): ArmModel {
       );
 }
 
-/**
- * The pass's extra arguments: Claude Code's from `--pass-args` or
- * `drive.pass_args`; a Codex pass's from `drive.codex_pass_args`, with
- * `--pass-args`'s words refused and its empty value taken as none.
- */
-function extraPassArgs(
-  flag: string | undefined,
-  vendor: HarnessName,
-): PassArgs {
-  if (vendor === "claude") return chosenPassArgs(flag);
-  if (harnessFor(vendor).capabilities.hostArgsAt === "never") {
-    if (flag !== undefined && parsePassArgsFlag(flag).length > 0)
-      throw new PassArgsUsageError(
-        `--pass-args applies to a Claude Code pass command; a ${harnessFor(vendor).label} pass takes no extra words`,
-      );
-    return { words: [], source: "none: the harness takes no extra pass words" };
-  }
-  if (flag === undefined) return configuredCodexPassArgs();
-  if (parsePassArgsFlag(flag).length > 0)
-    throw new PassArgsUsageError(
-      "--pass-args applies to a Claude Code pass command; a Codex pass takes the host's drive.codex_pass_args",
-    );
-  return { words: [], source: "--pass-args" };
-}
-
 /** The live drive on the PR, read from `drives.ts --json` in the tree. */
 async function liveDrive(
   request: ArmRequest,
@@ -452,12 +476,6 @@ async function liveDrive(
   }
 }
 
-function confirmSeconds(): number {
-  const raw = process.env.DRIVE_PR_ARM_CONFIRM_SEC ?? "";
-  const seconds = isDigits(raw) ? Number.parseInt(raw, 10) : 45;
-  return Number.isSafeInteger(seconds) ? Math.min(seconds, 3600) : 45;
-}
-
 /** The summary's word on the targeted local checks: nothing when the request asked nothing. */
 function targetedSummary(checks: ArmReport["targetedChecks"]): string {
   if (checks.asked === null) return "";
@@ -471,7 +489,7 @@ function targetedSummary(checks: ArmReport["targetedChecks"]): string {
 function answer({ report, exit }: { report: ArmReport; exit: number }): number {
   console.log(formatJson(report));
   console.error(
-    `arm-drive.ts: ${report.status}${report.way === null ? "" : ` (${report.way})`} — ${report.fallback ?? report.reason}; pass model ${report.model ?? "none named"} (${report.modelSource}); permission mode ${report.permissionMode}${targetedSummary(report.targetedChecks)}`,
+    `arm-drive.ts: ${report.status}${report.way === null ? "" : ` (${report.way})`} — ${report.reason}${report.fallback === null ? "" : `; ${report.fallback}`}; pass model ${report.model ?? "none named"} (${report.modelSource}); permission mode ${report.permissionMode}${targetedSummary(report.targetedChecks)}`,
   );
   return exit;
 }
@@ -507,20 +525,81 @@ async function recordTab(
   for (const line of closed) console.error(`arm-drive.ts: ${line}`);
 }
 
+/** Show a local lease only after its ledger admission. */
+function admittedLocalDrive(stateDir: string, pr: string): LiveDrive | null {
+  const held = liveLocalLoop(stateDir, pr);
+  if (held?.admitted !== true) return null;
+  return {
+    pid: held.lease.pid,
+    worktree: held.lease.worktree,
+    started: held.lease.startedAt,
+    log: null,
+    model: null,
+    permissionMode: null,
+    targetedChecks: null,
+    doctor: null,
+  };
+}
+
+async function armLocalDetached(
+  chosen: ArmReport,
+  request: ArmRequest,
+  stateDir: string,
+  confirmMs: number,
+): Promise<{ report: ArmReport; exit: number }> {
+  const { report, exit } = await launchLocalLoop({
+    pr: request.pr,
+    argv: chosen.argv,
+    cwd: request.tree,
+    stateDir,
+    confirmMs,
+  });
+  return {
+    report: {
+      ...chosen,
+      status: report.status,
+      reason: report.reason,
+      tail: report.tail,
+      ...(report.log === null ? {} : { launchOutput: report.log }),
+      drive: admittedLocalDrive(stateDir, request.pr),
+    },
+    exit,
+  };
+}
+
 export async function runArmDrive(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   const inputs = await readInputs(args);
   if ("report" in inputs) return answer(inputs);
+  let localState: Promise<string> | undefined;
+  const state = () => (localState ??= resolveStateDir());
   const deps: TabDeps = {
     orca: runOrca,
-    liveDrive,
+    liveDrive: async (req, timeout) =>
+      (args.local ? admittedLocalDrive(await state(), req.pr) : null) ??
+      liveDrive(req, timeout),
     now: currentMs,
     sleep: (ms) => sleep(ms / 1000),
     confirmMs: confirmSeconds() * 1000,
     pollMs: 1500,
     runTab: recordTab,
   };
-  return answer(await arm(inputs, deps));
+  const decided = await arm(inputs, deps);
+  if (decided.report.status !== "spawn") return answer(decided);
+  if (args.local)
+    return answer(
+      await armLocalDetached(
+        decided.report,
+        inputs.request,
+        await state(),
+        deps.confirmMs,
+      ),
+    );
+  return answer(
+    args.detach && dispatchedFrom() === null
+      ? await armDetached(decided.report, inputs.request, deps)
+      : decided,
+  );
 }
 
 if (import.meta.main) runMain("arm-drive.ts", runArmDrive);

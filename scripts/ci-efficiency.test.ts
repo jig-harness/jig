@@ -3,9 +3,9 @@
  * - gates.yml fetches Claude Code only on the checks leg and caches Bun's
  *   install directory across shards.
  * - nightly.yml runs Windows non-test checks once (not on every test shard),
- *   caches Bun's install directory, and skips root `bun install` in website.
- * - website.yml skips root `bun install` (website/ has no root node_modules
- *   dependencies).
+ *   and caches Bun's install directory.
+ * - website.yml and nightly.yml's website job install the root's packages too,
+ *   because the site's live dashboard is built from packages/app.
  * - lefthook.yml formats staged .tsx files at pre-commit alongside .ts/.json.
  */
 import { expect, test } from "bun:test";
@@ -54,13 +54,13 @@ const expectBunCacheBeforeInstall = (job: Job | undefined): void => {
   expect(cache).toBeLessThan(install);
 };
 
+const isRootBunInstall = (step: Step): boolean =>
+  typeof step.run === "string" &&
+  step.run.includes("bun install") &&
+  step["working-directory"] === undefined;
+
 const hasRootBunInstall = (job: Job | undefined): boolean =>
-  stepsOf(job).some(
-    (step) =>
-      typeof step.run === "string" &&
-      step.run.includes("bun install") &&
-      step["working-directory"] === undefined,
-  );
+  stepsOf(job).some(isRootBunInstall);
 
 test("gates.yml fetches Claude Code only on checks and caches Bun packages", () => {
   const wf = readYaml(".github/workflows/gates.yml") as {
@@ -79,7 +79,7 @@ test("gates.yml fetches Claude Code only on checks and caches Bun packages", () 
   expectBunCacheBeforeInstall(wf.jobs["procedures-suite"]);
 });
 
-test("nightly.yml runs Windows non-test checks once, caches Bun packages, and skips root install for website", () => {
+test("nightly.yml runs Windows non-test checks once and caches Bun packages", () => {
   const wf = readYaml(".github/workflows/nightly.yml") as {
     jobs: Record<string, Job>;
   };
@@ -102,14 +102,25 @@ test("nightly.yml runs Windows non-test checks once, caches Bun packages, and sk
   expectBunCacheBeforeInstall(wf.jobs["drive-pr-suite-windows"]);
   expectBunCacheBeforeInstall(wf.jobs["procedures-suite"]);
   expectBunCacheBeforeInstall(wf.jobs.website);
-  expect(hasRootBunInstall(wf.jobs.website)).toBe(false);
 });
 
-test("website.yml deploys without an unneeded root bun install", () => {
+test("nightly.yml's website job installs the root's packages and generates the protocol before its tests", () => {
+  const wf = readYaml(".github/workflows/nightly.yml") as {
+    jobs: Record<string, Job>;
+  };
+  expect(hasRootBunInstall(wf.jobs.website)).toBe(true);
+  const runs = stepsOf(wf.jobs.website).map((step) => String(step.run ?? ""));
+  const generated = runs.indexOf("bun run --cwd packages/protocol generate");
+  const rootInstall = stepsOf(wf.jobs.website).findIndex(isRootBunInstall);
+  expect(generated).toBeGreaterThan(rootInstall);
+  expect(generated).toBeLessThan(runs.indexOf("bun run test ./website/"));
+});
+
+test("website.yml installs the root's packages, which the live dashboard is built from", () => {
   const wf = readYaml(".github/workflows/website.yml") as {
     jobs: Record<string, Job>;
   };
-  expect(hasRootBunInstall(wf.jobs.deploy)).toBe(false);
+  expect(hasRootBunInstall(wf.jobs.deploy)).toBe(true);
 });
 
 test("lefthook.yml pre-commit biome hook formats .tsx files", () => {

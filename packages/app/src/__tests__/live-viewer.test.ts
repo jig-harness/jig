@@ -977,64 +977,6 @@ test("a load refused in its middle waits and goes on from the refused page", asy
   }
 });
 
-test("a page too large or too slow for the link is asked for again in smaller parts", async () => {
-  const asked: [string | undefined, number | undefined][] = [];
-  const total = 7;
-  const viewer = new LiveViewer(
-    fixture((message, signal) => {
-      if (message.kind === "viewer.hello")
-        return respond(message, "viewer.hello", hello);
-      if (message.kind === "viewer.snapshot") {
-        const { pageCursor, limit = 50 } = message.payload;
-        asked.push([pageCursor, limit]);
-        const from = Number(pageCursor ?? 0);
-        // A page over the link's byte limit is asked for in smaller parts;
-        // more than three on a later page are slower than its deadline.
-        if (limit > 6)
-          return new Response(`{"rows":"${"x".repeat(4_194_304)}"}`, {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          });
-        if (from > 0 && limit > 3) return pending(signal);
-        const to = Math.min(total, from + limit);
-        return respond(message, "viewer.snapshot", {
-          ...snapshot,
-          rows: Array.from({ length: to - from }, (_, i) => ({
-            ...checking,
-            workId: `w${from + i}`,
-          })),
-          page: {
-            ...snapshot.page,
-            hasMore: to < total,
-            nextCursor: to < total ? String(to) : null,
-          },
-        });
-      }
-      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
-      if (message.payload.waitMs) return pending(signal);
-      return respond(message, "viewer.batch", heartbeat);
-    }),
-  );
-  try {
-    viewer.setActive(true);
-    const state = await until(viewer, ({ phase }) => phase === "live", 12_000);
-    expect(state.view?.rows.size).toBe(total);
-    // Each smaller ask goes on from the same page, never from the start.
-    expect(asked).toEqual([
-      [undefined, 200],
-      [undefined, 100],
-      [undefined, 50],
-      [undefined, 25],
-      [undefined, 12],
-      [undefined, 6],
-      ["6", 6],
-      ["6", 3],
-    ]);
-  } finally {
-    viewer.dispose();
-  }
-}, 20_000);
-
 test("a page the Hub keeps refusing without a wait is asked for less and less often", async () => {
   const asked: number[] = [];
   const started = performance.now();

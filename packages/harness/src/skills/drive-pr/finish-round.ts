@@ -157,6 +157,7 @@ import { retryAttempts } from "../../../../../lib/retry/retry.ts";
  *      `listingPagesRead` is the number of pages read before it stopped
  *      (`null` when none was reported). Re-run once; a second such stop on
  *      the same head is a systematic read failure for a person
+ *  17  PUSH_HELD: a mailbox `hold-push` refused the push; the driver waits and re-runs
  *  11  another live SESSION in this working tree holds the drive lease
  *  13  another live WORKING TREE is driving this PR
  *
@@ -217,7 +218,7 @@ import {
   warnMissingUnheldCiRepair,
 } from "./lib/driver/ci-attempt-record.ts";
 import { holdParkReason, isUnheldOutcome } from "./lib/missing-required-run.ts";
-import { observedPush } from "./lib/push-failure.ts";
+import { observedPush, pushHeldOutcome } from "./lib/push-failure.ts";
 import {
   answerFindingBatch,
   type HeldRecord,
@@ -1369,6 +1370,8 @@ export async function main(): Promise<number> {
       `guarded-push.ts refused with exit ${pushRes.code} — another holder is driving this tree or PR`,
     );
   }
+  const held = pushHeldOutcome(pushRes.code, pr);
+  if (held) return done(held.code, held.state, held.reason);
   if (pushRes.code !== 0) {
     return done(1, "PUSH_FAILED", pushFailure());
   }

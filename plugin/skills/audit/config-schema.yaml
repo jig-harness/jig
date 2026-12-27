@@ -44,6 +44,9 @@
 #   read_by   the skills that read the field (CONFIGURATION.md's "Read by");
 #             `gc` names the collector (the harness's `jig gc`) and `evidence` the
 #             shared evidence record (`shared/evidence.ts`)
+#   retired_reader  the last release whose dispatcher read the field, for a
+#             field nothing reads now: `read_by` is then empty, and a file that
+#             sets the field gets a warning
 #   repository_only  true for a field that describes one repository: the user
 #             file refuses it (CONFIGURATION.md § Configuration layers)
 #   user_only  true for a field only the host may set, in its user file or one
@@ -244,6 +247,9 @@ null_refused:
   - pull_requests
   - pull_requests.publish
   - pull_requests.publish.protected_paths
+  - pull_requests.merge
+  - pull_requests.merge.method
+  - pull_requests.merge.protected_paths
   - plan_epic.scope.follow_up_type
 
 # Sections a skill refuses outright, with what to do instead.
@@ -559,6 +565,14 @@ fields:
     read_by: [dispatch]
     repository_only: true
     since: 0.326.0
+  dispatch.review_size:
+    type: map
+    nullable: true
+    keys: [max_lines, max_files]
+    values_type: { type: integer, min: 1 }
+    read_by: [dispatch]
+    repository_only: true
+    since: next
   dispatch.test_postgres.major:
     type: integer
     min: 10
@@ -777,6 +791,13 @@ fields:
   review.reviewer_check_pattern:
     type: regex
     read_by: [drive-pr, dispatch]
+  review.reviewer_silent_pulls:
+    type: integer
+    min: 2
+    max: 100
+    default: 3
+    read_by: [hub]
+    since: next
   review.reviewer_poll_max_seconds:
     type: integer
     min: 1
@@ -979,19 +1000,22 @@ fields:
     repository_only: true
     read_by: [dispatch]
     since: next
+  # Delegated merge is not built on the hosted Hub yet, so nothing reads mode,
+  # identity.* or classes, and the audit warns when a repository sets them.
   pull_requests.merge.mode:
     type: enum
     values: [merge, shadow]
     default: merge
     repository_only: true
-    read_by: [dispatch]
+    read_by: []
+    retired_reader: v0.442.6
     since: 0.382.0
   pull_requests.merge.check:
     type: enum
     values: [none, always]
     default: always
     repository_only: true
-    read_by: [dispatch]
+    read_by: [hub]
     since: next
   pull_requests.merge.method:
     type: enum
@@ -1003,20 +1027,28 @@ fields:
     type: integer
     min: 1
     repository_only: true
-    read_by: [dispatch]
+    read_by: []
+    retired_reader: v0.442.6
     since: 0.370.0
   pull_requests.merge.identity.installation_id:
     type: integer
     min: 1
     repository_only: true
-    read_by: [dispatch]
+    read_by: []
+    retired_reader: v0.442.6
     since: 0.370.0
   pull_requests.merge.protected_paths:
     type: list
     items: string
     repository_only: true
-    read_by: [dispatch]
+    read_by: [hub]
     since: 0.370.0
+  pull_requests.merge.when_ready:
+    type: boolean
+    default: false
+    repository_only: true
+    read_by: [hub]
+    since: next
   pull_requests.merge.classes:
     type: list
     items:
@@ -1034,7 +1066,8 @@ fields:
         method: { type: enum, values: [squash, merge, rebase] }
       optional: [commits, authors, paths, refuse_labels, refuse_paths, method]
     repository_only: true
-    read_by: [dispatch]
+    read_by: []
+    retired_reader: v0.442.6
     since: 0.370.0
 
   drive.validation_plan_command:
@@ -1260,7 +1293,7 @@ fields:
     read_by: [do-item, drive-pr, work-batch, dispatch]
   issue_tracker.github.repository:
     type: string
-    pattern: "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$"
+    pattern: "^(?=[A-Za-z0-9_-]{1,39}(?![A-Za-z0-9_-]))[A-Za-z0-9][A-Za-z0-9-]*(?:_[A-Za-z0-9]{3,8})?/[A-Za-z0-9._-]+$"
     read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
     repository_only: true
     since: 0.82.0
@@ -1272,7 +1305,7 @@ fields:
     since: 0.82.0
   issue_tracker.github.project:
     type: string
-    pattern: "^https://github\\.com/(orgs|users)/[A-Za-z0-9-]+/projects/[1-9][0-9]*/?$"
+    pattern: "^https://github\\.com/(?:orgs/[A-Za-z0-9-]+|users/(?=[A-Za-z0-9_-]{1,39}(?![A-Za-z0-9_-]))[A-Za-z0-9][A-Za-z0-9-]*(?:_[A-Za-z0-9]{3,8})?)/projects/[1-9][0-9]*/?$"
     read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
     repository_only: true
     since: 0.82.0
@@ -1612,6 +1645,13 @@ fields:
     values_type: { type: map, values_type: string }
     read_by: [do-item]
     since: 0.92.0
+  routing.pickup_tiers_by_size:
+    type: map
+    nullable: true
+    keys: [xs, s, m, l, xl]
+    values_type: { type: enum, values: [simple, standard, complex, execution, strategic] }
+    read_by: [do-item, dispatch]
+    since: next
   routing.raise.flags:
     type: any
     read_by: [do-item]
@@ -1925,7 +1965,7 @@ fields:
     since: 0.30.0
   reflection.github.repository:
     type: string
-    pattern: "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$"
+    pattern: "^(?=[A-Za-z0-9_-]{1,39}(?![A-Za-z0-9_-]))[A-Za-z0-9][A-Za-z0-9-]*(?:_[A-Za-z0-9]{3,8})?/[A-Za-z0-9._-]+$"
     read_by: [reflect, review-reflections, dispatch]
     since: 0.82.0
   reflection.journal:

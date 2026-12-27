@@ -1,0 +1,109 @@
+---
+// What runs where, for a reader who has three minutes: the parts and what
+// each may do, what one issue leaves behind on its way, why a new commit
+// needs a new review, and what happens when a part is out of reach. The words
+// and what proves them are in lib/architecture.ts.
+import FreshEvidence from "../../components/architecture/FreshEvidence.astro";
+import Journey from "../../components/architecture/Journey.astro";
+import Parts from "../../components/architecture/Parts.astro";
+import FormerAnchors from "../../components/FormerAnchors.astro";
+import HubNote from "../../components/HubNote.astro";
+import Walk from "../../components/Walk.astro";
+import Relay from "../../layouts/Relay.astro";
+import { LOST_CONTACT, STEPS } from "../../lib/architecture.ts";
+import { REPO_URL } from "../../lib/routes.ts";
+import "../../styles/board.css";
+import "../../styles/figures.css";
+
+const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
+---
+
+<Relay title="Architecture" description="What runs where when Jig works in your session or with a hub, how one issue travels, and who may do what.">
+  <section class="wrap band top" id="parts">
+    <FormerAnchors ids={["two-steps", "roles"]} />
+    <div class="opening">
+      <h1 class="display">What runs where, and <em>who decides.</em></h1>
+      <p class="lede">
+        In your session, an agent works on your machine as you. A hub splits that work, so the agent that writes the
+        code cannot publish it. Choose a part to see what it may do.
+      </p>
+    </div>
+    <Parts />
+  </section>
+
+  <section class="wrap band" id="journey">
+    <div class="head-row">
+      <h2 class="display">What one issue leaves behind</h2>
+      <p>The line shows where the work is. Each box is a record, in the row of the part that keeps it, so interrupted work can go on from there.</p>
+    </div>
+    <Walk id="journey-figure" label="What an issue leaves behind on its way, in steps" steps={STEPS.journey}><Journey /></Walk>
+  </section>
+
+  <section class="wrap band" id="fresh">
+    <div class="head-row">
+      <h2 class="display">A new commit needs a new review</h2>
+      <p>A review speaks about the code it read. The hub therefore ties each request to merge to one commit.</p>
+    </div>
+    <Walk id="fresh-figure" label="A new commit ends an old merge request, in steps" steps={STEPS.fresh}><FreshEvidence /></Walk>
+  </section>
+
+  <section class="wrap band split" id="contact">
+    <div>
+      <FormerAnchors ids={["race", "race-figure"]} />
+      <h2 class="display">When a part is out of reach</h2>
+      <p class="lede">A machine starts new work and writes to GitHub only with the hub's permission, so an outage makes work wait.</p>
+      <a class="go" href="/docs/evidence/">See the tests and proofs behind this page</a>
+    </div>
+    <dl>{LOST_CONTACT.map(({ when, outcome }) => <div><dt>{when}</dt><dd>{outcome}</dd></div>)}</dl>
+  </section>
+
+  <section class="wrap band split" id="planned">
+    <div>
+      <FormerAnchors ids={["more"]} />
+      <h2 class="display">What you can use today</h2>
+      <HubNote />
+      <a class="go" href="/adopt/">Set Jig up in your session</a>
+      <br />
+      <a class="go" href={source("docs/architecture/hub.md")}>Read the hub's architecture in full</a>
+    </div>
+    <div>
+      <p class="label">Planned for the hub</p>
+      <ul>
+        <li><a href={source("docs/adr/ADR-0038-a-single-machine-hub-may-run-directly-under-proven-isolation.md")}>A signed container image</a>, required for installs across several machines. Today the hub installs from source, on one Linux machine.</li>
+        <li><a href="/whats-new/#rm-item-63">Sign-in with GitHub or a company directory.</a> Today the hub relies on the sign-in of a private network.</li>
+        <li><a href={source("design/post-hub-operations.md")}>A trial with a whole team's machines.</a> Tests run the rules with two.</li>
+      </ul>
+    </div>
+  </section>
+</Relay>
+
+<style>
+  .top {
+    padding-top: 0;
+  }
+  .head-row {
+    margin-bottom: 28px;
+  }
+  dl,
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  dl > div,
+  li {
+    padding: 16px 0;
+    border-top: 1px solid var(--line);
+    text-wrap: pretty;
+  }
+  dt {
+    font-weight: 700;
+  }
+  dd {
+    margin: 4px 0 0;
+    color: var(--muted);
+  }
+  .label {
+    margin: 0 0 12px;
+  }
+</style>

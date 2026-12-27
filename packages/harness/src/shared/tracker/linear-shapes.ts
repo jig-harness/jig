@@ -1,5 +1,11 @@
 /** Defensive readers for Linear response values and bounded label pages. */
 import { isRecord } from "../../../../../plugin/shared/guards.ts";
+import { LINEAR_PRIORITIES } from "../../../../../plugin/shared/tracker/facets/linear-priorities.ts";
+import {
+  PRIORITY_NAMES,
+  priorityName,
+  priorityNumber,
+} from "../../../../../plugin/shared/tracker/facets/values.ts";
 import { shapeReaders } from "./shape-readers.ts";
 import type { IssueState } from "../../../../../plugin/shared/tracker/port.ts";
 import { LinearApiError } from "./linear-transport.ts";
@@ -52,11 +58,19 @@ export function labelPage(
   };
 }
 
-/** A priority Linear reports: an integer, 0 (none) to 4 (low). */
+/** Decode Linear's native priority into the tracker port's scale. */
 export function priorityOf(v: unknown, where: string): number {
-  if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 4)
+  if (v === 0) return 0;
+  const name = PRIORITY_NAMES.find((p) => LINEAR_PRIORITIES[p] === v);
+  if (name === undefined)
     throw new ShapeError(`${where}.priority: expected an integer 0 to 4`);
-  return v;
+  return priorityNumber(name);
+}
+
+/** Encode a priority already validated by the request checks. */
+export function priorityToLinear(priority: number): number {
+  const name = priorityName(priority);
+  return name === null ? 0 : LINEAR_PRIORITIES[name];
 }
 export function stateOf(v: unknown, where: string): IssueState {
   const s = record(v, where);

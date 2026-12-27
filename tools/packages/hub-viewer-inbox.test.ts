@@ -19,14 +19,12 @@ import {
   askChanges,
   askSnapshot,
   assignOutsideMine,
-  BASE_B,
-  BASE_READINESS,
   compactHeaders,
-  HEAD_A,
   keepManagedPull,
   MERGE_SHA,
   mine,
   OPEN_POLICY,
+  readyPullFacts,
   takeOver,
   watchOutsideAttention,
 } from "./hub-viewer-inbox-fixture.ts";
@@ -68,29 +66,6 @@ async function changes(hub: TestHub, cursor: string, payload: object = {}) {
   const answer = await askChanges(hub, { cursor, ...payload });
   expect(answer.status).toBe(200);
   return answer.payload as unknown as Batch;
-}
-
-function readyPullFacts(overrides: Record<string, unknown> = {}) {
-  return {
-    facts: {
-      headSha: HEAD_A,
-      baseSha: BASE_B,
-      mergeableState: "clean" as const,
-      state: "open" as const,
-      isDraft: false,
-      pullLabels: [] as string[],
-      unresolvedThreadCount: 0,
-      title: "Ship clean export",
-      approvalEvidence: {
-        baseRef: "main",
-        forgeDecision: "none" as const,
-        coverage: "complete" as const,
-        events: [],
-      },
-      ...overrides,
-    },
-    readiness: BASE_READINESS,
-  };
 }
 
 test("escalated write appears with item name in snapshot and changes, and leaves when resolved", async () => {
@@ -302,6 +277,54 @@ test("merge-ready pull request appears in inbox and leaves when readiness expire
   const expired = await changes(hub, added.cursor);
   expect(expired.inboxRemovals).toContain(mergeInboxId);
   expect((await snapshot(hub, { views: ["inbox"] })).inbox).toEqual([]);
+});
+
+test.each(["merged", "closed"] as const)(
+  "a merge-ready card leaves the inbox when its pull request was %s on GitHub",
+  async (state) => {
+    using scratch = enrollmentScratch();
+    await using hub = await openWork(scratch);
+    const nowMs = scratch.clock.now();
+    const pull = readyPullFacts();
+    const events = { coverage: "complete" as const, events: [] };
+    await keepPull(hub, nowMs, events, pull);
+    const before = await snapshot(hub, { views: ["inbox"] });
+    expect(before.inbox).toEqual([
+      expect.objectContaining({ workId: PULL, category: "merge-ready" }),
+    ]);
+    const inboxId = before.inbox?.[0]?.inboxId;
+    assert(inboxId);
+
+    // Nobody pressed anything here: only GitHub's own answer says so.
+    await keepPull(hub, nowMs + 1_000, events, {
+      ...pull,
+      facts: { ...pull.facts, state },
+      ...(state === "merged" && pull.readiness
+        ? { readiness: { ...pull.readiness, mergeSha: "d".repeat(40) } }
+        : {}),
+    });
+    const after = await changes(hub, before.cursor);
+    expect(after.inboxRemovals).toContain(inboxId);
+    expect((await snapshot(hub, { views: ["inbox"] })).inbox).toEqual([]);
+  },
+);
+
+test("a pull request the Hub never read in full gets no merge-ready card", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const nowMs = scratch.clock.now();
+  const events = { coverage: "complete" as const, events: [] };
+  const pull = readyPullFacts();
+  // The light look says it is clean; no read of its checks and rules came.
+  await keepPull(hub, nowMs, events, { facts: pull.facts });
+  const before = await snapshot(hub, { views: ["inbox"] });
+  expect(before.inbox).toEqual([]);
+
+  scratch.advance(1_000);
+  await keepPull(hub, scratch.clock.now(), events, pull);
+  expect((await changes(hub, before.cursor)).inboxUpdates).toEqual([
+    expect.objectContaining({ workId: PULL, category: "merge-ready" }),
+  ]);
 });
 
 test("follow-up handed to a person on a merged PR appears even though PR is closed, and leaves when retried", async () => {

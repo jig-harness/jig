@@ -32,6 +32,8 @@ export const CLAIM_MARKER_PAYLOAD_SHAPE = s.object({
   session: s.string(),
   branch: s.string(),
   claimant: s.string(),
+  // Stable markers permitted extra fields. The reader decodes holder evidence separately.
+  holder: s.optional(s.unknown()),
   override: s.optional(CLAIM_OVERRIDE_SHAPE),
 });
 export const CLAIM_OUTCOME_PAYLOAD_SHAPE = s.object({

@@ -9,7 +9,7 @@ import {
 } from "../../../packages/harness/src/skills/drive-pr/lib/scripts.ts";
 import { parkArgs, parkRecord } from "./park-record-fixture.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -19,6 +19,13 @@ import { ACTOR, useDrivePrSuite } from "./drive-pr-harness.ts";
 import { createStateDurabilityFixtures } from "./drive-pr-state-durability-fixtures.ts";
 
 useDrivePrSuite();
+
+// These cases spawn the real drive-state commands several times each.
+// Measured on an idle machine, the slowest case takes about 1 s; a shared
+// runner starved of CPU has taken these past the suite's 30s per-test default.
+// This is the end-to-end budget the suite's other driver cases declare.
+setDefaultTimeout(120_000);
+
 describe("drive-state.ts durability", () => {
   const stateDurabilityFixtures = createStateDurabilityFixtures();
   const { stateDirFor, state } = stateDurabilityFixtures;

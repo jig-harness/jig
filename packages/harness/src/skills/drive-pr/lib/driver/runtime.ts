@@ -127,7 +127,8 @@ interface DriverRuntime {
    * sleeping through a wall previously went unnoticed until the sleep's OWN
    * up-to-six-hour timer elapsed, holding the compromised lock's refresh
    * going the entire time. `touchLock` aborts this the moment it
-   * notices, the same way `stopActivePass` already ends a live pass.
+   * notices, the same way `stopActivePass` already ends a live pass. The
+   * zero-run check (`zero-run-witness.ts`) sets it for its forge reads too.
    */
   quotaSleepAbort: AbortController | null;
 

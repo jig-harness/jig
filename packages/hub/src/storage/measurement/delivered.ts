@@ -13,7 +13,12 @@ import {
 } from "@jig/protocol/delivered-usage";
 import { sql } from "drizzle-orm/sql";
 import { type Queries, type refuse, storedInteger } from "../connection.ts";
-import { agentRunOf, allOpenedPulls, type OpenedPull } from "../publication.ts";
+import {
+  agentRunOf,
+  type OpenedPull,
+  openedPullsInParts,
+  READ_PART,
+} from "../publication.ts";
 import { canonicalJson } from "../records.ts";
 import { workIdOf } from "../work-id.ts";
 import {
@@ -30,6 +35,7 @@ import { type Evidence, fields, newestSql, readEvidence } from "./model.ts";
 import { DAY_MS, horizons } from "./periods.ts";
 import { tokenLines } from "./run-parts.ts";
 import { isDisputed } from "./samples.ts";
+import { medianOf } from "./stats.ts";
 
 type Stage = Exclude<DeliveryStage, "all">;
 
@@ -96,7 +102,7 @@ function stageOf(tx: Queries, workId: string, attempt: number) {
 
 /** The report that counts the run: the terminal one, unless only the proposal
  * states its tokens. */
-function countingReport(tx: Queries, workId: string, attempt: number) {
+export function countingReport(tx: Queries, workId: string, attempt: number) {
   const events = ["terminal", "proposal"].map((kind) =>
     canonicalJson(["result", workId, attempt, kind]),
   );
@@ -188,20 +194,9 @@ const totalOf = (uses: readonly AttemptUse[]) =>
   );
 
 function spread(values: readonly number[]): DeliverySpread {
-  if (values.length === 0) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const middle = sorted.length >> 1;
-  const median =
-    sorted.length % 2 === 1
-      ? (sorted[middle] as number)
-      : Math.round(
-          ((sorted[middle - 1] as number) + (sorted[middle] as number)) / 2,
-        );
-  return {
-    median,
-    min: sorted[0] as number,
-    max: sorted.at(-1) as number,
-  };
+  const median = medianOf(values);
+  if (median === undefined) return null;
+  return { median, min: Math.min(...values), max: Math.max(...values) };
 }
 
 function figuresOf(
@@ -249,18 +244,44 @@ const startedBefore = (
       (agentRunOf(tx, workId, attempt)?.startedAtMs ?? keptFromMs) < keptFromMs,
   );
 
-/** The first merge of each pull request in the window, as the forge said it. */
-function mergesSince(tx: Queries, sinceMs: number): Evidence[] {
+/** Every partition that holds observations, found by seeking the key once per
+ * partition rather than reading the table. */
+const observedPartitions = sql`WITH RECURSIVE seen(p) AS (
+    SELECT min(p) FROM observation
+    UNION ALL SELECT (SELECT min(p) FROM observation WHERE p>seen.p) FROM seen
+    WHERE seen.p IS NOT NULL
+  ) SELECT p FROM seen WHERE p IS NOT NULL`;
+
+/** The first merge of each pull request in the window, as the forge said it.
+ * Naming every partition lets the key lead to the merges alone; the rows come
+ * in the order the table holds them, as a read of the whole table gave them.
+ * It pauses after each part of them. */
+export function* mergesSince(
+  tx: Queries,
+  sinceMs: number,
+  part = READ_PART,
+): Generator<void, Evidence[]> {
+  const rows = tx
+    .all<{ row: bigint }>(
+      sql`SELECT o.rowid AS row FROM observation AS o
+        WHERE o.p IN (${observedPartitions}) AND o.source='forge-landed'
+          AND o.occurred_ms>=${sinceMs} AND ${newestSql} ORDER BY o.rowid`,
+    )
+    .map(({ row }) => Number(row));
   const first = new Map<string, Evidence>();
-  for (const merge of readEvidence(
-    tx,
-    sql`o.source='forge-landed' AND o.occurred_ms>=${sinceMs} AND ${newestSql}`,
-  )) {
-    if (isDisputed(merge) || merge.occurredAtMs === null) continue;
-    const key = `${merge.partition} ${merge.binding}`;
-    const seen = first.get(key);
-    if (!seen || (seen.occurredAtMs ?? 0) > merge.occurredAtMs)
-      first.set(key, merge);
+  for (let from = 0; from < rows.length; from += part) {
+    yield;
+    const some = JSON.stringify(rows.slice(from, from + part));
+    for (const merge of readEvidence(
+      tx,
+      sql`o.rowid IN (SELECT value FROM json_each(${some})) ORDER BY o.rowid`,
+    )) {
+      if (isDisputed(merge) || merge.occurredAtMs === null) continue;
+      const key = `${merge.partition} ${merge.binding}`;
+      const seen = first.get(key);
+      if (!seen || (seen.occurredAtMs ?? 0) > merge.occurredAtMs)
+        first.set(key, merge);
+    }
   }
   return [...first.values()].sort(
     (a, b) => (b.occurredAtMs ?? 0) - (a.occurredAtMs ?? 0),
@@ -286,14 +307,16 @@ function deliveryOf(
   if (!pullId || !opening) return "none";
   const attempts = deliveringAttempts(tx, pullId, opening, openedBy);
   const works = [...new Set(attempts.map(([workId]) => workId))];
-  const boundary: Boundary = union([
-    boundaries.of(merge),
-    ...works.map((workId) => boundaries.ofInputs(workId)),
+  const own = boundaries.of(merge);
+  const scoped: Boundary = union([
+    own,
+    ...works.map((workId) => boundaries.qualifiedInputs(workId)),
   ]);
-  const seen = sight.of(boundary);
+  const seen = sight.of(scoped);
   if (seen === "hidden") return "none";
   if (seen !== "visible") return "withheld";
   const mergedAtMs = merge.occurredAtMs as number;
+  const boundary = union([own, ...works.map(boundaries.ofInputs)]);
   if (isPurged(tx, boundary, mergedAtMs)) return "none";
   if (startedBefore(tx, attempts, keptFromMs)) return "beyond-kept";
   return {
@@ -306,17 +329,22 @@ function deliveryOf(
   };
 }
 
-export function readDeliveredUsage(
+/** This pauses after each part of the openings and merges that it reads, and
+ * after every merge it follows up, which costs some statements.
+ * Only a reader that is pinned to one position may let others in there. */
+export function* readDeliveredUsage(
   tx: Queries,
   reader: MeasurementReader,
   days: 7 | 14,
   nowMs: number,
-):
-  | DeliveredAnswer
-  | ReturnType<typeof refuse<"grant-stale" | "outside-scope">> {
+): Generator<
+  void,
+  DeliveredAnswer | ReturnType<typeof refuse<"grant-stale" | "outside-scope">>
+> {
   const sight = sightOf(tx, reader, nowMs, TOTALS_CAPABILITIES);
   if (!("covers" in sight)) return sight;
-  const opened = allOpenedPulls(tx);
+  const opened = yield* openedPullsInParts(tx);
+  yield;
   const openedBy = new Map<string, number[]>();
   for (const { workId, attempt } of opened)
     openedBy.set(workId, [...(openedBy.get(workId) ?? []), attempt]);
@@ -329,7 +357,13 @@ export function readDeliveredUsage(
   };
   const deliveries: Delivery[] = [];
   const left = { withheld: 0, "beyond-kept": 0, none: 0 };
-  for (const merge of mergesSince(tx, nowMs - days * DAY_MS)) {
+  for (const merge of yield* mergesSince(tx, nowMs - days * DAY_MS)) {
+    yield;
+    if (
+      merge.partition.startsWith("repo:") &&
+      !sight.seesPartition(merge.partition)
+    )
+      continue;
     const delivery = deliveryOf(tx, merge, joined);
     if (typeof delivery === "string") left[delivery] += 1;
     else deliveries.push(delivery);

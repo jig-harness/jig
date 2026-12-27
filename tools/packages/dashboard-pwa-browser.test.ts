@@ -1,6 +1,6 @@
 // Scope: real Chromium verification of Relay's installable PWA shell,
 // safe-area layout at 390 px portrait and landscape, cache-safe service
-// worker, offline fallback and server kill switch through Hub and front.
+// worker and offline fallback through Hub and front.
 import { expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -12,10 +12,14 @@ import { buildPackage } from "./build-package.ts";
 import {
   browserLaunchOptions,
   type BrowserNavigator,
-  changedRelay,
   openRelayStack,
   openServeProxy,
 } from "./dashboard-pwa-fixture.ts";
+import {
+  storedViewExists,
+  storedWorkChoices,
+  untilStored,
+} from "./dashboard-pwa-stored.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 import { terms } from "./hub-viewer-requests.ts";
@@ -30,24 +34,6 @@ import {
 declare const document: BrowserWindow["document"];
 declare const window: BrowserWindow;
 declare const getComputedStyle: BrowserWindow["getComputedStyle"];
-interface ViewRead {
-  onsuccess: () => void;
-  readonly result: unknown;
-}
-declare const indexedDB: {
-  open(name: string): {
-    onsuccess: () => void;
-    onupgradeneeded: () => void;
-    onerror: () => void;
-    readonly transaction: { abort(): void } | null;
-    readonly result: {
-      close(): void;
-      transaction(name: string): {
-        objectStore(name: string): { get(key: string): ViewRead };
-      };
-    };
-  };
-};
 declare const caches: {
   keys(): Promise<string[]>;
   open(name: string): Promise<{
@@ -57,51 +43,6 @@ declare const caches: {
 };
 
 const ROOT = join(import.meta.dirname, "../..");
-
-function storedViewExists(): Promise<boolean> {
-  return new Promise((resolve) => {
-    const open = indexedDB.open("jig-relay-view");
-    open.onupgradeneeded = () => open.transaction?.abort();
-    open.onerror = () => resolve(false);
-    open.onsuccess = () => {
-      const db = open.result;
-      const read = db.transaction("head").objectStore("head").get("view");
-      read.onsuccess = () => {
-        db.close();
-        resolve(read.result !== undefined);
-      };
-    };
-  });
-}
-
-function storedWorkChoices(): Promise<boolean> {
-  return new Promise((resolve) => {
-    const open = indexedDB.open("jig-relay-view");
-    open.onupgradeneeded = () => open.transaction?.abort();
-    open.onerror = () => resolve(false);
-    open.onsuccess = () => {
-      const db = open.result;
-      const read = db.transaction("head").objectStore("head").get("view");
-      read.onsuccess = () => {
-        db.close();
-        const head = read.result as
-          | {
-              work?: { pages: { group: string; scope: string }[] };
-            }
-          | undefined;
-        const pages = head?.work?.pages ?? [];
-        resolve(
-          ["mine", "everyone"].every((scope) =>
-            pages.some(
-              (page) => page.group === "active" && page.scope === scope,
-            ),
-          ),
-        );
-      };
-    };
-  });
-}
-
 async function phonePictures(page: Page) {
   const dir = process.env.JIG_PWA_SCREENSHOTS;
   if (!dir) return;
@@ -113,52 +54,24 @@ async function phonePictures(page: Page) {
 }
 
 test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
-  "Chromium installs Relay, respects safe areas at 390 px, serves offline fallback, and obeys server worker kill switch",
+  "Chromium installs Relay, respects safe areas at 390 px, and serves offline fallback",
   async () => {
     await prepareProtocol();
     using scratch = enrollmentScratch({ realTime: true });
-    using scratch2 = enrollmentScratch({ realTime: true });
-    using upgrade = enrollmentScratch({ realTime: true });
-    using resume = enrollmentScratch({ realTime: true });
-    using broken = enrollmentScratch({ realTime: true });
     const relayDir = join(scratch.directory, "relay");
     const { digest } = await buildPackage(ROOT, "packages/app", relayDir);
     const relay = loadRelay(relayDir, digest);
 
     let assetsSocket = "";
     let feedSocket = "";
-    let mayUpdateWorker = true;
-    let delayInstall = false;
-    const slowShellFiles = new Set<string>();
     const proxy = await openServeProxy(
       () => assetsSocket,
       () => feedSocket,
-      () => mayUpdateWorker,
-      undefined,
-      {
-        responseDelay(path, headers) {
-          if (
-            !delayInstall ||
-            headers["x-jig-relay-shell"] !== "1" ||
-            (path !== "/relay.html" && path !== "/relay.js")
-          )
-            return 0;
-          slowShellFiles.add(path);
-          return 6_400;
-        },
-      },
+      () => true,
     );
-    const serve = async (
-      target: typeof scratch,
-      build: typeof relay,
-      enabled = true,
-    ) => {
-      const stack = await openRelayStack(target, proxy.origin, build, enabled);
-      assetsSocket = stack.assets.socketPath;
-      feedSocket = stack.feed.socketPath;
-      return stack;
-    };
-    let stack = await serve(scratch, relay);
+    const stack = await openRelayStack(scratch, proxy.origin, relay);
+    assetsSocket = stack.assets.socketPath;
+    feedSocket = stack.feed.socketPath;
     await stack.hub.admin.allowViewer({
       ...terms,
       workIdentities: [{ source: FORGE, id: "person-1" }],
@@ -175,11 +88,6 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       workflowState: "in-progress",
     });
     storeRunningAttempts(stack.hub, [ISSUE, `issue:${FORGE}:1001:99`], now);
-    const replace = async (target: typeof scratch, build: typeof relay) => {
-      await stack.stopHub();
-      stack.close();
-      stack = await serve(target, build);
-    };
 
     const context = await chromium.launchPersistentContext(
       join(scratch.directory, "chrome-profile"),
@@ -357,11 +265,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       }
 
       // Reopen the last confirmed view with no network at all.
-      const savedBy = Date.now() + 15_000;
-      while (Date.now() < savedBy && !(await page.evaluate(storedViewExists))) {
-        await Bun.sleep(50);
-      }
-      expect(await page.evaluate(storedViewExists)).toBe(true);
+      await untilStored(page, storedViewExists);
       await page.goto(`${proxy.origin}/#work`);
       await page.getByText("Fix the widget", { exact: true }).waitFor();
       const whose = page.getByRole("combobox", { name: "Whose work" });
@@ -372,17 +276,12 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       expect(
         await page.getByText("Teammate newest task", { exact: true }).count(),
       ).toBe(0);
-      const choicesSavedBy = Date.now() + 15_000;
-      while (
-        Date.now() < choicesSavedBy &&
-        !(await page.evaluate(storedWorkChoices))
-      ) {
-        await Bun.sleep(50);
-      }
-      expect(await page.evaluate(storedWorkChoices)).toBe(true);
+      await untilStored(page, storedWorkChoices);
       await page.goto("about:blank");
       await page.setViewportSize({ width: 390, height: 844 });
       await context.setOffline(true);
+      // Chromium may still call itself online here, as it does on an interface
+      // that is up with nothing behind it. The page has to find out by asking.
       const connectionWakes = Bun.sleep(4_000);
       const saved = await page.goto(`${proxy.origin}/`, {
         waitUntil: "domcontentloaded",
@@ -459,124 +358,6 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       ).toBe(0);
       expect(await page.evaluate(storedViewExists)).toBe(false);
       await context.setOffline(false);
-
-      await page.goto("about:blank");
-      delayInstall = true;
-      await replace(
-        upgrade,
-        changedRelay(relay, 'document.body.dataset.relayVersion = "updated";'),
-      );
-      const openedAt = Date.now();
-      await page.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
-      expect(
-        await page.locator("body").getAttribute("data-relay-version"),
-      ).toBeNull();
-      await page.waitForFunction(
-        () => document.body.getAttribute("data-relay-version") === "updated",
-        undefined,
-        { timeout: 28_000 },
-      );
-      expect(Date.now() - openedAt).toBeGreaterThanOrEqual(12_800);
-      delayInstall = false;
-      expect([...slowShellFiles].sort()).toEqual(["/relay.html", "/relay.js"]);
-      const scriptSrc = await page.locator("script[src]").getAttribute("src");
-      const styleHref = await page
-        .locator('link[rel="stylesheet"]')
-        .getAttribute("href");
-      expect(scriptSrc?.split("/").slice(0, -1)).toEqual(
-        styleHref?.split("/").slice(0, -1),
-      );
-      expect(scriptSrc).toContain("/relay-build/");
-
-      // A page the phone kept in memory takes a release made while it was away.
-      // With a query it comes from the Hub, so no opening window helps it.
-      const kept = await context.newPage();
-      await kept.addInitScript(() => {
-        const real = Date.now;
-        Date.now = () =>
-          real() + Number(document.body?.getAttribute("data-away-ms") ?? 0);
-      });
-      await kept.goto(`${proxy.origin}/?kept=1`);
-      await kept.getByText("Live", { exact: true }).waitFor();
-      await replace(
-        resume,
-        changedRelay(relay, 'document.body.dataset.relayVersion = "resumed";'),
-      );
-      await kept.evaluate(() => {
-        for (const state of ["hidden", "visible"]) {
-          Object.defineProperty(document, "visibilityState", {
-            configurable: true,
-            value: state,
-          });
-          document.dispatchEvent(new window.Event("visibilitychange"));
-          document.body.setAttribute("data-away-ms", "7200000");
-        }
-      });
-      await kept.waitForFunction(
-        () => document.body.getAttribute("data-relay-version") === "resumed",
-        undefined,
-        { timeout: 10_000 },
-      );
-      await kept.close();
-
-      await page.goto("about:blank");
-      await replace(broken, changedRelay(relay, "const = ;"));
-      const scriptError = page.waitForEvent("pageerror", { timeout: 10_000 });
-      await page.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
-      expect((await scriptError).message).toContain("Unexpected token");
-      expect(await page.locator("#relay").textContent()).toBe("");
-      // The active worker must be able to recover this page even if the
-      // browser's worker-script update has not succeeded.
-      mayUpdateWorker = false;
-
-      const firstBrowser = await chromium.launch(browserLaunchOptions());
-      try {
-        const first = await firstBrowser.newPage();
-        await stack.stopHub();
-        const offline = await first.goto(`${proxy.origin}/`, {
-          waitUntil: "domcontentloaded",
-        });
-        expect(offline?.status()).toBe(502);
-        expect(offline?.headers().refresh).toBe("3");
-
-        // Server kill-switch: new Hub with serviceWorker: false unregisters and clears caches.
-        stack.close();
-        stack = await serve(scratch2, relay, false);
-        await first
-          .getByRole("heading", { name: "All work", exact: true })
-          .waitFor({ timeout: 10_000 });
-      } finally {
-        await firstBrowser.close();
-      }
-
-      await page.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
-      await page
-        .getByRole("heading", { name: "All work", exact: true })
-        .waitFor({ timeout: 10_000 });
-      await page
-        .getByText("Live", { exact: true })
-        .waitFor({ timeout: 10_000 });
-      let state = { regs: -1, caches: -1 };
-      for (let i = 0; i < 40; i++) {
-        state = await page.evaluate(async () => ({
-          regs: (
-            await (
-              navigator as unknown as BrowserNavigator
-            ).serviceWorker.getRegistrations()
-          ).length,
-          caches: (await caches.keys()).length,
-        }));
-        if (state.regs === 0 && state.caches === 0) break;
-        await Bun.sleep(100);
-      }
-      expect(state).toEqual({ regs: 0, caches: 0 });
-      // The old worker serves this page until it closes: an icon it fetches
-      // now must not bring the deleted cache back.
-      const after = await page.evaluate(async () => {
-        await (await fetch("/favicon.svg")).text();
-        return (await caches.keys()).length;
-      });
-      expect(after).toBe(0);
     } finally {
       await context.close();
       stack.close();

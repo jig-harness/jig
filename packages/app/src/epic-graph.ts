@@ -16,6 +16,7 @@ type IssueFacts = {
   state: ViewerRowUpdate["state"] | undefined;
   epicId: string | null | undefined;
   parentIssueId: string | null | undefined;
+  parentIssueRef: IssueDependencyRef | undefined;
   blockedBy: IssueDependencyRef[] | undefined;
 };
 
@@ -33,6 +34,20 @@ export function issueIdentity(ref: IssueDependencyRef): string {
  * names a linked issue is another record. */
 export const issueWorkId = (ref: IssueDependencyRef): string =>
   `issue:${ref.trackerInstanceId}:${ref.namespace}:${ref.issueId}`;
+
+/** Older replies name only a parent in the issue's own namespace. */
+export function parentIssueOf({
+  ref,
+  parentIssueId,
+  parentIssueRef,
+}: EpicIssue) {
+  return (
+    parentIssueRef ??
+    (parentIssueId
+      ? { ...ref, issueId: parentIssueId, issueKey: parentIssueId }
+      : undefined)
+  );
+}
 
 /** Each issue once, whether it has a row of its own or a pull request names
  * it: those of one epic, or all. */
@@ -59,6 +74,7 @@ export function collectIssues(
           state: row.state,
           epicId: row.epicId,
           parentIssueId: row.parentIssueId,
+          parentIssueRef: row.parentIssueRef,
           blockedBy: row.blockedBy,
         });
         primary.add(id);
@@ -156,6 +172,7 @@ function addLinked(
       state: undefined,
       epicId: linked.epicId,
       parentIssueId: linked.parentIssueId,
+      parentIssueRef: undefined,
       blockedBy: linked.blockedBy,
     });
   }

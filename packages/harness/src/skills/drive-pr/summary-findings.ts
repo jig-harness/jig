@@ -4,7 +4,7 @@ import {
   printCliOut,
   runMain,
 } from "../../../../../plugin/shared/drive/cli.ts";
-export { MARKER_SAFE_FINGERPRINT } from "./lib/summary-answer.ts";
+export { MARKER_SAFE_FINGERPRINT } from "../../../../../plugin/shared/review-summary/finding-fingerprint.ts";
 import { definedFields } from "../../../../../plugin/shared/defined-fields.ts";
 import { swallow } from "../../../../../plugin/shared/errors.ts";
 import {
@@ -82,7 +82,7 @@ import { announcePolicyBaseForCaller } from "./lib/driver/policy-base.ts";
  */
 
 import { categoryOf } from "./lib/finding-category.ts";
-import { fingerprintOf } from "./lib/finding-fingerprint.ts";
+import { fingerprintOf } from "../../../../../plugin/shared/review-summary/finding-fingerprint.ts";
 import { cachedRepoView } from "./lib/gh-conditional.ts";
 import {
   DEFAULT_REVIEWED_SHA_MARKER,
@@ -104,7 +104,7 @@ import {
   decodeBacklog,
   parseBodyFindings,
   partitionBacklog,
-} from "./lib/backlog.ts";
+} from "../../../../../plugin/shared/review-summary/backlog.ts";
 import {
   backlogEvidence,
   carriedForwardFingerprints,
@@ -124,10 +124,8 @@ import {
   reviewedShaIn,
 } from "./lib/status/reviewer-sticky.ts";
 import { printAddressProbe } from "./lib/summary-probe.ts";
-import {
-  parseDeclaredUnanchored,
-  selectReviewerSticky,
-} from "./lib/status/summary-sticky.ts";
+import { selectReviewerSticky } from "./lib/status/summary-sticky.ts";
+import { parseDeclaredUnanchored } from "../../../../../plugin/shared/review-summary/unanchored.ts";
 
 export { parseDeclaredUnanchored };
 import {
@@ -144,15 +142,15 @@ import {
   type AddressedSource,
   collectAddressed,
   collectAddressedOutcomes,
-  outcomeOf,
-} from "./lib/summary-addressed.ts";
-
-export {
-  collectAddressed,
   findExactMarkers,
+} from "./lib/summary-addressed.ts";
+import { outcomeOf } from "../../../../../plugin/shared/review-summary/answer-markers.ts";
+
+export { collectAddressed, findExactMarkers };
+export {
   outcomeOf,
   parseMarkerPayload,
-} from "./lib/summary-addressed.ts";
+} from "../../../../../plugin/shared/review-summary/answer-markers.ts";
 
 // ── Pure parsing (unit-tested directly; no network) ─────────────────────────
 
@@ -181,7 +179,7 @@ export interface SummaryReport {
   ignoredBacklog: BacklogEntry[];
   /**
    * Fingerprints of the backlog entries still counted as open work that the
-   * reviewer renders in its not-blocking section (`renderedNotBlocking` in `lib/backlog.ts`). The
+   * reviewer renders in its not-blocking section (`renderedNotBlocking` in `review-summary/backlog.ts`). The
    * divergence stop leaves them out of its count; convergence still counts
    * them.
    */

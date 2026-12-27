@@ -30,6 +30,8 @@ const inputs: Record<keyof WorkListFilter, readonly (keyof Row)[] | null> = {
   repoIds: ["repoId"],
   hostIds: ["hostId"],
   unclaimedOnly: null,
+  // The day's window slides, so any change may move an item in or out.
+  endedOn: null,
   issueKeys: ["issueKey", "linkedIssues"],
   pullRefs: ["repoId", "prNumber", "linkedPulls"],
   epicIds: ["epicId", "linkedIssues"],

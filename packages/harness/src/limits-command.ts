@@ -16,6 +16,7 @@ export interface LimitsWindow {
   readonly group?: "gemini" | "claude-gpt";
   readonly usedPercent: number;
   readonly resetsAtMs: number;
+  readonly durationMs?: number;
 }
 
 export interface Limits {

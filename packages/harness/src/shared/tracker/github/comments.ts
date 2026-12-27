@@ -35,6 +35,10 @@ import {
 } from "../../../../../../plugin/shared/tracker/github/refs.ts";
 import { GitHubApiError, pageAll } from "./transport.ts";
 
+export const ADD_COMMENT = `mutation TrackerComment($subjectId: ID!, $body: String!) {
+  addComment(input: { subjectId: $subjectId, body: $body }) { clientMutationId }
+}`;
+
 const COMMENTS = `
 query TrackerComments($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {

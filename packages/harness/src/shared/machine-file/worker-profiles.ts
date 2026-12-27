@@ -7,7 +7,7 @@
  * the host points at a path, and a checkout that could change what it holds
  * never supplies guidance to a worker.
  */
-import { readHostLocalFile } from "../host-local-file.ts";
+import { readHostLocalFile } from "../../../../../plugin/shared/host-local-file.ts";
 import {
   failed,
   ok,

@@ -3,6 +3,8 @@
  * configuration is checked against it, whatever fields the schema lists.
  */
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import {
   checkConfig,
   loadSchema,
@@ -17,6 +19,42 @@ describe("the schema's own format", () => {
     strict: [],
     refused: {},
     fields: { "a.b": { read_by: ["x"], ...entry } },
+  });
+  test("each declared reader has an entry point", () => {
+    const repoRoot = join(import.meta.dir, "../../../..");
+    const plugin = join(repoRoot, "plugin");
+    const harness = join(repoRoot, "packages/harness/src/main.ts");
+    const readers: Readonly<Record<string, string>> = {
+      gc: harness,
+      dispatch: harness,
+      hub: join(repoRoot, "packages/hub/src/main.ts"),
+      evidence: join(plugin, "shared/evidence.ts"),
+      "jig-gates": join(repoRoot, "scripts/dispatch-gates.ts"),
+    };
+    const readerFile = (skill: string) =>
+      readers[skill] ?? join(plugin, "skills", skill, "SKILL.md");
+    for (const f of schema.fields)
+      for (const skill of f.read_by)
+        expect([f.path, skill, existsSync(readerFile(skill))]).toEqual([
+          f.path,
+          skill,
+          true,
+        ]);
+  });
+  test("a field names its readers, or the release that last read it", () => {
+    const parse = (entry: Record<string, unknown>) => () =>
+      parseSchema(withField({ type: "string", ...entry }));
+    const retired = { read_by: [], retired_reader: "v1.2.0" };
+    expect(parse(retired)).not.toThrow();
+    expect(parse({ read_by: [] })).toThrow("read_by must name the skills");
+    expect(parse({ ...retired, read_by: ["x"] })).toThrow("must be empty");
+    expect(parse({ ...retired, retired_reader: "main" })).toThrow(
+      "retired_reader must be a release",
+    );
+    const found = (value: unknown) =>
+      checkConfig({ a: { b: value } }, parse(retired)()).map((f) => f.id);
+    expect(found("set")).toEqual(["no-effect:a.b"]);
+    expect(found(null)).toEqual(["null:a.b"]);
   });
   test("a list nested in a list or map has its entries typed", () => {
     const errors = checkConfig(

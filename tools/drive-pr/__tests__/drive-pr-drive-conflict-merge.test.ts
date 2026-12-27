@@ -234,6 +234,25 @@ describe("the merge a conflict-resolve pass leaves open", () => {
     expect(mergeIsOpen(dir)).toBe(true);
   });
 
+  it("stops an exit-zero held pass immediately when its merge cannot be aborted", async () => {
+    const dir = conflictingTree();
+    const writer = join(
+      import.meta.dir,
+      "drive-pr-push-held-finish-fixtures.ts",
+    );
+    const r = await drive(
+      dir,
+      pass(
+        `git rev-parse -q --verify MERGE_HEAD >/dev/null && exit 1; ${STAGES_THE_MERGE}; echo edited-again > f.txt; '${process.execPath}' '${writer}' || exit 70`,
+      ),
+      "2",
+    );
+    expectSpawnExit({ ...r, stdout: null }, 9);
+    expect(r.stderr).toContain("did not close it");
+    expect(r.stderr).not.toContain("Running conflict-resolution pass 2/2");
+    expect(mergeIsOpen(dir)).toBe(true);
+  });
+
   it("cleans up when the pass finds the pull request closed", async () => {
     const dir = conflictingTree();
     const r = await drive(dir, pass(STAGES_THE_MERGE, 5));

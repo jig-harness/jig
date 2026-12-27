@@ -8,7 +8,9 @@
  * wrong shape, and a field kept only under an older name.
  */
 import { isMapping as isRecord } from "../../../../../../plugin/shared/config-layers.ts";
+import { reviewSizeBounds } from "../../../../../../plugin/shared/pickup/review-size.ts";
 import { load } from "../../../../../../plugin/shared/yaml.ts";
+import { noEffectFindings, readerProblem } from "./field-readers.ts";
 import { isSince } from "./repo.ts";
 import { CONFIG_SCHEMA } from "./shipped.ts";
 import {
@@ -84,6 +86,8 @@ export interface Field {
   /** On a path field: the path must be a regular file, not just exist. */
   file?: boolean;
   read_by: string[];
+  /** The last release whose dispatcher read the field, once nothing reads it. */
+  retired_reader?: string;
   repository_only?: boolean;
   user_only?: boolean;
   default?: unknown;
@@ -132,6 +136,7 @@ const FIELD_KEYS = new Set([
   "exists",
   "file",
   "read_by",
+  "retired_reader",
   "repository_only",
   "user_only",
   "default",
@@ -347,10 +352,7 @@ const ENTRY_CHECKS: ((entry: Entry) => string | null)[] = [
       : isType(e.type)
         ? null
         : "unknown type",
-  (e) =>
-    stringList(e.read_by) && e.read_by.length > 0
-      ? null
-      : "read_by must name the skills that read it",
+  readerProblem,
   (e) =>
     e.type === "enum" && !stringList(e.values) ? "an enum needs values" : null,
   (e) =>
@@ -770,6 +772,8 @@ function mapValueProblem(
 
 function mapProblem(value: unknown, field?: Field): string | null {
   if (!isRecord(value)) return "must be a mapping";
+  if (field?.path === "dispatch.review_size" && !reviewSizeBounds(value))
+    return "must give positive integers for max_lines and max_files";
   if (field?.path === "review.lenses.triggers") {
     const lens = lensTriggersProblem(value);
     if (lens) return lens;
@@ -897,7 +901,7 @@ function knownFieldFindings(
       severity: "warning",
       message: `${path} is an older name: ${field.deprecated}`,
     });
-  return findings;
+  return [...findings, ...noEffectFindings(field, value)];
 }
 
 function unknownKeyFinding(

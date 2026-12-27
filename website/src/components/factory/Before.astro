@@ -1,0 +1,123 @@
+---
+// What comes before a change is picked up: the stages of deciding what to
+// build, on one wire, each with what it settles. The names are FACTORY.md's.
+import { factory } from "../../lib/data/index.ts";
+import type { Sign } from "../../lib/scene.ts";
+import PauseButton from "../PauseButton.astro";
+import Rail from "../scene/Rail.astro";
+import StationMark from "../scene/StationMark.astro";
+
+const SAYS: Record<string, { sign: Sign; text: string }> = {
+  a1: { sign: "research", text: "Compare the options and write down what speaks for each." },
+  a2: { sign: "requirements", text: "Describe what the feature does for the people who use it." },
+  a3: { sign: "architecture", text: "Decide how the team builds it, and record why." },
+  a4: { sign: "prototype", text: "Try the screens before anyone builds them." },
+  a5: { sign: "plan", text: "Split the work into issues an agent can pick up." },
+};
+const stages = factory().pipeline.map((s) => ({ ...s, ...(SAYS[s.id] ?? { sign: "plan" as const, text: s.name }) }));
+---
+
+<div class="board before" data-loop>
+  <div class="field">
+    <Rail class="wide-only" view={{ w: 1200, h: 120 }} lines={[{ d: "M0 60H1200", tone: "blue", seconds: 11 }]} />
+    <Rail class="narrow-only" view={{ w: 80, h: 600 }} lines={[{ d: "M40 0V600", tone: "blue", seconds: 11 }]} />
+    <ol>
+      {
+        stages.map((s) => (
+          <li>
+            <span class="at"><StationMark class="bare" name="" sign={s.sign} tone="blue" /></span>
+            <h3>{s.name}</h3>
+            <p>{s.text}</p>
+          </li>
+        ))
+      }
+    </ol>
+    <PauseButton class="corner" />
+  </div>
+</div>
+
+<style>
+  .field {
+    padding: 6px 1% 30px;
+  }
+  .field :global(.rail) {
+    height: 120px;
+  }
+  ol {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    text-align: center;
+  }
+  li {
+    position: relative;
+    padding: 0 12px;
+  }
+  .at {
+    position: relative;
+    display: block;
+    height: 114px;
+  }
+  .at :global(.stop) {
+    left: 50%;
+    top: 54px;
+  }
+  .at :global(.name) {
+    display: none;
+  }
+  h3 {
+    margin: 0;
+    font-size: 17px;
+    letter-spacing: -0.02em;
+  }
+  p {
+    max-width: 25ch;
+    margin: 6px auto 0;
+    color: var(--muted);
+    font-size: 15px;
+    line-height: 1.45;
+    text-wrap: balance;
+  }
+  .field :global(.corner) {
+    position: absolute;
+    right: 12px;
+    top: 10px;
+    border: 0;
+  }
+  @media (width <= 760px) {
+    .field {
+      padding: 14px 16px 14px 0;
+    }
+    .field :global(.rail) {
+      inset: 0 auto 0 0;
+      width: 80px;
+      height: 100%;
+    }
+    ol {
+      grid-template-columns: minmax(0, 1fr);
+      text-align: left;
+    }
+    li {
+      min-height: 92px;
+      padding: 14px 0 14px 86px;
+    }
+    li:first-child {
+      padding-right: 44px;
+    }
+    .at {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 80px;
+      height: auto;
+    }
+    .at :global(.stop) {
+      top: 50%;
+    }
+    p {
+      max-width: none;
+      margin-inline: 0;
+    }
+  }
+</style>

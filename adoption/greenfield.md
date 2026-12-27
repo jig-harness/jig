@@ -41,7 +41,7 @@ The kickoff's Lite/Standard/Enterprise tiers map directly onto Jig's
 [profiles](../profiles/) — pick the profile during phase 5 and adopt its modules
 at their target maturity from the start.
 
-## The shape, in three moves
+## How to go through it
 
 1. **Run the kickoff** ([seeds/project-kickoff/](../seeds/project-kickoff/)),
    reaching for each mapped module's template above. The two discovery outputs
@@ -62,7 +62,7 @@ at their target maturity from the start.
    ([M14](../modules/M14-testing-strategy/)).
 3. **Wire the learning loop early** (even Lite): a place to file misses and the
    habit of turning them into checks ([M8](../modules/M8-learning-loop/)) costs
-   almost nothing on day one and compounds forever. Give the repository a
+   almost nothing on day one. Give the repository a
    square visual icon (`favicon.svg` and a square PNG twin at the root or
    under `public/`) so multi-repository workspaces, browser favicons and
    Jig's dispatch dashboard and hub distinguish it at a glance
@@ -75,7 +75,7 @@ at their target maturity from the start.
    [M12](../modules/M12-parallel-agent-ergonomics/)'s port allocator and
    heavy-run mutex before the collisions start.
 
-## Why kickoff + modules, not just kickoff
+## Why the modules follow the kickoff
 
 The kickoff methodology ends where a project *starts* (tracker populated, plans
 reviewed). The modules are the operating system for everything after: keeping

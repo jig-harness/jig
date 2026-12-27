@@ -24,7 +24,12 @@ import {
   mergeStatus,
   unansweredMerge,
 } from "./merge-evidence.ts";
-import { mergeIdentity, mergeImpact, mergeProof } from "./merge-detail.ts";
+import {
+  mergeIdentity,
+  mergeImpact,
+  mergeProof,
+  mergeStanding,
+} from "./merge-detail.ts";
 import { othersReady } from "./merge-order.ts";
 import { prose, revealProse } from "./prose.ts";
 import { PublicationReview } from "./publication-review.ts";
@@ -44,9 +49,11 @@ import {
 } from "./record-presentation.ts";
 import { repoName } from "./repo.ts";
 import { hostHref, relayHref, type Route } from "./routes.ts";
+import { endedAtAddress, endedHref } from "./ended-filter.ts";
 import { outsideWorkHref, workGroupAtAddress } from "./work-groups.ts";
 import type { WorkActions } from "./work-actions.ts";
 import { type TimeFact, tick, timeFacts } from "./work-time.ts";
+import { WorkDiffSection } from "./work-diff.ts";
 import { WorkRoundsSection } from "./work-rounds-section.ts";
 
 import {
@@ -141,6 +148,23 @@ function elsewhere(
   return links;
 }
 
+/** What a follow-up wrote to the tracker, also when it then failed. */
+const trackerWrites = (
+  writes: NonNullable<ViewerRowUpdate["followupWrites"]>,
+) =>
+  h(
+    "div",
+    "followup-writes",
+    h("p", "muted reason", "The follow-up wrote to the tracker:"),
+    h(
+      "ul",
+      "",
+      ...writes.map(({ what, url }) =>
+        h("li", "", `${revealProse(what)} `, sourceLink(url, url)),
+      ),
+    ),
+  );
+
 function recordIntroduction(
   row: ViewerRowUpdate,
   route: Route,
@@ -172,6 +196,7 @@ function recordIntroduction(
     row.reason && reasonText(row.reason),
     row.attemptDecline &&
       h("p", "muted reason attempt-decline", revealProse(row.attemptDecline)),
+    row.followupWrites && trackerWrites(row.followupWrites),
     h(
       "p",
       "muted",
@@ -296,14 +321,12 @@ function feedMove(
   id: string,
   before: CommittedView | undefined,
   feed: CommittedView,
-  show: Detail | undefined,
 ) {
   const row = feed.rows.get(id);
   const previous = before?.rows.get(id);
   const change = rowChangesSince(before, feed);
   const withdrew = change?.removed.has(id) === true || (!!previous && !row);
-  const unexplained =
-    !change && !row && show?.readPosition?.serial !== feed.readPosition?.serial;
+  const unexplained = !change && !row;
   const reread = withdrew || previous !== row || unexplained;
   return { row, previous, withdrew, reread };
 }
@@ -317,6 +340,7 @@ export class WorkDetail {
   readonly #actions: WorkActions;
   readonly #merge: MergeActions;
   readonly #rounds: WorkRoundsSection;
+  readonly #diff: WorkDiffSection;
   readonly #publication: PublicationReview;
   #show: Detail | undefined;
   #extra: { key: string; item?: Extra; message?: string } | undefined;
@@ -345,10 +369,12 @@ export class WorkDetail {
     this.#actions = actions;
     this.#merge = new MergeActions(viewer);
     this.#rounds = new WorkRoundsSection(viewer);
+    this.#diff = new WorkDiffSection(viewer);
     this.#publication = new PublicationReview(viewer);
     this.#body.tabIndex = -1;
     this.root.append(
       this.#body,
+      this.#diff.root,
       this.#publication.root,
       this.#rounds.root,
       this.#later,
@@ -434,12 +460,7 @@ export class WorkDetail {
       !feedAfter(this.#show?.readPosition, feed)
     )
       return false;
-    const { row, previous, withdrew, reread } = feedMove(
-      id,
-      before,
-      feed,
-      this.#show,
-    );
+    const { row, previous, withdrew, reread } = feedMove(id, before, feed);
     this.#withdrawn = withdrew || (this.#withdrawn && !row);
     // A finished item leaves the active roster and can still be read.
     this.#leftFeed = this.#withdrawn && !follow && !feed.activeWork;
@@ -474,6 +495,7 @@ export class WorkDetail {
     this.#actions.dispose();
     this.#merge.dispose();
     this.#rounds.dispose();
+    this.#diff.dispose();
     this.#publication.dispose();
   }
 
@@ -648,8 +670,10 @@ export class WorkDetail {
   #heading(): HTMLElement {
     const { section, workId, epicId } = this.#route;
     // These have an item open beside their list, and nothing to close.
-    const back =
-      section === "work" && workGroupAtAddress() === "outside"
+    const ended = section === "work" ? endedAtAddress() : undefined;
+    const back = ended
+      ? link("← These items", endedHref(ended), "detail-back")
+      : section === "work" && workGroupAtAddress() === "outside"
         ? link("← In progress outside Jig", outsideWorkHref(), "detail-back")
         : section === "work" || section === "merge"
           ? link(
@@ -707,6 +731,7 @@ export class WorkDetail {
         ),
         h("h2", "", row.title ?? recordId(row)),
         mergeIdentity(row),
+        mergeStanding(row, ready, state.now),
         this.#merge.root,
         ready ? mergeProof(row, approved) : undefined,
         ready && approved ? undefined : approval,
@@ -777,6 +802,7 @@ export class WorkDetail {
           }
         : undefined,
     );
+    this.#diff.update(state, this.#route.section === "work" ? row : undefined);
     this.#rounds.update(
       state,
       row?.prNumber !== undefined ? row.workId : undefined,

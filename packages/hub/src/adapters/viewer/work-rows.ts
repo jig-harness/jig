@@ -1,8 +1,14 @@
+import {
+  fleetScopeOn,
+  hostsOn,
+  repositoriesWith,
+} from "../../core/viewer/access.ts";
 import { HubStorageError } from "../../storage/connection.ts";
 // Scope: one row of work as a viewer reads it, the same one in a list, a detail,
 // a snapshot and the feed. It shows a fact only when its source stated it, and
 // an attempt's host and the items it is linked to only to whoever may see them.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
+import type { ViewerCapability } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type {
   LinkedItems,
@@ -10,14 +16,22 @@ import type {
   SourceItemView,
   WorkItem,
 } from "../../storage/index.ts";
+import { trackerPartition } from "../../storage/records.ts";
 import {
   attemptDeclineOf,
   attemptText,
+  awaitedIssueText,
   awaitsApproval,
   controlText,
+  followupWritesOf,
   failedReadText,
   isPublished,
+  isSettled,
+  pausedLaneOf,
+  pausedLaneText,
+  placeText,
   repairText,
+  restText,
   settledText,
   stateOf,
   time,
@@ -25,12 +39,19 @@ import {
 import {
   approvalFacts,
   blockersOf,
+  type IssueSites,
+  isOpenPull,
   linkTo,
   mergeSentences,
   mergeTargetOf,
+  personSentences,
   readinessOf,
   sourceEnd,
 } from "./merge-facts.ts";
+import type { TrackerKeys } from "../../storage/awaited-issue.ts";
+import type { WorkRepository } from "../../storage/work-repositories.ts";
+import { changeAreasOf } from "./change-area-row.ts";
+import { askedRetryText } from "./retry-text.ts";
 import { linkFacts } from "./work-links.ts";
 
 type Row = ViewerRowUpdate;
@@ -40,6 +61,12 @@ export interface BoundRepository {
   readonly repositoryId: string;
   /** `owner/name` in lower case, as grants name it. */
   readonly repoId: string;
+  readonly workPartition?: string;
+  readonly trackerWork?: boolean;
+  /** What this native repository's mapped trackers know of issue prefixes. */
+  readonly trackerKeys?: () => TrackerKeys;
+  /** Where people open the issues of the trackers that name no link. */
+  readonly issueSites?: IssueSites;
 }
 
 const MAX_REASON = 256;
@@ -108,7 +135,7 @@ function idleText(
     idle && offeredUntilMs === undefined ? order?.baseRefusal : undefined;
   const exhausted =
     idle &&
-    work.settled === undefined &&
+    !isSettled(work) &&
     item.kind === "issue" &&
     order?.remaining === 0 &&
     !(hostVisible && isPublished(work));
@@ -138,6 +165,8 @@ function reasonOf(
   visibleHostIds: readonly string[],
   hostVisible: boolean,
   hasFleet: boolean,
+  repair: readonly string[],
+  askedRetry: readonly string[],
 ): string[] {
   const ended = sourceEnd(work.item);
   const idle = idleText(work, ended, hostVisible, hasFleet);
@@ -145,11 +174,14 @@ function reasonOf(
     ...(work.lastDecline ? [`Last offer declined (${work.lastDecline}).`] : []),
     ...sourceText(work, ended),
     ...settledText(work),
+    ...awaitedIssueText(work),
+    ...restText(work),
     ...controlText(work, nowMs, hostVisible),
+    ...askedRetry,
     ...attemptText(work, nowMs, hostVisible),
     ...offerText(work, visibleHostIds),
     ...skippedText(work, visibleHostIds),
-    ...repairText(work),
+    ...repair,
     ...idle.filter((line) => !line.startsWith("No offer")),
     ...mergeSentences(work, readinessOf(work, nowMs), nowMs),
     ...idle.filter((line) => line.startsWith("No offer")),
@@ -186,7 +218,6 @@ function facts(item: SourceItemView): Partial<Row> {
     ...known("workflowState", item.workflow),
     ...nullable("priority", item.priority),
     ...nullable("epicId", item.epicId),
-    ...nullable("parentIssueId", item.parentId),
     ...nullable("closedAtMs", item.closedAtMs),
     ...nullable("assignee", item.assignee),
     ...nullable("assigneeId", item.assigneeId),
@@ -209,6 +240,50 @@ function facts(item: SourceItemView): Partial<Row> {
   };
 }
 
+function parentFacts(
+  item: SourceItemView,
+  repoId: string,
+  names: ReadonlyMap<string, string>,
+  granted: readonly string[],
+): Pick<Row, "parentIssueId" | "parentIssueRef"> {
+  const { parentIssueRef, parentId, presence, partition } = item;
+  if (!parentIssueRef)
+    return parentId !== null || presence.parentIssueId === "null"
+      ? { parentIssueId: parentId }
+      : {};
+  const parentRepo = names.get(parentIssueRef.namespace);
+  return parentRepo &&
+    partition === trackerPartition(parentIssueRef.trackerInstanceId) &&
+    granted.includes(repoId) &&
+    granted.includes(parentRepo)
+    ? { parentIssueRef }
+    : {};
+}
+
+const minute = (atMs: number) =>
+  `${time(atMs).slice(0, 16).replace("T", " ")} UTC`;
+
+/** Health finds an unread pull request by these sentences. */
+function notReadText({ pullJudgment }: WorkItem): string[] {
+  const notRead = pullJudgment?.notRead;
+  if (!notRead) return [];
+  const { sinceMs, nextAtMs } = notRead;
+  return [
+    `Jig has not read the pull request since ${minute(sinceMs)}.`,
+    `The next try is due ${nextAtMs === null ? "soon" : `after ${minute(nextAtMs)}`}.`,
+  ];
+}
+
+function unansweredText(work: WorkItem): string {
+  if (work.pullJudgment?.unansweredSinceMs === undefined) return "";
+  const at = work.pullJudgment.unansweredAtMs;
+  return [
+    "The forge gave no answer.",
+    ...(at === undefined ? [] : [`Last asked ${minute(at)}.`]),
+    ...notReadText(work),
+  ].join(" ");
+}
+
 function rowReason(
   work: WorkItem,
   nowMs: number,
@@ -216,17 +291,69 @@ function rowReason(
   hostVisible: boolean,
   fleetVisible: boolean,
   lastSentence: string,
+  /** What depends on the repositories that the reader may see. */
+  scoped: {
+    readonly epicWork: readonly string[];
+    readonly askedRetry: readonly string[];
+  },
 ) {
-  if (work.pullJudgment?.unansweredSinceMs !== undefined) {
-    const at = work.pullJudgment.unansweredAtMs;
-    if (at === undefined) return "The forge gave no answer.";
-    const lastAsked = time(at).slice(0, 16).replace("T", " ");
-    return `The forge gave no answer. Last asked ${lastAsked} UTC.`;
+  const place = placeText(work);
+  const decision = work.repair?.decision;
+  const timedOut =
+    decision?.kind === "person" && decision.reason === "wait-expired";
+  const unanswered = unansweredText(work);
+  if (unanswered && !timedOut) return [unanswered, ...place].join(" ");
+  const repair = repairText(work);
+  const context = [
+    ...pausedLaneText(work),
+    ...scoped.epicWork,
+    ...reasonOf(
+      work,
+      nowMs,
+      visibleHosts,
+      hostVisible,
+      fleetVisible,
+      timedOut ? [] : repair,
+      scoped.askedRetry,
+    ),
+  ];
+  const failed = failedReadText(work, nowMs);
+  if (timedOut) {
+    const unread = notReadText(work);
+    const read = failed.length || unread.length ? failed : [unanswered];
+    // The Inbox tells by these whether the wait for the base is the only one,
+    // so they stand first and are left out only together.
+    const person =
+      decision.waitingFor === "base-red" && isOpenPull(work.item)
+        ? personSentences(work, nowMs)
+        : [];
+    const [wait, ...notes] = repair;
+    const lead = [wait, ...person].join(" ");
+    const rest = context.filter((sentence) => !person.includes(sentence));
+    return fitted(
+      [lead, ...notes, ...read, ...rest, lastSentence].filter(Boolean),
+      [...unread, ...place].join(" "),
+    );
   }
   return fitted(
-    reasonOf(work, nowMs, visibleHosts, hostVisible, fleetVisible),
-    [...failedReadText(work, nowMs), lastSentence].filter(Boolean).join(" "),
+    context,
+    [...failed, ...place, lastSentence].filter(Boolean).join(" "),
   );
+}
+
+/** A completion claim also reveals something about every child repository. */
+function epicWorkText(
+  item: SourceItemView,
+  names: ReadonlyMap<string, string>,
+  granted: readonly string[],
+): readonly string[] {
+  return item.state === "open" &&
+    item.verification === "current" &&
+    item.epicWorkCompleteIn?.every((id) =>
+      granted.includes(names.get(id) ?? ""),
+    )
+    ? ["Epic work is complete."]
+    : [];
 }
 
 /** What a pull request's row says about merging it. */
@@ -236,7 +363,12 @@ function mergeRow(work: WorkItem, repoId: string, nowMs: number): Partial<Row> {
     ? undefined
     : mergeTargetOf(item, repoId, item.evidenceRevision);
   const readiness = readinessOf(work, nowMs);
+  const readySinceMs = work.pullJudgment?.readySinceMs;
   return {
+    ...(work.outside && readiness ? { openedOutside: true } : {}),
+    ...(readiness === "ready" && readySinceMs !== undefined
+      ? { readySinceMs }
+      : {}),
     ...(target ? { mergeTarget: target } : {}),
     ...(work.autoMergeUntilMs === undefined
       ? {}
@@ -326,28 +458,100 @@ export interface WorkRowOptions {
   readonly repositories: readonly BoundRepository[];
 }
 
+export function repositoryNameOf(repositories: readonly BoundRepository[]) {
+  const byPartition = new Map(
+    repositories.flatMap((binding) =>
+      binding.workPartition ? [[binding.workPartition, binding] as const] : [],
+    ),
+  );
+  const byId = new Map(
+    repositories
+      .filter(({ workPartition }) => !workPartition)
+      .map(({ repositoryId, repoId }) => [repositoryId, repoId]),
+  );
+  const trackers = new Map(
+    repositories
+      .filter(({ trackerWork }) => trackerWork)
+      .map(({ repositoryId, repoId }) => [repositoryId, repoId]),
+  );
+  return ({
+    partition,
+    repositoryId,
+  }: Pick<SourceItemView, "partition" | "repositoryId">) => {
+    if (repositoryId === null) return undefined;
+    const binding = byPartition.get(partition);
+    if (binding?.repositoryId === repositoryId) return binding.repoId;
+    return (
+      (partition.startsWith("tracker:")
+        ? trackers.get(repositoryId)
+        : undefined) ?? byId.get(repositoryId)
+    );
+  };
+}
+
+export function repositoryScope(
+  repositories: readonly BoundRepository[],
+): WorkRepository[] {
+  return repositories.map(
+    ({ repositoryId, workPartition, trackerWork, trackerKeys }) =>
+      workPartition
+        ? {
+            repositoryId,
+            partition: workPartition,
+            trackerWork: trackerWork ?? false,
+            ...(trackerKeys ? { trackerKeys } : {}),
+          }
+        : repositoryId,
+  );
+}
+
 /** The rows of the repositories bound to this Hub. */
 export function workRows({ storage, repositories }: WorkRowOptions) {
   const names = new Map(
     repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
   );
-  const nameOf = ({ repositoryId }: SourceItemView) =>
-    names.get(repositoryId ?? "");
-
-  /** The stable IDs of the bound repositories the viewer may see. */
-  const visible = (access: ViewerAccess, among?: readonly string[]) =>
+  const nameOf = repositoryNameOf(repositories);
+  const sites: IssueSites = Object.assign(
+    {},
+    ...repositories.map(({ issueSites }) => issueSites),
+  );
+  // Tracker relationships name native repositories. Connector bindings may
+  // share their numeric IDs.
+  const trackerNames = new Map(
     repositories
-      .filter(
-        ({ repoId }) =>
-          access.repositories.includes(repoId) &&
-          (among?.includes(repoId) ?? true),
-      )
-      .map(({ repositoryId }) => repositoryId);
+      .filter(({ trackerWork }) => trackerWork !== false)
+      .map(({ repositoryId, repoId }) => [repositoryId, repoId]),
+  );
 
-  const canSeeFleet = ({ fleetScope, visibleHostIds }: ViewerAccess) =>
-    fleetScope === undefined
-      ? visibleHostIds.length > 0
+  /** The bound repositories that this capability, or any of these, is given
+   * for. */
+  const given = (
+    access: ViewerAccess,
+    among: readonly string[] | undefined,
+    ...capabilities: readonly ViewerCapability[]
+  ) => {
+    const held = repositoriesWith(access, ...capabilities);
+    return repositories.filter(
+      ({ repoId }) =>
+        held.includes(repoId) && (among?.includes(repoId) ?? true),
+    );
+  };
+  const allowed = (access: ViewerAccess, among?: readonly string[]) =>
+    given(access, among, "work.read");
+  const visible = (access: ViewerAccess, among?: readonly string[]) =>
+    allowed(access, among).map(({ repositoryId }) => repositoryId);
+  const scope = (
+    access?: ViewerAccess,
+    among?: readonly string[],
+  ): WorkRepository[] =>
+    repositoryScope(access ? allowed(access, among) : repositories);
+
+  const canSeeFleet = (access: ViewerAccess, repoId: string) => {
+    const fleetScope = fleetScopeOn(access, repoId);
+    return fleetScope === undefined
+      ? hostsOn(access, repoId).length > 0
       : fleetScope !== "none";
+  };
 
   /** The row of work that the caller found within the viewer's repositories. */
   function rowOf(
@@ -360,7 +564,11 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     const { item, order, attempt } = work;
     const repoId = nameOf(item);
     if (!repoId) return undefined;
-    const { visibleHostIds } = access;
+    const readable = repositoriesWith(access, "work.read");
+    const askedRetry = askedRetryText(work, (pull) =>
+      readable.includes(nameOf(pull) ?? ""),
+    );
+    const visibleHostIds = hostsOn(access, repoId);
     const hostVisible =
       attempt !== undefined && visibleHostIds.includes(attempt.hostId);
     const blockerKinds = [
@@ -370,29 +578,41 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
         : []),
       ...blockersOf(work, nowMs),
     ];
+    const epicWork = epicWorkText(item, trackerNames, readable);
     const reason = rowReason(
       work,
       nowMs,
       visibleHostIds,
       hostVisible,
-      canSeeFleet(access),
+      canSeeFleet(access, repoId),
       lastSentence,
+      { epicWork, askedRetry },
     );
     // A request to the Hub about this work names the revision it was judged at.
     const evidenceRevision = order?.evidenceRevision ?? item.evidenceRevision;
-    const linked = loadedLinks ?? storage.linkedItems(item, visible(access));
+    const linked = loadedLinks ?? storage.linkedItems(item, scope(access));
     return {
       workId: work.workId,
       repoId,
       ...facts(item),
+      ...parentFacts(item, repoId, trackerNames, readable),
       ...(work.pullJudgment
         ? { ciStatus: work.pullJudgment.checks ?? "unknown" }
         : {}),
-      ...linkTo(work.workId, repoId),
-      ...linkFacts(item, linked, nameOf, visibleHostIds),
+      ...linkTo(work.workId, repoId, item, sites),
+      ...linkFacts(
+        item,
+        linked,
+        nameOf,
+        (peerRepoId, hostId) =>
+          visibleHostIds.includes(hostId) &&
+          hostsOn(access, peerRepoId).includes(hostId),
+        sites,
+      ),
       ...timesOf(work, linked, repoId, visibleHostIds, nowMs),
       ...runFactsOf(work, repoId, hostVisible),
       ...mergeRow(work, repoId, nowMs),
+      ...changeAreasOf(work),
       state: stateOf(work, nowMs, hostVisible),
       evidenceRevision,
       updatedAtMs: Math.max(
@@ -400,7 +620,9 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
         work.pullJudgment?.checkedAtMs ?? 0,
       ),
       ...(reason ? { reason } : {}),
+      ...pausedLaneOf(work),
       ...attemptDeclineOf(work, hostVisible),
+      ...followupWritesOf(work, hostVisible),
       ...(item.verification === "stale-unverified" ? { checking: true } : {}),
       ...(blockerKinds.length ? { blockerKinds } : {}),
       ...namesOf(work, blockerKinds),
@@ -411,7 +633,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     };
   }
 
-  return { names, nameOf, visible, rowOf };
+  return { names, nameOf, given, visible, scope, rowOf };
 }
 
 /** A row as it was copied. The server checks the whole reply once more. */

@@ -1,3 +1,8 @@
+import {
+  WORK_DIFF_BYTES,
+  WORK_DIFF_FILES,
+  WORK_DIFF_LINES,
+} from "@jig/protocol/work-diff";
 import { describe, expect, test } from "bun:test";
 import {
   createHarness,
@@ -59,7 +64,7 @@ function open(
       variables: { number: 7 },
       deadline: startDeadline(clock, { allowancesMs: [10_000] }),
     });
-  const { api } = createRegistryApi({
+  const { api, pullDiff } = createRegistryApi({
     ...http,
     governed,
     key: TRACKER,
@@ -69,7 +74,15 @@ function open(
     transport("github").probe({
       deadline: startDeadline(clock, { allowancesMs: [10_000] }),
     });
-  return { governed, sent, ask, api, clock, probe };
+  const diff = () =>
+    pullDiff(
+      { repositoryId: "123", prNumber: 7 },
+      {
+        signal: new AbortController().signal,
+        deadlineAt: clock.wallMs() + 4_000,
+      },
+    );
+  return { governed, sent, ask, api, clock, probe, diff };
 }
 
 const json = (body: unknown, status = 200, headers = {}) =>
@@ -568,4 +581,125 @@ describe("how long the Hub holds its Linear reads", () => {
   ])("Retry-After %p, %i readers at once", async (after, readers, expected) => {
     expect(await holds(after, readers)).toEqual(expected);
   });
+});
+
+const diffResponse = (body: string | ReadableStream<Uint8Array>) =>
+  new Response(body, {
+    headers: { "content-type": "application/vnd.github.diff; charset=utf-8" },
+  });
+
+test("pull diff reads GitHub by stable repository ID and preserves names and signs", async () => {
+  const { sent, diff } = open(() =>
+    diffResponse(
+      [
+        "diff --git a/old b/new",
+        'rename from "old\\tname.ts"',
+        'rename to "new \\303\\251.ts"',
+        "@@ -1 +1 @@",
+        "-previous",
+        "+<em>literal</em>",
+        "diff --git a/assets/old b/file.png b/assets/old b/file.png",
+        "Binary files a/assets/old b/file.png and b/assets/old b/file.png differ",
+        "",
+      ].join("\n"),
+    ),
+  );
+  expect(await diff()).toEqual({
+    files: [
+      {
+        path: "new é.ts",
+        oldPath: "old\tname.ts",
+        binary: false,
+        hunk: "@@ -1 +1 @@\n-previous\n+<em>literal</em>",
+      },
+      { path: "assets/old b/file.png", binary: true },
+    ],
+    truncated: false,
+  });
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({
+    url: "https://api.github.com/repositories/123/pulls/7",
+    init: {
+      method: "GET",
+      redirect: "manual",
+      headers: {
+        Accept: "application/vnd.github.diff",
+      },
+    },
+  });
+});
+
+test("pull diff keeps Unicode line separators inside the changed text", async () => {
+  const hunk = "@@ -0,0 +1 @@\n+before\u2028diff --git a/example b/example";
+  const { diff } = open(() => diffResponse(`diff --git a/a b/a\n${hunk}\n`));
+  expect(await diff()).toEqual({
+    files: [{ path: "a", binary: false, hunk }],
+    truncated: false,
+  });
+});
+
+test("pull diff bounds bytes, file count, and hunk lines separately", async () => {
+  const first = "diff --git a/a b/a\n@@ -0,0 +1 @@\n+first\n";
+  const cases = [
+    {
+      content: `${first}+${"h".repeat(WORK_DIFF_BYTES)}`,
+      files: 1,
+      firstLines: 2,
+    },
+    {
+      content:
+        first +
+        Array.from(
+          { length: WORK_DIFF_FILES },
+          (_, index) =>
+            `diff --git a/file${index} b/file${index}\nnew file mode 100644\n`,
+        ).join(""),
+      files: WORK_DIFF_FILES,
+      firstLines: 2,
+    },
+    {
+      content: first + "+line\n".repeat(WORK_DIFF_LINES),
+      files: 1,
+      firstLines: WORK_DIFF_LINES,
+    },
+  ];
+  for (const { content, files, firstLines } of cases) {
+    const { diff } = open(() => diffResponse(content));
+    const reply = await diff();
+    expect(reply?.truncated).toBe(true);
+    expect(reply?.files).toHaveLength(files);
+    expect(reply?.files?.[0]?.hunk?.split("\n")).toHaveLength(firstLines);
+  }
+  let cancelled = false;
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode(first));
+    },
+    pull(controller) {
+      controller.enqueue(new Uint8Array(WORK_DIFF_BYTES));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const { diff } = open(() => diffResponse(stream));
+  expect((await diff())?.truncated).toBe(true);
+  expect(cancelled).toBe(true);
+});
+
+test("a diff redirect or ordinary API response leaves the preview unavailable", async () => {
+  for (const answer of [
+    () =>
+      new Response(null, {
+        status: 301,
+        headers: { location: "https://other.invalid/diff" },
+      }),
+    () => json({ message: "content is unavailable" }),
+    () => json({}, 502),
+  ]) {
+    const { diff, sent } = open(answer);
+    expect(await diff()).toBeUndefined();
+    expect(sent).toHaveLength(1);
+  }
 });

@@ -30,6 +30,7 @@ import {
   commitStatusesFor,
   hasNonReviewerCi,
 } from "../status/evidence.ts";
+import { skipPreservedOptions } from "../skip-evidence.ts";
 import {
   withoutRerunning,
   withoutSuperseded,
@@ -254,8 +255,13 @@ async function proveCiGreen(ctx: VerifyContext): Promise<CiProof> {
     sha,
     allRuns,
   );
+  const requiredSupersededOpts = await skipPreservedOptions(
+    read.runs,
+    workflowRuns,
+    { pr: ctx.pr, head: sha },
+  );
   const runs = withoutRerunning(
-    withoutSuperseded(read.runs, workflowRuns),
+    withoutSuperseded(read.runs, workflowRuns, requiredSupersededOpts),
     workflowRuns,
   );
   const requiredFresh = await requiredChecksFresh(ctx, runs, statuses);
@@ -269,7 +275,19 @@ async function proveCiGreen(ctx: VerifyContext): Promise<CiProof> {
         "the required checks have not all succeeded on this head since the hold was last released",
     };
   }
-  const verdict = ciVerdictOf(allRuns, statuses, false, sha, workflowRuns);
+  const allSupersededOpts = await skipPreservedOptions(allRuns, workflowRuns, {
+    pr: ctx.pr,
+    head: sha,
+  });
+  const verdict = ciVerdictOf(
+    allRuns,
+    statuses,
+    false,
+    sha,
+    workflowRuns,
+    new Set(),
+    allSupersededOpts,
+  );
   if (verdict !== "green") {
     return { ok: false, reason: `final non-reviewer CI is '${verdict}'` };
   }

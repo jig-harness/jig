@@ -4,7 +4,7 @@
  * start names the binary by its absolute path and passes the arguments as a
  * list, so no shell reads them and `PATH` is not searched.
  */
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:os";
 import { attempt, type Failure, ok } from "../shared/outcome.ts";
@@ -53,6 +53,31 @@ const refused = (
 /** The system's code is in the reason: a missing permission needs no reinstall. */
 const unstartable = (cause: unknown): string =>
   `the harness could not be started (${errorName(cause)})`;
+
+const signalExit = (signal: NodeJS.Signals): number =>
+  128 + constants.signals[signal];
+
+/** Forward stops from before spawn until the caller finishes with the child. */
+function spawnWithStops<T extends ChildProcess>(start: () => T) {
+  let child: T | undefined;
+  let received: NodeJS.Signals | undefined;
+  const forward = (signal: NodeJS.Signals) => {
+    received = signal;
+    child?.kill(signal);
+  };
+  const stopForwarding = () => {
+    for (const signal of STOP_SIGNALS) process.off(signal, forward);
+  };
+  for (const signal of STOP_SIGNALS) process.on(signal, forward);
+  try {
+    child = start();
+  } catch (cause) {
+    stopForwarding();
+    return refused(unstartable(cause), { cause });
+  }
+  if (received !== undefined) child.kill(received);
+  return ok({ child, stopForwarding, receivedStop: () => received });
+}
 
 /** Where and how the harness runs. */
 export interface Session {
@@ -138,6 +163,7 @@ const REFUSAL = s.object({
 
 /** What one handshake session came to: what it printed and how it ended, or why it was cut short. */
 type Exchange =
+  | { stopped: NodeJS.Signals }
   | { cut: string; cause?: unknown }
   | { cut: null; stdout: Buffer; end: End };
 
@@ -159,20 +185,32 @@ function exchange(
   session: Session,
 ): Promise<Exchange> {
   return new Promise((settle) => {
-    const child = spawn(binary, ["stdio"], {
-      cwd: session.cwd,
-      env: session.env,
-      shell: false,
-      windowsHide: true,
-      stdio: ["pipe", "pipe", "inherit"],
-    });
+    const started = spawnWithStops(() =>
+      spawn(binary, ["stdio"], {
+        cwd: session.cwd,
+        env: session.env,
+        shell: false,
+        windowsHide: true,
+        stdio: ["pipe", "pipe", "inherit"],
+      }),
+    );
+    if (!started.ok) {
+      settle({ cut: started.failure.reason, cause: started.failure.cause });
+      return;
+    }
+    const { child, stopForwarding, receivedStop } = started.value;
     const chunks: Buffer[] = [];
     let size = 0;
+    let ended = false;
     const end = (result: Exchange) => {
+      if (ended) return;
+      ended = true;
       clearTimeout(deadline);
-      child.kill("SIGKILL");
+      stopForwarding();
+      if ("cut" in result && result.cut !== null) child.kill("SIGKILL");
       child.stdout.destroy();
-      settle(result);
+      const stopped = receivedStop();
+      settle(stopped === undefined ? result : { stopped });
     };
     const deadline = setTimeout(
       () =>
@@ -237,11 +275,11 @@ function replyProblem(
   return payload.ready ? null : "the harness answered that it is not ready";
 }
 
-/** Asks the harness to confirm it is the one that was checked, before it gets any work. */
+/** Confirms readiness before any work, or gives the exit code for an interrupted handshake. */
 export async function handshake(
   harness: VerifiedHarness,
   session: Session,
-): Promise<Started<true>> {
+): Promise<Started<true | number>> {
   const id = `launcher-${randomUUID()}`;
   const request = {
     kind: "harness.handshake",
@@ -260,6 +298,7 @@ export async function handshake(
     `${JSON.stringify(request)}\n`,
     session,
   );
+  if ("stopped" in result) return ok(signalExit(result.stopped));
   return result.cut === null
     ? judged(result.stdout, result.end, id, harness)
     : refused(result.cut, { cause: result.cause });
@@ -313,23 +352,29 @@ export function invoke(
       ),
     );
   return new Promise((settle) => {
-    const child = spawn(harness.path, [...args], {
-      cwd: session.cwd,
-      env: session.env,
-      shell: false,
-      stdio: "inherit",
-    });
-    const forward = (signal: NodeJS.Signals) => {
-      child.kill(signal);
-    };
+    const started = spawnWithStops(() =>
+      spawn(harness.path, [...args], {
+        cwd: session.cwd,
+        env: session.env,
+        shell: false,
+        stdio: "inherit",
+      }),
+    );
+    if (!started.ok) {
+      settle(started);
+      return;
+    }
+    const { child, stopForwarding } = started.value;
+    let ended = false;
     const end = (result: Started<number>) => {
-      for (const signal of STOP_SIGNALS) process.off(signal, forward);
+      if (ended) return;
+      ended = true;
+      stopForwarding();
       settle(result);
     };
-    for (const signal of STOP_SIGNALS) process.on(signal, forward);
     child.on("error", (cause) => end(refused(unstartable(cause), { cause })));
     child.on("exit", (code, signal) =>
-      end(ok(code ?? 128 + (signal === null ? 0 : constants.signals[signal]))),
+      end(ok(code ?? (signal === null ? 128 : signalExit(signal)))),
     );
   });
 }

@@ -2,6 +2,10 @@ import {
   publicationPreviewBytes,
   publicationRefusalCode,
 } from "@jig/protocol/publication-preview";
+import {
+  leadingWrites,
+  RESULT_SUMMARY_LIMIT,
+} from "@jig/protocol/followup-writes";
 import { matchesRoundPreview } from "./publication-round.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import type { ParkedDecision } from "@jig/protocol/contract";
@@ -19,7 +23,9 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { issueStop } from "./edited-issue.ts";
 import { followupOfAttempt } from "./followup.ts";
+import { recordSpend, type SpendCaps } from "./launch-spend.ts";
 import { foldWorkResult, type WorkResult } from "./measurement/report.ts";
 import { endHeldWishes, endWishesAtNewGate } from "./merge-wish-rows.ts";
 import { holdForAnswer, questionRefusal, storedQuestion } from "./questions.ts";
@@ -164,6 +170,13 @@ function acceptedResult(
   };
 }
 
+const cleanLines = (text: string) =>
+  stripVTControlCharacters(text)
+    .split("\n")
+    .map((line) => line.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim())
+    .filter(Boolean)
+    .join("\n");
+
 function summaryOfFollowup(
   tx: Queries,
   { summary, outcome, workId, attempt }: TerminalResult,
@@ -174,18 +187,43 @@ function summaryOfFollowup(
     !followupOfAttempt(tx, workId, attempt)
   )
     return undefined;
-  return stripVTControlCharacters(summary)
-    .split("\n")
-    .map((line) => line.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim())
-    .filter(Boolean)
-    .join("\n");
+  return cleanLines(summary);
 }
 
-/** One line of what a host says, as the work's page shows it. */
+/** The lines that arrived whole: a host may have cut the last one of a result
+ * that is as long as it can be. */
+const wholeLines = (summary: string) =>
+  summary.length < RESULT_SUMMARY_LIMIT
+    ? summary
+    : summary.slice(0, Math.max(0, summary.lastIndexOf("\n")));
+
+/** Keep what a follow-up wrote to the tracker, however its attempt ended and
+ * also when the result comes after the attempt was closed: the writes stand. */
+function recordFollowupWrites(
+  tx: Queries,
+  { workId, attempt, summary }: TerminalResult,
+) {
+  const writes = summary ? leadingWrites(cleanLines(wholeLines(summary))) : [];
+  if (!writes.length || !followupOfAttempt(tx, workId, attempt)) return;
+  const stored = first<{ proposal: string | null }>(
+    tx,
+    sql`SELECT proposal FROM attempt
+      WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`,
+  );
+  const followupWrites = writes
+    .map(({ what, url }) => `${what} ${url}`)
+    .join("\n");
+  tx.run(sql`UPDATE attempt SET proposal=${canonicalJson({ ...proposalRecord(stored?.proposal ?? null), followupWrites })}
+    WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`);
+}
+
+/** One line of what a host says, as the work's page shows it. The cut leaves no
+ * half of a character, which cannot be stored. */
 const oneLine = (text: string) =>
   stripVTControlCharacters(text)
     .replace(/[\p{Cc}\p{Cf}]/gu, " ")
-    .slice(0, 512);
+    .slice(0, 512)
+    .replace(/[\ud800-\udbff]$/, "");
 
 /** How a host words an agent's refusal: its code, then its reason. The
  * publisher's own refusals begin with a sentence. */
@@ -202,18 +240,56 @@ function refusedAs({ outcome, summary = "" }: TerminalResult): {
     : { refusal: publicationRefusalCode(summary) };
 }
 
+/** The same with what stopped the result, where a host only learned that its
+ * issue changed. The Hub knows what did. */
+function namedRefusal(
+  tx: Queries,
+  result: TerminalResult,
+  pickupLabels: readonly string[],
+): ReturnType<typeof refusedAs> {
+  const refused = refusedAs(result);
+  if (refused.refusal !== "issue-changed") return refused;
+  const stop = issueStop(tx, result.workId, result.attempt, pickupLabels);
+  return stop ? { refusal: stop } : refused;
+}
+
 /** The host prefixes an agent's decline with its refusal code. */
-function failedDecline({ outcome, summary = "" }: TerminalResult) {
-  if (outcome !== "failed") return undefined;
-  const code =
-    /^(?:stale-revision|effect-forbidden|outside-scope|dependency-unavailable): /.exec(
-      summary,
-    );
-  if (!code) return undefined;
+const DECLINE =
+  /^(?:stale-revision|effect-forbidden|outside-scope|dependency-unavailable): /;
+
+/** A refusal kept on its own, shown as the row's reason, keeps no second copy:
+ * a round whose comparison moved, or a question the Hub did not take. */
+const keptElsewhere = (result: TerminalResult, unasked: Unasked | undefined) =>
+  !!unasked ||
+  ("roundComparisonMoved" in result &&
+    !!result.roundComparisonMoved &&
+    !!result.summary &&
+    result.workId.startsWith("pull:"));
+
+/** A repair round keeps any reason its host gave; a follow-up keeps its own
+ * summary and writes instead. */
+const isRound = (tx: Queries, { workId, attempt }: TerminalResult) =>
+  workId.startsWith("pull:") && !followupOfAttempt(tx, workId, attempt);
+
+/** The reason a failed attempt gave: an agent's decline, and on a repair round
+ * any reason its host gave, or that it gave none. A round that was recorded
+ * before reasons were kept has neither. */
+function failureReason(
+  tx: Queries,
+  result: TerminalResult,
+  unasked: Unasked | undefined,
+): { readonly attemptDecline?: string; readonly gaveNoReason?: true } {
+  const { outcome, summary = "" } = result;
+  if (outcome !== "failed" || keptElsewhere(result, unasked)) return {};
+  const code = DECLINE.exec(summary);
+  const round = isRound(tx, result);
+  if (!code && !round) return {};
   const clean = oneLine(summary)
     .replace(/[\p{Zl}\p{Zp}]/gu, " ")
     .trimEnd();
-  return clean.length > code[0].length ? clean : undefined;
+  if (clean.trim().length > (code?.[0].length ?? 0))
+    return { attemptDecline: clean };
+  return round ? { gaveNoReason: true } : {};
 }
 
 /** Close the attempt. An effect that may still act keeps the attempt's targets
@@ -224,6 +300,7 @@ function closeAttempt(
   result: TerminalResult,
   nowMs: number,
   previous: string | null,
+  pickupLabels: readonly string[],
   unasked?: Unasked,
 ) {
   const { workId, attempt, outcome } = result;
@@ -232,18 +309,17 @@ function closeAttempt(
     outcome === "failed" && result.summary?.startsWith(checkoutPrefix)
       ? oneLine(result.summary.slice("stale-revision: ".length))
       : undefined;
-  const attemptDecline = failedDecline(result);
   const roundComparisonMoved =
     outcome === "failed" &&
     "roundComparisonMoved" in result &&
     result.roundComparisonMoved &&
     workId.startsWith("pull:");
   const followupSummary = summaryOfFollowup(tx, result);
-  const { refusal, ...agentRefusal } = refusedAs(result);
+  const { refusal, ...agentRefusal } = namedRefusal(tx, result, pickupLabels);
   const details = {
     ...agentRefusal,
     ...(checkoutRefusal ? { checkoutRefusal } : {}),
-    ...(attemptDecline ? { attemptDecline } : {}),
+    ...failureReason(tx, result, unasked),
     ...(roundComparisonMoved
       ? {
           roundComparisonMoved: true,
@@ -307,7 +383,17 @@ function priorResult(
   return undefined;
 }
 
-export function resultOperations(mutate: RecoveryMutation, now: () => number) {
+export function resultOperations(
+  mutate: RecoveryMutation,
+  now: () => number,
+  {
+    spendCaps = new Map(),
+    pickupLabels = [],
+  }: {
+    readonly spendCaps?: SpendCaps | undefined;
+    readonly pickupLabels?: readonly string[] | undefined;
+  },
+) {
   return {
     /**
      * Record what a host reports of its attempt. The host may have restarted,
@@ -366,6 +452,7 @@ export function resultOperations(mutate: RecoveryMutation, now: () => number) {
             result,
             receivedAtMs: nowMs,
           });
+          recordSpend(tx, spendCaps, result);
           if (
             open &&
             result.resultKind === "proposal" &&
@@ -373,7 +460,17 @@ export function resultOperations(mutate: RecoveryMutation, now: () => number) {
           )
             recordProposal(tx, result, nowMs, stored.proposal);
           if (open && result.resultKind === "terminal")
-            closeAttempt(tx, opId, result, nowMs, stored.proposal, unasked);
+            closeAttempt(
+              tx,
+              opId,
+              result,
+              nowMs,
+              stored.proposal,
+              pickupLabels,
+              unasked,
+            );
+          if (result.resultKind === "terminal")
+            recordFollowupWrites(tx, result);
           const value: WorkResultReceipt = {
             workId,
             attempt,

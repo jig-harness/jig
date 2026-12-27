@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join, parse } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   credentialLaunch,
@@ -19,11 +19,33 @@ import {
   trustedCommandEnv,
   trustedSearchPath,
 } from "../../../packages/harness/src/shared/machine-file/credential-command.ts";
+import { resolveCredential } from "../../../packages/harness/src/shared/machine-file/provider-credential.ts";
 
 const RESOLVER = join(
   import.meta.dir,
   "../../../packages/harness/src/shared/machine-file/provider-credential.ts",
 );
+
+const directoryLinkType = process.platform === "win32" ? "junction" : "dir";
+
+// File symlinks on Windows require Developer Mode or the symlink privilege.
+function canLinkFiles(): boolean {
+  if (process.platform !== "win32") return true;
+  const root = mkdtempSync(join(tmpdir(), "jig-credential-link-probe-"));
+  try {
+    const target = join(root, "file");
+    writeFileSync(target, "");
+    symlinkSync(target, join(root, "link"), "file");
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EPERM") return false;
+    throw error;
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+const fileSymlinksAvailable = canLinkFiles();
 
 describe("the credential command's program and search path", () => {
   it("tells a relative command path from a bare name and an absolute path", () => {
@@ -34,10 +56,7 @@ describe("the credential command's program and search path", () => {
   });
 
   it("keeps only absolute PATH entries outside the resolver's checkout, whatever the variable's letter case", () => {
-    const abs = process.execPath.slice(
-      0,
-      process.execPath.lastIndexOf(process.platform === "win32" ? "\\" : "/"),
-    );
+    const abs = dirname(realpathSync(process.execPath));
     const checkout = import.meta.dir;
     const path = [".", "", "relative/bin", checkout, abs].join(delimiter);
     expect(trustedSearchPath(path, checkout)).toBe(abs);
@@ -56,53 +75,97 @@ describe("the credential command's program and search path", () => {
     expect(!noHome.ok && noHome.failure.reason).toContain("no home directory");
   });
 
-  it("rejects PATH directories and programs whose canonical targets enter the launch checkout", () => {
-    const root = mkdtempSync(join(tmpdir(), "jig-credential-command-links-"));
+  it("rejects PATH directories whose canonical targets enter the launch checkout", () => {
+    const root = mkdtempSync(join(tmpdir(), "jig-credential-directory-links-"));
     try {
       const checkout = join(root, "checkout");
-      const outside = join(root, "outside");
-      const home = join(root, "home");
-      for (const dir of [checkout, outside, home]) mkdirSync(dir);
-      const planted = join(checkout, "op");
-      writeFileSync(planted, "#!/bin/sh\necho planted\n");
-      chmodSync(planted, 0o755);
-      const linkedDirectory = join(outside, "linked-bin");
-      const linkedProgram = join(outside, "op");
-      symlinkSync(checkout, linkedDirectory);
-      symlinkSync(planted, linkedProgram);
-
+      const linkedDirectory = join(root, "linked-bin");
+      mkdirSync(checkout);
+      symlinkSync(checkout, linkedDirectory, directoryLinkType);
       expect(trustedSearchPath(linkedDirectory, checkout)).toBe("");
-      expect(
-        credentialLaunch("op", { PATH: linkedDirectory }, home, checkout),
-      ).toMatchObject({ ok: false });
-      expect(
-        credentialLaunch(linkedProgram, { PATH: outside }, home, checkout),
-      ).toMatchObject({ ok: false });
-
-      const trustedProgram = join(outside, "trusted-op");
-      writeFileSync(trustedProgram, "#!/bin/sh\necho trusted\n");
-      chmodSync(trustedProgram, 0o755);
-      const trustedLink = join(outside, "trusted-link");
-      symlinkSync(trustedProgram, trustedLink);
-      expect(
-        credentialLaunch(trustedLink, { PATH: outside }, home, checkout),
-      ).toMatchObject({ ok: true, value: { program: trustedProgram } });
-
-      const removedWorkspaceLink = join(root, "removed-workspace");
-      symlinkSync(checkout, removedWorkspaceLink);
-      rmSync(removedWorkspaceLink);
-      expect(
-        credentialLaunch(
-          trustedProgram,
-          { PATH: outside },
-          home,
-          removedWorkspaceLink,
-        ),
-      ).toMatchObject({ ok: false });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it.skipIf(!fileSymlinksAvailable)(
+    "skips a file link into the checkout and resolves the next trusted match",
+    () => {
+      const root = realpathSync(
+        mkdtempSync(join(tmpdir(), "jig-credential-file-links-")),
+      );
+      try {
+        const checkout = join(root, "checkout");
+        const first = join(root, "first");
+        const second = join(root, "second");
+        for (const dir of [checkout, first, second]) mkdirSync(dir);
+        const program =
+          process.platform === "win32" ? "jig-test.exe" : "jig-test";
+        const excluded = join(checkout, program);
+        const linked = join(first, program);
+        const trusted = join(second, program);
+        for (const file of [excluded, trusted])
+          writeFileSync(file, "", { mode: 0o755 });
+        symlinkSync(excluded, linked, "file");
+
+        expect(
+          credentialLaunch(linked, { PATH: first }, root, checkout),
+        ).toMatchObject({ ok: false });
+        expect(
+          credentialLaunch(program, { PATH: first }, root, checkout),
+        ).toMatchObject({ ok: false });
+        expect(
+          credentialLaunch(
+            program,
+            { PATH: [first, second].join(delimiter) },
+            root,
+            checkout,
+          ),
+        ).toMatchObject({ ok: true, value: { program: trusted } });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(!fileSymlinksAvailable)(
+    "preserves the invocation name of a trusted symlink",
+    async () => {
+      const root = realpathSync(
+        mkdtempSync(join(tmpdir(), "jig-credential-invocation-")),
+      );
+      try {
+        const name =
+          process.platform === "win32"
+            ? "credential-alias.exe"
+            : "credential-alias";
+        const alias = join(root, name);
+        const checkout = join(root, "checkout");
+        mkdirSync(checkout);
+        symlinkSync(realpathSync(process.execPath), alias, "file");
+        for (const program of [alias, name]) {
+          const outcome = await resolveCredential(
+            {
+              credentialCommand: [
+                program,
+                "-e",
+                "process.stdout.write(process.argv0)",
+              ],
+              credentialTimeoutMs: 10000,
+              credentialEnv: [],
+              providerHosts: {},
+            },
+            "ref",
+            { PATH: root },
+            checkout,
+          );
+          expect(outcome).toEqual({ ok: true, value: alias });
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("refuses a command when an unavailable checkout cannot be verified", () => {
     const root = mkdtempSync(join(tmpdir(), "jig-credential-command-missing-"));
@@ -125,6 +188,48 @@ describe("the credential command's program and search path", () => {
 });
 
 describe("a credential command resolved from a checkout", () => {
+  it("uses the supplied checkout boundary from the home directory or filesystem root", () => {
+    const root = realpathSync(
+      mkdtempSync(join(tmpdir(), "jig-credential-host-path-")),
+    );
+    try {
+      const checkout = join(root, "checkout");
+      const home = join(root, "home");
+      const trusted = join(home, "bin");
+      mkdirSync(checkout);
+      mkdirSync(trusted, { recursive: true });
+      const child = `
+        import { trustedSearchPath } from ${JSON.stringify(join(dirname(RESOLVER), "credential-command.ts"))};
+        const [path, checkout] = process.argv.slice(1);
+        process.stdout.write(JSON.stringify({
+          cwd: process.cwd(),
+          withCheckout: trustedSearchPath(path, checkout),
+          withoutCheckout: trustedSearchPath(path),
+        }));
+      `;
+      for (const cwd of [home, parse(root).root]) {
+        const path = [checkout, trusted].join(delimiter);
+        const done = Bun.spawnSync(
+          [process.execPath, "-e", child, path, checkout],
+          {
+            cwd,
+            env: { ...process.env, HOME: home, USERPROFILE: home },
+            stdout: "pipe",
+            stderr: "pipe",
+          },
+        );
+        expectSpawnExit(done, 0, "search-path child");
+        expect(JSON.parse(done.stdout.toString())).toEqual({
+          cwd: realpathSync(cwd),
+          withCheckout: trusted,
+          withoutCheckout: path,
+        });
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("never runs a program planted in the resolver's start directory, and runs in the home directory", async () => {
     const root = mkdtempSync(join(tmpdir(), "jig-credential-command-"));
     try {
@@ -156,6 +261,7 @@ describe("a credential command resolved from a checkout", () => {
           const rel = [".", "", "relative"].join(${JSON.stringify(delimiter)});
           const checkout = ${JSON.stringify(start)};
           const out = {
+            start: process.cwd(),
             relativeCommand: await resolveCredential(settings(["./op"]), "ref", { PATH: process.env.PATH }, checkout),
             relativePath: await resolveCredential(settings(["op"]), "ref", { PATH: rel }, checkout),
             trustedAfterRelative: await resolveCredential(settings(["op"]), "ref", { PATH: rel + ${JSON.stringify(delimiter)} + checkout + ${JSON.stringify(delimiter)} + ${JSON.stringify(trusted)} }, checkout),
@@ -165,12 +271,13 @@ describe("a credential command resolved from a checkout", () => {
         `;
       const done = Bun.spawnSync([process.execPath, "-e", child], {
         cwd: start,
-        env: { ...process.env, HOME: home },
+        env: { ...process.env, HOME: home, USERPROFILE: home },
         stdout: "pipe",
         stderr: "pipe",
       });
       expectSpawnExit(done, 0, "resolver child");
       const out = JSON.parse(done.stdout.toString());
+      expect(out.start).toBe(realpathSync(start));
       expect(out.relativeCommand.ok).toBe(false);
       expect(out.relativeCommand.failure.reason).toContain(
         "must be a bare program name",

@@ -50,12 +50,15 @@ function scopeIn(input: Input): HostScope {
 
 /** What the commands act on. */
 export type Operations = Administration & {
+  readonly hasJira?: boolean | undefined;
   readonly dispatch?: Dispatch;
   readonly takeOver?: TakeOver;
   readonly priorities?: PrioritiesCommand | undefined;
   readonly bindings?: SourceBindingCommands | undefined;
   readonly rollout?: RolloutCommands;
   readonly modelPerformance?: () => unknown;
+  readonly reviewerHealth?: () => unknown;
+  readonly releases?: ((repo: string) => Promise<unknown>) | undefined;
 };
 
 const ISSUE = /^([a-z0-9._-]+\/[a-z0-9._-]+)#([1-9]\d{0,8})$/;
@@ -74,7 +77,8 @@ function nameIn(input: Input, field: string, what: string): IssueName {
   return name;
 }
 
-const KEY = /^[A-Za-z][A-Za-z0-9]*-[1-9]\d*$/;
+/** As Linear or Jira shows it. A Jira project key may hold an underscore. */
+const KEY = /^[A-Za-z][A-Za-z0-9_]*-[1-9]\d*$/;
 
 /** The issue that a person names for a pull request: one of the same
  * repository, or the key that its tracker gives it. */
@@ -103,10 +107,18 @@ const commands: Readonly<
   Record<string, (operations: Operations, input: Input) => unknown>
 > = {
   ...viewerCommands,
+  "reviewer-health": (operations) => {
+    if (!operations.reviewerHealth) throw noSource();
+    return operations.reviewerHealth();
+  },
   "model-performance": (operations) => {
     if (!operations.modelPerformance)
       throw new InvalidCommand("unknown command");
     return operations.modelPerformance();
+  },
+  releases: (operations, input) => {
+    if (!operations.releases) throw noSource();
+    return operations.releases(text(input, "repository"));
   },
   dispatch: (operations, input) => {
     if (!operations.dispatch) throw noSource();
@@ -116,7 +128,9 @@ const commands: Readonly<
     const issue = numbered(named);
     if (!issue)
       throw new InvalidCommand(
-        "name the issue as <owner>/<repository>#<number>, or by its Linear key",
+        operations.hasJira
+          ? "name the issue as <owner>/<repository>#<number>, or by its tracker key"
+          : "name the issue as <owner>/<repository>#<number>, or by its Linear key",
       );
     return operations.dispatch(issue);
   },
@@ -136,7 +150,11 @@ const commands: Readonly<
   },
   ...effectCommands,
   "bind-source-bind": (operations, input) =>
-    bindingsOf(operations).bind(text(input, "target"), text(input, "actor")),
+    bindingsOf(operations).bind(
+      text(input, "target"),
+      text(input, "actor"),
+      input.repository === undefined ? undefined : text(input, "repository"),
+    ),
   "bind-source-remove": (operations, input) =>
     bindingsOf(operations).remove(text(input, "target"), text(input, "actor")),
   "bind-source-read": (operations, input) =>

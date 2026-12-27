@@ -8,6 +8,7 @@ import {
 import { type AssertedEdge, collapseItemLinks } from "./source-links.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import type { LinkedItems, PublishedLink } from "./work-items.ts";
+import { type WorkRepository, within } from "./work-repositories.ts";
 import type { WorkReadRows } from "./work-read-rows.ts";
 
 type Ref = SourceItemRef & { readonly workId: string };
@@ -53,7 +54,7 @@ export function* linkedWork(
   readRows: WorkReadRows,
   refs: readonly Ref[],
   managed: PublicationLinks,
-  repositoryIds: readonly string[],
+  repositoryIds: readonly WorkRepository[],
   includeBlockers = true,
 ): Generator<void, ReadonlyMap<string, LinkedItems>> {
   const relation = includeBlockers ? sql`1` : sql`e.relation<>'blocked-by'`;
@@ -76,7 +77,7 @@ export function* linkedWork(
     )
     SELECT edges.*,${sourceItemFields} FROM edges LEFT JOIN source_item AS i
       ON i.p=edges.partition AND i.item=edges.peer_item
-      AND i.repo IN (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))
+      AND ${within(repositoryIds)}
     ORDER BY work_id,relation,incoming,partition,peer_item,assertion_source`);
   const peers = new Map<string, SourceItemView>();
   const asserted = new Map<string, AssertedEdge[]>();

@@ -391,7 +391,7 @@
       "driveStatusExit": null,
       "driveExit": null,
       "endsDrive": false,
-      "meaning": "A `hold-push` directive in the drive's mailbox is in force, so nothing was pushed; the pre-push hook's recheck exits with it to stop a push already under way. Not an end state: clear the hold, then push again."
+      "meaning": "A `hold-push` directive in the drive's mailbox is in force, so nothing was pushed; the pre-push hook's recheck exits with it to stop a push already under way, and `finish-round.ts` reports it as `PUSH_HELD` rather than a push failure. Not an end state: the driver waits for the hold to clear (bounded by `DRIVE_PR_PAUSE_MAX_SEC`) and re-runs the round."
     },
     {
       "name": "MAILBOX_STOPPED",
@@ -510,6 +510,20 @@
       "cause": "tool-failed",
       "nextOwner": "line",
       "nextStep": "Re-arm the drive in its existing worktree."
+    },
+    {
+      "name": "PUSH_HOLD_TIMEOUT",
+      "kind": "driver-only",
+      "exit": 27,
+      "driveStatusExit": null,
+      "driveExit": 27,
+      "endsDrive": true,
+      "meaning": "A `hold-push` directive in the drive's mailbox outlasted the wait the driver gives it after a refused push (`DRIVE_PR_PAUSE_MAX_SEC`). Resume it, then re-arm.",
+      "stop": "stopped: a mailbox push hold outlasted its wait",
+      "cause": "deadline",
+      "nextOwner": "person",
+      "nextAct": "Do",
+      "nextStep": "Resume it, then re-arm."
     }
   ]
 }

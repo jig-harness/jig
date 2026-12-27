@@ -23,6 +23,7 @@ export interface TurnOffer {
   readonly objectiveId?: string | undefined;
   readonly memberCount: number;
   readonly expedited: boolean;
+  readonly dispatched?: boolean | undefined;
 }
 
 export interface HostTurnWithheld<T extends TurnOffer> {
@@ -179,6 +180,7 @@ function hostWithholdReason<T extends TurnOffer>(
   }
   if (
     item.lane === "unallocated" &&
+    item.dispatched !== true &&
     (unallocatedPolicy === "hold" ||
       (unallocatedPolicy === "hold-unless-urgent" && !item.expedited))
   ) {

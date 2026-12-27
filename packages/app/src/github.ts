@@ -464,7 +464,7 @@ export class GitHubDoor {
     const path = `${issuePath("", number, repositoryId)}/labels`;
     const answer = await this.#call("POST", path, { labels: [label] });
     try {
-      if (labelNames(answer).includes(label)) return;
+      if (carriedLabel(labelNames(answer), label) !== undefined) return;
     } catch (error) {
       throw new GitHubError("invalid", { uncertain: true, cause: error });
     }
@@ -474,6 +474,26 @@ export class GitHubDoor {
 
 export function sameLogin(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
+}
+
+/**
+ * The label `name` as `labels` carries it, compared as GitHub compares label
+ * names, without regard to case; `undefined` when it is not there.
+ */
+export function carriedLabel(
+  labels: readonly string[] | undefined,
+  name: string,
+): string | undefined {
+  const wanted = name.toLowerCase();
+  return (labels ?? []).find((label) => label.toLowerCase() === wanted);
+}
+
+/** Whether `labels` holds any of `names`, without regard to case. */
+export function carriesAnyLabel(
+  labels: readonly string[] | undefined,
+  names: readonly string[],
+): boolean {
+  return names.some((name) => carriedLabel(labels, name) !== undefined);
 }
 
 function commentUrl(value: unknown, repo: string, number: number): string {

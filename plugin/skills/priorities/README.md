@@ -21,8 +21,9 @@ state and are rebuilt with the hosted Hub (see
   empty selectors, negative values and shares above one are refused, each
   named.
 - **Reads the host's weights file** (`~/.jig/weights.local.yaml`) and shows
-  each lane's weight and share. A broken entry takes its lane out of
-  rotation rather than guessing.
+  each lane's weight and share. A missing file means the defaults; a broken
+  entry takes its lane out of rotation, and an unreadable file, including a
+  dangling symbolic link, fails closed rather than guessing.
 - **Checks the host's individual priorities file**
   (`~/.jig/priorities.local.yaml`): one person's record, which overrides a
   repository's record on that host for each repository it names. The file

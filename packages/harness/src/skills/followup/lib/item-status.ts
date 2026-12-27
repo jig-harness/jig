@@ -402,6 +402,8 @@ export interface ArchiveReferenceFailure {
 /** The complete outcome of checking reference comment targets. */
 export interface ArchiveReferenceCheck {
   archived: string[];
+  /** Contributions the branch names that the tracker shows completed since the merge. */
+  closedAtMerge: string[];
   failures: ArchiveReferenceFailure[];
 }
 
@@ -440,11 +442,17 @@ export class ArchiveReferenceError extends OutboundError {
   }
 }
 
+/** The tracker's times on an item the merge contributes to. */
+interface ReferenceStatus {
+  archivedAt?: string | null;
+  completedAt?: string | null;
+}
+
 async function archiveStatus(
   key: string,
-  lookup: (key: string) => Promise<{ archivedAt?: string | null } | null>,
+  lookup: (key: string) => Promise<ReferenceStatus | null>,
 ): Promise<
-  | { issue: { archivedAt?: string | null } }
+  | { issue: ReferenceStatus }
   | { failure: ArchiveReferenceFailure; source?: unknown }
 > {
   try {
@@ -492,12 +500,35 @@ function referenceComment(
   ].join("\n");
 }
 
+/** The merge time in milliseconds, or `null` when it is missing or does not read as a timestamp. */
+function mergedAtMs(facts: Facts): number | null {
+  const ms = facts.mergedAt ? parseMs(facts.mergedAt) : Number.NaN;
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Whether the tracker's integration may have closed `link`'s item by the
+ * branch name: the branch carries its key and it was completed no earlier
+ * than the merge. An unknown merge time cannot rule that out. The tracker
+ * read refuses a completion time that is not a timestamp.
+ */
+function mayBeClosedByBranch(
+  facts: Facts,
+  link: ItemLink,
+  completedAt: string | null | undefined,
+): boolean {
+  if (!completedAt || !link.namedBy.includes("branch")) return false;
+  const merged = mergedAtMs(facts);
+  return merged === null || parseMs(completedAt) >= merged;
+}
+
 /** Check only Linear items that would receive a reference comment. */
 export async function archivedReferences(
   facts: Facts,
-  lookup: (key: string) => Promise<{ archivedAt?: string | null } | null>,
+  lookup: (key: string) => Promise<ReferenceStatus | null>,
 ): Promise<ArchiveReferenceCheck> {
   const archived: string[] = [];
+  const closedAtMerge: string[] = [];
   const failures: ArchiveReferenceFailure[] = [];
   let firstFailure: {
     failure: ArchiveReferenceFailure;
@@ -512,17 +543,57 @@ export async function archivedReferences(
         firstFailure ??= issue;
         continue;
       }
-      if (issue.issue.archivedAt) archived.push(link.key);
+      // A possible close by the branch is a person's to decide, archived or not.
+      const { archivedAt, completedAt } = issue.issue;
+      if (mayBeClosedByBranch(facts, link, completedAt))
+        closedAtMerge.push(link.key);
+      else if (archivedAt) archived.push(link.key);
     }
   }
   if (firstFailure !== null)
     throw new ArchiveReferenceError(
       firstFailure.failure.code,
       firstFailure.failure.reason,
-      { archived, failures },
+      { archived, closedAtMerge, failures },
       firstFailure.source,
     );
-  return { archived, failures };
+  return { archived, closedAtMerge, failures };
+}
+
+/** An item left for a person: nothing is posted on it. */
+const leftForPerson = (link: ItemLink, reason: string): ReferencedItem => ({
+  key: link.key,
+  kind: "ambiguous",
+  namedBy: link.namedBy,
+  reason,
+  comment: null,
+  marker: null,
+});
+
+/** An item the merge contributes to: its comment, or why none is posted. */
+function contributedItem(
+  facts: Facts,
+  link: ItemLink,
+  archived: boolean,
+  unread: ArchiveReferenceFailure | undefined,
+): ReferencedItem {
+  const silent = (reason: string): ReferencedItem => ({
+    key: link.key,
+    kind: "contributes",
+    namedBy: link.namedBy,
+    reason,
+    comment: null,
+    marker: null,
+  });
+  if (unread !== undefined)
+    return silent(`archive status unread (${unread.code}): ${unread.reason}`);
+  if (archived)
+    return silent("archived and read-only, so no reference comment is posted");
+  return {
+    ...silent(link.reason),
+    comment: referenceComment(facts, link.key, link.namedBy),
+    marker: referenceMarker(facts),
+  };
 }
 
 /** What the follow-up reports and posts for each item the merge names without closing. */
@@ -530,27 +601,30 @@ export function referencedItems(
   facts: Facts,
   archived: readonly string[] = [],
   failures: readonly ArchiveReferenceFailure[] = [],
+  closedAtMerge: readonly string[] = [],
 ): ReferencedItem[] {
-  const items: ReferencedItem[] = [];
-  for (const link of facts.links ?? []) {
-    if (link.kind === "closes") continue;
-    const unread = failures.find((failure) => failure.key === link.key);
-    const readOnly = link.kind === "contributes" && archived.includes(link.key);
-    const post =
-      link.kind === "contributes" && !readOnly && unread === undefined;
-    items.push({
-      key: link.key,
-      kind: link.kind,
-      namedBy: link.namedBy,
-      reason:
-        unread === undefined
-          ? readOnly
-            ? "archived and read-only, so no reference comment is posted"
-            : link.reason
-          : `archive status unread (${unread.code}): ${unread.reason}`,
-      comment: post ? referenceComment(facts, link.key, link.namedBy) : null,
-      marker: post ? referenceMarker(facts) : null,
-    });
-  }
-  return items;
+  return (facts.links ?? []).flatMap((link) => {
+    if (link.kind === "closes") return [];
+    if (link.kind === "ambiguous") return [leftForPerson(link, link.reason)];
+    if (closedAtMerge.includes(link.key)) {
+      const when =
+        mergedAtMs(facts) === null
+          ? "it was completed, the merge time is unknown,"
+          : "it was completed at or after the merge";
+      return [
+        leftForPerson(
+          link,
+          `no closing link names ${link.key}, but ${when} and the branch name carries its key: the tracker's integration may have closed it, so a person decides whether to reopen it`,
+        ),
+      ];
+    }
+    return [
+      contributedItem(
+        facts,
+        link,
+        archived.includes(link.key),
+        failures.find((failure) => failure.key === link.key),
+      ),
+    ];
+  });
 }

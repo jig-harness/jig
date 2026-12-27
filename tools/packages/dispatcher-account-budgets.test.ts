@@ -162,7 +162,7 @@ test("restarted host reports earlier account reading with its read time and keep
     "restart-read",
     `echo "$2" >> '${callsFile}'
 if [ "$2" = "codex" ]; then
-  printf '{"schema":"jig-runner-limits/v1","state":"ok","resetsAtMs":null,"reason":"ok","windows":[{"name":"short","usedPercent":37,"resetsAtMs":%s},{"name":"weekly","usedPercent":19,"resetsAtMs":%s}]}\\n' '${shortReset}' '${weeklyReset}'
+  printf '{"schema":"jig-runner-limits/v1","state":"ok","resetsAtMs":null,"reason":"ok","windows":[{"name":"short","usedPercent":37,"resetsAtMs":%s,"durationMs":18000000},{"name":"weekly","usedPercent":19,"resetsAtMs":%s}]}\\n' '${shortReset}' '${weeklyReset}'
 else
   printf '{"schema":"jig-runner-limits/v1","state":"ok","resetsAtMs":null,"reason":"ok","windows":[{"name":"weekly","usedPercent":44,"resetsAtMs":%s,"unexpected":"fixture-private-identifier"}]}\\n' '${weeklyReset}'
 fi`,
@@ -258,6 +258,7 @@ fi`,
           usedPercent: 37,
           resetsAtMs: shortReset,
           reservePercent: 15,
+          durationMs: 18_000_000,
         },
         {
           name: "weekly",

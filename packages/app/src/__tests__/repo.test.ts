@@ -9,14 +9,21 @@ const SCRIPT_SVG_URI = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="htt
 const EXTERNAL_SVG_URI = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.example/x.png"/></svg>', "utf8").toString("base64")}`;
 const TRUNCATED_PNG_URI = `data:image/png;base64,${Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]).toString("base64")}`;
 
-test("a repository keeps its sign, and others mostly have another", () => {
-  const sign = (name: string) => repoIcon(name).innerHTML;
-  expect(sign("example/app")).toBe(sign("Example/App"));
-  const names = Array.from(
-    { length: 12 },
-    (_, index) => `example/part-${index}`,
+test("every repository without a known icon shows one neutral mark, no colour of its own", () => {
+  const mark = (name: string, icons?: Map<string, string>) =>
+    repoIcon(name, icons).outerHTML;
+  const names = ["example/app", "example/part-1", "other/tool"];
+  expect(new Set(names.map((name) => mark(name))).size).toBe(1);
+  expect(mark("example/app", new Map([["example/other", SVG_URI]]))).toBe(
+    mark("other/tool"),
   );
-  expect(new Set(names.map(sign)).size).toBeGreaterThan(8);
+  const shown = repoIcon("example/app");
+  expect([shown.getAttribute("width"), shown.getAttribute("height")]).toEqual([
+    "16",
+    "16",
+  ]);
+  for (const node of shown.querySelectorAll("*"))
+    expect(["none", null]).toContain(node.getAttribute("fill"));
 });
 
 test("a list leaves the owner to a screen reader and to hovering", () => {
@@ -29,7 +36,7 @@ test("a list leaves the owner to a screen reader and to hovering", () => {
   expect(repoName("example/app").querySelector(".sr-only")).toBeNull();
 });
 
-test("a repository with a validated icon renders an image, and unsafe URIs fall back to the generated sign", () => {
+test("a repository with a validated icon renders an image, and unsafe URIs fall back to the neutral mark", () => {
   const icons = new Map([
     ["example/app", SVG_URI],
     ["example/unsafe", "https://example.com/icon.svg"],
@@ -63,7 +70,7 @@ test("app re-validates icon data URIs for scripts, external addresses, truncated
     "svg",
   );
 
-  // If a decoded <img> still fails to load in the browser, replace with generated badge.
+  // If a decoded <img> still fails to load in the browser, the neutral mark takes its place.
   const host = document.createElement("div");
   const img = repoIcon("example/valid", icons);
   host.append(img);

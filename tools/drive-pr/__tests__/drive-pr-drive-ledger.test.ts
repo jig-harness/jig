@@ -24,7 +24,6 @@ import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts"
 import {
   type Ledger,
   ledgerFromState,
-  parseLedger,
   renderClaim,
   renderLedger,
 } from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger.ts";
@@ -44,6 +43,7 @@ import {
 import {
   awaitFixtureMarker,
   blockedPassScript,
+  lastLedger,
   runDriveIn,
   spawnDriveIn,
   state,
@@ -650,17 +650,6 @@ describe("drive.ts stands down at a round boundary on a newer claim", () => {
     expect(r.stderr.match(/RAN_THE_PASS/g)?.length).toBe(1);
   }, 120_000);
 });
-
-/** The last drive ledger the stub forge was sent. */
-function lastLedger(dir: string): Ledger {
-  const bodies = readFileSync(join(dir, "posted.jsonl"), "utf8")
-    .split(/(?=\{"body":)/)
-    .filter((post) => post.includes("drive-pr-ledger-data"))
-    .map((post) => (JSON.parse(post) as { body: string }).body);
-  const parsed = parseLedger(bodies.at(-1) ?? "");
-  if (parsed?.kind !== "ledger") throw new Error("no ledger was posted");
-  return parsed.ledger;
-}
 
 /** The driver of the last drive ledger the stub forge was sent. */
 function lastDriver(dir: string): Ledger["driver"] {

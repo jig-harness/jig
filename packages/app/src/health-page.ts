@@ -4,9 +4,13 @@
 import type {
   HostCapacityEntry,
   ViewerHealthSummary,
+  ViewerRowUpdate,
 } from "@jig/protocol/contract";
 import { h, words } from "./dom.ts";
+import { utcText } from "./wall-time.ts";
 import { sourceBudgetFacts } from "./health-source-budgets.ts";
+import { sourceReadFacts } from "./health-source-reads.ts";
+import { unreadPullFacts } from "./health-unread-pulls.ts";
 import { tokenRenewalFacts } from "./health-token-renewals.ts";
 import { webhookRefusalFacts } from "./health-webhook-refusals.ts";
 import {
@@ -130,6 +134,55 @@ function sourcesFact(health: ViewerHealthSummary, live: boolean) {
   );
 }
 
+const reportTime = (at: number | null) =>
+  at === null ? "No report seen" : utcText(at);
+
+function reviewersFact(
+  health: ViewerHealthSummary,
+  live: boolean,
+): HTMLElement[] {
+  const reviewers = health.reviewers ?? [];
+  if (reviewers.length === 0) return [];
+  return [
+    fact(
+      "Reviewers",
+      "health",
+      "Reviews and checks reported by GitHub",
+      h(
+        "ul",
+        "health-list",
+        ...reviewers.map((row) =>
+          h(
+            "li",
+            row.silentSinceMs === null ? "" : "checking-text",
+            h("span", "mono", row.repo),
+            ` · ${row.reviewer} · ${row.waitingHeads} ${row.waitingHeads === 1 ? "commit" : "commits"} waiting`,
+            h("p", "muted", reportTime(row.lastReportAtMs)),
+            row.silentSinceMs !== null
+              ? h(
+                  "p",
+                  "",
+                  `Silent since ${reportTime(row.silentSinceMs)}. ${live ? "Starts and affected rounds are held." : "Starts and affected rounds were held at the last report."}`,
+                )
+              : row.recoveredAtMs !== null &&
+                  h(
+                    "p",
+                    "muted",
+                    `Reported again at ${reportTime(row.recoveredAtMs)}.`,
+                  ),
+          ),
+        ),
+      ),
+      !!health.reviewersOmitted &&
+        h(
+          "p",
+          "muted",
+          `${health.reviewersOmitted} more reviewer readings are available from your administrator.`,
+        ),
+    ),
+  ];
+}
+
 function effectsFact(health: ViewerHealthSummary, known: boolean) {
   const total = health.escalatedEffects;
   return fact(
@@ -171,12 +224,20 @@ export function healthFacts(
     live,
     known,
     now,
+    rows,
     ...scope
-  }: HealthScope & { readonly live: boolean; readonly known: boolean },
+  }: HealthScope & {
+    readonly live: boolean;
+    readonly known: boolean;
+    readonly rows: Iterable<ViewerRowUpdate>;
+  },
 ): HTMLElement[] {
   return [
     holdsFact(health, now, live),
     sourcesFact(health, live),
+    ...sourceReadFacts(health, now, live),
+    ...unreadPullFacts(rows, live),
+    ...reviewersFact(health, live),
     ...tokenRenewalFacts(health, live),
     ...sourceBudgetFacts(health, now),
     ...webhookRefusalFacts(health),

@@ -323,6 +323,37 @@ describe("fair cross-repository turn-sharing", () => {
       }),
     ]);
   });
+
+  test("hostRanking does not hold dispatched work outside the objectives", () => {
+    const res = orderAcrossRepositories({
+      offers: [
+        offer("org/a", "p-dispatched", {
+          actionKind: "pickup",
+          lane: "unallocated",
+          dispatched: true,
+        }),
+        offer("org/a", "p-unalloc", {
+          actionKind: "pickup",
+          lane: "unallocated",
+        }),
+      ],
+      repoOrder: ["org/a"],
+      hostRanking: {
+        enforce: true,
+        weights: { core: 100, tactical: 0, peripheral: 0, "bug-other": 0 },
+        unallocatedPolicy: "hold",
+        week: { d0: 0, charges: [] },
+        epochs: { startN: {} },
+      },
+    });
+    expect(res.ordered.map((o) => o.workId)).toEqual(["org/a#p-dispatched"]);
+    expect(res.withheld).toEqual([
+      expect.objectContaining({
+        code: "unallocated-held",
+        offer: expect.objectContaining({ workId: "org/a#p-unalloc" }),
+      }),
+    ]);
+  });
 });
 
 describe("pull-request merge-readiness projection", () => {

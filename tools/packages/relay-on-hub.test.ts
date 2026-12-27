@@ -193,9 +193,15 @@ test("Relay gets over a restart and a restored Hub, and never calls old rows cur
     ]).toEqual([reason, snapshots]);
     const between = seen.filter(({ current }) => !current);
     expect(between.length).toBeGreaterThan(0);
-    // The rows stay to be read, with the moment they were last known true.
-    for (const { view, confirmedAtMs } of between)
-      expect([view?.rows.size, typeof confirmedAtMs]).toEqual([1, "number"]);
+    // The rows stay to be read, with the moment they were last known true,
+    // except while the Hub has still to say who is signed in.
+    for (const { view, confirmedAtMs, withheld } of between)
+      expect([view?.rows.size, typeof confirmedAtMs]).toEqual(
+        withheld ? [undefined, "undefined"] : [1, "number"],
+      );
+    expect(new Set(between.map(({ withheld }) => withheld))).toEqual(
+      new Set([true, false]),
+    );
   }
 });
 

@@ -1,0 +1,10 @@
+{
+  "taken": "2026-12-24",
+  "sample": "2de15b887680082fe3f8f574976ac93a30a7842dced3a6b076878197d273449f",
+  "stills": {
+    "desktop-dark.webp": "f76676f20c162ef0964b2513f924bf735eb183fa1e4d9f9b191d956c1e1ddf2f",
+    "desktop-light.webp": "399c730feba2340db391d98222208b5fc5361f2d6f46afc2bb3ab27c9f60a86b",
+    "phone-dark.webp": "569733bf594521123201ef5a83e44064b9ce8f64a240c5889dbbd686db613dde",
+    "phone-light.webp": "c273808843ad8cf61fd079e15de8884519715b62ae6bb29a3f9084d2aea9a8f3"
+  }
+}

@@ -2,6 +2,11 @@
 // one signed client. A lost answer is asked for again under the same key.
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import {
+  leadingWrites,
+  RESULT_SUMMARY_LIMIT,
+  writeLine,
+} from "@jig/protocol/followup-writes";
+import {
   isWorkResultReply,
   type WorkResultRequest,
 } from "@jig/protocol/contract";
@@ -13,7 +18,13 @@ import {
 import { renderParkedDecision } from "../../../../plugin/shared/decisions/park.ts";
 import { digestOf, type PublicationClaim } from "./proposal.ts";
 import { comparisonMoved } from "./prepare-round.ts";
-import type { Asked, Ended, EndedAt, Prepared } from "./publications.ts";
+import type {
+  Asked,
+  Ended,
+  EndedAt,
+  FollowupReceipt,
+  Prepared,
+} from "./publications.ts";
 import type { PublishRequest } from "./publish.ts";
 import type { Grant } from "../host/hub.ts";
 import type { Measured } from "../host/usage.ts";
@@ -111,10 +122,12 @@ function unasked(
 }
 
 /** What an attempt used that was stopped before it could report. The key is
- * that of its end, so an end that was recorded stands. */
+ * that of its end, so an end that was recorded stands. No other report follows,
+ * so it also names what a follow-up had written by then. */
 export function measuredResult(
   { workId, attempt, leaseId, evidenceRevision }: Grant,
   measured: Measured,
+  written: readonly FollowupReceipt[] = [],
 ): WorkResultRequest["payload"] {
   const { tokenBreakdown } = measured.usage;
   return {
@@ -126,6 +139,7 @@ export function measuredResult(
     outcome: "aborted",
     evidenceRevision,
     ...measured,
+    ...(written.length ? { summary: afterWrites(written, []) } : {}),
     completedAtMs: Math.max(...tokenBreakdown.map((line) => line.endedAtMs)),
   };
 }
@@ -259,11 +273,25 @@ function didWhat({ attempt, round, followup }: PublicationClaim): string {
     : "Opened the draft pull request";
 }
 
-const WROTE = {
-  "create-followup": "Filed",
-  comment: "Commented",
-  "state-transition": "Closed",
-} as const;
+/** The writes first and each of them whole, then as much of the rest as fits. */
+function afterWrites(
+  written: readonly FollowupReceipt[],
+  rest: readonly string[],
+): string {
+  const lines: string[] = [];
+  let room = RESULT_SUMMARY_LIMIT;
+  for (const write of written) {
+    const line = writeLine(write);
+    if (line.length >= room) continue;
+    lines.push(line);
+    room -= line.length + 1;
+  }
+  return [...lines, ...rest].join("\n").slice(0, RESULT_SUMMARY_LIMIT);
+}
+
+/** A reason never reads as one more write. */
+const reasonLine = (reason: string) =>
+  leadingWrites(reason).length ? `Reason: ${reason}` : reason;
 
 /** What a person reads of the end: the writes, how it ended, and what a
  * follow-up left out. */
@@ -271,18 +299,12 @@ function summaryOf(
   claim: PublicationClaim,
   end: Exclude<Ended, Asked>,
 ): string {
-  const written = (end.written ?? []).map(({ action, url, parkedIn }) => {
-    const what = parkedIn ? `Left open in ${parkedIn}` : WROTE[action];
-    return url ? `${what} ${url}` : what;
-  });
+  const { written = [] } = end;
   if (end.state !== "published")
-    return [...written, end.reason].join("\n").slice(0, 1_024);
+    return afterWrites(written, [reasonLine(end.reason)]);
   const { pullRequest, undone, leftOut = [] } = end;
-  return [
-    ...written,
+  return afterWrites(written, [
     `${didWhat(claim)} ${claim.repo}#${pullRequest}${undone ? `. ${undone}` : ""}`,
     ...leftOut.map((what) => `Left out: ${what.slice(0, 200)}`),
-  ]
-    .join("\n")
-    .slice(0, 1_024);
+  ]);
 }

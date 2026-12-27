@@ -1,0 +1,416 @@
+---
+// A reference page: the documentation's tree on its left, the text in the
+// middle, the page's own sections on its right. `wide` gives the right
+// column to the text, for a page that is a table. On a narrow window the two
+// lists open over the text from the row above it.
+import DocsTree from "../components/DocsTree.astro";
+import { docsPlace } from "../lib/docs-nav.ts";
+import { REPO_URL } from "../lib/routes.ts";
+import type { NavLink } from "../lib/site.ts";
+import Relay from "./Relay.astro";
+
+interface Props {
+  title: string;
+  description?: string;
+  /** The page's headline, HTML; its title when it has none. */
+  heading?: string;
+  /** An identifier for a headline (a skill's name) is set in the monospace. */
+  code?: boolean;
+  /** The sentence or two under the headline, HTML. */
+  lead?: string;
+  /** The page's sections, by their anchors. */
+  sections?: readonly NavLink[];
+  /** What the page is, after its place in the tree: "Mappings". */
+  crumb?: string;
+  /** The document it is made from, by its repository path. */
+  source?: string;
+  wide?: boolean;
+}
+const { title, description, heading, code = false, lead, sections = [], crumb, source, wide = false } = Astro.props;
+const place = docsPlace(Astro.url.pathname);
+const here = Astro.url.pathname.replace(/\/?$/, "/");
+const trail = [
+  { label: "Docs", href: "/docs/" },
+  ...(place ? [{ label: place.entry.label, href: place.entry.href }] : []),
+  ...(place?.member ? [{ label: place.member.label, href: place.member.href }] : []),
+].filter((t) => t.href !== here);
+---
+
+<Relay title={title} description={description}>
+  <div class:list={["reading", "wrap", { wide }]}>
+    <details class="list docs" data-list>
+      <summary>All docs</summary>
+      <div class="list-body" data-list-body><DocsTree /></div>
+    </details>
+    {
+      sections.length > 0 && (
+        <details class="list parts" data-list>
+          <summary>On this page</summary>
+          <nav class="list-body" data-list-body data-sections aria-label="On this page">
+            <span class="list-title" aria-hidden="true">On this page</span>
+            {sections.map((s) => <a href={s.href}>{s.label}</a>)}
+          </nav>
+        </details>
+      )
+    }
+    <article class="text">
+      {
+        trail.length > 0 && (
+          <nav class="trail" aria-label="Breadcrumb">
+            {trail.map((t, i) => (
+              <>
+                {i > 0 && <span aria-hidden="true">/</span>}
+                <a href={t.href}>{t.label}</a>
+              </>
+            ))}
+            {crumb && (
+              <>
+                <span aria-hidden="true">/</span>
+                <span>{crumb}</span>
+              </>
+            )}
+          </nav>
+        )
+      }
+      <h1 class:list={["display", { mono: code }]} set:html={heading ?? title} />
+      {lead && <div class="lead" set:html={lead} />}
+      <slot />
+      {
+        source && (
+          <p class="source">
+            <a class="out" href={`${REPO_URL}/blob/main/${source}`}>Source: {source}</a>
+          </p>
+        )
+      }
+    </article>
+  </div>
+</Relay>
+
+<script>
+  import "../scripts/reading.ts";
+</script>
+
+<style is:global>
+  /* The tree beside the text already shows a section's pages. */
+  body:has(.reading) .section-bar {
+    display: none;
+  }
+  .reading {
+    display: grid;
+    grid-template-columns: 202px minmax(0, 1fr) 170px;
+    column-gap: clamp(32px, 5vw, 82px);
+    align-items: start;
+    padding-block: 46px 96px;
+    position: relative;
+  }
+  .reading.wide {
+    grid-template-columns: 202px minmax(0, 1fr);
+  }
+  .reading > .text {
+    min-width: 0;
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    overflow-wrap: anywhere;
+  }
+  .reading > .docs {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .reading > .parts {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .reading.wide > .parts {
+    display: none;
+  }
+  .reading > .list {
+    position: sticky;
+    top: var(--sticky-top);
+    min-width: 0;
+  }
+  .reading .list-body {
+    max-height: calc(100dvh - 2 * var(--sticky-top));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--line) transparent;
+    padding: 4px;
+  }
+  .reading > .list::details-content {
+    content-visibility: visible;
+    display: block;
+  }
+  .reading > .list > summary {
+    display: none;
+  }
+  /* Such a browser keeps a closed list hidden, and only a script can open it
+     for the reader, so without one the button stays. */
+  @supports not selector(::details-content) {
+    @media (scripting: none) {
+      .reading > .list > summary {
+        display: list-item;
+      }
+    }
+  }
+  .reading .list-title {
+    display: block;
+    margin-bottom: 14px;
+    color: var(--accent);
+    font: 500 12px/1.5 var(--mono);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+  .reading .parts .list-body a {
+    display: flex;
+    align-items: center;
+    min-height: 34px;
+    padding: 5px 8px 5px 12px;
+    border-left: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.4;
+    text-decoration: none;
+  }
+  .reading .parts .list-body a:is(:hover, [aria-current]) {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 7%, transparent);
+    color: var(--accent);
+  }
+
+  /* ---------- the text ---------- */
+  .reading .trail {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    color: var(--muted);
+    font: 13px/1.7 var(--mono);
+  }
+  .reading .trail a {
+    color: var(--muted);
+  }
+  .reading .trail a:hover {
+    color: var(--accent);
+  }
+  .reading h1.display {
+    margin: 15px 0;
+    font-size: clamp(39px, 4.8vw, 66px);
+    letter-spacing: -0.058em;
+  }
+  .reading h1.mono {
+    font: 500 clamp(32px, 3.9vw, 54px) / 1.1 var(--mono);
+    letter-spacing: -0.05em;
+  }
+  .reading .lead {
+    max-width: 62ch;
+    color: var(--muted);
+    font-size: clamp(17px, 1.4vw, 20px);
+    line-height: 1.55;
+    text-wrap: pretty;
+  }
+  .reading .lead p {
+    margin: 0 0 12px;
+  }
+  .reading .part {
+    padding-top: 48px;
+    scroll-margin-top: calc(var(--sticky-top) - 40px);
+  }
+  .reading .part > h2,
+  .reading .prose > h2 {
+    margin: 0 0 16px;
+    font-size: clamp(27px, 2.4vw, 36px);
+    font-weight: 650;
+    line-height: 1.12;
+    letter-spacing: -0.045em;
+    text-wrap: pretty;
+  }
+  .reading .prose > h2:not(:first-child) {
+    margin-top: 48px;
+  }
+  .reading .prose:not(:first-child):has(> h2:first-child) {
+    margin-top: 48px;
+  }
+  .reading .prose h3 {
+    margin-top: 34px;
+    font-size: 22px;
+  }
+  .reading .prose :is(p, li, td) {
+    color: color-mix(in srgb, var(--ink) 78%, var(--muted));
+  }
+  .reading .prose :is(strong, a, code, em) {
+    color: var(--ink);
+  }
+  /* Numbered steps, each with its own paragraph or more. */
+  .reading .steps {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .reading .steps > li {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr);
+    gap: 14px;
+    padding: 18px 0;
+    border-bottom: 1px solid var(--line);
+    line-height: 1.6;
+  }
+  .reading .steps > li:first-child {
+    padding-top: 4px;
+  }
+  .reading .steps .n {
+    color: var(--accent);
+    font: 500 20px/1.4 var(--mono);
+  }
+  .reading .steps p {
+    max-width: 68ch;
+    margin: 0;
+    text-wrap: pretty;
+  }
+  .reading .steps p.note,
+  .reading .steps .skill-cmd {
+    margin-top: 12px;
+  }
+  .reading .handed {
+    margin: 0 0 16px;
+    padding: 12px 16px;
+    border-left: 2px solid var(--accent);
+    border-radius: 0 var(--r) var(--r) 0;
+    background: var(--accent-soft);
+  }
+  /* An identifier in a table's first column stays in one piece; a command
+     there wraps, or it would push the other columns out of sight. */
+  @media (width > 620px) {
+    .reading .prose td:first-child code:not(.command) {
+      overflow-wrap: normal;
+      white-space: nowrap;
+    }
+  }
+  @media (width > 620px) {
+    .reading .prose td:has(> code.command) {
+      min-width: 22ch;
+    }
+  }
+  .reading .note {
+    max-width: 70ch;
+    margin: 0 0 16px;
+    color: var(--muted);
+    font-size: 15px;
+  }
+
+  @media (max-width: 1050px) {
+    .reading {
+      grid-template-columns: 186px minmax(0, 1fr);
+    }
+    .reading > .parts,
+    .reading.wide > .parts {
+      display: block;
+      position: relative;
+      z-index: 3;
+      grid-column: 2;
+      grid-row: 1;
+      margin-bottom: 20px;
+    }
+    .reading > .text {
+      grid-row: 2;
+    }
+    .reading > .docs {
+      grid-row: 1 / span 2;
+    }
+    .reading > .parts .list-body {
+      position: absolute;
+      left: 0;
+      right: 0;
+    }
+  }
+  /* A list that opens over the text. */
+  @media (max-width: 1050px) {
+    .reading > .parts:not([open]) .list-body {
+      display: none;
+    }
+    .reading .list-title {
+      display: none;
+    }
+    .reading > .parts > summary {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-height: 46px;
+      padding: 0 16px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--card);
+      font: 650 15px/1.3 var(--sans);
+    }
+    .reading > .parts > summary::after,
+    .reading > .docs > summary::after {
+      content: "";
+      width: 8px;
+      height: 8px;
+      flex: none;
+      border: solid var(--accent);
+      border-width: 0 2px 2px 0;
+      transform: translateY(-2px) rotate(45deg);
+    }
+    .reading > .parts .list-body,
+    .reading > .docs[open] .list-body {
+      top: calc(100% + 6px);
+      max-height: min(70dvh, 560px);
+      border: 1px solid var(--line-strong);
+      border-radius: 12px;
+      background: var(--card);
+      box-shadow: 0 18px 44px var(--shadow);
+      padding: 12px;
+    }
+  }
+  @media (max-width: 760px) {
+    .reading,
+    .reading.wide {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 12px;
+      padding-block: 24px 56px;
+    }
+    .reading > .docs {
+      position: static;
+      grid-column: 1;
+      grid-row: 1;
+    }
+    .reading > .parts,
+    .reading.wide > .parts {
+      position: static;
+      margin-bottom: 26px;
+    }
+    .reading > .docs:only-of-type {
+      grid-column: 1 / -1;
+      margin-bottom: 26px;
+    }
+    .reading > .text {
+      grid-column: 1 / -1;
+    }
+    .reading > .docs:not([open]) .list-body {
+      display: none;
+    }
+    .reading > .docs > summary {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-height: 46px;
+      padding: 0 16px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--card);
+      font: 650 15px/1.3 var(--sans);
+    }
+    .reading > .list .list-body,
+    .reading > .docs[open] .list-body {
+      position: absolute;
+      z-index: 4;
+      top: 78px;
+      left: var(--gutter);
+      right: var(--gutter);
+    }
+    .reading .parts .list-body a {
+      min-height: var(--tap);
+    }
+  }
+</style>

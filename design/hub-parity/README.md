@@ -212,12 +212,12 @@ name at a command boundary, or an argument the entry does not list; when
 a command accepts an argument it does not take; when an archived output
 no longer matches its digest; when the inventory lists an argument no
 captured release installs; or when a later release's result or refusal
-changed from the previous one and the entry does not acknowledge that
-change (`observedChanges`, naming both releases, both digests and the
-reason). These checks need no installed release, so they run with the
-rest of the parity check. A new argument is therefore mapped once a
-release that installs it is captured, not in the pull request that adds
-it.
+changed or disappeared from the previous one and the entry does not
+acknowledge that change (`observedChanges`, naming both releases, both
+digests and the reason). These checks need no installed release, so they
+run with the rest of the parity check. A new argument is therefore mapped
+once a release that installs it is captured, not in the pull request that
+adds it.
 
 Capturing needs the release tags:
 
@@ -227,9 +227,10 @@ Capturing needs the release tags:
   that the checked-out commit contains.
 - `--check` reinstalls every captured release, fails on any byte or
   behaviour that changed, fails when the indexed releases are not the
-  contiguous release tags from the pinned one, fails while a later
-  release is not yet captured on the release source, and fails closed
-  when the release source cannot be read.
+  contiguous release tags from the pinned one, fails when a release
+  source's tag no longer points at its captured commit, fails while a
+  later release is not yet captured on the release source, and fails
+  closed when the release source cannot be read.
 
 ## Replays before a deletion
 
@@ -262,6 +263,11 @@ without one fails the dashboard run instead of skipping its browser
 checks, and tests the host's platform cannot run are still recorded as
 skipped.
 
+`--run --missing` keeps each passing run that the record already has of the
+same release bytes and runs only the other areas, so a deletion that joins
+the list later costs its own areas alone. A kept run names the Bun version it
+ran on.
+
 A kept workflow keeps its proof when a passing cold run and, when
 recorded, a passing warm run (exit status 0, no failure, at least one
 executed test) cover each area its deletion lists, by a run of that area
@@ -269,12 +275,15 @@ or of one containing it. A workflow the inventory retires needs no run:
 its retirement row is its record. The parity check fails when the
 deletion list is missing, when a listed prefix names no workflow, when a
 listed workflow is installed by no captured release (dispatcher actions
-excepted), when the record is missing, replays other bytes than the last
-captured release, lacks a run of a listed area or does not list a
-workflow as the deletion list derives it (its id, deletion, disposition
-and areas or retirement), and when a kept workflow is left without a
-passing run. `--check` reports the same without running anything. An
-area deletion that drops a check cites the record, or the workflow's
+excepted), when a workflow that a captured release installs and the tree
+no longer does is on no deletion list and has no retirement, when the
+record is missing, replays other bytes than the last captured release,
+lacks a run of a listed area or does not list a workflow as the deletion
+list derives it (its id, deletion, disposition and areas or retirement),
+and when a kept workflow is left without a passing run. `--check`
+reports the same without running anything, except a workflow on no
+deletion list: only `verify-hub-parity.ts` compares the tree. An area
+deletion that drops a check cites the record, or the workflow's
 retirement row, for each workflow it affects. The record belongs to the
 last captured release, so capturing a later release fails the parity
 check until the replay runs against it.

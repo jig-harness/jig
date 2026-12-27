@@ -110,9 +110,11 @@ test("Hub offers no issue with a repository-configured hold label, and Work says
   // Issue 12: configured dispatch hold (`ops:hold`).
   // Issue 13: configured CI hold (`checks:held`).
   // Issue 14: overridden default `ci:hold` (not a hold when ci.hold_label is checks:held).
+  // Issue 15: configured dispatch hold carried in other casing (`OPS:Hold`).
   await update(12, [LABEL, "ops:hold"]);
   await update(13, [LABEL, "checks:held"]);
   await update(14, [LABEL, "ci:hold"]);
+  await update(15, [LABEL, "OPS:Hold"]);
 
   const pickups = createPickups({
     storage: hub.hub,
@@ -129,7 +131,7 @@ test("Hub offers no issue with a repository-configured hold label, and Work says
     events.map(({ payload }) => ("workId" in payload ? payload.workId : "")),
   ).toEqual([`issue:${FORGE}:${REPO_ID}:14`]);
 
-  // Work shows why issues 12 and 13 are held.
+  // Work shows why issues 12, 13 and 15 are held.
   const rows = workRows({
     storage: hub.hub,
     repositories: [{ repositoryId: String(REPO_ID), repoId: REPO }],
@@ -151,6 +153,10 @@ test("Hub offers no issue with a repository-configured hold label, and Work says
     reason: expect.stringContaining("Held by the label checks:held."),
   });
   expect(rowOf(14)?.blockerKinds).toBeUndefined();
+  expect(rowOf(15)).toMatchObject({
+    blockerKinds: ["hold"],
+    reason: expect.stringContaining("Held by the label OPS:Hold."),
+  });
 
   // CLI `dispatch` refuses configured hold labels too.
   const dispatch = createDispatch({
@@ -165,6 +171,9 @@ test("Hub offers no issue with a repository-configured hold label, and Work says
   );
   await expect(dispatch({ repo: REPO, number: "13" })).rejects.toThrow(
     "checks:held",
+  );
+  await expect(dispatch({ repo: REPO, number: "15" })).rejects.toThrow(
+    "The issue has the label OPS:Hold.",
   );
 
   // Removing `ops:hold` clears Work's hold blocker and offers issue 12.

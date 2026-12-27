@@ -43,6 +43,10 @@ import {
   decodeMarker,
   encodeMarker,
 } from "../../../../../plugin/shared/records/envelope.ts";
+import {
+  PICKUP_HOLDER_SHAPE,
+  type PickupHolder,
+} from "../../../../../plugin/shared/records/pickup-holder-shape.ts";
 import { localWriter } from "../../../../../plugin/shared/records/writer.ts";
 import { type Infer, matches } from "../../../../../plugin/shared/shapes.ts";
 import {
@@ -74,6 +78,7 @@ export interface ClaimMarkerFacts<Override = MarkerOverride> {
   branch: string;
   /** Who the item is now assigned to. */
   claimant: string;
+  holder?: PickupHolder;
   /** A claim started ahead of the item's open blockers on a person's decision. */
   override?: Override;
   at: string;
@@ -96,13 +101,6 @@ export interface ClaimOutcomeFacts {
   attempt: string;
   outcome: ClaimOutcome;
   at: string;
-}
-
-/** The session the claim runs in, as the intent chain names it. */
-export function claimSession(
-  env: Record<string, string | undefined> = process.env,
-): string {
-  return env.CLAUDE_CODE_SESSION_ID || env.CODEX_THREAD_ID || "unknown";
 }
 
 /** The branch checked out at `root`; `HEAD` when detached or unreadable. */
@@ -131,6 +129,7 @@ export function claimMarkerBody(facts: ClaimMarkerFacts): string {
       session: facts.session,
       branch: facts.branch,
       claimant: facts.claimant,
+      ...(facts.holder === undefined ? {} : { holder: facts.holder }),
       ...(facts.override === undefined ? {} : { override: facts.override }),
     },
   );
@@ -154,7 +153,10 @@ export function readClaimMarker(
     (host !== undefined && read.value.envelope.writer.host !== host)
   )
     return null;
-  const { override, ...held } = read.value.payload as Record<string, unknown>;
+  const { override, holder, ...held } = read.value.payload as Record<
+    string,
+    unknown
+  >;
   if (!matches(CLAIM_MARKER_PAYLOAD_SHAPE, held)) return null;
   const { attempt, session, branch, claimant } = held;
   return {
@@ -162,6 +164,7 @@ export function readClaimMarker(
     session,
     branch,
     claimant,
+    ...(matches(PICKUP_HOLDER_SHAPE, holder) ? { holder } : {}),
     ...(matches(CLAIM_OVERRIDE_READ_SHAPE, override) ? { override } : {}),
     at: read.value.envelope.at,
   };

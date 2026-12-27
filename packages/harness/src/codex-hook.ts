@@ -28,6 +28,7 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isMapping as isRecord } from "../../../plugin/shared/config-layers.ts";
 import { errnoCode } from "../../../plugin/shared/errors.ts";
+import { jigStatePath } from "../../../plugin/shared/jig-home.ts";
 import {
   attempt,
   failed,
@@ -64,9 +65,12 @@ const TIMEOUT_SECONDS = 15;
  * for each Codex home: registration is per home, so a pointer or a removal in
  * one home never reaches another.
  */
-function hookDirectory(codex: string, home = homedir()): string {
+function hookDirectory(codex: string, home?: string): string {
   const key = createHash("sha256").update(resolve(codex)).digest("hex");
-  return join(home, ".local", "state", "jig", "hooks", key.slice(0, 12));
+  const leaf = join("hooks", key.slice(0, 12));
+  return home === undefined
+    ? jigStatePath(leaf)
+    : join(home, ".local", "state", "jig", leaf);
 }
 
 /** The Codex home: `CODEX_HOME`, else `~/.codex`. */

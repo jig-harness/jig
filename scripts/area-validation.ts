@@ -155,33 +155,27 @@ export function ownTestsProblems(catalog: SharedCatalog): string[] {
  * in either direction: every gate-set leg skips the suite's directory, and the
  * suite's job runs only when its own area is owed, so tests in the overlap (a
  * directory inside the suite, or the suite inside a directory) would run
- * nowhere. The overlap is allowed when the suite's area lists the overlapping
- * area in `impliedBy`, since owing that area then owes the suite and its job
- * runs.
+ * nowhere. The overlap is allowed when the overlapping area reaches the
+ * suite's area through `impliedBy` (the same transitive closure CI uses to
+ * select jobs), since owing that area then owes the suite and its job runs.
+ * The narrowed branch policy is checked separately in change-areas.ts.
  */
 function nestedOwnTestsProblems(catalog: SharedCatalog): string[] {
   const entries = Object.entries(catalog.areas);
-  const suites = entries
-    .filter(([, area]) => area.validation?.separateSuite === true)
-    .flatMap(([id, area]) =>
-      ownTestDirs(area).map((dir) => ({
-        id,
-        dir,
-        impliedBy: area.impliedBy,
-      })),
-    );
+  const suites = separateSuiteDirs(catalog);
   const problems: string[] = [];
   for (const [id, area] of entries) {
-    for (const dir of ownTestDirs(area))
-      for (const suite of suites)
-        if (
-          suite.id !== id &&
-          !suite.impliedBy.includes(id) &&
-          dirsOverlap(dir, suite.dir)
-        )
+    let implied: Set<string> | undefined;
+    for (const dir of ownTestDirs(area)) {
+      for (const suite of suites) {
+        if (suite.id === id || !dirsOverlap(dir, suite.dir)) continue;
+        implied ??= applyImpliedClosure([id], catalog);
+        if (!implied.has(suite.id))
           problems.push(
             `${id}: validation.ownTests directory ./${dir} overlaps ${suite.id}'s separate suite ./${suite.dir}, which every gate-set leg skips`,
           );
+      }
+    }
   }
   return problems;
 }
@@ -203,6 +197,18 @@ export function emptyOwnTestDirs(
           `${id}: validation.ownTests names ./${dir}, which holds no test file`,
         );
   return problems;
+}
+
+/**
+ * Each own-test directory of an area marked `validation.separateSuite`, with
+ * that area's id, in catalog order.
+ */
+export function separateSuiteDirs(
+  catalog: SharedCatalog,
+): { id: string; dir: string }[] {
+  return Object.entries(catalog.areas)
+    .filter(([, area]) => area.validation?.separateSuite === true)
+    .flatMap(([id, area]) => ownTestDirs(area).map((dir) => ({ id, dir })));
 }
 
 /**

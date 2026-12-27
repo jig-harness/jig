@@ -1,5 +1,6 @@
 // Scope: durable repository hold labels (derived via `@jig/protocol/hold-labels`)
 // and cooldown records for pre-launch `source-ineligible` lease releases.
+import { once, lacks } from "./item-facts.ts";
 import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
 import { sql } from "drizzle-orm/sql";
 import {
@@ -17,7 +18,7 @@ import type { RecoveryMutation } from "./recovered.ts";
 import type { SourceItemRef } from "./source-model.ts";
 
 const HOLD_LABELS_FAMILY = "repo-hold-labels";
-const SOURCE_INELIGIBLE_FAMILY = "source-ineligible";
+export const SOURCE_INELIGIBLE_FAMILY = "source-ineligible";
 
 /** How long a work item waits after a host saw it held or closed at its source,
  * unless a newer Hub read of that source item arrives sooner. */
@@ -66,8 +67,10 @@ export function repoHoldLabels(
   repositoryId: string | null | undefined,
 ): RepoHoldLabels {
   if (!repositoryId) return DEFAULT_HOLD_LABELS;
-  const row = latestHoldLabelsRecord(db, repositoryId);
-  return row ? decodeHoldLabels(row.body) : DEFAULT_HOLD_LABELS;
+  return once(db, [HOLD_LABELS_FAMILY, repositoryId], () => {
+    const row = latestHoldLabelsRecord(db, repositoryId);
+    return row ? decodeHoldLabels(row.body) : DEFAULT_HOLD_LABELS;
+  });
 }
 
 /** Whether storing `holdLabels` for `repositoryId` at `observedAtMs` should write.
@@ -150,6 +153,7 @@ export function lastSourceIneligibleAt(
   db: Queries,
   workId: string,
 ): number | undefined {
+  if (lacks(db, workId, "ineligible")) return undefined;
   const row = first<{ occurred_ms: bigint }>(
     db,
     sql`SELECT occurred_ms FROM event_record

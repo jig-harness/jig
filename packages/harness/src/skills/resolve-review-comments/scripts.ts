@@ -18,6 +18,8 @@ export const SCRIPTS: Scripts = {
   "list-unresolved-threads": async () =>
     (await import("../../shared/review-threads/list-unresolved-threads.ts"))
       .executeListUnresolvedThreads,
+  "open-thread": async () =>
+    (await import("./open-thread.ts")).executeOpenThread,
   "reply-to-thread": async () => (await import("./reply-to-thread.ts")).main,
   "resolve-thread": async () =>
     (await import("../../shared/review-threads/resolve-thread.ts"))

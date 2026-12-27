@@ -1,10 +1,13 @@
-import { passAncestors } from "./pass-ancestry.ts";
 /** Prepare quota attribution, charge the attempt at dispatch and join all post-pass acquisition work. */
 import type { DriveRoundContext } from "./round-context.ts";
 
 import type { PreparedSpawn, QuotaSnapshot } from "../quota/index.ts";
 
-import { passTimeoutSeconds, SINGLE_INSTANCE_LOCK_EXIT } from "./settings.ts";
+import {
+  passExitDisposition,
+  passTimeoutSeconds,
+  SINGLE_INSTANCE_LOCK_EXIT,
+} from "./settings.ts";
 
 import {
   refreshAccountIdentityBeforeSpawn,
@@ -21,13 +24,14 @@ import {
 
 import { resolveAccountIdentity } from "../identity.ts";
 
-import { passEnv } from "./repair.ts";
+import { guardPassTasks } from "./held-pass-tasks.ts";
+import { passEnv, passIdentityBeforeSpawn } from "./repair.ts";
 import {
-  currentCgroupNamespace,
   newPassToken,
   PASS_TOKEN_VARIABLE,
+  passStartLowerBound,
+  type PendingPass,
   pendingPassStart,
-  pendingPassCgroup,
 } from "./pass-processes.ts";
 
 import {
@@ -73,12 +77,8 @@ export async function prepareReviewPass(
       prepared: PreparedSpawn | null;
       baseEnv: NodeJS.ProcessEnv;
       passDeadlineSec: number;
-      passStartedAt: Temporal.Instant;
-      preexistingSessions: ReadonlySet<string>;
-      preexistingSnapshot: QuotaSnapshot;
     }
 > {
-  const passStartedAt = Temporal.Now.instant();
   // Progress, not merely a claim heartbeat. `startHeartbeat`'s
   // timer refreshes the CLAIM on a schedule independent of anything
   // happening in this round, so a driver that hit a quota wall, exhausted
@@ -157,22 +157,10 @@ export async function prepareReviewPass(
       "drive.ts: the account-identity claim rewrite did not land before this spawn — proceeding with a possibly-stale display; the heartbeat retries once this pass exits.",
     );
   }
-  // The other half of binding evidence to THIS pass, and the reason both of
-  // these sit immediately above the spawn rather than at the top of the
-  // round. `cwd` + `since` alone cannot separate this pass from a human's
-  // interactive session sitting in the same worktree — the normal condition
-  // while a drive runs, since the drive locks exclude other DRIVERS, not a
-  // chat — so that session's wall could park this pass and its healthy
-  // telemetry could clear this pass's real wall.
-  //
-  // `snapshotQuotaSessions()` records what already exists, so anything that
-  // appears afterwards is a session started during the pass;
-  // `prepareQuotaSpawn()` goes further where the vendor allows it, giving
-  // the pass an identity chosen HERE so its evidence can be matched
-  // exactly. The window between these two calls and the spawn is the
-  // residual, which is why nothing is interposed between them.
-  const preexistingSnapshot = snapshotQuotaSessions();
-  const preexistingSessions = preexistingSnapshot.files;
+  // Binding evidence to this pass starts by giving the pass an identity
+  // chosen here where the vendor allows it (`prepareQuotaSpawn()`). The
+  // session snapshot is taken in `dispatchReviewPass()`, before its final
+  // checkpoint, and the start time immediately before `runRoundPass()`.
   const baseEnv = withPassRound(passEnv(), round);
   // Everything the pass starts inherits it, so a task it leaves running when
   // it exits can be found (`pending-background.ts`).
@@ -217,9 +205,6 @@ export async function prepareReviewPass(
     prepared,
     baseEnv,
     passDeadlineSec,
-    passStartedAt,
-    preexistingSessions,
-    preexistingSnapshot,
   };
 }
 
@@ -297,10 +282,12 @@ export async function dispatchReviewPass(
   | {
       passRes: RoundPassResult;
       passHandle: RunHandle | null;
-      passStartTicks: number | undefined;
-      ancestors: number[] | undefined;
-      passCgroup: string | undefined;
-      passCgroupNamespace: string | undefined;
+      /** Where the pass's descendants are looked for. */
+      pending: PendingPass;
+      /** Dispose it once they have been. */
+      guard: Disposable;
+      passStartedAt: Temporal.Instant;
+      preexistingSnapshot: QuotaSnapshot;
     }
 > {
   // Populated by `onSpawn` below with the fire-and-forget `pass-spawned`
@@ -308,45 +295,52 @@ export async function dispatchReviewPass(
   // finished — see the comment at that join point for why this ordering
   // is load-bearing.
   let passSpawnProgressStamp: Promise<unknown> | null = null;
-  let passStartTicks: number | undefined;
   // The pass is prepared — harness argv and the pass-guard shims, whose
   // installation probes git synchronously — BEFORE the checkpoint below:
   // while a probe blocks, the event loop can process no heartbeat, takeover
   // notification or directive, so an install placed after the checkpoint
   // would let a claim revoked or a directive posted during its probes still
   // spawn a pass. Prepared first, the checkpoint below stays the last await
-  // before the charge and the spawn, exactly as its own comment promises.
+  // before the charge and the spawn.
   const passPrepared = prepareRoundPass(prepared?.argv ?? context.agent, {
     env: prepared?.env ?? baseEnv,
   });
   let passRes: RoundPassResult;
+  let preexistingSnapshot: QuotaSnapshot;
   let passHandle: RunHandle | null;
-  let ancestors: number[] | undefined;
-  let passCgroup: string | undefined;
-  let passCgroupNamespace: string | undefined;
+  let pending: PendingPass;
+  let passStartedAt: Temporal.Instant;
   try {
-    // Several awaited state/account reads separate the earlier round check
-    // from this spawn, and a directive sent during one of them must still
-    // prevent a new pass — this checkpoint is the LAST await before the
-    // charge below and the spawn that follows it, and it reads the ledger's
-    // claims too.
+    // Walked before the checkpoint for the same reason as the preparation
+    // above: the walk covers every vendor's session tree synchronously and
+    // can block for seconds. Nothing reads a transcript again before the
+    // spawn: detection dates what is appended from here on by `passStartedAt`.
+    preexistingSnapshot = snapshotQuotaSessions();
+    // The last await before the charge and the spawn that follows it. It
+    // reads the mailbox and the ledger's claims, so a directive or takeover
+    // that landed during the preparation stops the pass before it is charged.
     const mailboxAtSpawn = await context.mailboxCheckpoint({
       beforePass: true,
     });
     if (typeof mailboxAtSpawn === "number") return mailboxAtSpawn;
     if (mailboxAtSpawn === "resumed") return "continue";
+    if (!passPrepared.ok) {
+      // Preparation refused before anything could spawn (for example, the
+      // pass-guard shims could not be installed): do not charge the local or
+      // durable attempt for a pass that never started. The refusal was
+      // already written to stderr during preparation.
+      return passExitDisposition(passPrepared.result.code).exit;
+    }
     const charged = await chargeReviewPass(context, apiHead, round);
     if (charged !== null) return charged;
     context.passIdentity = resolveAccountIdentity(context.agent);
-    // Recalculated immediately before the spawn: the preparation, the mailbox
-    // checkpoint and the attempt write all ran after the first calculation.
+    const spawned = passIdentityBeforeSpawn(baseEnv);
+    pending = spawned;
     const spawnDeadlineSec = passDeadlineUnderCap(
       context.circuit,
       passTimeoutSeconds(),
     );
-    ancestors = passAncestors();
-    passCgroup = pendingPassCgroup();
-    passCgroupNamespace = currentCgroupNamespace();
+    passStartedAt = Temporal.Now.instant();
     passRes = await span("pass", { round }, () =>
       runRoundPass(
         passPrepared,
@@ -357,7 +351,8 @@ export async function dispatchReviewPass(
           // takes the absence of the field as "no deadline" rather than a zero.
           ...(spawnDeadlineSec > 0 ? { timeoutSec: spawnDeadlineSec } : {}),
           onSpawn: (handle) => {
-            passStartTicks = pendingPassStart(handle.pid);
+            spawned.pgid = handle.pid;
+            spawned.start = pendingPassStart(handle.pid);
             passSpawnProgressStamp = runDriveState(
               ["progress", context.pr, "--phase", "pass-spawned"],
               { stderr: "inherit", timeoutSec: helperTimeoutSeconds() },
@@ -382,8 +377,11 @@ export async function dispatchReviewPass(
     // with `runRoundPass`'s own cleanup, which runs when the pass ends.
     cleanupPreparedPass(passPrepared);
   }
+  pending.start ??= passStartLowerBound();
+  // From here to the scan's answer a stop signal goes through these tasks. An
+  // early return ends the drive, and leaves the guard to its last signal.
+  const guard = guardPassTasks(context.held, pending);
   await requireDriverPassRegistrations(context.held);
-  driverRuntime.activePass = null;
   // Joined here, before the pass result is interpreted or anything below
   // writes state again — not to make the write itself fatal (a failed or
   // slow stamp is still swallowed by the `.then()` above), but to ORDER
@@ -421,7 +419,7 @@ export async function dispatchReviewPass(
     return SINGLE_INSTANCE_LOCK_EXIT;
   }
   // Refresh synchronously HERE too, not only on the heartbeat timer.
-  // `activePass` just went back to `null`, which is the exact window
+  // The pass has ended, which is the exact window
   // `refreshAccountIdentity`'s own gate exists for — but the heartbeat's
   // own next tick can be up to `heartbeatRefreshMs()` away, and this loop
   // may spawn the very next pass before it ever fires. A credential file
@@ -448,9 +446,9 @@ export async function dispatchReviewPass(
   return {
     passRes,
     passHandle,
-    passStartTicks,
-    ancestors,
-    passCgroup,
-    passCgroupNamespace,
+    pending,
+    guard,
+    passStartedAt,
+    preexistingSnapshot,
   };
 }

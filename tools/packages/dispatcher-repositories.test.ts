@@ -82,11 +82,9 @@ describe.skipIf(skipsIsolation("runner repositories"))(
 
 test("a runner limited to another repository takes no review round or follow-up", async () => {
   await using world = await openPullWorld({
-    runner: {
-      name: "only",
-      kind: "claude",
-      repositories: ["example-owner/other"],
-    },
+    runners: [
+      { name: "only", kind: "claude", repositories: ["example-owner/other"] },
+    ],
   });
   const reason = (stage: string) =>
     `No agent is available for ${stage} because only does not serve example-owner/sample.`;

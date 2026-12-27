@@ -100,6 +100,34 @@ test("only a person's browser that may operate learns the pickup label", async (
   expect(reader.payload).not.toHaveProperty("githubPickupLabel");
 });
 
+test("a CLI token learns the repositories it may see only when it asks", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub", {
+    githubPickupLabel: "jig:pickup",
+  });
+  await hub.admin.allowViewer({
+    ...terms,
+    repositories: ["sample/widgets", "sample/other"],
+  });
+  const { payload } = await tokens(
+    hub,
+    await browser(hub),
+    "issue",
+    issue("cli", { repositories: ["sample/widgets"] }),
+  );
+  const plain = await hello(hub, bearer(payload.token), "cli");
+  expect(plain.status).toBe(200);
+  expect(plain.payload).not.toHaveProperty("repositories");
+  const asked = await hello(
+    hub,
+    { ...bearer(payload.token), "x-jig-active-work": "1" },
+    "cli",
+  );
+  expect(asked.status).toBe(200);
+  expect(asked.payload).toMatchObject({ repositories: ["sample/widgets"] });
+  expect(asked.payload).not.toHaveProperty("githubPickupLabel");
+});
+
 test("two identities of a front never share a principal", () => {
   const names = ["a@b", "a:40b", "a/b", "a b", "é", "a:b"].map(frontPrincipal);
   expect(new Set(names).size).toBe(names.length);

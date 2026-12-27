@@ -156,10 +156,11 @@ A child the epic's designed scope does not need can leave for a follow-up epic
   relations (the follow-up epic and the child, each to the original epic); and
   the reparenting last, after one more check that the child has not started. A
   refusal at that last check posts a marked retraction on the epic, and a rerun
-  treats a retracted record as none. Only comments the planner's own credential
-  or a trusted author wrote count, and a found issue counts only with the epic
-  label. An existing destination epic must be an epic, unassigned and not
-  started.
+  treats a retracted record as none. Only comments whose author the tracker
+  verifies as the planner's own credential or a repository writer count (the
+  adapter's verified comment fact, never a relationship label), and a found
+  issue counts only with the epic label. An existing destination epic must be
+  an epic, unassigned and not started.
 - **A move stopped partway** is finished by proposing and applying again: apply
   reads the epic as it is, and an approval whose digest no longer matches writes
   nothing, so it fails closed and a fresh proposal and approval follow. A person

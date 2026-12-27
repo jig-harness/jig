@@ -6,12 +6,22 @@ import { drizzle } from "drizzle-orm/bun-sqlite";
 import { type SQL, sql } from "drizzle-orm/sql";
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { addedPartitionKind } from "../recovery-log/integrity.ts";
+import { syncDirectory } from "../recovery-log/sqlite-place.ts";
 import { openAlone } from "./alone.ts";
+import { rewriteFlushed, walPath } from "./disk-flush.ts";
+import type { SpendCaps } from "./launch-spend.ts";
 import { requireHubSchema } from "./schema.ts";
+import { endStatements } from "./statements.ts";
 import { BACKUP_APPLICATION_ID } from "./version.ts";
 
 export interface ListenerStorageConfig {
+  /** The SQLite file, or without one the path that the Hub's own files beside
+   * its PostgreSQL database begin with. */
   readonly databasePath: string;
+  readonly postgres?: { readonly url: string };
+  /** How long opening the SQLite file waits for another program's lock, or as
+   * long as every later statement. */
+  readonly openWaitMs?: number;
   readonly instance: {
     readonly instanceId: string;
     readonly generation: number;
@@ -23,6 +33,27 @@ export interface ListenerStorageConfig {
   /** The labels that make the Hub offer an issue. Taking one off withdraws the
    * start. */
   readonly pickupLabels?: readonly string[];
+  /** The repositories the Hub is configured for, by stable ID and by the
+   * lower-case `owner/name` an offer names. */
+  readonly repositories?: readonly ConfiguredRepository[];
+  /** Whether a stored claim key of a tracker assignment names its source
+   * instance. Both forms are read either way. */
+  readonly sourceInstanceClaimKeys?: boolean;
+  /** The spend caps of metered accounts, by the account's public name. */
+  readonly spendCaps?: SpendCaps;
+}
+
+/** How long a statement waits for another program's lock. */
+export const LOCK_WAIT_MS = 1_000;
+
+export type ClaimKeyConfig = Pick<
+  ListenerStorageConfig,
+  "sourceInstanceClaimKeys"
+>;
+
+export interface ConfiguredRepository {
+  readonly repositoryId: string;
+  readonly repoId: string;
 }
 
 export type StorageRefusal =
@@ -47,6 +78,8 @@ export type StorageRefusal =
   | "revision-conflict"
   | "stale-revision"
   | "exclusive-target-conflict"
+  /** A metered account has no room left for one more run. */
+  | "spend-cap"
   | "stale-evidence"
   /** A change of the source was announced, and nobody has read yet what it is. */
   | "evidence-unread"
@@ -59,6 +92,7 @@ export type StorageRefusal =
   | "retry-slot-available"
   | "work-unavailable"
   | "work-held"
+  | "reviewer-silent"
   /** The hold or stop that a release names is not in force any more. */
   | "hold-ended"
   /** A release names no hold, so it lifts none. */
@@ -117,14 +151,24 @@ export class ForeignInstance extends HubStorageError {
   }
 }
 
+/** SQLite found pages or an index that do not fit the rest of the file. */
+export class DamagedDatabase extends HubStorageError {
+  constructor(message: string, options?: { readonly cause?: unknown }) {
+    super("invalid-database", message, options);
+  }
+}
+
 export type Decision =
   | { readonly ok: true; readonly changed: boolean }
   | { readonly ok: false; readonly code: Exclude<StorageRefusal, "busy"> }
   | {
       readonly ok: false;
       readonly code: "busy";
-      readonly sqliteErrno: number;
+      /** On SQLite only. */
+      readonly sqliteErrno?: number;
       readonly sqliteCode?: string;
+      /** On PostgreSQL only. */
+      readonly postgresCode?: string;
       readonly cause?: unknown;
     };
 
@@ -261,6 +305,24 @@ function verifyIntegers(db: Database) {
   }
 }
 
+/** Refuse a database without its first partitions, or with one whose name is
+ * not of its kind. */
+export function requirePartitions(
+  heads: readonly { readonly p: string; readonly kind: string }[],
+) {
+  for (const key of ["directory", "work"])
+    if (!heads.some((head) => head.p === key && head.kind === key))
+      throw new HubStorageError("invalid-database", `missing ${key} partition`);
+  for (const { p, kind } of heads) {
+    if (kind === "directory" || kind === "work") continue;
+    if (addedPartitionKind(p) !== kind)
+      throw new HubStorageError(
+        "invalid-database",
+        `invalid ${kind} partition identity`,
+      );
+  }
+}
+
 function verifyDatabase(
   db: Database,
   pin: ListenerStorageConfig["instance"],
@@ -288,17 +350,7 @@ function verifyDatabase(
   const heads = db
     .query<{ p: string; kind: string }, []>("SELECT p,kind FROM partition_head")
     .all();
-  for (const key of ["directory", "work"])
-    if (!heads.some((head) => head.p === key && head.kind === key))
-      throw new HubStorageError("invalid-database", `missing ${key} partition`);
-  for (const { p, kind } of heads) {
-    if (kind === "directory" || kind === "work") continue;
-    if (addedPartitionKind(p) !== kind)
-      throw new HubStorageError(
-        "invalid-database",
-        `invalid ${kind} partition identity`,
-      );
-  }
+  requirePartitions(heads);
   if (db.query("PRAGMA main.encoding").values()[0]?.[0] !== "UTF-8")
     throw new HubStorageError(
       "invalid-database",
@@ -334,19 +386,23 @@ function nativeDriverError(error: unknown): unknown {
   return unwrapSqlite(error) ?? drizzleCause(error) ?? error;
 }
 
+/** The failure when SQLite says that the file itself is damaged. */
+function damage(native: unknown): HubStorageError | undefined {
+  if (!(native instanceof SQLiteError)) return undefined;
+  const primary = native.errno & 0xff;
+  // SQLITE_CORRUPT (11) and SQLITE_NOTADB (26) indicate damaged storage.
+  return primary === 11 || primary === 26
+    ? new DamagedDatabase(native.message || "Hub SQLite database is corrupt", {
+        cause: native,
+      })
+    : undefined;
+}
+
 export function storageFailure(error: unknown): HubStorageError {
   if (error instanceof HubStorageError) return error;
   const native = nativeDriverError(error);
-  if (native instanceof SQLiteError) {
-    const primary = native.errno & 0xff;
-    // SQLITE_CORRUPT (11) and SQLITE_NOTADB (26) indicate damaged storage.
-    if (primary === 11 || primary === 26)
-      return new HubStorageError(
-        "invalid-database",
-        native.message || "Hub SQLite database is corrupt",
-        { cause: native },
-      );
-  }
+  const damaged = damage(native);
+  if (damaged) return damaged;
   return new HubStorageError(
     "storage-error",
     native instanceof Error && native.message
@@ -375,21 +431,14 @@ function databaseFailure(error: unknown): HubStorageError {
     return error;
   }
   const native = nativeDriverError(error);
-  if (native instanceof SQLiteError) {
-    const primary = native.errno & 0xff;
-    // SQLITE_CORRUPT (11) and SQLITE_NOTADB (26) indicate damaged storage.
-    if (primary === 11 || primary === 26)
-      return new HubStorageError(
-        "invalid-database",
-        native.message || "Hub SQLite database is corrupt",
-        { cause: native },
-      );
+  const damaged = damage(native);
+  if (damaged) return damaged;
+  if (native instanceof SQLiteError)
     return new HubStorageError(
       "storage-error",
       native.message || "Hub SQLite storage failure",
       { cause: native },
     );
-  }
   return new HubStorageError(
     "invalid-database",
     native instanceof Error && native.message
@@ -426,7 +475,7 @@ export function verifyStored(config: ListenerStorageConfig) {
 /** Verify a database and read from it, without changing the file, its log or
  * a lock that its writer sees. A copy can be read without the log beside it. */
 export function readStored<T>(
-  { databasePath, instance }: ListenerStorageConfig,
+  { databasePath, instance, openWaitMs = LOCK_WAIT_MS }: ListenerStorageConfig,
   read: (db: Queries) => T,
   copy?: { readonly backup: boolean },
 ): T {
@@ -441,7 +490,7 @@ export function readStored<T>(
           safeIntegers: true,
         });
     const stored = sqlite;
-    if (!copy) stored.run("PRAGMA busy_timeout=1000");
+    if (!copy) stored.run(`PRAGMA busy_timeout=${openWaitMs}`);
     return stored
       .transaction(() => {
         verifyDatabase(
@@ -459,8 +508,53 @@ export function readStored<T>(
   }
 }
 
+/** Make every commit in the write-ahead log durable. Call this first on a
+ * connection that can fold the log into the main file, which closing it does
+ * too. An earlier process may have ended after a flush that failed: what it
+ * wrote last can be read and is on no disk, and a power cut during the fold
+ * would leave the main file with pages that nothing completes. A flush that
+ * fails later, in another program, is reported to this connection as well: it
+ * has the log open by then, and SQLite flushes the log before each fold.
+ * When this throws, `writer` is closed. */
+export function settleLog(
+  writer: Database,
+  databasePath: string,
+  waitMs = LOCK_WAIT_MS,
+) {
+  // The last connection to close folds the log if it can write. This one
+  // cannot, and it closes last, so a disk that still refuses changes nothing.
+  using keeper = new Database(databasePath, { readonly: true });
+  try {
+    keeper.run(`PRAGMA busy_timeout=${waitMs}`);
+    using look = keeper.prepare("SELECT 1 FROM main.sqlite_schema");
+    look.get();
+    writer.run(`PRAGMA busy_timeout=${waitMs}`);
+    // No other program writes to the log meanwhile.
+    writer.run("BEGIN IMMEDIATE");
+    rewriteLog(walPath(databasePath));
+    writer.run("ROLLBACK");
+  } catch (error) {
+    writer.close();
+    throw error;
+  }
+}
+
+function rewriteLog(log: string) {
+  if (!statSync(log, { throwIfNoEntry: false })?.size) return;
+  try {
+    rewriteFlushed(log);
+    syncDirectory(log);
+  } catch (cause) {
+    throw new HubStorageError(
+      "storage-error",
+      "The disk did not take the database's write-ahead log",
+      { cause },
+    );
+  }
+}
+
 export function connect(config: ListenerStorageConfig) {
-  const { databasePath, instance } = config;
+  const { databasePath, instance, openWaitMs = LOCK_WAIT_MS } = config;
   identifier(instance.instanceId);
   identifier(instance.manifestDigest);
   safeInteger(instance.generation, "pinned generation", 1);
@@ -475,9 +569,11 @@ export function connect(config: ListenerStorageConfig) {
   } catch (error) {
     throw databaseFailure(error);
   }
+  endStatements(sqlite);
   try {
+    settleLog(sqlite, path, openWaitMs);
     sqlite.exec(
-      "PRAGMA busy_timeout=1000; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL",
+      `PRAGMA busy_timeout=${openWaitMs}; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL`,
     );
     sqlite
       .transaction(() => {
@@ -501,6 +597,8 @@ export function connect(config: ListenerStorageConfig) {
         "invalid-database",
         "Hub SQLite connection settings did not take effect",
       );
+    // A Hub that serves stands still while it waits.
+    sqlite.run(`PRAGMA busy_timeout=${LOCK_WAIT_MS}`);
     return { sqlite, db: drizzle(sqlite) };
   } catch (error) {
     sqlite.close();
@@ -508,14 +606,16 @@ export function connect(config: ListenerStorageConfig) {
   }
 }
 
-function readHeadQuery(db: Queries, key: string) {
+const NO_LOCK = sql``;
+
+function readHeadQuery(db: Queries, key: string, lock = NO_LOCK) {
   const row = first<{
     applied_seq: bigint;
     op_id: string | null;
     entry_digest: string | null;
   }>(
     db,
-    sql`SELECT applied_seq,op_id,entry_digest FROM partition_head WHERE p=${key} COLLATE BINARY`,
+    sql`SELECT applied_seq,op_id,entry_digest FROM partition_head WHERE p=${key} COLLATE BINARY${lock}`,
   );
   return (
     row && {
@@ -529,6 +629,18 @@ function readHeadQuery(db: Queries, key: string) {
 export function readHead(db: Queries, partition: string) {
   const key = identifier(partition);
   return readQuery(() => readHeadQuery(db, key));
+}
+
+/** The head of `partition`, once every partition it locks has one. */
+export function lockedHead(
+  db: Queries,
+  partition: string,
+  alsoLock: readonly string[],
+) {
+  for (const key of orderedPartitions([partition, ...alsoLock])) {
+    if (!readHead(db, key)) return undefined;
+  }
+  return readHead(db, partition);
 }
 
 class NoChange extends Error {
@@ -564,38 +676,53 @@ export function contention(error: unknown): Decision | undefined {
   return refusal;
 }
 
-/** SQLite's writer lock covers all partitions. Check the existing logical
- * heads in the same order used to acquire them on a row-locking store. */
-export function gatedWriter(db: ReturnType<typeof drizzle>): Mutate {
+/** What a decision needs from the engine that stores it. */
+export interface StoreEngine {
+  /** Commit what `decide` wrote, or leave nothing of it when it throws. */
+  transaction<Result>(decide: (tx: Queries) => Result): Result;
+  /** Ends the read of a partition head and locks the row. */
+  readonly headLock: SQL;
+  /** The refusal that stands for an engine's error, if one does. */
+  refusal(error: unknown): Decision | undefined;
+}
+
+/** SQLite's writer lock covers all partitions, so a head needs none. */
+export const gatedWriter = (db: ReturnType<typeof drizzle>): Mutate =>
+  storeWriter({
+    transaction: (decide) => db.transaction(decide, { behavior: "immediate" }),
+    headLock: NO_LOCK,
+    refusal: contention,
+  });
+
+/** Take the existing partition heads in one order, so that two writers on a
+ * row-locking store never wait for each other. */
+export function storeWriter(engine: StoreEngine): Mutate {
   return (partition, alsoLock, decide) => {
     const ordered = orderedPartitions([partition, ...alsoLock]);
     try {
-      return db.transaction(
-        (tx) => {
-          if (first(tx, sql`SELECT 1 FROM recovery_position`))
-            return refuse("recovery-paused");
-          let sequence: number | undefined;
-          for (const key of ordered) {
-            const head = readHeadQuery(tx, key);
-            if (!head) return refuse("missing-partition");
-            if (key === partition) sequence = head.sequence;
-          }
-          const result = decide(tx);
-          if (!result.ok || !result.changed) throw new NoChange(result);
-          const next = storedInteger(
-            (sequence ?? Number.NaN) + 1,
-            "next partition sequence",
-          );
-          tx.run(
-            sql`UPDATE partition_head SET applied_seq=${next},op_id=${randomUUID()},entry_digest=NULL WHERE p=${partition}`,
-          );
-          return result;
-        },
-        { behavior: "immediate" },
-      );
+      return engine.transaction((tx) => {
+        if (first(tx, sql`SELECT 1 FROM recovery_position`))
+          return refuse("recovery-paused");
+        let sequence: number | undefined;
+        for (const key of ordered) {
+          const head = readHeadQuery(tx, key, engine.headLock);
+          if (!head) return refuse("missing-partition");
+          if (key === partition) sequence = head.sequence;
+        }
+        const result = decide(tx);
+        if (!result.ok || !result.changed) throw new NoChange(result);
+        const next = storedInteger(
+          (sequence ?? Number.NaN) + 1,
+          "next partition sequence",
+        );
+        tx.run(
+          sql`UPDATE partition_head SET applied_seq=${next},op_id=${randomUUID()},entry_digest=NULL WHERE p=${partition}`,
+        );
+        return result;
+      });
     } catch (error) {
       if (error instanceof NoChange) return error.result;
-      const refusal = contention(error);
+      const refusal = engine.refusal(error);
       if (refusal) return refusal;
       throw storageFailure(error);
     }

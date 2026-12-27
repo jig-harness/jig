@@ -19,6 +19,7 @@
  */
 import { redactReportText } from "../../../shared/closing-report.ts";
 import { run } from "../../../../../../plugin/shared/drive/proc.ts";
+import { PUSH_HELD_EXIT } from "./state/mailbox.ts";
 
 export type PushFailureKind =
   | "timeout"
@@ -359,6 +360,19 @@ export function pushFailureReason(code: number, output: string): string {
   const kind = pushFailureKind(output);
   const excerpt = failureExcerpt(output);
   return `guarded-push.ts exited ${code} (${kind}): ${PUSH_FAILURE_WORDS[kind]}${excerpt === "" ? "; it wrote nothing on stderr" : ` — ${excerpt}`}`;
+}
+
+/** The `finish-round.ts` outcome for a push refused by a mailbox `hold-push`, or `null` for any other exit. */
+export function pushHeldOutcome(
+  code: number,
+  pr: string,
+): { code: number; state: "PUSH_HELD"; reason: string } | null {
+  if (code !== PUSH_HELD_EXIT) return null;
+  return {
+    code,
+    state: "PUSH_HELD",
+    reason: `guarded-push.ts refused the push with exit ${code}: a 'hold-push' mailbox directive is active — nothing was pushed. Resume it (mailbox send ${pr} --kind directive --from <you> --command resume --target hold-push), then re-run`,
+  };
 }
 
 /**

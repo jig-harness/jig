@@ -7,25 +7,49 @@ const { copyParity, editCase, treeListing, cleanup } = fixtures();
 
 afterEach(cleanup);
 
+/** The commands that a captured release had and that are on no deletion list. */
+const KEPT = [
+  "budget",
+  "completion",
+  "doctor",
+  "gc",
+  "help",
+  "install",
+  "receipts",
+  "run",
+  "status",
+  "uninstall",
+  "upgrade",
+];
 /** The harness's own commands, which no captured release had: a tree that lost one fails. */
 const HARNESS_OWN = ["verify", "version", "stdio", "skill"];
 
 describe("hub parity release", () => {
   test("a tree that dropped the dispatch, hub, send, ask and worker commands still passes against the captured release", () => {
-    const tree = treeListing(["gc", "budget", "upgrade", ...HARNESS_OWN]);
+    const tree = treeListing([...KEPT, ...HARNESS_OWN]);
     expect(verifyHubParity(tree, PARITY)).toEqual([]);
   });
 
   test("a tree workflow with no parity entry still fails when the tree dropped others", () => {
-    const tree = treeListing(["gc", "invented", ...HARNESS_OWN]);
+    const tree = treeListing([...KEPT, "invented", ...HARNESS_OWN]);
     expect(verifyHubParity(tree, PARITY)).toEqual([
       "cli:invented is supported by the release but has no parity entry",
     ]);
   });
 
+  test("a tree that dropped a command of a captured release without listing it fails", () => {
+    const tree = treeListing([
+      ...KEPT.filter((name) => name !== "budget"),
+      ...HARNESS_OWN,
+    ]);
+    expect(verifyHubParity(tree, PARITY)).toEqual([
+      "cli:budget: a captured release installs it and this tree does not, but deletions.json lists no deletion of it",
+    ]);
+  });
+
   test("a tree that lost a command no captured release had fails", () => {
     const tree = treeListing([
-      "gc",
+      ...KEPT,
       ...HARNESS_OWN.filter((name) => name !== "verify"),
     ]);
     expect(verifyHubParity(tree, PARITY)).toEqual([

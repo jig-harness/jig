@@ -180,6 +180,13 @@ export function startUnit(runner: Runner, unit: string): void {
   });
 }
 
+/** Start a unit, or have a running one read its changed settings. */
+export function restartUnit(runner: Runner, unit: string): void {
+  mustRun(runner, ["systemctl", "restart", unit], `Restarting ${unit}`, {
+    timeoutMs: 60_000,
+  });
+}
+
 export function stopUnit(runner: Runner, unit: string): void {
   mustRun(runner, ["systemctl", "stop", unit], `Stopping ${unit}`, {
     timeoutMs: 60_000,

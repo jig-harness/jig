@@ -134,9 +134,32 @@ test("reports a contiguous pause when its parts fall below the limit", () => {
   expect(stalls.worst()).toEqual(emitted[0] ?? null);
 });
 
-test.each([60, 130])(
+test("Health names a slow caller when its nested work is brief", () => {
+  const { monitor, emitted, spend, endTurn } = fixture(100);
+  using stalls = monitor;
+  observeLoopPass("source-refresh", () => {
+    spend(140);
+    countLoopRead(14);
+    observeLoopPass("storage.local-commit", () => spend(2));
+  });
+  endTurn();
+  expect(emitted).toEqual([
+    { name: "source-refresh", milliseconds: 140, rows: 14, bytes: 0 },
+  ]);
+  expect(stalls.worst()).toEqual({
+    name: "source-refresh",
+    milliseconds: 142,
+    rows: 14,
+    bytes: 0,
+  });
+});
+
+test.each([
+  [60, "storage.wal-checkpoint"],
+  [130, "loop.combined"],
+] as const)(
   "keeps the full pause in Health when a 480 ms checkpoint interrupts %i ms of caller work",
-  (callerMs) => {
+  (callerMs, healthName) => {
     const { monitor, emitted, spend, endTurn } = fixture(100);
     using stalls = monitor;
     observeLoopPass("request.authenticate", () => {
@@ -160,13 +183,33 @@ test.each([60, 130])(
         : []),
     ]);
     expect(stalls.worst()).toEqual({
-      name: "loop.combined",
+      name: healthName,
       milliseconds: 480 + callerMs,
       rows: 6,
       bytes: 0,
     });
   },
 );
+
+test("Health reports combined work when two nested operations are slow", () => {
+  const { monitor, emitted, spend, endTurn } = fixture(100);
+  using stalls = monitor;
+  observeLoopPass("source-refresh", () => {
+    observeLoopPass("storage.recovery-append", () => spend(200));
+    observeLoopPass("storage.local-commit", () => spend(150));
+  });
+  endTurn();
+  expect(emitted).toEqual([
+    { name: "storage.recovery-append", milliseconds: 200, rows: 0, bytes: 0 },
+    { name: "storage.local-commit", milliseconds: 150, rows: 0, bytes: 0 },
+  ]);
+  expect(stalls.worst()).toEqual({
+    name: "loop.combined",
+    milliseconds: 350,
+    rows: 0,
+    bytes: 0,
+  });
+});
 
 test("includes every nested part in the combined report", () => {
   const { monitor, emitted, spend, endTurn } = fixture(100);

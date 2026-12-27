@@ -4,7 +4,7 @@
  * and records the class and the record when both are given. The record's
  * sections are checked mechanically (`lib/state/framed-park.ts`).
  */
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, delimiter } from "node:path";
@@ -23,6 +23,12 @@ import {
 } from "./park-record-fixture.ts";
 
 useDrivePrSuite();
+
+// These cases spawn the real drive-state commands several times each.
+// Measured on an idle machine, the slowest case takes about 1 s; a shared
+// runner starved of CPU has taken these past the suite's 30s per-test default.
+// This is the end-to-end budget the suite's other driver cases declare.
+setDefaultTimeout(120_000);
 
 const { stateDirFor, state } = createStateDurabilityFixtures();
 

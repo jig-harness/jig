@@ -139,6 +139,30 @@ test.each(["taken over", "published"])(
     expect(await detail()).toContain("Its follow-up is next");
     await cooldown(true);
 
+    // A request limit names when it ends, and the page follows the clock.
+    const waitsUntilMs = scratch.clock.now() + 1_800_000;
+    storeWork(hub, (db) => {
+      db.run(
+        `INSERT INTO event_record VALUES ('work','followup-wait',?,1,?,?,?)`,
+        [
+          PULL,
+          PULL,
+          scratch.clock.now(),
+          JSON.stringify({ untilMs: waitsUntilMs, version: 1 }),
+        ],
+      );
+    });
+    await publishSeededWork(hub, 100);
+    const until =
+      Temporal.Instant.fromEpochMilliseconds(waitsUntilMs).toString();
+    expect(await detail()).toContain(
+      `Its follow-up waits for the tracker's request limit. No machine starts it before ${until}.`,
+    );
+    const limit = await watchOutsideAttention(hub, PULL, true);
+    scratch.advance(1_800_000);
+    expect(await detail()).toContain("Its follow-up is next");
+    await limit(true);
+
     storeWork(hub, (db) => {
       db.run("INSERT INTO work_order VALUES ('work',?, ?,1,1,NULL,1,'{}')", [
         PULL,

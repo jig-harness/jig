@@ -1,8 +1,12 @@
 import { isReleaseIndex, isReleaseRecord } from "./hub-parity/baseline.ts";
-import { afterEach, describe, expect } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { captureTags, checkReleases } from "./hub-parity/capture.ts";
+import {
+  captureTags,
+  checkReleases,
+  movedTagProblems,
+} from "./hub-parity/capture.ts";
 import {
   cleanupReleaseTemps,
   editInventory,
@@ -18,6 +22,18 @@ afterEach(cleanupReleaseTemps);
 const { confinedTest } = await confinementSuite("hub release verification");
 
 describe("checking captured releases", () => {
+  test("a release source tag moved from the captured commit is reported", () => {
+    const captured = [{ tag: "v1.0.0", commit: "a".repeat(40) }];
+    expect(
+      movedTagProblems([{ name: "v1.0.0", commit: "a".repeat(40) }], captured),
+    ).toEqual([]);
+    expect(
+      movedTagProblems([{ name: "v1.0.0", commit: "b".repeat(40) }], captured),
+    ).toEqual([
+      `v1.0.0: the release source's tag moved from the captured commit ${"a".repeat(40)} to ${"b".repeat(40)}`,
+    ]);
+  });
+
   confinedTest(
     "a changed observation needs an acknowledged change in its parity entry",
     async () => {
@@ -62,6 +78,66 @@ describe("checking captured releases", () => {
           ];
       });
       expect(await checkReleases(repo, parity)).toEqual([]);
+    },
+    120_000,
+  );
+
+  confinedTest(
+    "a workflow that disappears from a later release needs an acknowledged change",
+    async () => {
+      const { repo, parity } = fixtureRepo();
+      await captureTags(repo, parity, ["v1.0.0"]);
+      git(repo, ["rm", "-q", "plugin/agents/judge.md"]);
+      release(repo, "v1.0.1", ["alpha"]);
+      await captureTags(repo, parity, ["v1.0.1"]);
+      const was = readJson(
+        join(parity, "releases", "v1.0.0.json"),
+        isReleaseRecord,
+      );
+      const wasResult = was.workflows.find((w) => w.id === "agent:judge")
+        ?.result.digest;
+      expect(await checkReleases(repo, parity)).toContainEqual(
+        expect.stringContaining(
+          "v1.0.1: agent:judge's result changed from v1.0.0 without an acknowledged change in its parity entry",
+        ),
+      );
+      editInventory(parity, (list) => {
+        const entry = list.find((w) => w.id === "agent:judge");
+        if (entry)
+          entry.observedChanges = [
+            {
+              from: "v1.0.0",
+              to: "v1.0.1",
+              observation: "result",
+              was: wasResult ?? null,
+              now: null,
+              reason: "the judge agent was removed from the plugin",
+            },
+          ];
+      });
+      expect(await checkReleases(repo, parity)).toEqual([]);
+    },
+    120_000,
+  );
+
+  confinedTest(
+    "a release source tag moved away from the captured commit fails the check",
+    async () => {
+      const { repo, parity } = fixtureRepo();
+      await captureTags(repo, parity, ["v1.0.0"]);
+      const source = readFileSync(join(repo, "plugin", "jig.ts"), "utf8");
+      writeFileSync(
+        join(repo, "plugin", "jig.ts"),
+        source.replace('"Runs "', '"Moved "'),
+      );
+      git(repo, ["add", "-A"]);
+      git(repo, ["commit", "-q", "-m", "move the published tag"]);
+      git(repo, ["push", "-q", "--force", "origin", "HEAD:refs/tags/v1.0.0"]);
+      expect(await checkReleases(repo, parity)).toContainEqual(
+        expect.stringContaining(
+          "v1.0.0: the release source's tag moved from the captured commit",
+        ),
+      );
     },
     120_000,
   );

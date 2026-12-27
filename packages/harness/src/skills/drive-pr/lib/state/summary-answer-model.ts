@@ -15,7 +15,7 @@ import {
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
 import type { ReviewerPosition } from "../reviewer-position.ts";
 import { fixAnswerCounts } from "../summary-addressed.ts";
-import { MARKER_SAFE_FINGERPRINT } from "../summary-answer.ts";
+import { MARKER_SAFE_FINGERPRINT } from "../../../../../../../plugin/shared/review-summary/finding-fingerprint.ts";
 
 /** One recorded fix-dependent summary-finding answer on a specific head. */
 export interface SummaryAnswerRecord {

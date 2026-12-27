@@ -4,13 +4,20 @@
 import { expect, test } from "bun:test";
 import {
   answerComment,
+  answerFault,
+  IN_WORDS,
   lineFault,
   normalizeAnswer,
 } from "../../packages/app/src/structured-answer.ts";
 import { answerComment as pluginComment } from "../../packages/harness/src/shared/decisions/answer-record.ts";
 import { answerTextFault } from "../../plugin/shared/decisions/answer-text.ts";
 import { normalizeAnswerText } from "../../plugin/shared/decisions/answer-normalize.ts";
-import { structuredAnswerText } from "../../packages/harness/src/shared/decision-card.ts";
+import {
+  cardAnswerText,
+  choiceInText,
+  structuredAnswerText,
+} from "../../packages/harness/src/shared/decision-card.ts";
+import { digestClaims } from "../../packages/harness/src/shared/decisions/answer-digest.ts";
 import { BROWSER_HOST } from "../../plugin/shared/records/writer-shape.ts";
 
 type ViewerDecision = Parameters<typeof answerComment>[0];
@@ -94,6 +101,58 @@ test("Relay's answer comment is the one the plugin writes, byte for byte", () =>
         );
       }
     }
+  }
+});
+
+test("Relay's answer in words is the plugin's free answer, byte for byte", () => {
+  for (const [pr, destination] of destinations) {
+    const text = "Keep it until <b>Friday</b>";
+    expect(
+      answerComment(
+        decision(destination),
+        { optionId: IN_WORDS, note: ` ${text} ` },
+        "owner",
+        AT,
+      ),
+    ).toBe(
+      pluginComment(
+        "scope",
+        cardAnswerText({ kind: "free", text }, DIGEST),
+        pr,
+        { login: "owner", host: BROWSER_HOST },
+        AT,
+      ),
+    );
+  }
+});
+
+test("Relay refuses words in which a station would read a choice or a framing", () => {
+  const [[, destination] = [null, undefined]] = destinations;
+  if (!destination) throw new Error("Missing test destination");
+  const asked = decision(destination);
+  const { options, recommended } = asked.framing.call;
+  for (const text of [
+    "approve",
+    "Approve!",
+    "choose keep",
+    "Choose **Remove <b>x</b>**.",
+    "choose remove",
+    "choose Keep..",
+    "choose keep!!",
+    "approve, but later",
+    "keep [16b74bb8ddf6]",
+    "keep [aaaaaaaaaaaa], later",
+    "x[aaaaaaaaaaaa]",
+  ]) {
+    const station =
+      choiceInText(text, options, ({ id }) => id === recommended) !== null ||
+      digestClaims(normalizeAnswerText(text)).length > 0;
+    const relay =
+      answerFault(asked, {
+        optionId: IN_WORDS,
+        note: text,
+      }) !== undefined;
+    expect([text, relay]).toEqual([text, station]);
   }
 });
 

@@ -138,7 +138,7 @@ for (const [page, address, secret] of [
     const unmount = mountRelay(root, viewer);
     const text = () => root.textContent ?? "";
     try {
-      viewer.setActive(true);
+      viewer.setActive(false, { offline: true });
       await until(() => text().includes(secret));
       expect(text()).toMatch(/as of/i);
       const before = asked;

@@ -3,8 +3,15 @@
 // its result and how it ended are details of the host that ran it, for a viewer
 // who may see that host.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
+import type { WeightedLane } from "../../core/eligibility/index.ts";
 import type { WorkItem } from "../../storage/index.ts";
-import { MAX_ROUNDS, type RoundDecision } from "../../drives/round.ts";
+import {
+  MAX_ROUNDS,
+  type RepairPlace,
+  type RepairReadWait,
+  type RoundDecision,
+  type StandingWait,
+} from "../../drives/round.ts";
 import { isLiveAttempt, readinessOf, sourceEnd } from "./merge-facts.ts";
 
 /** How an attempt ended is shown only while it is a short code. */
@@ -44,37 +51,97 @@ const FOLLOWUPS: Record<
   working: "Its follow-up is under way.",
   unsettled:
     "Its follow-up waits until it is known how an earlier write ended.",
+  waiting: "Its follow-up waits for the tracker's request limit.",
   held: "Its follow-up waits until the hold or stop is released.",
   person: "Its follow-up failed too often, so a person takes over or retries.",
   done: "Its follow-up is done.",
 };
 
+const FOLLOWUP_REFUSED =
+  "Machines keep finding the issue of its follow-up held or closed, but Jig does not, so a person takes over or retries.";
+
 /** How the pull request of this work ended, and where its follow-up stands. */
-export function settledText({ settled }: WorkItem): string[] {
+export function settledText({ settled, attempt }: WorkItem): string[] {
   if (!settled) return [];
-  const { prNumber, settlement, followup } = settled;
+  const { prNumber, settlement, followup, followupUntilMs } = settled;
+  const followupText =
+    followup &&
+    (settled.followupRefused ? FOLLOWUP_REFUSED : FOLLOWUPS[followup]);
   if (settlement.outcome !== "merged")
     return [`Pull request #${prNumber} was closed without a merge.`];
   return [
     `Pull request #${prNumber} was merged as ${settlement.mergeSha.slice(0, 12)}.`,
-    ...(followup ? [FOLLOWUPS[followup]] : []),
+    ...(followup === "held" && attempt?.question
+      ? ["Its follow-up waits for a person's answer."]
+      : followupText
+        ? [followupText]
+        : []),
+    ...(followupUntilMs === undefined
+      ? []
+      : [`No machine starts it before ${time(followupUntilMs)}.`]),
   ];
 }
 
-const ROUND_WAITS: Record<
-  Extract<RoundDecision, { reason: string }>["reason"],
+/** Why nobody follows up the merge of a listed author yet. */
+export function awaitedIssueText({ followupAwaits }: WorkItem): string[] {
+  if (!followupAwaits) return [];
+  const { key, unsure } = followupAwaits;
+  return [
+    unsure
+      ? `It names ${key}, which Jig has not read. If that is an issue of this repository, its follow-up waits for it.`
+      : `Its follow-up waits for ${key}, which Jig has not read as an issue of this repository.`,
+    "Unless Jig reads it within seven days of the merge, a person follows up.",
+  ];
+}
+
+/** Whether a pull request that ended is the newest thing that happened to this
+ * work. A later attempt that ended without one says more. */
+export const isSettled = ({ settled }: WorkItem): boolean =>
+  settled !== undefined && !settled.earlier;
+
+/** What is left of an issue whose pull request ended while it stayed open. The
+ * dashboard offers what a person can do by these two sentences. */
+export function restText(work: WorkItem): string[] {
+  const { item, attempt, settled, order } = work;
+  if (
+    item.kind !== "issue" ||
+    !work.open ||
+    !settled ||
+    attempt?.terminal === null ||
+    work.offeredUntilMs !== undefined
+  )
+    return [];
+  if (settled.granted) return ["Another attempt is available."];
+  if (settled.restWanted)
+    return [
+      "Another attempt is available.",
+      "Choose Dispatch to start it. With the pickup label it starts by itself.",
+    ];
+  // A later attempt that its host gave back unspent leaves the rest open too.
+  return (isSettled(work) || (order?.remaining ?? 0) > 0) && settled.restOpen
+    ? ["The rest of the issue is still open."]
+    : [];
+}
+
+/** What Work says of each reason that a repair round does not start for. A
+ * reason that is new here also needs its recovery in "When work stops" of the
+ * Hub's README. */
+export const ROUND_WAITS: Record<
+  Exclude<Extract<RoundDecision, { reason: string }>["reason"], "wait-expired">,
   string | undefined
 > = {
   // The attempt itself says how far it is, and the merge sentences say that
   // the facts are being read again.
   working: undefined,
-  evidence: undefined,
+  evidence: "The next repair round waits for evidence about this commit.",
   unsettled:
     "The next repair round waits until it is known how an earlier change ended.",
   checks:
     "The next repair round waits until the checks of this commit have finished.",
   reviewer:
     "The next repair round waits until the reviewer of this commit has finished.",
+  "reviewer-silent":
+    "The next repair round waits for the repository’s reviewer to report again.",
   "round-limit": `Jig used its ${MAX_ROUNDS} rounds for this, so a person takes over.`,
   "comparison-refused":
     "This comparison was refused. The next repair waits until the head or base changes.",
@@ -90,12 +157,44 @@ const ROUND_WAITS: Record<
     "Machines keep finding this pull request held or closed on GitHub, but Jig does not, so a person takes over. To go on, push a commit, or set a hold label until Jig shows it and take it off.",
 };
 
+/** Why a taken-over pull request holds one of the bounded repair places. */
+const PLACE_TEXT: Record<RepairPlace, string> = {
+  attempt: "Its running attempt holds one of the repair places.",
+  checks:
+    "The checks of its head hold one of the repair places while they run.",
+  round: "Its due repair round holds one of the repair places.",
+  read: "Its recent wait for the next round holds one of the repair places.",
+};
+
+/** Why a taken-over pull request holds one of the bounded repair places. A
+ * row keeps it however long its other sentences are. */
+export function placeText({ repair }: WorkItem): string[] {
+  return repair?.place ? [PLACE_TEXT[repair.place]] : [];
+}
+
+export const ROUND_WAIT_EXPIRED: Record<RepairReadWait | StandingWait, string> =
+  {
+    checks: "The checks did not finish in time",
+    reviewer: "The reviewer did not report in time",
+    evidence: "Jig did not get enough evidence in time",
+    "base-red":
+      "The failed check also fails on the base branch and did not pass there in time",
+    "unrelated-check":
+      "The failed check is outside the pull request's change and did not run again in time",
+    "comparison-refused":
+      "A machine refused this head and base as moved, and neither changed in time",
+  };
+
 /** Why a pull request gets no repair round now, although something asks for
  * one. */
 export function repairText({ repair }: WorkItem): string[] {
   const decision = repair?.decision;
   const text =
-    decision && "reason" in decision ? ROUND_WAITS[decision.reason] : undefined;
+    decision && "reason" in decision
+      ? decision.reason === "wait-expired"
+        ? `${ROUND_WAIT_EXPIRED[decision.waitingFor]}, so a person takes over.`
+        : ROUND_WAITS[decision.reason]
+      : undefined;
   return [
     ...(text ? [text] : []),
     ...(repair?.reviewPermissionSkipped
@@ -198,9 +297,35 @@ function idleState(
   if (readiness) return readiness === "ready" ? "ready-to-merge" : readiness;
   if (controls.includes("hold")) return "waiting";
   if (work.offeredUntilMs !== undefined) return "queued";
-  if (work.settled?.settlement.outcome === "merged") return "waiting";
+  if (isSettled(work) && work.settled?.settlement.outcome === "merged")
+    return "waiting";
   if (hostVisible && isPublished(work)) return "waiting";
   return order?.remaining === 0 || order?.baseRefusal ? "blocked" : "waiting";
+}
+
+const LANE_NAMES: Record<WeightedLane, string> = {
+  core: "Core",
+  tactical: "Tactical",
+  peripheral: "Peripheral",
+  "bug-other": "Other bugs",
+};
+
+/** The weighted priority lane whose pause holds the pickup, for any viewer. */
+export function pausedLaneOf(work: WorkItem) {
+  if (
+    !work.open ||
+    work.offeredUntilMs !== undefined ||
+    work.attempt?.terminal === null
+  )
+    return {};
+  const pausedLane = work.order?.pausedLane;
+  return pausedLane ? { pausedLane } : {};
+}
+
+/** Why a pickup is held, while its weighted priority lane is paused. */
+export function pausedLaneText(work: WorkItem): string[] {
+  const { pausedLane: lane } = pausedLaneOf(work);
+  return lane ? [`Held: the ${LANE_NAMES[lane]} priority lane is paused.`] : [];
 }
 
 export function controlText(
@@ -265,6 +390,16 @@ export function attemptDeclineOf(work: WorkItem, hostVisible: boolean) {
   return attemptDecline ? { attemptDecline } : {};
 }
 
+/** What a follow-up wrote, for viewers who may see the machine that wrote it.
+ * A completed one keeps them too: its result can leave out what an earlier try
+ * wrote, and `reason` can be too short for the rest. */
+export function followupWritesOf(work: WorkItem, hostVisible: boolean) {
+  const { attempt } = work;
+  return hostVisible && attempt?.followupWrites
+    ? { followupWrites: [...attempt.followupWrites] }
+    : {};
+}
+
 function refusalOf(work: WorkItem, hostVisible: boolean): string | undefined {
   return (
     (hostVisible ? work.attempt?.refusal : undefined) ??
@@ -273,8 +408,71 @@ function refusalOf(work: WorkItem, hostVisible: boolean): string | undefined {
   );
 }
 
-const askedText = (work: WorkItem) =>
-  `${capital(nameOf(work))}${agentOf(work)} asked a person${work.attempt?.question ? " and waits for the answer" : ""}.`;
+/** Why a host gave an attempt back before its agent started, by the code of
+ * its release. */
+const NOT_STARTED: Readonly<Record<string, string>> = {
+  "released:runner-budget-exhausted": "its agent's account had no budget left",
+  "released:runner-tool-unavailable": "the tool its agent needs was missing",
+  "released:refused-before-launch": "its machine refused to start it",
+  "released:tracker-rate-limited": "the tracker's request limit was reached",
+  "released:source-ineligible":
+    "its machine found it held or closed at its source",
+  "released:host-shutdown": "its machine shut down",
+  "released:lease-lapsed": "its lease ended",
+  "released:stopped": "it was stopped",
+};
+
+/** An attempt given back before its agent started did no work, so it is
+ * told apart from one that ended. Why is a detail of its host. */
+function notStartedText(
+  work: WorkItem,
+  terminal: string,
+  hostVisible: boolean,
+): string {
+  const why = hostVisible ? NOT_STARTED[terminal] : undefined;
+  return `${capital(nameOf(work))} did not start${why ? `: ${why}` : ""}.`;
+}
+
+/** What came of a question, once a person answered it: the receipt that Work
+ * keeps. The option's own words are the agent's, so they stay on the card. */
+const ANSWERED = {
+  pass: ", whose answer goes to the next attempt",
+  hold: ", who chose to wait",
+  person: ", who takes the next step",
+} as const;
+
+function askedText(work: WorkItem, hostVisible: boolean): string {
+  const { question, answeredNext } = work.attempt ?? {};
+  const name = `${capital(nameOf(work))}${hostVisible ? agentOf(work) : ""}`;
+  const since = answeredNext
+    ? ANSWERED[answeredNext]
+    : question
+      ? " and waits for the answer"
+      : "";
+  return `${name} asked a person${since}.`;
+}
+
+/** How the newest attempt ended, when nothing more particular is known. A
+ * failed repair round says whether it gave a reason, also to a client that
+ * cannot show it; the reason is its own, never that of a round before it. One
+ * that was recorded before reasons were kept only says that it failed. */
+function endedText(
+  work: WorkItem,
+  terminal: string,
+  hostVisible: boolean,
+): string {
+  const name = capital(nameOf(work));
+  if (!hostVisible) return `${name} ended.`;
+  if (terminal === "failed" && work.item.kind === "pull") {
+    if (work.attempt?.attemptDecline)
+      return `${name}${agentOf(work)} failed and gave a reason.`;
+    if (work.attempt?.gaveNoReason)
+      return `${name}${agentOf(work)} failed and gave no reason.`;
+  }
+  return SHORT_CODE.test(terminal)
+    ? `${name}${agentOf(work)} ended: ${terminal}.`
+    : `${name} ended.`;
+}
 
 function endText(
   work: WorkItem,
@@ -287,17 +485,34 @@ function endText(
   if (terminal === "failed" && isFollowup(work))
     return [`${capital(nameOf(work))} failed.`, ...(refusal ? [refusal] : [])];
   if (refusal) return [refusal];
+  if (work.attempt?.releasedBeforeStart)
+    return [notStartedText(work, terminal, hostVisible)];
   if (hostVisible && isPublished(work)) return resultText(work);
-  if (hostVisible && terminal === "asked") return [askedText(work)];
-  return [
-    hostVisible && SHORT_CODE.test(terminal)
-      ? `${capital(nameOf(work))}${agentOf(work)} ended: ${terminal}.`
-      : `${capital(nameOf(work))} ended.`,
-  ];
+  if (terminal === "asked" && (hostVisible || work.attempt?.answeredNext))
+    return [askedText(work, hostVisible)];
+  return [endedText(work, terminal, hostVisible)];
 }
 
 const unattemptedText = ({ refusalHold }: WorkItem): string[] =>
   refusalHold ? [refusalHold.reason] : [];
+
+/** An open attempt whose lease is over. Whether it has a result, or published
+ * one, is a detail of its host, so other viewers read neither. */
+function leaseOverText(
+  work: WorkItem,
+  { leaseExpiresAtMs, publication }: NonNullable<WorkItem["attempt"]>,
+  hostVisible: boolean,
+): string {
+  const name = nameOf(work);
+  if (!hostVisible)
+    return `The lease of ${name} ended, and the attempt is still open.`;
+  const at = time(leaseExpiresAtMs);
+  if (publication?.state === "opened")
+    return `The lease of ${name} ended at ${at} after it opened pull request #${publication.pullNumber}.`;
+  return publication
+    ? `The lease of ${name} ended at ${at} before its result was published.`
+    : `${capital(name)} has no result, and its lease ended at ${at}.`;
+}
 
 /** Where the newest attempt stands. */
 function attemptStateText(
@@ -310,15 +525,10 @@ function attemptStateText(
   const { terminal, leaseExpiresAtMs, publication } = attempt;
   const name = nameOf(work);
   if (terminal !== null) return endText(work, terminal, hostVisible);
-  const lease = hostVisible ? ` at ${time(leaseExpiresAtMs)}` : "";
   if (hostVisible && publication?.approvedBy && !work.controls.length)
     return resultText(work);
   if (!isLiveAttempt(work, nowMs))
-    return [
-      hostVisible && publication
-        ? `The lease of ${name} ended${lease} before its result was published.`
-        : `${capital(name)} has no result, and its lease ended${lease}.`,
-    ];
+    return [leaseOverText(work, attempt, hostVisible)];
   const result = hostVisible ? resultText(work) : [];
   if (result.length) return result;
   const running =
@@ -327,7 +537,7 @@ function attemptStateText(
       : capital(name);
   return [
     hostVisible
-      ? `${running}${agentOf(work)} is running; its lease ends${lease}.`
+      ? `${running}${agentOf(work)} is running; its lease ends at ${time(leaseExpiresAtMs)}.`
       : `${running} is running.`,
   ];
 }

@@ -3,14 +3,17 @@
 // branch, the organization's properties and memberships, and forks. The
 // repositories and the registry are the source-binding suite's strict fake;
 // this adds only the routes the search for a registry reads.
+import type { OperatorStatement } from "../../../packages/harness/src/local/registries.ts";
 import {
   type GitHub,
   githubAs,
   type Transport,
 } from "../../../packages/harness/src/local/github.ts";
+import { parseRegistryConfiguration } from "../../../packages/hub/src/adapters/source-bindings/registry-configuration.ts";
 import type { ModeRecord } from "../../../packages/hub/src/core/source-bindings/mode-record.ts";
 import { sha256Hex } from "../../../packages/hub/src/core/source-bindings/digest.ts";
 import { recordText } from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import type { CallRecord } from "../../../plugin/shared/outbound/ledger.ts";
 import {
   FakeGitHub,
@@ -37,6 +40,44 @@ const NOT_FOUND = { message: "Not Found", status: "404" };
 /** Whether a writer asks which repositories the nodes it writes to are in. */
 const asksHomes = ({ route, body }: FakeRequest): boolean =>
   route === "graphql" && JSON.stringify(body).includes("JigNodeHomes");
+
+/** The file's text of an operator who keeps the owner's registry at `repository`. */
+export const NAMED = (repository = REGISTRY, repositoryId = 4004) => ({
+  registries: [
+    {
+      forgeId: "github.com",
+      owner: OWNER.login,
+      ownerId: String(OWNER.id),
+      repository,
+      repositoryId: String(repositoryId),
+      branch: "main",
+    },
+  ],
+});
+
+/** The entry of an owner who has no registry, whom the operator says so of. */
+export const NO_REGISTRY = {
+  forgeId: "github.com" as const,
+  owner: OWNER.login,
+  ownerId: String(OWNER.id),
+};
+
+/** What an operator said, as the harness reads it from their file. */
+export function said({
+  registries = [],
+  ownersWithoutRegistry = [],
+}: {
+  registries?: readonly unknown[];
+  ownersWithoutRegistry?: OperatorStatement["ownersWithoutRegistry"];
+}): OperatorStatement {
+  const read = parseRegistryConfiguration({ registries });
+  if (!read.ok) throw new Defect(read.problem);
+  return {
+    file: "registries.json",
+    registries: read.value,
+    ownersWithoutRegistry,
+  };
+}
 
 /** A change of the record of `APP`: its new fields, or null for a deletion of the file. */
 export type Edit = Partial<ModeRecord> | null;
@@ -111,6 +152,13 @@ export class Estate {
     if (options.protected !== false) made.addRuleset();
     seed(made, trees);
     return made;
+  }
+
+  /** An operator's true statement: the conventional registry when the owner keeps one, else that there is none. */
+  stated(): OperatorStatement {
+    return this.repositories.some(({ name }) => name === REGISTRY)
+      ? said(NAMED())
+      : said({ ownersWithoutRegistry: [NO_REGISTRY] });
   }
 
   #nodeHomes(request: FakeRequest): Response {

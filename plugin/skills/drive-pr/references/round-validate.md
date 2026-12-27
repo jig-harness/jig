@@ -504,6 +504,14 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
 or when the repository marks Ready only at convergence or never, it prints
 `not-due` and does nothing.
 
+Before the transition and when confirming a prior Ready record, the script
+reads GitHub's closing references (`closingIssuesReferences`). It compares them
+with the issues named by the branch, top-level closing lines and work-batch
+inventory rows. A bare issue reference in the description belongs to the pull
+request's repository. If the merge would close any extra issues, the script
+names them and refuses. Remove the unintended closing references on GitHub
+before retrying.
+
 A standalone successful transition gives back the session leases it acquired, so
 a drive can start immediately in that tree. A call inside a running drive keeps
 its driver's leases; a claim held by another caller and an unconfirmed remote

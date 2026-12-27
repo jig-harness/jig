@@ -12,9 +12,17 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, delimiter } from "node:path";
+import { pathToFileURL } from "node:url";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   alreadyPushing,
@@ -593,3 +601,181 @@ describe("unmerged-path detection distinguishes a hook block from a real conflic
     rmSync(dir, { recursive: true, force: true });
   });
 });
+
+it.each(["unverified", "advanced after conversion"] as const)(
+  "prepareAndMergeBase refuses a guarded merge with a base that is %s",
+  (scenario) => {
+    const dir = mkdtempSync(join(tmpdir(), "base-sync-order-"));
+    try {
+      const remote = join(dir, "remote.git");
+      const tree = join(dir, "tree");
+      mkdirSync(remote, { recursive: true });
+      mkdirSync(tree, { recursive: true });
+      const gitIn = (cwd: string, args: string[]) => {
+        const r = Bun.spawnSync(["git", ...args], {
+          cwd,
+          env: scrubbedGitEnv(),
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        expectSpawnExit(r, 0, `git ${args.join(" ")}`);
+        return r.stdout.toString("utf8").trim();
+      };
+      gitIn(remote, ["init", "--bare", "-q", "-b", "main"]);
+      gitIn(tree, ["init", "-q", "-b", "main"]);
+      gitIn(tree, ["config", "user.email", "test@example.com"]);
+      gitIn(tree, ["config", "user.name", "Test"]);
+      mkdirSync(join(tree, ".config"), { recursive: true });
+      writeFileSync(
+        join(tree, ".config", "jig.yaml"),
+        "changelog:\n  file: CHANGELOG.md\n  format: keep-a-changelog\n",
+      );
+      writeFileSync(
+        join(tree, "package.json"),
+        '{\n  "name": "p",\n  "version": "1.2.0"\n}\n',
+      );
+      writeFileSync(
+        join(tree, "CHANGELOG.md"),
+        [
+          "# Changelog",
+          "",
+          "## [Unreleased]",
+          "",
+          "### Changed",
+          "",
+          "- an earlier docs change",
+          "",
+          "## [1.2.0] - 2026-01-02",
+          "",
+          "### Added",
+          "",
+          "- initial release",
+          "",
+          "[Unreleased]: https://example.com/r/compare/v1.2.0...HEAD",
+          "[1.2.0]: https://example.com/r/compare/v1.1.0...v1.2.0",
+          "",
+        ].join("\n"),
+      );
+      gitIn(tree, ["add", "."]);
+      gitIn(tree, ["commit", "-q", "-m", "base"]);
+      gitIn(tree, ["remote", "add", "origin", remote]);
+      gitIn(tree, ["push", "-q", "-u", "origin", "main"]);
+      gitIn(tree, ["checkout", "-q", "-b", "feature"]);
+      writeFileSync(
+        join(tree, "CHANGELOG.md"),
+        [
+          "# Changelog",
+          "",
+          "## [Unreleased]",
+          "",
+          "### Changed",
+          "",
+          "- an earlier docs change",
+          "- Feature entry.",
+          "",
+          "## [1.2.0] - 2026-01-02",
+          "",
+          "### Added",
+          "",
+          "- initial release",
+          "",
+          "[Unreleased]: https://example.com/r/compare/v1.2.0...HEAD",
+          "[1.2.0]: https://example.com/r/compare/v1.1.0...v1.2.0",
+          "",
+        ].join("\n"),
+      );
+      gitIn(tree, ["add", "CHANGELOG.md"]);
+      gitIn(tree, ["commit", "-q", "-m", "edit changelog directly"]);
+      const headBefore = gitIn(tree, ["rev-parse", "HEAD"]);
+      const base = gitIn(tree, ["rev-parse", "origin/main"]);
+      const shimDir = join(dir, "shim");
+      const bin = join(dir, "bin");
+      if (scenario === "advanced after conversion") {
+        mkdirSync(shimDir);
+        mkdirSync(bin);
+        writeFileSync(
+          join(shimDir, "config.json"),
+          JSON.stringify({
+            shimDir,
+            drivenCommonDir: join(tree, ".git"),
+            drivenWorktree: tree,
+            drivenPr: "42",
+            drivenRemotes: ["origin"],
+            tempRoot: null,
+          }),
+        );
+        writeFileSync(
+          join(tree, ".git", "hooks", "post-commit"),
+          "#!/bin/sh\ntouch .git/base-advanced\n",
+          { mode: 0o755 },
+        );
+        writeFakeProgram(
+          join(bin, "gh"),
+          `#!/usr/bin/env bun
+import { existsSync } from "node:fs";
+const oid = existsSync(".git/base-advanced") ? ${JSON.stringify(headBefore)} : ${JSON.stringify(base)};
+console.log(JSON.stringify({ data: {
+  repository: { pullRequest: {
+    baseRefName: "main",
+    baseRef: { target: { oid } },
+    timelineItems: { nodes: [] },
+  } },
+} }));
+`,
+        );
+      }
+
+      const preparedMergeUrl = pathToFileURL(
+        join(
+          import.meta.dir,
+          "../../../packages/harness/src/skills/drive-pr/lib/prepared-merge.ts",
+        ),
+      ).href;
+      const probe = `
+const { prepareAndMergeBase } = await import(${JSON.stringify(preparedMergeUrl)});
+const result = await prepareAndMergeBase({
+  root: ${JSON.stringify(tree)},
+  remote: "origin",
+  baseBranch: "main",
+  baseRef: "origin/main",
+  pr: 42,
+  identityEnv: process.env,
+});
+console.log(JSON.stringify(result));
+`;
+      const r = Bun.spawnSync([process.execPath, "-e", probe], {
+        cwd: tree,
+        env: scrubbedGitEnv({
+          JIG_DRIVE_PASS_GUARD: "1",
+          JIG_DRIVE_PASS_SHIM_DIR: shimDir,
+          PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+          JIG_HOME: join(dir, "jig-home"),
+        }),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(r, 0, "prepareAndMergeBase refusal probe");
+      const result = JSON.parse(r.stdout.toString("utf8").trim()) as {
+        kind: string;
+        reason?: string;
+      };
+      if (scenario === "advanced after conversion") {
+        expect(existsSync(join(tree, ".git", "base-advanced"))).toBe(true);
+        expect(gitIn(tree, ["rev-parse", "HEAD^"])).toBe(headBefore);
+        expect(result).toMatchObject({
+          kind: "failed",
+          reason: expect.stringContaining("is not #42's base branch head"),
+        });
+        return;
+      }
+      expect(result.kind).toBe("refused");
+      expect(gitIn(tree, ["rev-parse", "HEAD"])).toBe(headBefore);
+      expect(existsSync(join(tree, "changes"))).toBe(false);
+      expect(readFileSync(join(tree, "CHANGELOG.md"), "utf8")).toContain(
+        "Feature entry.",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);

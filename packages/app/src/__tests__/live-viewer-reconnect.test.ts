@@ -137,6 +137,75 @@ test("a busy Hub is called busy, and its feed goes on from the same cursor", asy
   viewer.dispose();
 });
 
+test("a paused Hub is said to try again only while it does", async () => {
+  const pausedSinceMs = Date.UTC(2026, 0, 2, 3, 4);
+  const asked = (pauseNeeds?: string) => ({
+    code: "recovery-paused",
+    reason: "Paused",
+    retryMs: 20,
+    ...(pauseNeeds && {
+      details: { pausedSinceMs, pausedBy: "storage-error", pauseNeeds },
+    }),
+  });
+  const needs = [
+    undefined,
+    "nothing",
+    "room",
+    "repair",
+    "restart",
+    "unheard-of",
+  ];
+  let refusals = 0;
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", hello);
+      if (message.kind === "viewer.snapshot")
+        return respond(message, "viewer.snapshot", snapshot);
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      if (!message.payload.waitMs)
+        return respond(message, "viewer.batch", heartbeat);
+      return refusals < needs.length
+        ? respond(message, "error", asked(needs[refusals++]), 503)
+        : pending(signal);
+    }),
+  );
+  const said: LiveState[] = [];
+  viewer.subscribe((state) => {
+    if (state.phase === "busy" && state.problem !== said.at(-1)?.problem)
+      said.push(state);
+  });
+  viewer.setActive(true);
+  await until(
+    viewer,
+    (state) => state.phase === "live" && refusals === needs.length,
+    10_000,
+  );
+  expect(said.map(({ pause }) => pause?.needs)).toEqual([
+    undefined,
+    undefined,
+    "room",
+    "repair",
+    "restart",
+  ]);
+  const [unsaid, itself, room, repair, restart] = said.map(
+    ({ problem }) => problem,
+  );
+  // A Hub of an earlier release stays paused until somebody restarts it.
+  expect(unsaid).toContain("Jig is paused or recovering.");
+  expect(itself).toContain("Trying again automatically");
+  expect(room).toContain("since 2026-01-02 03:04");
+  expect(room).toContain("Free space there. Jig then goes on by itself.");
+  expect(repair).toContain("For more than an hour");
+  expect(repair).toContain("(storage-error)");
+  expect(repair).toContain("repair that. Jig then goes on by itself.");
+  expect(restart).toContain("(storage-error)");
+  expect(restart).toContain("read its log and restart it");
+  expect(`${unsaid}${room}${repair}${restart}`).not.toContain("automatically");
+  expect(viewer.state.pause).toBeUndefined();
+  viewer.dispose();
+});
+
 test("a session that the Hub refuses again and again is not opened without a pause", async () => {
   let hellos = 0;
   const viewer = new LiveViewer(
@@ -313,6 +382,56 @@ test("rows are confirmed as of when the Hub made them, not when they came", asyn
   expect(age).toBeGreaterThanOrEqual(lateMs - 5);
   expect(age).toBeLessThan(10_000);
 });
+
+for (const [who, principalId, title] of [
+  ["the same person", hello.principalId, ready.title],
+  ["another person", "someone-else", "Their work"],
+] as const)
+  test(`a live page that reconnects shows no rows until hello names ${who}`, async () => {
+    const { promise: answered, resolve: answer } =
+      Promise.withResolvers<void>();
+    let hellos = 0;
+    const viewer = new LiveViewer(
+      fixture(async (message, signal) => {
+        if (message.kind === "viewer.hello") {
+          hellos += 1;
+          if (hellos === 1) return respond(message, "viewer.hello", hello);
+          await answered;
+          return respond(message, "viewer.hello", { ...hello, principalId });
+        }
+        if (message.kind === "viewer.snapshot")
+          return respond(message, "viewer.snapshot", {
+            ...snapshot,
+            rows: [hellos === 1 ? ready : { ...ready, title }],
+          });
+        if (message.kind === "viewer.changes" && message.payload.waitMs)
+          return pending(signal);
+        return respond(message, "viewer.batch", heartbeat);
+      }),
+    );
+    try {
+      viewer.setActive(true);
+      const live = await until(viewer, ({ phase }) => phase === "live");
+      expect(live.kept).toBe(false);
+      viewer.setActive(false);
+
+      const titles: (string | undefined)[] = [];
+      viewer.setActive(true);
+      viewer.subscribe(({ view }) => {
+        if (view) titles.push(view.rows.get(ready.workId)?.title);
+      });
+      await settled(() => hellos === 2);
+      expect(titles).toEqual([]);
+      expect(viewer.state.withheld).toBe(true);
+      expect(viewer.state.confirmedAtMs).toBeUndefined();
+
+      answer();
+      await until(viewer, ({ phase }) => phase === "live");
+      expect(new Set(titles)).toEqual(new Set([title]));
+    } finally {
+      viewer.dispose();
+    }
+  });
 
 test("a page the person comes back to does not sit out the wait after a failure", async () => {
   let down = true;

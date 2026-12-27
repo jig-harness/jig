@@ -2,8 +2,13 @@
 // reading leaves that figure unknown. A hidden or purged attempt withholds
 // the machine's totals because the reader cannot see the whole day's work.
 import type { HostMetrics24h } from "@jig/protocol/contract";
-import { sql } from "drizzle-orm/sql";
-import { first, type Queries } from "../connection.ts";
+import { sql, type SQL } from "drizzle-orm/sql";
+import {
+  first,
+  HubStorageError,
+  type Queries,
+  storedInteger,
+} from "../connection.ts";
 import { canonicalJson, hostPartition, parseStoredJson } from "../records.ts";
 import {
   boundaryReader,
@@ -19,6 +24,7 @@ import {
   fields,
   newestSql,
   readEvidence,
+  storedBoundary,
 } from "./model.ts";
 import { DAY_MS } from "./periods.ts";
 import { type TokenLine, tokenLines } from "./run-parts.ts";
@@ -222,4 +228,136 @@ export function readHostMetrics(
   const sight = sightOf(tx, reader, nowMs);
   if ("ok" in sight) return sight;
   return { ok: true, metrics: metricsOf(tx, hostId, sight, nowMs) } as const;
+}
+
+export type EndedOutcome = "completed" | "failed" | "aborted";
+
+/** Which items the attempts of one outcome that ended on a host in the last
+ * 24 hours belong to, with how many attempts each, as the day's counts read
+ * them. Only attempts the reader may see are named. Whether any other attempt
+ * of the window stays unnamed says `partial`; no count of those is given.
+ * While a purge stands in the window the day's figures are withheld, and so
+ * is every item behind them.
+ *
+ * The day is answered as one row: the visible items as a JSON object, and
+ * whether anything at all stayed unnamed. Reading one row per item made a
+ * filtered `work.list` read more rows than the unfiltered list. */
+function endedWorkOf(
+  tx: Queries,
+  hostId: string,
+  outcome: EndedOutcome,
+  sight: Sight,
+  nowMs: number,
+) {
+  if (purgedSince(tx, nowMs - DAY_MS))
+    return { attempts: new Map<string, number>(), partial: true };
+  // A boundary shows only when it is a non-empty list of names, all of which
+  // the reader may see, as `sight.of` judges it. The stored boundary, when
+  // there is one, replaces the repositories of the offers; the offers with
+  // their forge partitions are always judged as well. A `repo:` name counts
+  // only among the partitions and any other only among the names, so one list
+  // of both answers it, in words that PostgreSQL takes as well.
+  const shownNames = JSON.stringify([
+    ...sight.visible.partitions.filter((name) => name.startsWith("repo:")),
+    ...sight.visible.names.filter(
+      (name) => name !== "" && !name.startsWith("repo:"),
+    ),
+  ]);
+  const visible = (column: SQL) => sql`(CASE WHEN json_valid(${column}) THEN
+    json_type(${column})='array'
+    AND json_array_length(${column})>0
+    AND NOT EXISTS (
+      SELECT 1 FROM json_each(${column}) AS b
+      WHERE b.type<>'text'
+        OR b.value NOT IN (SELECT value FROM json_each(${shownNames})))
+  ELSE 1=0 END)`;
+  const sourceVisible = visible(
+    sql`CASE WHEN e.boundary IS NOT NULL THEN e.boundary ELSE f.inputs END`,
+  );
+  const qualifiedVisible = visible(sql`f.qualified`);
+  // Group by work and recorded boundary before reducing to one summary row.
+  // An offer input without a repository reads as an empty string.
+  const [summary] = tx.all<{
+    items: string | null;
+    partial: bigint | number;
+    invalid_boundary: string | null;
+  }>(
+    sql`WITH ended AS (SELECT o.work_id,o.boundary,
+        SUM(json_type(o.details,'$.disputedBy') IS NULL) AS attempts,
+        SUM(json_type(o.details,'$.disputedBy') IS NOT NULL) AS disputed
+      FROM observation AS o WHERE o.p='work' AND ${countedSql}>${nowMs - DAY_MS}
+        AND ${countedSql}<=${nowMs} AND o.source=${canonicalJson(["host", hostId])}
+        AND substr(o.event_id,1,10)='["result",'
+        AND json_extract(o.details,'$.resultKind')='terminal'
+        AND json_extract(o.details,'$.outcome')=${outcome} AND ${newestSql}
+      GROUP BY o.work_id,o.boundary),
+    inputs AS (SELECT DISTINCT f.work_id,json_extract(i.value,'$.partition') AS part,
+        json_extract(i.value,'$.target') AS target
+      FROM offer AS f,json_each(f.payload,'$.inputs') AS i
+      WHERE f.p='work' AND f.work_id IN (SELECT work_id FROM ended)),
+    repos AS (SELECT n.work_id,
+        CASE WHEN n.part NOT LIKE 'repo:%' THEN
+          (SELECT s.repo FROM source_item AS s WHERE s.p=n.part AND s.item=n.target)
+        WHEN json_type(substr(n.part,6),'$[1]')='text'
+          THEN json_extract(substr(n.part,6),'$[1]') END AS repo,
+        CASE WHEN n.part NOT LIKE 'repo:%' THEN
+          (SELECT s.repo FROM source_item AS s WHERE s.p=n.part AND s.item=n.target)
+        WHEN json_type(substr(n.part,6),'$[1]')='text' THEN n.part END AS qualified
+      FROM inputs AS n),
+    offered AS (SELECT work_id,json_group_array(DISTINCT coalesce(repo,'')) AS inputs,
+        json_group_array(DISTINCT coalesce(qualified,'')) AS qualified
+      FROM repos GROUP BY work_id),
+    shown AS (SELECT e.work_id,SUM(e.attempts) AS attempts
+      FROM ended AS e LEFT JOIN offered AS f ON f.work_id=e.work_id
+      WHERE e.work_id IS NOT NULL AND e.attempts>0
+        AND ${sourceVisible} AND ${qualifiedVisible}
+      GROUP BY e.work_id)
+    SELECT
+      (SELECT json_group_array(json_array(work_id,attempts)) FROM shown) AS items,
+      (SELECT e.boundary FROM ended AS e
+        WHERE e.work_id IS NOT NULL AND e.attempts>0 AND e.boundary IS NOT NULL
+          AND CASE WHEN json_valid(e.boundary) THEN
+            json_type(e.boundary)<>'array'
+              OR EXISTS (SELECT 1 FROM json_each(e.boundary) WHERE type<>'text')
+            ELSE 1=1 END
+        LIMIT 1) AS invalid_boundary,
+      EXISTS (
+        SELECT 1 FROM ended AS e LEFT JOIN offered AS f ON f.work_id=e.work_id
+        WHERE e.work_id IS NULL OR e.disputed>0
+          OR (e.attempts>0 AND NOT (${sourceVisible} AND ${qualifiedVisible}))
+      ) AS partial`,
+  );
+  // Decode the corrupt sample with the same error as an individual stored row.
+  storedBoundary(summary?.invalid_boundary ?? null);
+  const items = parseStoredJson(summary?.items ?? "[]");
+  if (
+    !Array.isArray(items) ||
+    !items.every(
+      (item) =>
+        Array.isArray(item) && item.length === 2 && typeof item[0] === "string",
+    )
+  )
+    throw new HubStorageError("invalid-database", "invalid ended work");
+  const attempts = new Map(
+    items.map(([workId, count]: [string, unknown]) => [
+      workId,
+      storedInteger(count, "observation count"),
+    ]),
+  );
+  return { attempts, partial: Boolean(summary?.partial) };
+}
+
+export function readEndedWork(
+  tx: Queries,
+  reader: MeasurementReader,
+  hostId: string,
+  outcome: EndedOutcome,
+  nowMs: number,
+) {
+  const sight = sightOf(tx, reader, nowMs);
+  if ("ok" in sight) return sight;
+  return {
+    ok: true,
+    ...endedWorkOf(tx, hostId, outcome, sight, nowMs),
+  } as const;
 }

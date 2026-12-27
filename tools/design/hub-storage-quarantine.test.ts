@@ -1,6 +1,6 @@
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { startHub } from "../../packages/hub/src/server.ts";
 import type {
@@ -18,7 +18,7 @@ import {
   type WireReply,
 } from "../packages/hub-server-wire.ts";
 import { result } from "../packages/hub-server-messages.ts";
-import { grant, ownerEnrollment } from "./hub-storage-fixture.ts";
+import { grant, ownerEnrollment, databaseAt } from "./hub-storage-fixture.ts";
 import {
   burnProof,
   consumeLink,
@@ -91,7 +91,7 @@ async function restore(f: Fixture, scenario: Scenario = {}) {
   }
   if (scenario.backupAfter) backup();
   if (scenario.edit) {
-    using copy = new Database(databasePath);
+    using copy = databaseAt(databasePath);
     scenario.edit(copy);
   }
   clock.nowMs = restoreMs;
@@ -528,7 +528,7 @@ test("a lease renewal during quarantine is answered for each lease and extends n
   const { clock, databasePath } = restored;
   const served = await serve(restored);
   const stored = () => {
-    using reader = new Database(databasePath, { readonly: true });
+    using reader = databaseAt(databasePath, { readonly: true });
     return {
       attempts: reader.query("SELECT * FROM attempt ORDER BY work_id").all(),
       owners: reader.query("SELECT * FROM owner_lease ORDER BY repo").all(),

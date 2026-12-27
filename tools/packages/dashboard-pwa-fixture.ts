@@ -3,7 +3,12 @@
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { createServer, request as httpRequest } from "node:http";
+import {
+  createServer,
+  request as httpRequest,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import { join } from "node:path";
 import { type BrowserContext, chromium, webkit } from "playwright-core";
 import { createFront } from "../../packages/front/src/front.ts";
@@ -79,17 +84,43 @@ function forwardedHeaders(
   return headers;
 }
 
+/** Sends a proxied response after its delay unless the client left first. */
+function sendAfter(
+  delay: number | Promise<unknown>,
+  reply: ServerResponse,
+  res: IncomingMessage,
+  send: () => void,
+): void {
+  if (delay === 0) {
+    send();
+    return;
+  }
+  let closed = false;
+  const timer = typeof delay === "number" ? setTimeout(send, delay) : undefined;
+  if (typeof delay !== "number")
+    void delay.then(() => {
+      if (!closed) send();
+    });
+  reply.once("close", () => {
+    closed = true;
+    clearTimeout(timer);
+    res.destroy();
+  });
+}
+
 export async function openServeProxy(
   assetsSocket: () => string,
   feedSocket: () => string,
   mayUpdateWorker: () => boolean,
   onRequest?: (path: string, headers: Readonly<Record<string, string>>) => void,
   options: {
+    /** Milliseconds to hold a response, or a promise that releases it. */
     readonly responseDelay?: (
       path: string,
       headers: Readonly<Record<string, string>>,
-    ) => number;
+    ) => number | Promise<unknown>;
     readonly omitBuildHeader?: () => boolean;
+    readonly gatewayViewer?: () => string;
   } = {},
 ) {
   const feedSockets = new Set<{ destroy(): void }>();
@@ -124,7 +155,8 @@ export async function openServeProxy(
     }
     trackFeed(isFeed, incoming.socket, reply);
     headers["x-forwarded-host"] = incoming.headers.host ?? "";
-    headers["tailscale-user-login"] = "alice@example.com";
+    headers["tailscale-user-login"] =
+      options.gatewayViewer?.() ?? "alice@example.com";
     const out = httpRequest(
       {
         socketPath: targetSocket,
@@ -139,16 +171,12 @@ export async function openServeProxy(
           reply.writeHead(res.statusCode ?? 502, res.headers);
           res.pipe(reply);
         };
-        const delay = options.responseDelay?.(path, headers) ?? 0;
-        if (delay === 0) {
-          send();
-          return;
-        }
-        const timer = setTimeout(send, delay);
-        reply.once("close", () => {
-          clearTimeout(timer);
-          res.destroy();
-        });
+        sendAfter(
+          options.responseDelay?.(path, headers) ?? 0,
+          reply,
+          res,
+          send,
+        );
       },
     );
     trackFeed(isFeed, out, out);

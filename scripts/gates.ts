@@ -18,6 +18,7 @@
 // Two unrelated failures surface in one run rather than two.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { PROTOCOL_GENERATE } from "./generate-protocol.ts";
 import { dispatchedFrom } from "../plugin/shared/launched-session.ts";
 import { hasInheritedPreload, manualScope } from "./manual-gates.ts";
 import {
@@ -323,12 +324,7 @@ const packagesStage = command("run", "packages");
  * The protocol's generated files are inputs to tests, type checking and
  * the scanners (Fallow deadcode and audit).
  */
-const protocolGenerate = command(
-  "run",
-  "--cwd",
-  "packages/protocol",
-  "generate",
-);
+const protocolGenerate = command(...PROTOCOL_GENERATE);
 
 /** The stages `--fast` leaves out. */
 export function heavyStages(test: Stage): Stage[] {

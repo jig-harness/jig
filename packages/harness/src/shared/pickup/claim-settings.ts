@@ -107,14 +107,12 @@ export function claimSettingsOf(
  * snapshot of the branch the item's work merges into (`policySnapshot`; the
  * default branch when no base is known), which `do_item.preflight_command`
  * is read from as well, so a branch cannot widen its own allowed states,
- * switch off the marker or drop the override label. When a known base
- * cannot be read, the claim is refused. When only the default branch was
- * asked and cannot be read, a working tree that sets any of them refuses
- * the claim; one that sets none claims with the defaults.
+ * switch off the marker or drop the override label. A snapshot that cannot
+ * be read refuses the claim: its restrictions would otherwise be dropped
+ * unseen.
  */
 export function claimSettingsFromBase(
   policy: Outcome<PolicySnapshot, PolicyFailure>,
-  workingTree: Record<string, unknown> | null,
 ): Outcome<ClaimSettings, "unreadable"> {
   const read = policyFields(policy, "do_item", [
     "claim_from",
@@ -132,16 +130,6 @@ export function claimSettingsFromBase(
         },
       }),
     };
-  // A known base that cannot be read refuses whatever the working tree says:
-  // its restrictions would otherwise be dropped unseen.
-  const own = claimSettingsOf(workingTree);
-  if (
-    read.failure.code === "unreadable" &&
-    own.claimFrom === null &&
-    !own.claimMarker &&
-    own.overrideLabel === null
-  )
-    return { ok: true, value: own };
   return {
     ok: false,
     failure: {

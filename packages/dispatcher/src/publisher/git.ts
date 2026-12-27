@@ -385,6 +385,37 @@ export function gitRepository(
     return line.split(" ").slice(1);
   }
 
+  /** Read policy from the fetched base or a round's verified comparison.
+   * Distinguishes an absent `.config/jig.yaml` from a non-regular file, a
+   * non-directory `.config`, or a failed Git read so callers fail closed. */
+  async function readPublicationPolicy(
+    at = BASE,
+  ): Promise<
+    | { readonly status: "absent" }
+    | { readonly status: "ok"; readonly text: string }
+    | { readonly status: "unreadable" }
+  > {
+    const dir = await git(["ls-tree", "-z", at, "--", ".config"]);
+    if (dir.code !== 0) return { status: "unreadable" };
+    if (!dir.stdout) return { status: "absent" };
+    if (!/^040000 tree /.test(dir.stdout)) return { status: "unreadable" };
+    const file = await git([
+      "ls-tree",
+      "-z",
+      `${at}:.config`,
+      "--",
+      "jig.yaml",
+    ]);
+    if (file.code !== 0) return { status: "unreadable" };
+    if (!file.stdout) return { status: "absent" };
+    if (!/^100(644|755) blob /.test(file.stdout))
+      return { status: "unreadable" };
+    const config = await git(["show", `${at}:${CONFIG}`]);
+    return config.code === 0
+      ? { status: "ok", text: config.stdout }
+      : { status: "unreadable" };
+  }
+
   return {
     fetchBase,
 
@@ -532,15 +563,14 @@ export function gitRepository(
 
     parents,
 
+    readPublicationPolicy,
+
     /** Read policy from the fetched base or a round's verified comparison.
      * Only a regular file blob counts: a symlink or submodule at the policy
      * path returns undefined so protection fails closed. */
     async publicationPolicy(at = BASE) {
-      const entry = await git(["ls-tree", "-z", at, "--", ".config/jig.yaml"]);
-      if (entry.code !== 0 || !/^100(644|755) blob /.test(entry.stdout))
-        return undefined;
-      const config = await git(["show", `${at}:.config/jig.yaml`]);
-      return config.code === 0 ? config.stdout : undefined;
+      const policy = await readPublicationPolicy(at);
+      return policy.status === "ok" ? policy.text : undefined;
     },
 
     /** The fetched base commit and the repository's configuration in it:

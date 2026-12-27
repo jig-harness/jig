@@ -4,20 +4,15 @@
  * (`linear-routed-transport.ts`).
  *
  * `application`: a read the line makes for its own bookkeeping (queues and
- * pools, the assigned lane, assignment and state history, relations,
- * parents and children, comments, labels, states and fields), sent on the
- * application's client-credentials token, which has a rate limit of its
- * own. `personal`: everything that acts for a person or depends on whose
- * credential asks: every mutation, the `viewer` read, the reads that verify
+ * pools, the assigned lane, relations, parents and children, comments,
+ * labels, states and fields), sent on the application's client-credentials
+ * token, which has a rate limit of its own. `personal`: everything that acts
+ * for a person or depends on whose credential asks: every mutation, the `viewer` read, the reads that verify
  * a claim's own write, a person looked up by name, and a person's standing
  * in the team asked on its own (`TrackerTeamMember`).
  *
- * Assignment and state history select the standing in the configured team
- * of the person who made each change (`actor { guest teams(...) }`), and
- * `assignerReads` judges an assigner by it, on the application token. That
- * is sound because the configured team is read on the application only
- * when the application can see it, and its membership then reads the same
- * on either credential.
+ * Assignment and state history use the personal key because they select
+ * the actor's team membership to judge whether that person may start work.
  *
  * Every operation the adapter sends is named here, so a new one must choose
  * (`linear-credential-routes.test.ts` scans the adapter's documents). At run
@@ -60,9 +55,7 @@ export const LINEAR_CREDENTIAL_ROUTES: Readonly<
   TrackerOpenChildren: "application",
   TrackerPoolIssue: "application",
   TrackerUnassignedCount: "application",
-  // History, relations and comments.
-  TrackerAssignmentHistory: "application",
-  TrackerStateHistory: "application",
+  // Relations and comments.
   TrackerRelations: "application",
   TrackerInverseRelations: "application",
   TrackerComments: "application",
@@ -85,6 +78,9 @@ export const LINEAR_CREDENTIAL_ROUTES: Readonly<
   // A person named for an assignment, and a person's standing in the team asked on its own.
   TrackerUsers: "personal",
   TrackerTeamMember: "personal",
+  // History reads use actor membership to establish who made the change.
+  TrackerAssignmentHistory: "personal",
+  TrackerStateHistory: "personal",
   // Writes.
   TrackerUpdate: "personal",
   TrackerComment: "personal",

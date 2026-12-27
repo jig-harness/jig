@@ -4,18 +4,20 @@
   "type": "module",
   "scripts": {
     "postinstall": "bun ../scripts/protect-installed-dependencies.ts",
-    "dev": "bun --bun astro dev",
-    "build": "bun --bun astro build && bun scripts/markdown-twins.ts && bun scripts/check-links.ts",
-    "check": "bun --bun astro check",
+    "dev": "bun scripts/build-demo.ts && bun --bun astro dev",
+    "build": "bun scripts/build-demo.ts && bun --bun astro build && bun scripts/markdown-twins.ts && bun scripts/check-links.ts && bun scripts/check-addresses.ts",
+    "check": "bun scripts/build-demo.ts && bun --bun astro check",
     "preview": "bun --bun astro preview",
-    "jig-still": "bun scripts/jig-still.ts",
+    "check-demo": "bun scripts/check-demo.ts",
+    "check-figures": "bun scripts/check-figures.ts",
+    "dashboard-stills": "bun scripts/dashboard-stills.ts",
+    "check-dashboard-stills": "bun scripts/stills.ts",
     "deploy": "bun run build && bunx --bun wrangler deploy"
   },
   "dependencies": {
     "@astrojs/markdown-remark": "^7.3.5",
     "astro": "^7.4.4",
     "mdast-util-from-markdown": "^2.1.0",
-    "three": "^0.187.0",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
@@ -23,7 +25,6 @@
     "@astrojs/check": "^0.9.12",
     "@types/bun": "^1.4.4",
     "@types/hast": "^3.0.5",
-    "@types/three": "^0.187.0",
     "mdast-util-gfm": "^3.1.0",
     "micromark-extension-gfm": "^3.0.0",
     "rehype-parse": "^9.0.1",

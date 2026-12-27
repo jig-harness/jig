@@ -17,6 +17,7 @@ import {
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import type { OrcaRunner } from "../orca.ts";
 import {
+  closeAfterExit,
   closeLaunchTabs,
   closePreviousTabs,
   closeRunTab,
@@ -211,9 +212,26 @@ describe("closing a tab", () => {
       orca: orca.runner,
       table: async () => null,
     });
-    expect([busy, unknown]).toEqual(["busy", "busy"]);
+    expect(busy).toBe("busy");
+    expect(unknown).toBe("the process table could not be read");
     expect(orca.calls).toEqual([]);
     expect(readRunTabs(root)).toHaveLength(1);
+  });
+
+  test("tells an unreadable process table apart from a busy tab in earlier-tab lines", async () => {
+    write(tab({ handle: "term_old" }));
+    write(tab({ handle: "term_new" }));
+    const orca = fakeOrca();
+    const lines = await closePreviousTabs(
+      { worktree: tree, subject: prSubject(42), except: "term_new" },
+      { root, orca: orca.runner, table: async () => null },
+    );
+    expect(lines).toEqual([
+      expect.stringContaining("the process table could not be read"),
+    ]);
+    expect(lines[0]).not.toContain("busy");
+    expect(orca.calls).toEqual([]);
+    expect(readRunTabs(root)).toHaveLength(2);
   });
 
   test("decides reuse and idleness from one process-table read", async () => {
@@ -590,6 +608,98 @@ describe("closing within a deadline", () => {
     );
     expect(recorded).toHaveProperty("unrecorded");
     expect(readRunTabs(root)).toEqual([]);
+  });
+});
+
+describe("detached closer retries", () => {
+  test("retries a failed process-table read and closes once a later read succeeds", async () => {
+    write(tab());
+    const orca = fakeOrca();
+    let reads = 0;
+    let clock = 0;
+    const outcome = await closeAfterExit(
+      "term_old",
+      999,
+      new Set(),
+      {
+        root,
+        orca: orca.runner,
+        table: async () => {
+          reads += 1;
+          return reads === 1 ? null : [row(SHELL, 1)];
+        },
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms;
+        },
+      },
+      () => false,
+    );
+    expect(outcome).toBe("closed");
+    expect(reads).toBe(2);
+    expect(orca.calls).toEqual([
+      ["terminal", "close", "--terminal", "term_old", "--json"],
+    ]);
+    expect(readRunTabs(root)).toEqual([]);
+  });
+
+  test("retries unreadable reads until the deadline and keeps the distinct final reason", async () => {
+    write(tab());
+    const orca = fakeOrca();
+    let reads = 0;
+    let clock = 0;
+    const outcome = await closeAfterExit(
+      "term_old",
+      999,
+      new Set(),
+      {
+        root,
+        orca: orca.runner,
+        table: async () => {
+          reads += 1;
+          return null;
+        },
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms;
+        },
+      },
+      () => false,
+    );
+    expect(outcome).toBe("the process table could not be read");
+    expect(reads).toBeGreaterThan(1);
+    expect(clock).toBeGreaterThanOrEqual(15_000);
+    expect(orca.calls).toEqual([]);
+    expect(readRunTabs(root)).toHaveLength(1);
+  });
+
+  test("stops without retrying when a child outside known is running", async () => {
+    write(tab());
+    const orca = fakeOrca();
+    let reads = 0;
+    let clock = 0;
+    const outcome = await closeAfterExit(
+      "term_old",
+      999,
+      new Set(),
+      {
+        root,
+        orca: orca.runner,
+        table: async () => {
+          reads += 1;
+          return [row(SHELL, 1), row(5000, SHELL)];
+        },
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms;
+        },
+      },
+      () => false,
+    );
+    expect(outcome).toBe("busy");
+    expect(reads).toBe(1);
+    expect(clock).toBe(0);
+    expect(orca.calls).toEqual([]);
   });
 });
 

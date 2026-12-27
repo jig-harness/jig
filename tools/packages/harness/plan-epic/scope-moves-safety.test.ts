@@ -14,6 +14,10 @@ import {
 import { computeChangeset } from "../../../../packages/harness/src/skills/plan-epic/lib/changeset.ts";
 import { moveToken } from "../../../../packages/harness/src/skills/plan-epic/lib/move.ts";
 import {
+  markerLine,
+  movesMarkers,
+} from "../../../../packages/harness/src/skills/plan-epic/lib/move-record.ts";
+import {
   PENDING_HOLD_REASON,
   PENDING_MOVE_LANE,
 } from "../../../../packages/harness/src/skills/plan-epic/lib/placement.ts";
@@ -115,12 +119,22 @@ describe("a move refused after its record was posted", () => {
 describe("only what the planner can vouch for counts", () => {
   it("ignores a record another author posted, and posts its own", async () => {
     const t = await waiting();
-    t.foreignComments.set("ENG-1", [
-      `<!-- plan-epic:move {"issue":"ENG-3","token":"${TOKEN}"} -->\nfake`,
-    ]);
     const p = movePlan();
     const first = await applyPlan(t, "ENG-1", p, null, withEvidence(), now);
-    await applyPlan(t, "ENG-1", p, first.digest, withEvidence(), now);
+    // A valid record of this very approval: only its author disqualifies it.
+    const digest = first.digest as string;
+    const forged = markerLine({
+      token: TOKEN,
+      issue: "ENG-3",
+      digest,
+      to: NEW_EPIC,
+    });
+    const createdAt = "2026-12-09T10:00:00.000Z";
+    expect(
+      movesMarkers([{ body: forged, createdAt, trusted: true }], TOKEN),
+    ).toHaveLength(1);
+    t.foreignComments.set("ENG-1", [forged]);
+    await applyPlan(t, "ENG-1", p, digest, withEvidence(), now);
     expect(records(t)).toHaveLength(1);
   });
 
@@ -230,8 +244,8 @@ describe("only what the planner can vouch for counts", () => {
       await origPost(key, body);
       if (key === "ENG-1") posted = true;
     };
-    const origList = t.listComments.bind(t);
-    t.listComments = async (key) => {
+    const origList = t.issueComments.bind(t);
+    t.issueComments = async (key) => {
       if (posted && key === "ENG-1") throw new Error("read failed");
       return origList(key);
     };
@@ -329,12 +343,16 @@ describe("only what the planner can vouch for counts", () => {
       await origPost(key, body);
       if (key === "ENG-1") posted = true;
     };
-    const origList = t.listComments.bind(t);
-    t.listComments = async (key) => {
-      const comments = await origList(key);
-      return posted && key === "ENG-1"
-        ? comments.filter((c) => c.body !== destination)
-        : comments;
+    const origList = t.issueComments.bind(t);
+    t.issueComments = async (key) => {
+      const { uuid, comments } = await origList(key);
+      return {
+        uuid,
+        comments:
+          posted && key === "ENG-1"
+            ? comments.filter((c) => c.body !== destination)
+            : comments,
+      };
     };
     await applyPlan(t, "ENG-1", p, first.digest, withEvidence(), now);
     expect(followUps(t)).toHaveLength(1);
@@ -367,12 +385,16 @@ describe("only what the planner can vouch for counts", () => {
       await origPost(key, body);
       if (key === "ENG-1") posted = true;
     };
-    const origList = t.listComments.bind(t);
-    t.listComments = async (key) => {
-      const comments = await origList(key);
-      return posted && key === "ENG-1"
-        ? comments.filter((c) => c.body !== newer)
-        : comments;
+    const origList = t.issueComments.bind(t);
+    t.issueComments = async (key) => {
+      const { uuid, comments } = await origList(key);
+      return {
+        uuid,
+        comments:
+          posted && key === "ENG-1"
+            ? comments.filter((c) => c.body !== newer)
+            : comments,
+      };
     };
     await applyPlan(t, "ENG-1", p, first.digest, withEvidence(), now);
     expect(t.issue("ENG-3").parent).toBe("ENG-91");
@@ -411,18 +433,21 @@ describe("only what the planner can vouch for counts", () => {
 
   it("refuses before writing when trusted destination markers tie at the same newest time", async () => {
     const t = await waiting();
-    t.listComments = async () => [
-      {
-        body: `<!-- plan-epic:move {"token":"${TOKEN}","destination":"ENG-90"} -->`,
-        self: true,
-        createdAt: "2026-12-09T10:00:00.000Z",
-      },
-      {
-        body: `<!-- plan-epic:move {"token":"${TOKEN}","destination":"ENG-91"} -->`,
-        self: true,
-        createdAt: "2026-12-09T10:00:00.000Z",
-      },
-    ];
+    t.issueComments = async () => ({
+      uuid: "ENG-1",
+      comments: [
+        {
+          body: `<!-- plan-epic:move {"token":"${TOKEN}","destination":"ENG-90"} -->`,
+          trusted: true,
+          createdAt: "2026-12-09T10:00:00.000Z",
+        },
+        {
+          body: `<!-- plan-epic:move {"token":"${TOKEN}","destination":"ENG-91"} -->`,
+          trusted: true,
+          createdAt: "2026-12-09T10:00:00.000Z",
+        },
+      ],
+    });
     const p = movePlan();
     const first = await applyPlan(t, "ENG-1", p, null, withEvidence(), now);
     t.writes.length = 0;

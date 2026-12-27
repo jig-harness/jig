@@ -72,6 +72,7 @@ await follow(config, (hub, { now }) => {
     observe,
   });
   const ledger: LaunchLedger = {
+    launchEnded: effects.launchEnded,
     async perform(lease, effect, handOver, beforeHandOver, beforeReserve) {
       note("perform", { lease, effect });
       const { workId, attempt, leaseId } = lease;
@@ -140,6 +141,7 @@ await follow(config, (hub, { now }) => {
   };
   return {
     ledger,
+    ownIssues: async () => new Set(),
     async measure({ workId, attempt }: Grant, measured: Measured) {
       note("measure", { workId, attempt, measured });
       // While this file exists, the Hub fails on every such report.
@@ -156,6 +158,10 @@ await follow(config, (hub, { now }) => {
         executionMeta,
         measured,
       });
+      // The Hub refuses the result of the work that this file names.
+      const refused = join(dirname(file), "finish-refused");
+      if (existsSync(refused) && readFileSync(refused, "utf8") === workId)
+        throw new HubRefusal("stale-evidence", "the result was refused");
     },
   };
 });

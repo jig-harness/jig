@@ -1,7 +1,11 @@
 // Scope: the provider a runner sends a repository's code to, by the names that
 // `dispatch.allowed_providers` uses.
 import type { DispatchProvider } from "@jig/protocol/contract";
-import { gatewayProvider, runnerProvider } from "./account-budgets.ts";
+import {
+  gatewayProvider,
+  isOpencodeGoPath,
+  runnerProvider,
+} from "./account-budgets.ts";
 import type { Runner } from "./config.ts";
 
 /** API hosts that an account budget reports as `other`. */
@@ -14,10 +18,10 @@ const API_HOSTS = new Map<string, DispatchProvider>([
 
 /** The provider at an address; `other` when the address is not a known one. */
 function addressProvider(baseUrl: string): DispatchProvider {
-  const { hostname, pathname } = new URL(baseUrl);
+  const { hostname } = new URL(baseUrl);
   const gateway = gatewayProvider(baseUrl);
   if (gateway === "opencode")
-    return /^\/zen\/go(?:\/|$)/.test(pathname) ? "opencode-go" : "opencode";
+    return isOpencodeGoPath(baseUrl) ? "opencode-go" : "opencode";
   return gateway === "other" ? (API_HOSTS.get(hostname) ?? "other") : gateway;
 }
 

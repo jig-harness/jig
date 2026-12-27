@@ -407,6 +407,7 @@ function collectOverlapDrafts(input: {
 function hostRankingWithholdReason(
   lane: RankedItem["lane"],
   expedited: boolean,
+  dispatched: boolean,
   pausedLanes: ReadonlySet<WeightedLane>,
   unallocatedPolicy: NonNullable<RankingPolicy["unallocatedPolicy"]>,
 ): WaitReason | null {
@@ -415,6 +416,7 @@ function hostRankingWithholdReason(
   }
   if (
     lane === "unallocated" &&
+    !dispatched &&
     (unallocatedPolicy === "hold" ||
       (unallocatedPolicy === "hold-unless-urgent" && !expedited))
   ) {
@@ -447,6 +449,7 @@ function filterHostWithheldRanked(
     const reason = hostRankingWithholdReason(
       r.lane,
       expedited,
+      entry?.item.dispatched === true,
       pausedLanes,
       unallocatedPolicy,
     );
@@ -488,6 +491,7 @@ export function evaluateRepoPickups(
       objectiveId: item.objectiveId,
       objectiveIndex: item.objectiveIndex,
       epicPosition: item.epicPosition,
+      dispatched: item.dispatched,
     })),
     repo.ranking,
   );

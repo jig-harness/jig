@@ -8,6 +8,7 @@ import {
   type PollOptions,
 } from "../main.ts";
 import {
+  ack,
   body,
   fixture,
   read,
@@ -92,22 +93,85 @@ describe("a refused batch", () => {
     });
   });
 
-  test("drops one invalid page, then holds the next until the hub accepts again", async () => {
+  test("retries the same page after a correlated invalid-request without advancing", async () => {
     await fixture(async (options) => {
       const sent: string[] = [];
-      const bad = new Set(["item-1", "item-2", "item-4"]);
+      let refuse = true;
+      const run: PollOptions = {
+        ...options,
+        async send(wire, signal) {
+          sent.push(wire.body);
+          const { id, kind } = read(
+            wire,
+            "tracker.observed",
+          ) as TrackerObservedRequest;
+          if (refuse) return refusal(kind, id, "invalid-request");
+          return options.send(wire, signal);
+        },
+      };
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const outcome = await poll(run);
+        expect(outcome).toMatchObject({
+          status: "invalid-request",
+          pages: 0,
+          refused: 0,
+          openGaps: 0,
+        });
+        expect(pollFailureOf(outcome)).toMatchObject({
+          code: "invalid-request",
+          operation: "hub-refusal",
+        });
+      }
+      expect(sent).toHaveLength(2);
+      expect(sent[1]).toBe(sent[0]);
+      expect(
+        JSON.parse(await readFile(options.checkpointPath, "utf8")),
+      ).toMatchObject({
+        cursor: null,
+        pending: { request: JSON.parse(sent[0] ?? "") },
+      });
+
+      const short = {
+        ...run,
+        limits: { ...run.limits, minReadIntervalMs: 200, timeoutMs: 100 },
+      };
+      expect(await poll(short)).toMatchObject({
+        status: "rate-limited",
+        pages: 0,
+      });
+      expect(sent).toHaveLength(2);
+
+      refuse = false;
+      expect(await poll(run)).toMatchObject({
+        status: "complete",
+        pages: 2,
+        refused: 0,
+        openGaps: 0,
+      });
+      expect(sent).toHaveLength(4);
+      expect(sent[2]).toBe(sent[0]);
+      expect(sent[3]).not.toBe(sent[0]);
+    });
+  });
+
+  test("a repair rereads the range of an invalid page after the source is corrected", async () => {
+    await fixture(async (options) => {
+      let corrected = false;
+      const revisions: number[] = [];
       const run: PollOptions = {
         ...options,
         source: {
           kind: "observations",
           readCost: 1,
           async readPage({ cursor }) {
-            const page = Number(cursor ?? 1);
+            expect(cursor).toBeNull();
             return {
               kind: "tracker.observed",
-              observations: [tracker(`item-${page}`)],
-              nextCursor: String(page + 1),
-              done: page === 4,
+              observations: [
+                { ...tracker("item-1"), sourceRevision: corrected ? 2 : 1 },
+              ],
+              nextCursor: "end",
+              done: true,
             };
           },
         },
@@ -116,32 +180,32 @@ describe("a refused batch", () => {
             wire,
             "tracker.observed",
           ) as TrackerObservedRequest;
-          const item = request.payload.observations[0]?.itemId ?? "";
-          sent.push(item);
-          if (bad.has(item))
+          const revision = request.payload.observations[0]?.sourceRevision ?? 0;
+          revisions.push(revision);
+          if (revision === 1)
             return refusal(request.kind, request.id, "invalid-request");
           return options.send(wire, signal);
         },
       };
-      // A skewed clock or an older Hub refuses every page: only one is lost.
       expect(await poll(run)).toMatchObject({
         status: "invalid-request",
-        refused: 1,
-        pages: 1,
+        openGaps: 0,
       });
-      expect(await poll(run)).toMatchObject({
-        status: "invalid-request",
-        refused: 0,
+      corrected = true;
+      const clock = options.clock;
+      if (!clock) throw new Error("expected a controlled clock");
+      const correctedClock = {
+        ...clock,
+        wallMs: () => clock.wallMs() - 60_000,
+      };
+      expect(
+        await poll({ ...run, clock: correctedClock, repair: true }),
+      ).toMatchObject({
+        status: "complete",
+        openGaps: 0,
+        lastRepair: { method: "range-read" },
       });
-      expect(sent).toEqual(["item-1", "item-2", "item-2"]);
-
-      bad.delete("item-2");
-      // An acknowledgement in between lets the next invalid page be dropped.
-      expect(await poll(run)).toMatchObject({
-        status: "incomplete",
-        refused: 1,
-      });
-      expect(sent.slice(3)).toEqual(["item-2", "item-3", "item-4"]);
+      expect(revisions).toEqual([1, 2]);
     });
   });
 
@@ -220,77 +284,119 @@ describe("a refused batch", () => {
     },
   );
 
-  test("abandons an inventory scan and starts a new one on the next run", async () => {
-    await fixture(async (options) => {
-      let starts = 0;
-      let submits = 0;
-      const run: PollOptions = {
-        ...options,
-        source: {
-          kind: "inventory",
-          readCost: 1,
-          async readPage() {
-            return {
-              consistencyMode: "individually-confirmed",
-              snapshotToken: "inventory",
-              presentIds: ["item-1"],
-              nextCursor: null,
-              complete: true,
-            };
+  test.each([
+    ["invalid-request", false],
+    ["invalid-request", true],
+    ["key-reused", false],
+  ] as const)(
+    "settles an inventory page refused with %s and boundary expiry=%s",
+    async (code, expires) => {
+      await fixture(async (options) => {
+        let starts = 0;
+        let refuse = true;
+        const submits: string[] = [];
+        const run: PollOptions = {
+          ...options,
+          source: {
+            kind: "inventory",
+            readCost: 1,
+            async readPage() {
+              return {
+                consistencyMode: "individually-confirmed",
+                snapshotToken: "inventory",
+                presentIds: ["item-1"],
+                nextCursor: null,
+                complete: true,
+              };
+            },
           },
-        },
-        async send(wire) {
-          if (wire.path.endsWith("/start")) {
-            const request = read(wire, "intake.inventory.start") as {
+          async send(wire) {
+            if (wire.path.endsWith("/start")) {
+              const request = read(wire, "intake.inventory.start") as {
+                id: string;
+              };
+              starts += 1;
+              const now = options.clock?.wallMs() ?? Date.now();
+              return body("intake.inventory.start", {
+                kind: "intake.inventory.boundary",
+                v: 1,
+                id: "boundary",
+                replyTo: request.id,
+                payload: {
+                  scanBoundaryId: "a".repeat(32),
+                  sourceInstanceId: target.sourceInstanceId,
+                  scope: target.scope,
+                  grantRevision: 2,
+                  baselineEvidenceRevision: 1,
+                  issuedAtMs: now,
+                  expiresAtMs: now + 900_000,
+                  maxPageItems: 1,
+                },
+              });
+            }
+            const request = read(wire, "intake.inventory.submit") as {
               id: string;
             };
-            starts += 1;
-            const now = options.clock?.wallMs() ?? Date.now();
-            return body("intake.inventory.start", {
-              kind: "intake.inventory.boundary",
-              v: 1,
-              id: "boundary",
-              replyTo: request.id,
-              payload: {
-                scanBoundaryId: "a".repeat(32),
-                sourceInstanceId: target.sourceInstanceId,
-                scope: target.scope,
-                grantRevision: 2,
-                baselineEvidenceRevision: 1,
-                issuedAtMs: now,
-                expiresAtMs: now + 900_000,
-                maxPageItems: 1,
-              },
+            submits.push(wire.body);
+            if (refuse)
+              return refusal("intake.inventory.submit", request.id, code);
+            return body("intake.inventory.submit", ack(request.id, 1));
+          },
+        };
+        const first = await poll(run);
+        const stored = JSON.parse(
+          await readFile(options.checkpointPath, "utf8"),
+        );
+        expect(starts).toBe(1);
+        expect(submits).toHaveLength(1);
+        if (code === "invalid-request") {
+          expect(first).toMatchObject({
+            status: code,
+            refused: 0,
+            openGaps: 0,
+          });
+          expect(stored.pending).toBeDefined();
+          expect(stored.scan).toBeDefined();
+          if (expires) {
+            await options.clock?.wait(900_000, new AbortController().signal);
+            expect(await poll(run)).toMatchObject({
+              status: "scan-boundary-expired",
+              openGaps: 1,
             });
+            const expired = JSON.parse(
+              await readFile(options.checkpointPath, "utf8"),
+            );
+            expect(expired).toMatchObject({
+              gaps: [expect.objectContaining({ reason: "incomplete-scan" })],
+            });
+            expect(expired.pending).toBeUndefined();
+            expect(expired.scan).toBeUndefined();
+            expect(submits).toHaveLength(1);
           }
-          const request = read(wire, "intake.inventory.submit") as {
-            id: string;
-          };
-          submits += 1;
-          return refusal(
-            "intake.inventory.submit",
-            request.id,
-            "invalid-request",
-          );
-        },
-      };
-      const first = await poll(run);
-      expect(first).toMatchObject({
-        status: "invalid-request",
-        incomplete: true,
-        refused: 1,
-        lastRefusal: { code: "invalid-request" },
-        lastGapAtMs: expect.any(Number),
+          refuse = false;
+          expect(await poll(run)).toMatchObject({
+            status: "complete",
+            openGaps: 0,
+          });
+          expect(starts).toBe(expires ? 2 : 1);
+          if (!expires) expect(submits[1]).toBe(submits[0]);
+        } else {
+          expect(first).toMatchObject({
+            status: code,
+            incomplete: true,
+            refused: 1,
+            lastRefusal: { code },
+            lastGapAtMs: expect.any(Number),
+          });
+          expect(stored.scan).toBeUndefined();
+          expect(stored.pending).toBeUndefined();
+          await poll(run);
+          expect(starts).toBe(2);
+        }
+        expect(submits).toHaveLength(2);
       });
-      expect(submits).toBe(1);
-      const stored = JSON.parse(await readFile(options.checkpointPath, "utf8"));
-      expect(stored.scan).toBeUndefined();
-      expect(stored.pending).toBeUndefined();
-      await poll(run);
-      expect(starts).toBe(2);
-      expect(submits).toBe(2);
-    });
-  });
+    },
+  );
 
   test("loads a checkpoint written before refusals were recorded", async () => {
     await fixture(async (options) => {

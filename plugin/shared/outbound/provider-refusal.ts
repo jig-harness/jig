@@ -117,11 +117,13 @@ function eventDetail(error: unknown): string {
     .join("\n");
 }
 
-/** Read a billing code from the provider's JSON body, including a wrapped error. */
-function spentEventBody(error: unknown): {
+interface BillingEvidence {
   spent: boolean;
   conflicting: boolean;
-} {
+}
+
+/** Read a billing code from the provider's JSON body, including a wrapped error. */
+function spentEventBody(error: unknown): BillingEvidence {
   const body = field(field(error, "response"), "body");
   if (typeof body !== "string") return { spent: false, conflicting: false };
   try {
@@ -133,7 +135,9 @@ function spentEventBody(error: unknown): {
       spent: code === SPENT_CODE || type === BILLING_ERROR,
       conflicting:
         (typeof code === "string" && code !== SPENT_CODE) ||
-        (typeof type === "string" && type !== BILLING_ERROR),
+        (typeof type === "string" &&
+          type !== BILLING_ERROR &&
+          type !== SPENT_CODE),
     };
   } catch {
     return { spent: false, conflicting: false };
@@ -141,25 +145,31 @@ function spentEventBody(error: unknown): {
 }
 
 /** The status an OpenCode 2.x error event reports: its refusal status, else what its type and detail say; `null` when it reports none of these. */
-function eventStatus(
-  error: unknown,
-  spent: { spent: boolean; conflicting: boolean },
-): number | null {
+function eventStatus(error: unknown, spent: BillingEvidence): number | null {
   const code = field(error, "status");
-  if (typeof code === "number" && CLASS_OF_STATUS[code] !== undefined)
-    return code;
-  // An explicit non-refusal status remains authoritative, except OpenCode's
-  // successful HTTP envelope around a provider refusal.
-  if (typeof code === "number" && code !== 200) return null;
+  // An explicit status is authoritative, except OpenCode's successful HTTP
+  // envelope around a provider refusal.
+  if (typeof code === "number" && code !== 200)
+    return CLASS_OF_STATUS[code] === undefined ? null : code;
   const type = field(error, "type");
   if (typeof type !== "string") return null;
-  if (Object.hasOwn(OPENCODE_STATUS_OF_TYPE, type))
-    return OPENCODE_STATUS_OF_TYPE[type] ?? null;
+  if (Object.hasOwn(OPENCODE_STATUS_OF_TYPE, type)) {
+    const inferred = OPENCODE_STATUS_OF_TYPE[type];
+    return inferred === 402 && spent.conflicting ? null : (inferred ?? null);
+  }
+  return inferProviderStatus(type, field(error, "message"), spent);
+}
+
+/** Infer a refusal for an otherwise unknown provider error type. */
+function inferProviderStatus(
+  type: string,
+  message: unknown,
+  spent: BillingEvidence,
+): number | null {
   if (!type.startsWith("provider.") || OPENCODE_NON_REFUSAL_TYPES.has(type))
     return null;
-  if (spent.spent) return 402;
   if (spent.conflicting) return null;
-  const message = field(error, "message");
+  if (spent.spent) return 402;
   if (typeof message !== "string") return null;
   if (ENTITLEMENT.test(message) || SPENT_MESSAGE.test(message)) return 402;
   return ALLOWANCE_SPENT.test(message) ? 429 : null;
@@ -169,6 +179,7 @@ interface RefusalEvidence {
   status: number;
   detail: string;
   spent: boolean;
+  conflicting?: boolean;
 }
 
 /** The last OpenCode error event in `text` that reports a refusal: its status and the detail the class and the reset are read from. */
@@ -188,7 +199,7 @@ function openCodeRefusal(text: string): RefusalEvidence | null {
     const body = spentEventBody(error);
     const status = eventStatus(error, body);
     if (status !== null)
-      found = { status, detail: eventDetail(error), spent: body.spent };
+      found = { status, detail: eventDetail(error), ...body };
   }
   return found;
 }
@@ -280,10 +291,11 @@ export function classifyProviderRefusal(
 ): ProviderRefusal | null {
   const evidence = refusalEvidence(text, status, harness);
   if (evidence === null) return null;
-  const { status: reported, detail, spent } = evidence;
+  const { status: reported, detail, spent, conflicting } = evidence;
   let refusalClass = CLASS_OF_STATUS[reported] as ProviderRefusalClass;
   if (
     refusalClass === "rate-limited" &&
+    conflicting !== true &&
     (spent ||
       SPENT_MESSAGE.test(detail) ||
       /\binsufficient_quota\b/i.test(detail))

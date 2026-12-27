@@ -48,7 +48,7 @@ function node(n: number, o: NodeOptions): Record<string, unknown> {
       nodes: [
         {
           commit: {
-            messageHeadline: `change ${n}`,
+            message: `change ${n}`,
             authoredDate: at(o.merged - DAY),
             committedDate: at(o.merged - DAY),
           },
@@ -156,7 +156,7 @@ describe("the merged-pull-request cohort", () => {
       forcePushed: true,
       filesCut: true,
       commitCount: 1,
-      commits: [{ subject: "change 4" }],
+      commits: [{ message: "change 4" }],
     });
   });
 
@@ -235,10 +235,215 @@ describe("the merged-pull-request cohort", () => {
     if (read.ok) return;
     expect(read.failure.code).toBe("cut");
     expect(read.failure.reason).toContain("4");
+    expect(read.failure.cache?.cursor).toEqual({
+      after: "4",
+      listed: 4,
+      pages: 3,
+      cost: 3,
+    });
+  });
+
+  it("is not cut when the listing ends exactly at its bound, even with a next page", async () => {
+    const nodes = [
+      ...Array.from({ length: 4 }, (_, i) =>
+        node(4 - i, { merged: NOW - (i + 1) * DAY }),
+      ),
+      node(9, { merged: SINCE - 2 * DAY }),
+      node(8, { merged: SINCE - 3 * DAY }),
+    ];
+    const { ask, asked } = forge(nodes);
+    const read = await readCohort({
+      since: SINCE,
+      until: null,
+      now: NOW,
+      cache: null,
+      ask,
+      pageSize: 2,
+      limit: 4,
+    });
+    if (!read.ok) throw new Error(read.failure.reason);
+    expect(read.value.prs.map((p) => p.number)).toEqual([1, 2, 3, 4]);
+    expect(read.value.listing).toMatchObject({ pages: 3, listed: 4 });
+    expect(asked.map((a) => a.size)).toEqual([2, 2, 1]);
+  });
+
+  it("continues a cut listing from where it stopped on the next run", async () => {
+    const nodes = Array.from({ length: 6 }, (_, i) =>
+      node(6 - i, { merged: NOW - (i + 1) * DAY }),
+    );
+    const first = forge(nodes);
+    const cut = await readCohort({
+      since: SINCE,
+      until: null,
+      now: NOW - DAY,
+      cache: null,
+      ask: first.ask,
+      pageSize: 2,
+      limit: 4,
+    });
+    expect(cut.ok).toBe(false);
+    if (cut.ok) return;
+    expect(cut.failure.code).toBe("cut");
+    const cache = cut.failure.cache;
+    expect(cache?.cursor).toEqual({
+      after: "4",
+      listed: 4,
+      pages: 3,
+      cost: 3,
+    });
+    const second = forge(nodes);
+    const read = await readCohort({
+      since: SINCE,
+      until: null,
+      now: NOW,
+      cache: JSON.parse(JSON.stringify(cache)) as unknown,
+      ask: second.ask,
+      pageSize: 2,
+      limit: 4,
+    });
+    if (!read.ok) throw new Error(read.failure.reason);
+    expect(read.value.prs.map((p) => p.number)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(second.asked).toEqual([
+      { after: "4", size: 2 },
+      { after: null, size: 2 },
+    ]);
+    expect(read.value.listing).toMatchObject({
+      pages: 5,
+      listed: 7,
+      reused: 3,
+      cost: 5,
+      from: "window",
+    });
+    expect(read.value.cache.cursor).toBeNull();
+    expect(read.value.cache.listedAt).toBe(at(NOW));
+  });
+
+  it("refreshes entries that moved ahead of a saved cursor before completing", async () => {
+    const options = { since: SINCE, until: null, pageSize: 2, limit: 6 };
+    const listedAt = NOW - DAY + 500;
+    const original = Array.from({ length: 7 }, (_, i) =>
+      node(i + 1, { merged: listedAt - (i + 1) * DAY }),
+    );
+    const cut = await readCohort({
+      ...options,
+      now: listedAt,
+      cache: null,
+      ask: forge(original).ask,
+    });
+    if (cut.ok) throw new Error("expected a cut listing");
+    const fresh = [
+      node(8, { merged: NOW }),
+      node(1, { merged: listedAt - DAY, updated: NOW - 1, files: ["new.ts"] }),
+      // The update crossed the cursor in the second the scan started.
+      node(7, { merged: listedAt - 7 * DAY, updated: listedAt - 500 }),
+      ...original.slice(1, 6),
+    ];
+    const read = await readCohort({
+      ...options,
+      now: NOW,
+      cache: cut.failure.cache,
+      ask: forge(fresh).ask,
+    });
+    if (!read.ok) throw new Error(read.failure.reason);
+    expect(read.value.prs.map((pr) => pr.number)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8,
+    ]);
+    expect(read.value.prs[0]?.files).toEqual(["new.ts"]);
+    expect(read.value.cache.cursor).toBeNull();
+  });
+
+  it("checkpoints a cut refresh and checks changes during that refresh before completing", async () => {
+    const options = { since: SINCE, until: null, pageSize: 1, limit: 3 };
+    const listedAt = NOW - 2 * DAY;
+    const original = Array.from({ length: 4 }, (_, i) =>
+      node(i + 1, { merged: listedAt - (i + 1) * DAY }),
+    );
+    const first = await readCohort({
+      ...options,
+      now: listedAt,
+      cache: null,
+      ask: forge(original).ask,
+    });
+    if (first.ok) throw new Error("expected a cut listing");
+    const fresh = [
+      node(7, { merged: listedAt + DAY - 1 }),
+      node(6, { merged: listedAt + DAY - 2 }),
+      node(5, { merged: listedAt + DAY - 3 }),
+      ...original,
+    ];
+    const tail = await readCohort({
+      ...options,
+      now: listedAt + DAY,
+      cache: first.failure.cache,
+      ask: forge(fresh).ask,
+    });
+    if (tail.ok) throw new Error("expected the tail to be cut again");
+    expect(tail.failure.cache?.cursor?.after).toBe("6");
+
+    const refreshAt = listedAt + DAY + 1000;
+    const pending = await readCohort({
+      ...options,
+      limit: 1,
+      now: refreshAt,
+      cache: tail.failure.cache,
+      ask: forge(fresh).ask,
+    });
+    if (pending.ok) throw new Error("expected a refresh to be pending");
+    expect(pending.failure.cache?.cursor).toMatchObject({
+      after: null,
+      refreshFrom: at(listedAt),
+    });
+
+    const cut = await readCohort({
+      ...options,
+      limit: 2,
+      now: refreshAt,
+      cache: JSON.parse(JSON.stringify(pending.failure.cache)) as unknown,
+      ask: forge(fresh).ask,
+    });
+    if (cut.ok) throw new Error("expected a cut refresh");
+    expect(cut.failure.cache?.cursor?.after).toBe("2");
+
+    const latest = [node(8, { merged: NOW }), ...fresh];
+    const done = await readCohort({
+      ...options,
+      limit: 5,
+      now: NOW,
+      cache: cut.failure.cache,
+      ask: forge(latest).ask,
+    });
+    if (!done.ok) throw new Error(done.failure.reason);
+    expect(done.value.prs.map((pr) => pr.number)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8,
+    ]);
+    expect(done.value.cache.cursor).toBeNull();
   });
 
   it("bounds the listing at the forge's own count by default", () => {
     expect(COHORT_LIMIT).toBe(1000);
+  });
+
+  it("keeps the forge's own error text when a page answers with errors", async () => {
+    const ask: AskCohortPage = async () =>
+      ok({
+        errors: [
+          { message: "Could not resolve to a Repository with the name." },
+        ],
+        data: { repository: null },
+      });
+    const read = await readCohort({
+      since: SINCE,
+      until: null,
+      now: NOW,
+      cache: null,
+      ask,
+    });
+    expect(read.ok).toBe(false);
+    if (read.ok) return;
+    expect(read.failure.code).toBe("unreadable");
+    expect(read.failure.reason).toContain(
+      "Could not resolve to a Repository with the name.",
+    );
   });
 
   it("does not read when a page does not", async () => {
@@ -380,6 +585,27 @@ describe("the merged-pull-request cohort", () => {
       expect(read.value.listing.from).toBe("window");
       expect(read.value.prs.map((p) => p.number)).toEqual([1, 2]);
     }
+  });
+
+  it("relists a cached branch whose commit evidence only has a headline", async () => {
+    const { ask } = forge([node(1, { merged: NOW - 2 * DAY })]);
+    const options = { since: SINCE, until: null, now: NOW - DAY, ask };
+    const first = await readCohort({ ...options, cache: null });
+    if (!first.ok) throw new Error(first.failure.reason);
+    const cache = {
+      ...first.value.cache,
+      prs: first.value.cache.prs.map((pr) => ({
+        ...pr,
+        commits: pr.commits.map(({ message, ...dates }) => ({
+          ...dates,
+          subject: message,
+        })),
+      })),
+    };
+    const next = await readCohort({ ...options, now: NOW, cache });
+    if (!next.ok) throw new Error(next.failure.reason);
+    expect(next.value.listing.from).toBe("window");
+    expect(next.value.prs[0]?.commits[0]?.message).toBe("change 1");
   });
 
   it("refuses a kept listing that does not read", () => {

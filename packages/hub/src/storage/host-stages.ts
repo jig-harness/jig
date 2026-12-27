@@ -25,6 +25,11 @@ interface AttemptRow {
   readonly payload: string | null;
 }
 
+/** The stage of a round with this task. */
+export function stageOfRound(task: string): "review" | "repair" {
+  return task === "review.respond" ? "review" : "repair";
+}
+
 /** A stored offer's stage, or the work's own stage when it has no offer. */
 export function stageOfAttempt(
   workId: string,
@@ -41,8 +46,8 @@ export function stageOfAttempt(
         : {};
     if (body.followup) return "followup";
     const task = body.round?.task;
-    if (task === "review.respond") return "review";
-    if (task !== undefined) return "repair";
+    if (task !== undefined)
+      return typeof task === "string" ? stageOfRound(task) : "repair";
   }
   return workId.startsWith("pull:") ? "repair" : "pickup";
 }

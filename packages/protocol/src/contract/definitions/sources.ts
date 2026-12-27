@@ -91,6 +91,9 @@ export const sources: ContractDocument = {
         parentIssueId: Type.Optional(
           Type.Ref("common.schema.json#/$defs/nullableSubjectId"),
         ),
+        parentIssueRef: Type.Optional(
+          Type.Ref("common.schema.json#/$defs/issueDependencyRef"),
+        ),
         blockedBy: Type.Optional(
           Type.Array(Type.Ref("common.schema.json#/$defs/issueDependencyRef"), {
             maxItems: 64,

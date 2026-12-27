@@ -285,14 +285,15 @@ function staleArguments(
 function changeProblems(
   was: ReleaseRecord,
   now: ReleaseRecord,
-  workflow: InstalledWorkflow,
+  id: string,
+  current: InstalledWorkflow | undefined,
   previous: InstalledWorkflow | undefined,
   entry: MappedWorkflow | undefined,
 ): string[] {
   if (previous === undefined) return [];
   return (["result", "refusal"] as const).flatMap((field) => {
     const wasDigest = previous[field]?.digest ?? null;
-    const nowDigest = workflow[field]?.digest ?? null;
+    const nowDigest = current?.[field]?.digest ?? null;
     if (wasDigest === nowDigest) return [];
     const admitted = entry?.observedChanges?.some(
       (change) =>
@@ -305,12 +306,12 @@ function changeProblems(
     return admitted
       ? []
       : [
-          `${now.tag}: ${workflow.id}'s ${field} changed from ${was.tag} without an acknowledged change in its parity entry`,
+          `${now.tag}: ${id}'s ${field} changed from ${was.tag} without an acknowledged change in its parity entry`,
         ];
   });
 }
 
-/** Each changed result or refusal between consecutive releases needs its entry's acknowledged change. */
+/** Each changed or disappeared result or refusal between consecutive releases needs its entry's acknowledged change. */
 function observedChangeProblems(
   records: ReleaseRecord[],
   byId: Map<string, MappedWorkflow>,
@@ -319,14 +320,10 @@ function observedChangeProblems(
     const was = records[at];
     if (was === undefined) return [];
     const before = new Map(was.workflows.map((w) => [w.id, w]));
-    return now.workflows.flatMap((workflow) =>
-      changeProblems(
-        was,
-        now,
-        workflow,
-        before.get(workflow.id),
-        byId.get(workflow.id),
-      ),
+    const after = new Map(now.workflows.map((w) => [w.id, w]));
+    const ids = new Set([...after.keys(), ...before.keys()]);
+    return [...ids].flatMap((id) =>
+      changeProblems(was, now, id, after.get(id), before.get(id), byId.get(id)),
     );
   });
 }

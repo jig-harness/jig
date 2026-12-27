@@ -49,6 +49,7 @@ const BY_NAME: Record<DriveExitName, ExitClass> = {
   QUOTA_PARKED: fixed("re-armable"),
   MAILBOX_STOPPED: fixed("stopped-by-person"),
   MAILBOX_PAUSE_TIMEOUT: fixed("stopped-by-person"),
+  PUSH_HOLD_TIMEOUT: fixed("stopped-by-person"),
   TAKEN_OVER: fixed("done"),
   CI_REPAIR_SPENT: readsPr("stale"),
   CI_INFRA_PERSISTED: readsPr("stale"),

@@ -2,6 +2,10 @@ import type { ViewerSnapshotRequest } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { FeedPosition, RecoveredHubStorage } from "../../storage/index.ts";
 import type { ReadTurn } from "../../storage/viewer-read.ts";
+import {
+  type WorkRepository,
+  workRepositoryMatches,
+} from "../../storage/work-repositories.ts";
 import { type CursorOwner, sameGrant, sameViewer } from "./cursor.ts";
 import { dashboardRows, diffDashboardRoster } from "./dashboard-roster.ts";
 import {
@@ -33,6 +37,15 @@ export interface FeedQuery {
   readonly repoId: string | null;
   readonly activeWork?: boolean;
 }
+export const queryOf = (
+  { views, repoFilter }: ViewerSnapshotRequest["payload"],
+  activeWork = false,
+): FeedQuery => ({
+  ...(activeWork && views.includes("work") ? { activeWork } : {}),
+  views: [...new Set(views)].sort((a, b) => a.localeCompare(b)),
+  repoId: repoFilter ?? null,
+});
+
 export interface FeedRead {
   readonly nowMs: number;
   readonly position: FeedPosition;
@@ -64,7 +77,7 @@ export function feedDelta(
   project: ReturnType<typeof workRows>["rowOf"],
   access: ViewerAccess,
   query: FeedQuery,
-  repositoryIds: readonly string[],
+  repositoryIds: readonly WorkRepository[],
   [workId, left]: readonly [string, readonly string[]],
   nowMs: number,
 ): Delta | undefined {
@@ -73,7 +86,8 @@ export function feedDelta(
     work && shownIn(query, work) ? project(work, access, nowMs) : undefined;
   if (row) return { row };
   return couldShow(query, workId) &&
-    (work || left.some((id) => repositoryIds.includes(id)))
+    (work ||
+      left.some((id) => workRepositoryMatches(repositoryIds, workId, id)))
     ? { gone: workId }
     : undefined;
 }
@@ -99,6 +113,7 @@ export function readChangesInSlices({
   now,
   repositories,
   repositoryIds,
+  linked = repositoryIds,
   scoped,
   query,
   dashboard,
@@ -112,7 +127,8 @@ export function readChangesInSlices({
   readonly now: () => number;
   readonly repositories: readonly BoundRepository[];
   readonly repositoryIds: readonly string[];
-  readonly scoped: readonly string[];
+  readonly linked?: readonly WorkRepository[];
+  readonly scoped: readonly WorkRepository[];
   readonly query: FeedQuery;
   readonly dashboard?: DashboardRead;
   readonly access: FeedAccess;
@@ -136,7 +152,7 @@ export function readChangesInSlices({
       turn,
       access,
       scoped,
-      repositoryIds,
+      linked,
       query,
       position,
     );
@@ -145,7 +161,7 @@ export function readChangesInSlices({
       view,
       turn,
       since,
-      repositoryIds,
+      linked,
       access.workRounds,
     );
     if (!changed) return empty;
@@ -195,7 +211,7 @@ export function readChangesInSlices({
         turn,
         since,
         moment,
-        repositoryIds,
+        linked,
         access.workRounds,
       );
       if (!changed) return empty;

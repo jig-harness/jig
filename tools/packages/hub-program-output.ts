@@ -1,7 +1,10 @@
 import { HubFixtureError } from "./hub-server-data.ts";
 import { within } from "./hub-server-inbox.ts";
 
-const EXIT_GRACE_MS = 1_000;
+// A busy machine can see a child's exit seconds after its stdout pipe closes.
+// Wait long enough to report that exit, while still calling a child that keeps
+// running after closing stdout "still running".
+const EXIT_GRACE_MS = 5_000;
 
 /** Wait for a readiness line and keep the state from before fixture cleanup. */
 export async function waitForProgramOutput(

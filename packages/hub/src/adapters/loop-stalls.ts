@@ -8,6 +8,9 @@ export interface LoopStall {
   readonly bytes: number;
 }
 
+/** A wait for the disk that held up its caller, and not the loop. */
+export type StorageWait = Pick<LoopStall, "name" | "milliseconds">;
+
 interface Sample {
   readonly stall: LoopStall;
   readonly endedAt: number;
@@ -74,12 +77,36 @@ function overLimit(
   turn: Turn,
   whole: Turn,
   limit: number,
-  covered: ReadonlySet<Turn>,
+  hasSlowChild: boolean,
 ) {
   if (turn.milliseconds > limit) return { name, turn };
-  if (turn.outermost || covered.has(turn) || whole.milliseconds <= limit)
+  if (turn.outermost || hasSlowChild || whole.milliseconds <= limit)
     return undefined;
   return { name: "loop.combined", turn: whole };
+}
+
+function healthName(
+  name: string,
+  callerIsSlow: boolean,
+  slowChild: string | null | undefined,
+) {
+  if (callerIsSlow && (slowChild === undefined || slowChild === name))
+    return name;
+  if (!callerIsSlow && typeof slowChild === "string") return slowChild;
+  return "loop.combined";
+}
+
+function addSlowChild(
+  children: Map<Turn, string | null>,
+  name: string,
+  outermost: Turn | undefined,
+) {
+  if (!outermost) return;
+  const previous = children.get(outermost);
+  children.set(
+    outermost,
+    previous === undefined || previous === name ? name : null,
+  );
 }
 
 function addNested(caller: Turn, work: NestedWork) {
@@ -101,6 +128,7 @@ const readsOf = (turn: Turn) => ({
 
 function monitor(
   emit: (stall: LoopStall) => void,
+  emitWait: (wait: StorageWait) => void,
   limitMs: number,
   now: () => number,
   schedule: ScheduleFlush,
@@ -139,28 +167,40 @@ function monitor(
   function finish() {
     cancelFlush = undefined;
     const finished: { name: string; turn: Turn }[] = [];
-    const covered = new Set<Turn>();
+    // Each outer turn keeps the name of its slow child, or null when the
+    // pause includes more than one slow operation.
+    const slowChildren = new Map<Turn, string | null>();
     for (const pass of pending) {
       const { name, turn } = pass;
       pass.turn = undefined;
       if (!turn) continue;
       finished.push({ name, turn });
-      if (turn.outermost && turn.milliseconds > limitMs)
-        covered.add(turn.outermost);
+      if (turn.milliseconds > limitMs)
+        addSlowChild(slowChildren, name, turn.outermost);
     }
     pending.clear();
     for (const { name, turn } of finished.sort(
       (a, b) => a.turn.endedAt - b.turn.endedAt,
     )) {
       const whole = wholeTurn(turn);
+      const slowChild = slowChildren.get(turn);
       // Health measures how long the loop was blocked. The journal attributes
       // the work to individual passes so adding its samples counts it once.
-      if (whole.milliseconds > limitMs)
+      if (!turn.outermost && whole.milliseconds > limitMs)
         remember(
-          stallOf(turn.nested ? "loop.combined" : name, whole),
+          stallOf(
+            healthName(name, turn.milliseconds > limitMs, slowChild),
+            whole,
+          ),
           whole.endedAt,
         );
-      const sample = overLimit(name, turn, whole, limitMs, covered);
+      const sample = overLimit(
+        name,
+        turn,
+        whole,
+        limitMs,
+        slowChild !== undefined,
+      );
       if (sample) emit(stallOf(sample.name, sample.turn));
     }
   }
@@ -217,6 +257,15 @@ function monitor(
         pass.measuring = false;
       }
     },
+    async wait<T>(name: string, work: () => Promise<T>): Promise<T> {
+      const started = now();
+      try {
+        return await work();
+      } finally {
+        const milliseconds = Math.ceil(now() - started);
+        if (milliseconds > limitMs) emitWait({ name, milliseconds });
+      }
+    },
     worst(): LoopStall | null {
       expire();
       return candidates[first]?.stall ?? null;
@@ -230,17 +279,19 @@ function monitor(
 
 export function enableLoopStalls({
   emit,
+  emitWait = () => undefined,
   limitMs = LIMIT_MS,
   now = () => performance.now(),
   schedule = scheduleFlush,
 }: {
   readonly emit: (stall: LoopStall) => void;
+  readonly emitWait?: (wait: StorageWait) => void;
   readonly limitMs?: number;
   readonly now?: () => number;
   readonly schedule?: ScheduleFlush;
 }) {
   if (active) throw new LoopMonitorAlreadyEnabled();
-  const installed = monitor(emit, limitMs, now, schedule);
+  const installed = monitor(emit, emitWait, limitMs, now, schedule);
   active = installed;
   return {
     worst: installed.worst,
@@ -258,6 +309,15 @@ export function observeLoopPass<T>(name: string, work: () => T): T {
   if (!installed) return work();
   const pass: Pass = { name, measuring: false, turn: undefined };
   return context.run(pass, () => installed.measure(pass, work));
+}
+
+/** Report a long wait for the disk under its own name. The loop goes on
+ * meanwhile, so it is no stall. */
+export function observeWait<T>(
+  name: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  return active ? active.wait(name, work) : work();
 }
 
 /** Count only the synchronous portion of a call. Async I/O and long polls

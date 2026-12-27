@@ -35,6 +35,8 @@ export interface BudgetWindow {
    * `observedAt`.
    */
   readAt?: number | null;
+  /** When the ordinary request that supplied the balance was sent. */
+  balanceSentAt?: number | null | undefined;
   /**
    * When an answer last reported this window's balance, epoch milliseconds;
    * a reservation does not move it. Absent: never reported.
@@ -345,7 +347,10 @@ function merged(
   requestReserved = true,
 ): BudgetWindow {
   if (next === undefined) return prev;
-  const read = ordinaryRead(prev, next, now);
+  const read = {
+    ...ordinaryRead(prev, next, now),
+    balanceSentAt: sentAt,
+  };
   const { settled, adopted } = reconciliation(
     prev,
     read,
@@ -355,6 +360,7 @@ function merged(
   const kept = (remaining: number | null): BudgetWindow => ({
     ...read,
     remaining,
+    balanceSentAt: prev.balanceSentAt,
     ...(prev.pending === undefined ? {} : { pending: prev.pending }),
   });
   const count = next.remaining;

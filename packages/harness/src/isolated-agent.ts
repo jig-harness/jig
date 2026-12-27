@@ -21,6 +21,8 @@ import { startTestPostgres } from "./test-postgres.ts";
 
 /** The harness command that starts this; nobody else's to use. */
 export const ISOLATED_COMMAND = "isolated-agent";
+/** Private between the launcher and its parent. An agent's exit cannot report it. */
+export const TOOL_START_FAILED = 12;
 
 const anyText = text(/^/);
 const LAUNCH = closed(
@@ -90,9 +92,13 @@ export async function runIsolated(args: readonly string[]): Promise<number> {
     return await new Promise<number>((resolve) => {
       child.once("error", (error) => {
         say(`the agent could not be started (${errorName(error)})`);
-        resolve(EXIT.defect);
+        resolve(TOOL_START_FAILED);
       });
-      child.once("exit", (code) => resolve(code ?? EXIT.defect));
+      child.once("exit", (code) =>
+        resolve(
+          code === TOOL_START_FAILED ? EXIT.defect : (code ?? EXIT.defect),
+        ),
+      );
     });
   } finally {
     // What the agent left running may still hold a connection.

@@ -1,7 +1,6 @@
-// Scope: what a viewer brings to a start from the device. The kept list is
-// shown before the Hub is asked, with every row's readiness spent, and gives
-// way as soon as the Hub says what changed since; a confirmed list is kept
-// again for the next start.
+// Scope: what a viewer brings to a start from the device. The kept list has
+// every row's readiness spent until the Hub says what changed. A confirmed
+// list is kept again for the next start.
 import type {
   ViewerHealthSummary,
   ViewerHelloReply,

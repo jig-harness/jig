@@ -3,7 +3,9 @@
  * the stop times that set its grading deadline across interrupted reruns.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, join } from "node:path";
+import { expectSpawnExited } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { ok } from "../../../plugin/shared/outcome.ts";
 import { withLedgerPath } from "../../../plugin/shared/outbound/ledger.ts";
 import { currentMs, isoFromMs } from "../../../plugin/shared/time.ts";
@@ -35,6 +37,7 @@ import {
 } from "../store/test-data.ts";
 import type { Store } from "../store/store.ts";
 import { INSTANCE, REPOSITORY, type TestHost, testHost } from "../test-host.ts";
+import { provider } from "../test-judge.ts";
 import { attemptsPath, eraseStudy, type RunLog, runStudy } from "./execute.ts";
 import { GRADES_FILE, RUN_FILE } from "./files.ts";
 import type { StudyHost } from "./host.ts";
@@ -48,7 +51,7 @@ import {
   writeOwn,
 } from "./seal.ts";
 import { readStudy } from "./study-file.ts";
-import { studyBed } from "./test-study.ts";
+import { judging, studyBed } from "./test-study.ts";
 
 const MANIFEST = "a".repeat(64);
 const TOKEN = "s-example";
@@ -252,3 +255,164 @@ test("keeps both stop times if a repeat run is interrupted between procedures", 
     bed.host.cleanup();
   }
 });
+
+test("excludes the study and catalog checkouts when resolving a bare credential command from elsewhere", async () => {
+  const server = provider();
+  judging(server, "dismiss");
+  const bed = await studyBed(server.url);
+  try {
+    const name = "jig-study-credential";
+    const file = bed.study({ sample: 1, known: [] });
+    const parsed = settled(readStudy(file));
+    const catalogGitDir = parsed.catalogs[0]?.gitDir;
+    if (catalogGitDir === undefined) throw new Error("missing study catalog");
+    const catalogCheckout = dirname(catalogGitDir);
+
+    const studyPlanted = join(bed.repo.dir, "bin");
+    const catalogPlanted = join(catalogCheckout, "bin");
+    const launchCheckout = join(bed.host.dir, "launch-checkout");
+    const launchPlanted = join(launchCheckout, "bin");
+    const home = join(bed.host.dir, "home");
+    const homeBin = join(home, "bin");
+    for (const dir of [
+      studyPlanted,
+      catalogPlanted,
+      join(launchCheckout, ".git"),
+      join(launchCheckout, "work"),
+      launchPlanted,
+      homeBin,
+    ])
+      mkdirSync(dir, { recursive: true });
+
+    const plant = (dir: string, value: string) => {
+      writeFileSync(join(dir, name), `#!/bin/sh\nprintf '%s' '${value}'\n`);
+      chmodSync(join(dir, name), 0o700);
+    };
+    plant(studyPlanted, "planted-in-study-checkout");
+    plant(catalogPlanted, "planted-in-catalog-checkout");
+    plant(launchPlanted, "planted-in-launch-checkout");
+    plant(homeBin, bed.host.secret);
+
+    bed.host.machine((doc) =>
+      Object.assign(doc, { credential_command: [name] }),
+    );
+    const runFrom = async (
+      seed: string,
+      cwd: string,
+      pathEntries: string[],
+    ): Promise<string[]> => {
+      const studyFile = bed.study({ sample: 1, known: [], seed });
+      const before = server.requests.length;
+      const script = `
+        const [executeTs, prepareTs, sealTs, studyFileTs, outcomeTs, ledgerTs, timeTs, jigHome, grantsFile, machineFile, ledger, studyFile, runnerId] = process.argv.slice(-13);
+        const { runStudy } = await import(executeTs);
+        const { readyStudy, selectStudy } = await import(prepareTs);
+        const { openStudy, sealStudy } = await import(sealTs);
+        const { readStudy } = await import(studyFileTs);
+        const { ok } = await import(outcomeTs);
+        const { withLedgerPath } = await import(ledgerTs);
+        const { currentMs } = await import(timeTs);
+        const host = {
+          env: { JIG_HOME: jigHome },
+          grants: { grantsFile, machineFile, now: currentMs },
+          examine: async () => ({
+            probes: [],
+            runner: ok({
+              identity: runnerId,
+              run: async (launch) => {
+                const name = JSON.parse(launch.request).case;
+                return ok({
+                  stdout: JSON.stringify({ version: 1, case: name, status: "complete", findings: [] }),
+                  stderr: "",
+                  durationMs: 1,
+                });
+              },
+            }),
+          }),
+          now: currentMs,
+        };
+        const study = readStudy(studyFile);
+        if (!study.ok) throw new Error(study.failure.reason);
+        const chosen = await selectStudy(study.value);
+        if (!chosen.ok) throw new Error(chosen.failure.reason);
+        const readiness = await readyStudy(chosen.value, host);
+        if (!readiness.ok) throw new Error(readiness.failure.reason);
+        if (readiness.value.ready === null) throw new Error(JSON.stringify(readiness.value.blockers));
+        const stamp = currentMs();
+        const sealed = sealStudy(study.value, readiness.value.ready, host.env, stamp);
+        if (!sealed.ok) throw new Error(sealed.failure.reason);
+        const opened = openStudy(sealed.value.study, host.env, stamp);
+        if (!opened.ok) throw new Error(opened.failure.reason);
+        try {
+          const ran = await withLedgerPath(ledger, () => runStudy(opened.value, host));
+          if (!ran.ok) throw new Error(ran.failure.reason);
+          process.stdout.write(JSON.stringify(ran.value));
+        } finally {
+          opened.value.store.close();
+        }
+      `;
+      const here = import.meta.dir;
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          "-e",
+          script,
+          "--",
+          join(here, "execute.ts"),
+          join(here, "prepare.ts"),
+          join(here, "seal.ts"),
+          join(here, "study-file.ts"),
+          join(here, "../../../plugin/shared/outcome.ts"),
+          join(here, "../../../plugin/shared/outbound/ledger.ts"),
+          join(here, "../../../plugin/shared/time.ts"),
+          bed.host.dir,
+          bed.host.sources.grantsFile,
+          bed.host.sources.machineFile,
+          bed.host.ledger,
+          studyFile,
+          MANIFEST,
+        ],
+        {
+          cwd,
+          env: {
+            ...process.env,
+            HOME: home,
+            USERPROFILE: home,
+            PATH: [...pathEntries, process.env.PATH ?? ""].join(delimiter),
+          },
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      await expectSpawnExited(child, 0);
+      const summary = JSON.parse(await new Response(child.stdout).text());
+      expect(summary.procedures.length).toBeGreaterThan(0);
+      return server.requests
+        .slice(before)
+        .map((req) => req.headers["x-api-key"] ?? "");
+    };
+
+    // Launched from HOME (outside any Git working tree): study and catalog
+    // checkouts are excluded while the trusted command in HOME/bin runs.
+    const fromHome = await runFrom("from-home", home, [
+      studyPlanted,
+      catalogPlanted,
+      homeBin,
+    ]);
+    expect(fromHome.length).toBeGreaterThan(0);
+    expect(new Set(fromHome)).toEqual(new Set([bed.host.secret]));
+
+    // Launched from a third Git checkout: all three checkouts are excluded.
+    const fromOtherCheckout = await runFrom(
+      "from-launch-checkout",
+      join(launchCheckout, "work"),
+      [launchPlanted, studyPlanted, catalogPlanted, homeBin],
+    );
+    expect(fromOtherCheckout.length).toBeGreaterThan(0);
+    expect(new Set(fromOtherCheckout)).toEqual(new Set([bed.host.secret]));
+  } finally {
+    bed.host.cleanup();
+    await server.stop();
+  }
+}, 30_000);

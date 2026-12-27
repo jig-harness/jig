@@ -299,22 +299,28 @@ const PUSH_TITLES: Record<PushEventKind, string> = {
   "pr-ready": "Ready to merge",
   "followup-failed": "Follow-up failed",
   "publication-waiting": "Result waits for approval",
-  "token-renewal": "GitHub token renewal alarm",
+  "token-renewal": "Source token alarm",
+  "reviewer-silent": "A reviewer stopped reporting",
 };
 
 function notificationCopy(
   payload: PushNotificationPayload,
   target: URL,
 ): { readonly title: string; readonly body: string } {
+  if (payload.kind === "reviewer-silent")
+    return {
+      title: PUSH_TITLES[payload.kind],
+      body: "Open Jig Health to see what is waiting.",
+    };
   if (payload.kind === "token-renewal") {
     return payload.alert === "clear"
       ? {
-          title: "GitHub token renewal recovered",
-          body: "GitHub token renewal is working again.",
+          title: "Source token recovered",
+          body: "The token works again.",
         }
       : {
-          title: "GitHub token renewal alarm",
-          body: "Open Jig Health to check token renewal.",
+          title: "Source token alarm",
+          body: "Open Jig Health to see which token needs attention.",
         };
   }
   return {

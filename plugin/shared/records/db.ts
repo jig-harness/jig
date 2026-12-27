@@ -70,6 +70,7 @@ import { chmodSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { errnoCode, swallow } from "../errors.ts";
+import { guardRealStatePath } from "../jig-home.ts";
 import { failed, ok, type Outcome } from "../outcome.ts";
 import {
   baselineMigrations,
@@ -463,6 +464,7 @@ function refreshConnection(
  * been removed or replaced, or when `openReader` opened it read-only.
  */
 export function openDatabase(spec: DatabaseSpec): Outcome<Database, OpenCode> {
+  guardRealStatePath(spec.path);
   const sourceRefusal = sourceDatabaseRefusal(spec.path);
   if (sourceRefusal !== null) return sourceRefusal;
   if (connections.get(spec.path)?.readOnly === true) closeDatabase(spec.path);
@@ -702,6 +704,7 @@ export function openReadOnly(
   spec: DatabaseSpec,
   mode: "live" | "immutable" = "live",
 ): Outcome<ReadOnlyDatabase | null, OpenCode> {
+  guardRealStatePath(spec.path);
   const sourceRefusal = sourceDatabaseRefusal(spec.path);
   if (sourceRefusal !== null) return sourceRefusal;
   if (!existsSync(spec.path)) return ok(null);

@@ -1,4 +1,4 @@
-/** Wait for mailbox directives without ignoring lock takeover or the pause deadline. */
+/** Wait for mailbox directives without ignoring lock takeover or the wait deadline. */
 import { driverRuntime } from "./runtime.ts";
 
 import { foldGateState } from "../state/mailbox.ts";
@@ -14,6 +14,7 @@ import {
   MAILBOX_POLL_SECONDS,
   MAILBOX_PAUSE_TIMEOUT_EXIT,
   MAILBOX_STOPPED_EXIT,
+  PUSH_HOLD_TIMEOUT_EXIT,
   SINGLE_INSTANCE_LOCK_EXIT,
   TAKEN_OVER_EXIT,
 } from "./settings.ts";
@@ -34,34 +35,44 @@ export interface MailboxWatch {
   readonly generation: number;
 }
 
+/** Which resumable directive this wait holds the driver for: a `pause`, or a `hold-push` after a refused push. */
+export type MailboxGate = "pause" | "hold-push";
+
 /**
- * Keep the driver and its heartbeat alive while a pause is active: the lock
- * timer refreshes the locks, and `renew` (the ledger's `ledgerRenewal`) is
- * called on every poll while paused, since a pause may last past the ledger's
- * lease window. A renewal that names an exit (another clone's newer claim)
- * ends the wait as `taken-over`.
+ * Keep the driver and its heartbeat alive while a pause or a push hold is
+ * active: the lock timer refreshes the locks, and `renew` (the ledger's
+ * `ledgerRenewal`) is called on every poll while held, since a wait may last
+ * past the ledger's lease window. A renewal that names an exit (another
+ * clone's newer claim) ends the wait as `taken-over`.
  *
  * The driver acknowledges the directive it acts on in the outbox: the
- * `stop` that ends it, and the `pause` it starts holding at.
+ * `stop` that ends it, and the `pause` or `hold-push` it starts holding at.
  */
 export async function waitAtMailboxCheckpoint(
   watch: MailboxWatch,
   pauseMaxSec: number,
   renew: () => Promise<number | null> = async () => null,
+  gate: MailboxGate = "pause",
 ): Promise<MailboxCheckpoint> {
   let pausedAt: number | null = null;
   for (;;) {
     if (driverRuntime.compromised !== "") return "compromised";
-    const directive = await readMailboxDirective(watch);
+    const directive = await readMailboxDirective(watch, gate);
     if (directive === "clear") return pausedAt === null ? "clear" : "resumed";
     if (directive !== "paused") return directive;
-    pausedAt ??= pauseStarted(watch.pr);
-    const ended = await whilePaused(watch.pr, pausedAt, pauseMaxSec, renew);
+    pausedAt ??= waitStarted(watch.pr, gate);
+    const ended = await whilePaused(
+      watch.pr,
+      pausedAt,
+      pauseMaxSec,
+      renew,
+      gate,
+    );
     if (ended !== null) return ended;
   }
 }
 
-/** `DRIVE_PR_PAUSE_MAX_SEC`: how long a mailbox pause is waited for, 1800 seconds unless it names 1 to 86400. */
+/** `DRIVE_PR_PAUSE_MAX_SEC`: how long a mailbox pause or push hold is waited for, 1800 seconds unless it names 1 to 86400. */
 function pauseMaxSeconds(): number {
   const raw = process.env.DRIVE_PR_PAUSE_MAX_SEC ?? "1800";
   return isDigits(raw) && Number(raw) >= 1 && Number(raw) <= 86400
@@ -78,11 +89,33 @@ export async function mailboxCheckpointOrExit(
   watch: MailboxWatch,
   renew: () => Promise<number | null> = async () => null,
 ): Promise<"clear" | "resumed" | number> {
-  const outcome = await waitAtMailboxCheckpoint(
-    watch,
-    pauseMaxSeconds(),
-    renew,
+  return checkpointOrExit(
+    await waitAtMailboxCheckpoint(watch, pauseMaxSeconds(), renew),
+    MAILBOX_PAUSE_TIMEOUT_EXIT,
   );
+}
+
+/**
+ * Wait for a `hold-push` directive to clear after a pass's push was refused
+ * with `PUSH_HELD`, reusing the pause wait and its bound. A timeout ends with
+ * `PUSH_HOLD_TIMEOUT_EXIT`, never the pause timeout's code, since a wait for a
+ * push hold is not a pause.
+ */
+export async function pushHoldCheckpointOrExit(
+  watch: MailboxWatch,
+  renew: () => Promise<number | null> = async () => null,
+): Promise<"clear" | "resumed" | number> {
+  return checkpointOrExit(
+    await waitAtMailboxCheckpoint(watch, pauseMaxSeconds(), renew, "hold-push"),
+    PUSH_HOLD_TIMEOUT_EXIT,
+  );
+}
+
+/** Map a mailbox wait's outcome to the drive's pass-through or exit code. */
+function checkpointOrExit(
+  outcome: MailboxCheckpoint,
+  timeoutExit: number,
+): "clear" | "resumed" | number {
   switch (outcome) {
     case "clear":
     case "resumed":
@@ -90,7 +123,7 @@ export async function mailboxCheckpointOrExit(
     case "stopped":
       return MAILBOX_STOPPED_EXIT;
     case "pause-timeout":
-      return MAILBOX_PAUSE_TIMEOUT_EXIT;
+      return timeoutExit;
     case "compromised":
       console.error(
         `drive.ts: the ${driverRuntime.compromised} lock was recovered by another driver at a mailbox checkpoint — stopping.`,
@@ -103,23 +136,28 @@ export async function mailboxCheckpointOrExit(
   }
 }
 
-function pauseStarted(pr: string): number {
+function waitStarted(pr: string, gate: MailboxGate): number {
   console.error(
-    `drive.ts: PR #${pr} paused by mailbox directive; waiting for resume --target pause (stop also ends the wait).`,
+    gate === "hold-push"
+      ? `drive.ts: PR #${pr} push held by mailbox directive; waiting for resume --target hold-push (stop also ends the wait).`
+      : `drive.ts: PR #${pr} paused by mailbox directive; waiting for resume --target pause (stop also ends the wait).`,
   );
   return performance.now();
 }
 
-/** One poll of an active pause: how it ended, or `null` once slept. */
+/** One poll of an active pause or push hold: how it ended, or `null` once slept. */
 async function whilePaused(
   pr: string,
   pausedAt: number,
   pauseMaxSec: number,
   renew: () => Promise<number | null>,
+  gate: MailboxGate,
 ): Promise<"pause-timeout" | "taken-over" | null> {
   if (performance.now() - pausedAt >= pauseMaxSec * 1000) {
     console.error(
-      `drive.ts: PR #${pr} remained paused for ${pauseMaxSec}s; releasing the drive locks. Re-arm after resuming.`,
+      gate === "hold-push"
+        ? `drive.ts: PR #${pr} push remained held for ${pauseMaxSec}s; releasing the drive locks. Resume the hold-push directive and re-arm.`
+        : `drive.ts: PR #${pr} remained paused for ${pauseMaxSec}s; releasing the drive locks. Re-arm after resuming.`,
     );
     return "pause-timeout";
   }
@@ -156,6 +194,7 @@ const STOP_ACK_ATTEMPTS = 3;
 
 async function readMailboxDirective(
   watch: MailboxWatch,
+  gateName: MailboxGate = "pause",
 ): Promise<"paused" | "clear" | "stopped" | "unreadable"> {
   const gate = foldGateState(watch.dir, watch.pr);
   if (!gate.ok) {
@@ -177,8 +216,9 @@ async function readMailboxDirective(
     }
     return "stopped";
   }
-  const pause = gate.state.pause;
-  if (!pause.active) return "clear";
-  if (pause.by !== null) await acknowledge(watch, pause.by);
+  const held =
+    gateName === "hold-push" ? gate.state["hold-push"] : gate.state.pause;
+  if (!held.active) return "clear";
+  if (held.by !== null) await acknowledge(watch, held.by);
   return "paused";
 }

@@ -1,4 +1,5 @@
 // A branch change retires the comparison, before any follow-up forge read.
+import { once } from "./item-facts.ts";
 import { sql } from "drizzle-orm/sql";
 import {
   changed,
@@ -188,12 +189,17 @@ export function publisherBasePending(
   ref?: string,
 ) {
   if (!ref) return false;
-  return !!first(
+  return once(
     db,
-    sql`SELECT 1 FROM event_record
-    WHERE p='work' AND family=${PUBLISHED_FAMILY} AND entity=${partition}
-      AND revision>${publishedThrough(db, partition)} AND json_extract(body,'$.ref')=${ref}
-    LIMIT 1`,
+    [PUBLISHED_FAMILY, partition, ref],
+    () =>
+      !!first(
+        db,
+        sql`SELECT 1 FROM event_record
+          WHERE p='work' AND family=${PUBLISHED_FAMILY} AND entity=${partition}
+            AND revision>${publishedThrough(db, partition)} AND json_extract(body,'$.ref')=${ref}
+          LIMIT 1`,
+      ),
   );
 }
 

@@ -1,7 +1,9 @@
 // Scope: direct dashboard dispatch (`OP-VIEW-21`): replay lookup, known base
 // lookup, and the single atomic decision that checks viewer authority,
-// obstacles, revision, labels, blockers and quarantine, records one offer and
-// its host-feed event, and saves the keyed replay receipt.
+// obstacles, revision, the newest attempt shown, labels, blockers and
+// quarantine, records one offer and its host-feed event, and saves the keyed
+// replay receipt.
+import { operatesOn } from "../core/viewer/access.ts";
 import type {
   RequestRecordedReply,
   WorkDispatchRequest,
@@ -27,10 +29,12 @@ import {
   quarantined,
   trackerPartition,
 } from "./records.ts";
+import { type LinkedPull, linkedPullsInTheWay } from "./linked-pulls.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type HeldSources, sourceIds } from "./source-bindings.ts";
 import { checkReplay, replayIdentity, saveReplay } from "./replay.ts";
 import { repoHoldLabels } from "./repo-hold-labels.ts";
+import { ownClaimStands } from "./returned-dispatch.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemView, SourceTarget } from "./source-model.ts";
 import {
@@ -139,8 +143,13 @@ function isClosed(item: SourceItemView, tracked: boolean): boolean {
   return closedAtMs !== null || workflow === "done" || workflow === "cancelled";
 }
 
-function checkTrackerQueue({ workflow, assignee, presence }: SourceItemView) {
-  if (workflow === "in-progress" || assignee !== null)
+export function checkTrackerQueue({
+  workflow,
+  assignee,
+  assigneeId,
+  presence,
+}: SourceItemView) {
+  if (workflow === "in-progress" || assignee !== null || assigneeId !== null)
     return refuse("already-claimed");
   if (
     presence.assignee !== "null" ||
@@ -159,6 +168,17 @@ function issueHoldRefusal(
   if (holdLabels === null) return refuse("work-unavailable");
   return matchedHoldLabel(labels, holdLabels) ? refuse("work-held") : undefined;
 }
+
+/** The Hub itself goes on with a claim of its own that still stands. A person
+ * who dispatches the issue is told of it. */
+const queueRefusal = (
+  tx: Queries,
+  { workId, evaluated }: Pick<OfferTerms, "workId" | "evaluated">,
+  item: SourceItemView,
+) =>
+  evaluated && ownClaimStands(tx, workId, item)
+    ? undefined
+    : checkTrackerQueue(item);
 
 export function checkIssueReady(
   tx: Queries,
@@ -191,13 +211,32 @@ export function checkIssueReady(
   if (!blockedBy || blockedBy.coverage === "unknown")
     return refuse("work-unavailable");
   if (pickupBlocked(tx, terms.inputs)) return refuse("effect-forbidden");
-  const queueProblem = tracked ? checkTrackerQueue(item) : undefined;
+  const queueProblem = tracked ? queueRefusal(tx, terms, item) : undefined;
   return (
     queueProblem ??
     (offerEvidenceMatches(tx, input, true)
       ? undefined
       : refuse("stale-evidence"))
   );
+}
+
+/** Whether the page showed another attempt than the newest one: `null` says it
+ * showed none. A request that names nothing is decided as before. */
+function attemptUnseen(
+  tx: Queries,
+  workId: string,
+  shown: number | null | undefined,
+): boolean {
+  if (shown === undefined) return false;
+  const row = first<{ newest: bigint | null }>(
+    tx,
+    sql`SELECT max(attempt_no) AS newest FROM attempt WHERE p='work' AND work_id=${workId}`,
+  );
+  const newest =
+    row && row.newest !== null
+      ? storedInteger(row.newest, "attempt.attempt_no", 1)
+      : null;
+  return newest !== shown;
 }
 
 function knownBaseFromOffers(
@@ -262,6 +301,11 @@ export function viewerDispatchOperations(
       return readQuery(() => readUpToDate(read, item));
     },
 
+    /** The pull requests that keep new work on this issue from starting. */
+    linkedPullsInTheWay(workId: string): readonly LinkedPull[] {
+      return readQuery(() => linkedPullsInTheWay(read, workId));
+    },
+
     /** The configured base branch at the commit of the last stored offer.
      * With no configured branch, an earlier offer does not show which branch
      * is the default one now. */
@@ -274,6 +318,12 @@ export function viewerDispatchOperations(
       return readQuery(() =>
         knownBaseFromOffers(read, forgeId, repositoryId, baseBranch),
       );
+    },
+
+    /** Whether the page that sent a dispatch showed another attempt than the
+     * newest one. */
+    attemptUnseen(workId: string, shown: number | null | undefined): boolean {
+      return readQuery(() => attemptUnseen(read, workId, shown));
     },
 
     /** Check whether a viewer dispatch idempotency key already committed. */
@@ -314,7 +364,7 @@ export function viewerDispatchOperations(
           if (prior.kind === "conflict") return refuse("key-reused");
           if (prior.kind === "prior") {
             const { repoId, receipt } = readReplayReceipt(prior.outcome);
-            return access.repositories.includes(repoId)
+            return operatesOn(access, repoId)
               ? { ...unchanged, receipt }
               : refuse("not-found");
           }
@@ -324,6 +374,10 @@ export function viewerDispatchOperations(
           const targets = helpers.heldTargets(tx, terms);
           if (helpers.held(tx, sourceIds(targets)))
             return refuse("recovery-paused");
+          // An attempt the page did not show is refused as such, also while
+          // it is open.
+          if (attemptUnseen(tx, terms.workId, message.payload.attempt))
+            return refuse("stale-revision");
           const free = helpers.obstacle(tx, { ...terms, targets }, nowMs);
           if (!free.ok) return free;
           const issueProblem = checkIssueReady(

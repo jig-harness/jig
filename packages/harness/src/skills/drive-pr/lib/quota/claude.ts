@@ -45,6 +45,7 @@ import {
   type QuotaBlock,
   readBoundedTailInfo,
   reportTruncatedScan,
+  type TranscriptSnapshot,
 } from "./types.ts";
 import {
   DATED_RESET_CLAUSE_RE,
@@ -333,7 +334,8 @@ export const claudeAdapter: QuotaAdapter = {
    * dormant for a month is still one this pass did not create.
    */
   snapshotSessions(): CandidateScan {
-    return candidateFiles(0);
+    const transcripts = new Map<string, TranscriptSnapshot>();
+    return { ...candidateFiles(0, transcripts), transcripts };
   },
   prepareSpawn(
     argv: readonly string[],
@@ -509,7 +511,11 @@ export const claudeAdapter: QuotaAdapter = {
         return {
           argv: [...argv],
           env,
-          correlation: { vendor: claudeVendor, sessionId: resumeValue },
+          correlation: {
+            vendor: claudeVendor,
+            sessionId: resumeValue,
+            resumed: true,
+          },
         };
       }
       // A bare long-form `--resume` (no readable value — `sawResume` true,
@@ -564,7 +570,7 @@ export const claudeAdapter: QuotaAdapter = {
     };
   },
   detect(opts: DetectOpts): QuotaBlock | null {
-    const { sinceFloorMs, untilMs } = detectionTimeBounds(opts);
+    const { sinceMs, sinceFloorMs, untilMs } = detectionTimeBounds(opts);
     let best: QuotaBlock | null = null;
     let bestAt = -1;
     let bestPath = "";
@@ -579,6 +585,9 @@ export const claudeAdapter: QuotaAdapter = {
         ? opts.correlation
         : undefined;
     const ourSessionId = claudeCorrelation?.sessionId ?? null;
+    const mayReuseUnseenTranscript =
+      claudeCorrelation?.resumed === true ||
+      opts.preexistingSessionsTruncated === true;
     // Otherwise-valid walls discarded ONLY because they carry a different
     // session id. Zero is the expected reading; a nonzero one with nothing
     // reported means we are looking at real walls and refusing all of them.
@@ -666,7 +675,11 @@ export const claudeAdapter: QuotaAdapter = {
       let body: string;
       let tailFromStart: boolean;
       try {
-        const tail = readBoundedTailInfo(path);
+        const tail = readBoundedTailInfo(
+          path,
+          undefined,
+          opts.preexistingTranscripts?.get(path),
+        );
         body = tail.text;
         tailFromStart = tail.fromStart;
       } catch {
@@ -677,45 +690,28 @@ export const claudeAdapter: QuotaAdapter = {
       // transcript with no rate-limit record anywhere cannot contribute one.
       if (!mayHoldWall(body)) continue;
 
-      // A refused sign-in counts only before the pass's first model turn.
-      // Two reads of the transcript cannot establish "before": a tail that
-      // begins mid-file (`readBoundedTailInfo`'s cap) cannot show the turns
-      // the beginning held, and a deliberately resumed session's file
-      // carries the earlier invocation's turns before this pass's spawn
-      // (`workLineOfThisPass` names which turns count). Both read as after
-      // the startup — the direction that never releases a repair pass
-      // uncharged, or skips its settleMerge, on evidence it cannot see.
-      let worked = afterStartup(path) || !tailFromStart;
-      for (const line of body.split("\n")) {
-        const workedBefore = worked;
-        worked ||= isWorkLine(line) && workLineOfThisPass(line, sinceFloorMs);
-        // A startup refusal this file already selected is evidence only
-        // while this pass never ran a model turn after it: a retry that
-        // succeeds makes the earlier refusal stale, and a pass that then
-        // works and stops for an unrelated reason is an ordinary failed
-        // pass whose stop settles what it left — not a sign-in park that
-        // releases a repair uncharged while the tree may have changed. The
-        // startup reading is therefore settled over the whole transcript,
-        // not at the position the scan had reached when the refusal record
-        // passed: `worked` turning true drops a refusal block this same file
-        // selected while the pass still read as un-started. Same file only —
-        // a work line in another transcript does not prove THIS pass
-        // progressed (a human's concurrent session writes those after the
-        // floor too) — and a wall the refusal had already shadowed in the
-        // newest-wins comparison goes with it: the miss degrades to an
-        // ordinary pass failure, the fail-closed direction every
-        // attribution check in this file takes.
-        if (
-          worked &&
-          !workedBefore &&
-          best !== null &&
-          best.window === "unauthorized" &&
-          bestPath === path
-        ) {
-          best = null;
-          bestAt = -1;
-          bestPath = "";
-        }
+      // The byte boundary excludes records already present at the snapshot.
+      // The final checkpoint and the charge run between that snapshot and
+      // the spawn, so a resumed transcript can contain new records from an
+      // earlier invocation, even if the walk never saw the file. A wall from
+      // a known or possible older transcript must postdate the spawn
+      // millisecond. An ambiguous model turn still counts as possible work.
+      const needLaterWall = isPreexisting || mayReuseUnseenTranscript;
+      const wallSinceMs = needLaterWall ? sinceMs + 1 : sinceFloorMs;
+      const workSinceMs = needLaterWall ? sinceMs : sinceFloorMs;
+      // A model turn in this file makes any startup refusal in it stale.
+      // Decide that before ranking walls so a recovered refusal cannot
+      // displace an earlier usage wall. A bounded tail may omit a model turn.
+      const lines = body.split("\n");
+      const worked =
+        afterStartup(path) ||
+        !tailFromStart ||
+        lines.some(
+          (line) =>
+            isWorkLine(line) &&
+            workLineOfThisPass(line, workSinceMs, sinceFloorMs),
+        );
+      for (const line of lines) {
         if (!mayHoldWall(line)) continue;
         let record: Record<string, unknown>;
         try {
@@ -745,7 +741,7 @@ export const claudeAdapter: QuotaAdapter = {
           typeof record.timestamp === "string"
             ? parseMs(record.timestamp)
             : Number.NaN;
-        if (!Number.isFinite(ts) || ts < sinceFloorMs || ts > untilMs) continue;
+        if (!Number.isFinite(ts) || ts < wallSinceMs || ts > untilMs) continue;
         // The exact, authoritative binding when we have one: every record
         // Claude Code writes carries the `sessionId` of the session that
         // wrote it, and `prepareSpawn` above chose that id itself before the

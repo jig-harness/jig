@@ -1,4 +1,6 @@
 // Scope: host rows as seen by one viewer, shared by Health and host.capacity.
+import { measurementReader } from "./measurement-reader.ts";
+import { fleetAccess } from "../../core/viewer/access.ts";
 import type {
   HostCapacityEntry,
   HostCapacityRequest,
@@ -6,7 +8,6 @@ import type {
 import { refuse, succeed, type ViewerAccess } from "../../core/viewer/ports.ts";
 import { cleanHostName, isAddressHostName } from "../../storage/host-names.ts";
 import type { RecoveredHubStorage } from "../../storage/index.ts";
-import { viewerSubject } from "../../storage/viewers.ts";
 import {
   ownerOf,
   sameGrant,
@@ -48,9 +49,6 @@ interface PageCursor {
   readonly after: string;
   readonly watermark: number;
 }
-
-export const readsFleet = ({ capabilities }: ViewerAccess) =>
-  capabilities.includes("health.read") || capabilities.includes("fleet.read");
 
 function displayName(hostId: string, label: string) {
   const name = cleanHostName(label);
@@ -95,6 +93,22 @@ function capacityReason(
   return limitedBy === undefined ? {} : { limitedBy };
 }
 
+function runnerToolHolds(sample: Sample | undefined) {
+  if (!sample) return [];
+  const { report, seen } = sample;
+  return (report.runnerToolHolds ?? []).map(({ scope, name, retryAtMs }) => {
+    const remaining = Math.min(
+      5 * 60_000,
+      Math.max(0, retryAtMs - report.sampledAtMs),
+    );
+    return {
+      dependency: `${scope}-tool:${name}`,
+      state: "open" as const,
+      opensUntilAtMs: seen + remaining,
+    };
+  });
+}
+
 /** How long a host's last day is kept. It moves slowly and takes a read of every
  * attempt in it, while a health summary is built for each page of a snapshot. */
 const METRICS_MS = 60_000;
@@ -108,17 +122,20 @@ function lastDay({
   now,
 }: Pick<FleetOptions, "storage" | "repositories" | "now">) {
   const kept = new Map<string, { atMs: number; metrics: Metrics | null }>();
-  return (
-    { principalId, grantRevision }: ViewerAccess,
-    hostId: string,
-  ): Metrics | null => {
-    const key = JSON.stringify([principalId, grantRevision, hostId]);
+  return (access: ViewerAccess, hostId: string): Metrics | null => {
+    const { principalId, grantRevision, scopeDigest } = access;
+    const key = JSON.stringify([
+      principalId,
+      grantRevision,
+      scopeDigest,
+      hostId,
+    ]);
     const nowMs = now();
     const prior = kept.get(key);
     if (prior && nowMs >= prior.atMs && nowMs - prior.atMs < METRICS_MS)
       return prior.metrics;
     const read = storage.hostMetrics24h(
-      { subject: viewerSubject(principalId), grantRevision, repositories },
+      measurementReader(access, repositories),
       hostId,
     );
     const metrics = read.ok ? read.metrics : null;
@@ -161,9 +178,10 @@ export function createHostCapacity({
   const startedAtMs = now();
   const metricsOf = lastDay({ storage, repositories, now });
 
-  function hosts(access: ViewerAccess, after = "", limit = MAX_HOSTS) {
-    if (!readsFleet(access) || access.fleetScope === "none")
-      return { items: [], total: 0, rest: [] };
+  function hosts(viewer: ViewerAccess, after = "", limit = MAX_HOSTS) {
+    const fleet = fleetAccess(viewer);
+    if (!fleet) return { items: [], total: 0, rest: [] };
+    const access: ViewerAccess = fleet;
     const nowMs = now();
     const allowed = new Set(access.visibleHostIds);
     const visible = storage
@@ -195,6 +213,7 @@ export function createHostCapacity({
       );
       // The slots in use tell of all the host's work, also what is hidden here.
       const metrics24h = all ? metricsOf(access, hostId) : null;
+      const fleetSample = all && sample?.boot === boot ? sample : undefined;
       const common = {
         hostId,
         displayName: displayName(hostId, label ?? host.label),
@@ -211,9 +230,8 @@ export function createHostCapacity({
         packageSetStatus: "compatible" as const,
         ...capacityReason(boot, sample),
         ...(metrics24h ? { metrics24h } : {}),
-        accountWalls:
-          all && sample?.boot === boot ? (report?.accountWalls ?? []) : [],
-        circuitBreakerStates: [],
+        accountWalls: fleetSample?.report.accountWalls ?? [],
+        circuitBreakerStates: runnerToolHolds(fleetSample),
         activeAttemptCount,
         unresolvedEffectCount: Math.min(
           1000,

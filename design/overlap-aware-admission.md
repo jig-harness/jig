@@ -663,13 +663,12 @@ in one area. It reaches admission in two ways:
   the merged-pull-request cohort, with each one's files and merge commits,
   from the forge through its governed transport: one listing of the window,
   kept by pull request and merge commit, bounded in count, recorded with
-  its cost. A cohort that cannot be read, or a listing cut at its bound,
-  keeps the previous file and says so; a commit mapped to no pull request
-  is unknown, as above. The tick refreshes the file under the
-  dispatch state directory at most once a day, after its act phase, so a
-  slow replay never delays a launch. A refresh that runs past its deadline
-  keeps the previous file, and a missing or stale file leaves every rate at
-  its default and says so in the receipt.
+  its cost. A cohort that cannot be read keeps the previous file and says
+  so. With a cache file, a listing cut at its bound saves its progress. The
+  next run continues the listing and checks for updates before writing rates.
+  A commit mapped to no pull request is unknown, as above.
+  The former local dispatcher refreshed the rates daily after its act phase.
+  With the hosted Hub, run `history.ts --rates` directly to refresh them.
 - **Serialized areas.** `--propose-serialize` stays a proposal a person
   applies to the catalog. The receipt points to it when the same file has
   kept work in tier 3 in at least 3 ticks of a day, counted in the state

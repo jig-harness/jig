@@ -15,6 +15,7 @@ export function usage(): void {
   settle-rounds [PR]                settle them at its convergence
   attempts     [PR]                 passes made on the current head
   bump-attempt [PR] --head SHA      count a pass on this head
+  refund-attempt [PR]               give back one pass counted on this head
   verified     [PR]                 last green-verified SHA ('' if none)
   stamp-held  [PR] --sha SHA [--unheld-ci-repair]
                                     stamp this pushed SHA onto this working

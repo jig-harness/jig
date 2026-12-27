@@ -14,6 +14,7 @@ const FETCH_TIMEOUT_SEC = 300;
 export async function fetchPr(
   workspace: string,
   view: PrView,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   if (!view.baseBranch) return "the forge did not name the base branch";
   const r = await git(
@@ -27,6 +28,7 @@ export async function fetchPr(
     {
       cwd: workspace,
       timeoutSec: FETCH_TIMEOUT_SEC,
+      ...(signal === undefined ? {} : { signal }),
     },
   );
   return r.code === 0 ? null : `git fetch: ${r.stderrTail.trim()}`;

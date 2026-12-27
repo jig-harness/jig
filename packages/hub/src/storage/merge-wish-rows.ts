@@ -1,3 +1,4 @@
+import { itemFacts } from "./item-facts.ts";
 import type { MergeWish } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { first, HubStorageError, type Queries } from "./connection.ts";
@@ -55,6 +56,9 @@ export function readMergeWishRow(
 }
 
 export function readMergeWish(db: Queries, pullId: string) {
+  const known = itemFacts(db)?.wishes.get(pullId);
+  if (known !== undefined)
+    return readMergeWishRow(known === null ? undefined : { body: known });
   return readMergeWishRow(
     first<{ body: string }>(
       db,

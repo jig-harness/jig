@@ -721,9 +721,7 @@ export function runPageCases(
   });
   const settled = cases.settlementCases.flatMap((c) => {
     const page = c.launches.find((l) => l.reservationId === c.reservationId);
-    const own = page?.page
-      ? assignment(cases, page.page, WORK_ID, ATTEMPT)
-      : undefined;
+    const own = page ? target(cases, page).reviewAssignment : undefined;
     const got = model.settle(
       state(cases, c),
       c.reservationId,

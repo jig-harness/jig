@@ -381,7 +381,10 @@ export async function runMove(
   const epic = snap.epic.identifier;
   await assertNotStarted(tracker, o.issue, run);
   const token = moveToken(epic, o.issue, o.to);
-  const seen = movesMarkers(await tracker.listComments(epic), token);
+  const seen = movesMarkers(
+    (await tracker.issueComments(epic)).comments,
+    token,
+  );
   const before = resolveMarkers(seen, o.issue);
   let recorded = before.recorded;
   if (before.rec.kind !== "standing" || before.rec.digest !== run.digest) {
@@ -393,7 +396,10 @@ export async function runMove(
     // recorded on the epic is seen. The record must still stand for this
     // approval, and the destination is chosen from both reads, so one the
     // second read omits still counts.
-    const fresh = movesMarkers(await tracker.listComments(epic), token);
+    const fresh = movesMarkers(
+      (await tracker.issueComments(epic)).comments,
+      token,
+    );
     const after = resolveMarkers(fresh, o.issue);
     if (after.rec.kind !== "standing" || after.rec.digest !== run.digest)
       throw new MoveRefusedError(

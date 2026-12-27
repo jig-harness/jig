@@ -272,7 +272,7 @@ function raises(facts: RouteFacts, rules: RoutingRules): string[] {
  * reason. Where several sizes are recognised the largest wins, so the
  * order of the labels never changes the route.
  */
-function sizeOf(facts: RouteFacts): { step: SizeStep; why: string } {
+function sizeOf(facts: RouteFacts): { step: SizeStep | null; why: string } {
   let largest: SizeStep | null = null;
   for (const name of facts.sizes ?? facts.labels) {
     const step = sizeStep(name);
@@ -286,7 +286,7 @@ function sizeOf(facts: RouteFacts): { step: SizeStep; why: string } {
   if (largest !== null) return { step: largest, why: `size ${largest}` };
   const named = facts.sizes?.[0];
   return {
-    step: "M",
+    step: null,
     why:
       named === undefined
         ? "no size, read as M"
@@ -312,7 +312,7 @@ function complexFlag(facts: RouteFacts, rules: RoutingRules): string | null {
 function baseOf(
   facts: RouteFacts,
   rules: RoutingRules,
-  size: { step: SizeStep; why: string },
+  size: ReturnType<typeof sizeOf>,
 ): { tier: Tier; effort: Effort; tierWhy: string; effortWhy: string } {
   const own = Object.hasOwn(rules.rows, facts.type)
     ? rules.rows[facts.type]
@@ -332,10 +332,19 @@ function baseOf(
       tierWhy: `routing.types.${facts.type}.tier`,
       effortWhy,
     };
+  const sizeTier =
+    size.step === null ? undefined : rules.pickupTiersBySize[size.step];
+  if (sizeTier !== undefined)
+    return {
+      tier: sizeTier,
+      effort: own.effort,
+      tierWhy: `routing.pickup_tiers_by_size.${size.step?.toLowerCase()}`,
+      effortWhy,
+    };
   // A type with no tier of its own is a default type: the table has its row.
   const table = isDefaultType(facts.type) ? TIER_TABLE[facts.type] : null;
   return {
-    tier: table?.[size.step] ?? rules.unknownRow.tier,
+    tier: table?.[size.step ?? "M"] ?? rules.unknownRow.tier,
     effort: own.effort,
     tierWhy: `type ${facts.type}, ${size.why}`,
     effortWhy,
@@ -427,7 +436,7 @@ export function deriveRoute(
   return {
     agent: facts.agent,
     type: facts.type,
-    size: size.step,
+    size: size.step ?? "M",
     tier,
     effort,
     model,

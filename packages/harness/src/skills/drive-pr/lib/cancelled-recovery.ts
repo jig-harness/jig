@@ -8,6 +8,7 @@ import {
   RESULT_CONCLUSIONS,
   withoutSuperseded,
   type JobEvidence,
+  type WithoutSupersededOptions,
   type WorkflowRun,
 } from "./status/workflow-runs.ts";
 import type { PendingVerdict } from "./state/pass-handoff.ts";
@@ -46,6 +47,8 @@ export interface RecoveryRecord {
 }
 export interface RecoveryDeps {
   now(): number;
+  /** Read an existing recovery record without starting a grace period. */
+  read?(pr: string, head: string): Promise<RecoveryRecord | null>;
   observe(pr: string, head: string): Promise<RecoveryRecord>;
   claim(
     pr: string,
@@ -156,7 +159,22 @@ export async function recoverCancelled(
   deps: RecoveryDeps,
 ): Promise<Recovery> {
   if (runs === null) return "unknown";
-  const cancelled = unreplacedCancelledJobs(jobs, runs);
+  const withoutSkips = unreplacedCancelledJobs(jobs, runs, {
+    allowSkipReplacement: false,
+  });
+  if (withoutSkips.length === 0) return "none";
+  let cancelled = unreplacedCancelledJobs(jobs, runs);
+  if (cancelled.length < withoutSkips.length) {
+    // A cancellation that happened after a standing recovery request must stay
+    // visible to `judgeRequest` instead of being retired by that re-run's skip.
+    const existing =
+      deps.read !== undefined
+        ? await deps.read(pr, head)
+        : await deps.observe(pr, head);
+    const keepSuitesOnSkip = laterCancelledSuiteIds(runs, existing);
+    if (keepSuitesOnSkip.size > 0)
+      cancelled = unreplacedCancelledJobs(jobs, runs, { keepSuitesOnSkip });
+  }
   if (cancelled.length === 0) return "none";
   const orphaned = orphanedRuns(cancelled, runs);
   if (orphaned === "unknown") return "unknown";
@@ -678,12 +696,47 @@ async function rerunFreshLabelCaused(
   return "wait";
 }
 
+/**
+ * Check-suite ids of cancelled workflow runs that a standing recovery
+ * request's completed results have not answered (runs cancelled after the
+ * request, or still awaiting a requested re-run). A successful re-run's skip
+ * must not retire them before recovery can judge or request them.
+ */
+export function laterCancelledSuiteIds(
+  runs: readonly WorkflowRun[] | null,
+  record: RecoveryRecord | null,
+): Set<number> {
+  const suites = new Set<number>();
+  if (runs === null || record === null) return suites;
+  const requested = record.requestedRuns ?? [];
+  if (requested.length === 0) return suites;
+  const requestedWorkflows = new Set(requested.map((req) => req.workflowId));
+  const requestedAt =
+    record.requestedAt ?? Math.min(...requested.map((req) => req.at));
+  const answered = requested
+    .map((req) => observeRequested(req, runs))
+    .filter((o) => o.outcome === "result")
+    .map((o) => o.run);
+  for (const run of runs) {
+    if (
+      run.status === "completed" &&
+      run.conclusion === "cancelled" &&
+      !answers(answered, run) &&
+      (requestedWorkflows.has(run.workflowId) ||
+        !cancelledBefore(run, requestedAt))
+    )
+      suites.add(run.checkSuiteId);
+  }
+  return suites;
+}
+
 /** The completed cancelled jobs no newer attempt or replacing run has answered. */
 export function unreplacedCancelledJobs<T extends JobEvidence>(
   jobs: readonly T[],
   runs: readonly WorkflowRun[],
+  opts?: WithoutSupersededOptions,
 ): T[] {
-  return withoutSuperseded(jobs, runs).filter(
+  return withoutSuperseded(jobs, runs, opts).filter(
     (job) =>
       job.status === "completed" &&
       job.conclusion === "cancelled" &&

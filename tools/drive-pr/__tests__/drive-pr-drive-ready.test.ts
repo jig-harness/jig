@@ -4,7 +4,7 @@
  * Shared fixtures live in drive-pr-harness.ts and drive-loop-harness.ts.
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -40,6 +40,12 @@ const writeFixture = (f: Parameters<typeof rawFixture>[0]) =>
   rawFixture(f, scratchClean.dir);
 
 useDrivePrSuite();
+
+// Every case here starts the real driver or its mark-ready and state helpers.
+// Measured on an idle machine, the slowest case takes about 2 s; a shared
+// runner starved of CPU has taken these past the suite's 30s per-test default.
+// This is the end-to-end budget the suite's other driver cases declare.
+setDefaultTimeout(120_000);
 
 // The draft→Ready transition. Repo policy births every PR as a draft;
 // `example-review` reviews drafts (measured 2026-08-13) and
@@ -605,7 +611,7 @@ if (args[0] === "pr" && args[1] === "view" && args.includes("state,isDraft") &&
     expect(log).toContain("was already marked Ready by this drive");
     expect(log).not.toContain("Ready for review failed");
     expect(readFileSync(join(dir, "ready-calls"), "utf8").trim()).toBe("999");
-  }, 30_000);
+  });
 
   it("RUNS the pass on a DRAFT PR, then marks it Ready for review", async () => {
     // The retirement and the transition in one drive, because they are one

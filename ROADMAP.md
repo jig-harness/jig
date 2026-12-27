@@ -10,17 +10,17 @@ and what changed is recorded in [CHANGELOG.md](CHANGELOG.md).
 ## Now
 
 First comes what lets a team's pull requests reach merge-ready with nobody
-watching. The dispatcher leaves no work stranded. A person sees and steers
+watching. No work is left stranded. A person sees and steers
 the work from one place, with each piece of work and its correspondence
-together. Every run the dispatcher starts says what it concluded. Last, a
+together. Every run says what it concluded. Last, a
 machine can run the line on its own model-provider accounts and on a choice of
 agent programs.
 
-### 56. The epic planner: every epic planned, and its plan kept current
+### 56. The epic planner
 
 `/jig:plan-epic` reads an epic and its children on GitHub Issues, Linear or
 Jira. It records each real dependency as the tracker's own relation, and
-writes the plan the pickup and the dispatcher read. Children start side by
+writes the plan the pickup and the hub read. Children start side by
 side where nothing orders them. Run again when the epic changes, it applies
 the mechanical changes on its own. One approval covers the rest. A child added
 after the plan waits until someone has read it.
@@ -36,7 +36,7 @@ Once an epic's children finish, a fresh agent checks the merged code, tests,
 documents and open follow-up items against the epic's scope. It records a
 sourced verdict (`ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT`) through
 `/jig:accept-epic`. A later verdict that was edited or cannot be trusted
-blocks every older one. The [dispatcher](GLOSSARY.md) spots finished epics,
+blocks every older one. Jig spots finished epics,
 runs that review once per child state, and sends a person a clear choice to
 close the epic or file gaps. Only a clean `ACCEPT` closes an epic: after
 `ACCEPT-WITH-FOLLOWUPS`, a person moves the open follow-up items out and
@@ -52,12 +52,12 @@ in their own session.
 
 ### 50. What the line hands a person: each class of need settled at its source
 
-Most waits the dispatcher hands a person are not decisions. A flaky check
+Most waits the line hands a person are not decisions. A flaky check
 spends the drive's repair passes. A session ends without recording what it
 did. Finished work sits in a pull request nobody linked to its item. One
 machine fault arrives once for every repository it touches. Each kind of wait
 gets one place where it is settled. A mechanism stops most of them before
-they start. The dispatcher settles the mechanical rest by fixed rules, and
+they start. The hub settles the mechanical rest by fixed rules, and
 the [steward](GLOSSARY.md) settles what needs reading, where a machine allows
 it. What reaches a person arrives as a decision with options, answered in a
 word. A machine fault arrives once, saying what to fix. Decisions that are a
@@ -67,7 +67,7 @@ person's stay a person's.
 
 The systems Jig calls limit their callers. A forge counts requests an hour,
 a tracker charges each query a cost, and each ends a request that takes too
-long. Every agent and timer on a machine shares one login's allowance. Jig
+long. Every agent on a machine shares one login's allowance. Jig
 gets one way to make these calls. It reuses an answer it holds, asks a
 budget the whole machine shares, and keeps each request small enough to be
 answered. Next are gates that enforce the transport boundary and query cost
@@ -81,9 +81,9 @@ resolution and verifies the reasons Jig shows for waiting items.
 
 ### 36. The dispatch board: what is driven and what is ready to merge
 
-The dispatch dashboard leads with a Ready to merge list of the converged
-pull requests a person can merge now. Each has a merge command that refuses
-a pull request changed since its review. A pull request with a known approval
+Jig's dashboard has a Merge view. It leads with the pull requests a person
+can merge now, and it refuses a merge when the pull request changed since its
+review. A pull request with a known approval
 need stands beside them, naming requested reviewers or saying nobody was asked.
 Its card says other merge rules remain unread and the forge may require more.
 A pull request is ready only when the forge itself confirms its review, and an outside contributor's always needs a person's approval. Every
@@ -92,7 +92,7 @@ failing ones named, unresolved review threads, and whether it is ready, with
 the reason when not. Every card says whether it settles by waiting or waits
 on a person. A person is told once when a pull request becomes ready, and
 the history shows how long ready work waited and how much was lost to
-waiting. Then the page places every piece of work the dispatcher knows,
+waiting. Then the page places every piece of work the hub knows,
 whoever drives it: coming, picking up, driven, needs you, ready to merge,
 or merged. Work moves in any direction, and a pull request
 that was ready and moved back says why. Merging stays a person's unless
@@ -111,7 +111,7 @@ the peripheral goals moving. The
 same inputs always give the same ranked list. A person picks from that
 list, and Jig reports the list before it lets the list decide what starts.
 
-A scheduled review reads what the dispatcher and its sessions did, and
+A scheduled review reads what the line and its sessions did, and
 proposes fixes for problems that repeat. It never acts on its own.
 
 [The design](design/priorities-and-overview.md) says how it works. The goals file and the ranking
@@ -120,35 +120,25 @@ what starts. The review runs as a trial on Jig and one other repository.
 Done when the same inputs always give the same list, and every review lists
 every Urgent issue.
 
-### 42. The dispatch dashboard: one place to watch and steer the line
+### 42. The dispatch dashboard
 
 One page shows a person every piece of work in flight, across the machines
 that run it. A piece of work is a tracker item, the pull request it opens
-and that pull request's follow-up, on one card. The page, the
-[dispatch dashboard](GLOSSARY.md), opens on what is safe to merge, else on what waits for
-that person. It shows what runs and what is queued, and opens any piece of
-work end to end, with its correspondence. A card shows the drive's round and how long it has run, and
-which review threads wait on a person rather than a bot. A pull request held
-back from CI on purpose reads held, never failing. A pickup shows its
-progress before its pull request exists. The dashboard reads the records the line
-keeps and stores no copy of them. On a machine, the dashboard only reads. A laptop serves the page to any browser, and shows every
-machine when the team runs [the hub](GLOSSARY.md#hub). Every view works without Orca. A team that uses
-Orca opens the dashboard in Orca's own browser. A phone reaches a machine's page
-through a front on a private network. Phone access is required, with read-only
-views, visible copy controls and links to pull requests and issues. Tailscale
-Serve is the first such front. The front names who is looking and shows each person only their
-own repositories. A chat with an agent a
-person asks about the line explains why work is stuck and drafts what to
-do. A person confirms every action, and the words of an answer are always
-theirs. A person answers a parked decision from the page with Send, which
-posts from their own browser with their own GitHub token; the machine never
-writes. Every other write from the dashboard waits until it can show that a
-person made it. The first stage puts each pull request's status on the dispatch
-dashboard a team already runs. A person decides on the rest once that stage
-is in use.
+and that pull request's follow-up, on one card. On `main`, the
+[hub](GLOSSARY.md#hub) serves this page to a computer or a phone, so it does
+not depend on a machine that runs agents. That hub has no public release. The
+dashboard of the version a team can install is retired with that version's
+timer.
 
-On `main`, the new hub serves Jig's dashboard itself, so the page does not
-depend on a machine that runs agents. That hub has no public release.
+The page opens on the work in flight. It shows what waits for a person, what
+can merge and what starts next. A person answers a question there, and the
+words of an answer are always theirs. Each person sees only the repositories
+they were granted.
+
+Next, a card opens its work end to end, with its correspondence. A pull
+request held back from CI on purpose reads held, never failing. A pickup shows
+its progress before its pull request exists. A chat with an agent explains why
+work is stuck and drafts what to do. A person confirms every action.
 
 ### 34. Jig in the Orca ecosystem
 
@@ -196,7 +186,7 @@ and skills lack, measurement and tooling for the developer machine.
 
 ### 9. Delegated merge (`pull_requests.merge: auto-on-converged`)
 
-An opt-in setting that lets the dispatcher merge the exact commit a drive
+An opt-in setting that lets Jig merge the exact commit a drive
 certified, for a repository that chooses to delegate the merge. Hooks and
 command shims enforce direct push and merge limits for unattended passes
 (the [pass trust boundary](GLOSSARY.md#pass-trust-boundary)), with residual
@@ -262,7 +252,7 @@ simultaneous hub outages back off with divided fallback budgets.
 
 ### 54. The line in a team's chat
 
-After the features for teams, the dispatcher posts to the team's chat.
+After the features for teams, the hub posts to the team's chat.
 Slack comes first, and other chat tools fit behind the same seams. A pull request ready to merge arrives with
 its link, a decision with its options, and each stop only a person can
 settle. Each piece of work gets one thread, kept current when the work
@@ -307,18 +297,17 @@ and the audit results a team marks as wrong reaching the
 [reflection store](plugin/skills/reflect/README.md), so the audit learns
 from them.
 
-### 52. Present Jig through its delivery line, told in three layers
+### 52. A website that follows a change from issue to merge
 
-The home page will say what Jig does for a team through one work-item
-loop: an agent builds the change and works through review. A person merges.
-The rest of the site will explain what runs by itself, what a team gets
-and what it is built from. Each capability will say whether it ships or is
-planned. A design round comes before the pages change. The audit stays one
-step from home for a team that adopts one module at a time.
+The site follows a change from its issue to the merge, in your own session and
+with a hub. Next come a page on the architecture, one on the dashboard, and one
+on security for the people who must approve Jig.
+Each capability says whether it ships or is planned. The audit stays one step
+from home for a team that adopts one module at a time.
 
-### 38. One look for Jig's pages
+### 38. The same look for all of Jig's pages
 
-The pages Jig's tooling draws will share one look: the dispatch dashboard,
+The pages Jig's tooling draws will look alike: Jig's dashboard,
 the decision, explainer and audit sheets, and the code-stats report. Each
 will follow the reader's light or dark setting and carry Jig's mark as its
 icon. Every text colour will meet WCAG AA, the Web Content Accessibility

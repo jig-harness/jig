@@ -5,8 +5,8 @@
   "digest": "a5086dfb92a4cd41068a0ea9a981c4943b4dfc4cfbacdcaf3eb873ac8a04d898",
   "files": 2489,
   "runner": "bun scripts/test.ts ./<area>/ in the release's own tree, installed outside the checkout",
-  "bun": "1.4.4",
-  "installMs": 297,
+  "bun": "1.5.0",
+  "installMs": 511,
   "runs": [
     {
       "area": "dashboard",
@@ -31,7 +31,8 @@
         "wallMs": 105656,
         "firstFailureMs": null,
         "lockWaitMs": 0
-      }
+      },
+      "bun": "1.4.4"
     },
     {
       "area": "plugin/ask",
@@ -54,6 +55,32 @@
         "exit": 0,
         "failures": [],
         "wallMs": 43174,
+        "firstFailureMs": null,
+        "lockWaitMs": 0
+      },
+      "bun": "1.4.4"
+    },
+    {
+      "area": "plugin/chat",
+      "testFiles": 1,
+      "tests": 28,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "failures": [],
+      "cold": {
+        "wallMs": 345,
+        "firstFailureMs": null,
+        "lockWaitMs": 0
+      },
+      "warm": {
+        "testFiles": 1,
+        "tests": 28,
+        "failed": 0,
+        "skipped": 0,
+        "exit": 0,
+        "failures": [],
+        "wallMs": 292,
         "firstFailureMs": null,
         "lockWaitMs": 0
       }
@@ -81,7 +108,8 @@
         "wallMs": 421633,
         "firstFailureMs": null,
         "lockWaitMs": 0
-      }
+      },
+      "bun": "1.4.4"
     },
     {
       "area": "plugin/hub",
@@ -106,7 +134,8 @@
         "wallMs": 13882,
         "firstFailureMs": null,
         "lockWaitMs": 0
-      }
+      },
+      "bun": "1.4.4"
     },
     {
       "area": "plugin/send",
@@ -129,6 +158,82 @@
         "exit": 0,
         "failures": [],
         "wallMs": 52099,
+        "firstFailureMs": null,
+        "lockWaitMs": 0
+      },
+      "bun": "1.4.4"
+    },
+    {
+      "area": "plugin/skills/capacity",
+      "testFiles": 3,
+      "tests": 41,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "failures": [],
+      "cold": {
+        "wallMs": 972,
+        "firstFailureMs": null,
+        "lockWaitMs": 0
+      },
+      "warm": {
+        "testFiles": 3,
+        "tests": 41,
+        "failed": 0,
+        "skipped": 0,
+        "exit": 0,
+        "failures": [],
+        "wallMs": 683,
+        "firstFailureMs": null,
+        "lockWaitMs": 0
+      }
+    },
+    {
+      "area": "plugin/skills/operator",
+      "testFiles": 1,
+      "tests": 19,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "failures": [],
+      "cold": {
+        "wallMs": 492,
+        "firstFailureMs": null,
+        "lockWaitMs": 0
+      },
+      "warm": {
+        "testFiles": 1,
+        "tests": 19,
+        "failed": 0,
+        "skipped": 0,
+        "exit": 0,
+        "failures": [],
+        "wallMs": 268,
+        "firstFailureMs": null,
+        "lockWaitMs": 0
+      }
+    },
+    {
+      "area": "plugin/skills/steward",
+      "testFiles": 2,
+      "tests": 3,
+      "failed": 0,
+      "skipped": 0,
+      "exit": 0,
+      "failures": [],
+      "cold": {
+        "wallMs": 1011,
+        "firstFailureMs": null,
+        "lockWaitMs": 0
+      },
+      "warm": {
+        "testFiles": 2,
+        "tests": 3,
+        "failed": 0,
+        "skipped": 0,
+        "exit": 0,
+        "failures": [],
+        "wallMs": 997,
         "firstFailureMs": null,
         "lockWaitMs": 0
       }
@@ -156,10 +261,29 @@
         "wallMs": 8590,
         "firstFailureMs": null,
         "lockWaitMs": 0
-      }
+      },
+      "bun": "1.4.4"
     }
   ],
   "workflows": [
+    {
+      "id": "skill:steward",
+      "deletion": "#3780",
+      "disposition": "replayed",
+      "areas": ["plugin/skills/steward"]
+    },
+    {
+      "id": "skill:operator",
+      "deletion": "#3654",
+      "disposition": "replayed",
+      "areas": ["plugin/skills/operator"]
+    },
+    {
+      "id": "skill:capacity",
+      "deletion": "#3780",
+      "disposition": "replayed",
+      "areas": ["plugin/skills/capacity"]
+    },
     {
       "id": "cli:worker",
       "deletion": "#3654",
@@ -206,37 +330,37 @@
       "id": "cli:dispatch result",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "cli:dispatch report",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "cli:dispatch release-owed",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "cli:dispatch marker",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "cli:dispatch labels",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "cli:dispatch check",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "cli:dispatch dashboard",
@@ -248,25 +372,25 @@
       "id": "cli:dispatch log",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "cli:dispatch line",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "cli:dispatch clear",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "cli:dispatch attach",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "cli:dispatch probe",
@@ -290,7 +414,7 @@
       "id": "cli:dispatch capacity",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "cli:hub serve",
@@ -356,91 +480,91 @@
       "id": "dispatcher:drive-commands",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "dispatcher:station-answers",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "dispatcher:parked-decision-resume",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "dispatcher:drive-arm-takeover",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "dispatcher:steer-nudges",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "dispatcher:stale-followup-release",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "dispatcher:forge-claims",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "dispatcher:tracker-claims",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "dispatcher:draft-and-ready",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "dispatcher:stalled-pickup-retry",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "dispatcher:batch-pickups",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "dispatcher:release-tag",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "dispatcher:red-base",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "dispatcher:steward-records",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     },
     {
       "id": "dispatcher:owner-notices-and-duties",
       "deletion": "#3657",
       "disposition": "replayed",
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
     }
   ]
 }

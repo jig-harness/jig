@@ -17,6 +17,8 @@ import {
 } from "./rolling-upgrade/shape.ts";
 
 export const HEALTH_TOTALS_PATH = "/feed/health/totals";
+/** Asks for `cycleMedian`, which an older client would refuse as unknown. */
+export const CYCLE_MEDIAN_HEADER = "x-jig-cycle-median";
 
 const id = text(IDENTIFIER_PATTERN);
 const digest = text(DIGEST_PATTERN);
@@ -68,6 +70,32 @@ function measuredValue(
   }
 }
 
+const MEASURED_MEDIAN = closed({
+  kind: literal("measured"),
+  medianMs: safeInt(0),
+  count: safeInt(1),
+  missing: safeInt(0),
+});
+
+/** A median, or the same reasons for having none as a measured value has. */
+function medianValue(
+  value: unknown,
+  at: string,
+):
+  | { readonly ok: true; readonly value: HealthMedianValue }
+  | { readonly ok: false; readonly at: string } {
+  const median = MEASURED_MEDIAN(value, at);
+  if (median.ok) return median;
+  const other = measuredValue(value, at);
+  return other.ok && other.value.kind !== "measured"
+    ? { ok: true, value: other.value }
+    : { ok: false, at };
+}
+
+export type HealthMedianValue =
+  | ReadShape<typeof MEASURED_MEDIAN>
+  | Exclude<HealthMeasuredValue, { readonly kind: "measured" }>;
+
 export type HealthMeasuredValue =
   | ReadShape<typeof MEASURED>
   | ReadShape<typeof ABSENT>
@@ -92,7 +120,7 @@ const HEALTH_TOTALS_REQUEST = closed({
 });
 export type HealthTotalsRequest = ReadShape<typeof HEALTH_TOTALS_REQUEST>;
 
-const HEALTH_TOTALS_PAYLOAD = closed({
+const HEALTH_TOTALS_REQUIRED = {
   grantRevision: safeInt(1),
   grantExpiresAtMs: safeInt(0),
   scopeDigest: digest,
@@ -104,6 +132,12 @@ const HEALTH_TOTALS_PAYLOAD = closed({
    * merges it never read, so their figures are partial. */
   firstMergeSeenAtMs: nullable(safeInt(0)),
   series: listOf(DAY_TOTALS, 1, 14),
+};
+
+const HEALTH_TOTALS_PAYLOAD = closed(HEALTH_TOTALS_REQUIRED, {
+  /** The median cycle time over every merge of the window. Withheld or withdrawn
+   * as soon as one day of it is. */
+  cycleMedian: medianValue,
 });
 export type HealthTotalsPayload = ReadShape<typeof HEALTH_TOTALS_PAYLOAD>;
 

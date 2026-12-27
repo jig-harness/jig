@@ -91,6 +91,7 @@ export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
   "pull_requests.merge.identity.app_id",
   "pull_requests.merge.identity.installation_id",
   "pull_requests.merge.protected_paths",
+  "pull_requests.merge.when_ready",
   "pull_requests.merge.classes",
   // The dispatcher reads its section from the default branch alone.
   "priorities.start_policy.unallocated",
@@ -143,6 +144,7 @@ export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
   "dispatch.overlap.bound_patience",
   "dispatch.overlap.expedite",
   "dispatch.allowed_providers",
+  "dispatch.review_size",
   "dispatch.test_postgres.major",
   "dispatch.test_postgres.url_env",
   "repository.base_branch",

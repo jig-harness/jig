@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 // Windows spells the search path variable `Path`, and Bun's `process.env` keeps
 // that spelling when it is spread into an object. A test that builds a child's
 // environment as `{ ...process.env, PATH: stubDir + delimiter + ... }` then
@@ -22,9 +24,9 @@ export function normalizePathKey(
 }
 
 /**
- * The environment variables a drive or one of its passes carries into every
- * process it starts, which a test process must not read as its own. A test
- * that needs one sets it itself.
+ * The environment variables a drive, one of its passes or the agent harness
+ * carries into every process it starts, which a test process must not read as
+ * its own. A test that needs one sets it itself.
  *
  * `DRIVE_PR_*` is the drive's family (`DRIVE_PR_WORKTREE`,
  * `DRIVE_PR_TARGET`, `DRIVE_PR_SESSION`, `DRIVE_PR_STATE_DIR` and the rest),
@@ -35,7 +37,11 @@ export function normalizePathKey(
  * process came from. `JIG_SESSION_ID` identifies the pass, and
  * `JIG_DRIVER_REPORT` names the enclosing driver's report.
  * `JIG_TURN_BUDGET` is the budget itself, and `JIG_OUTBOUND_CALLER` names
- * the drive or pass making an outbound call.
+ * the drive or pass making an outbound call. `CLAUDE_PID` is the interactive
+ * agent harness's process id: the drive's session ladder reads it when no
+ * `DRIVE_PR_SESSION` names one, so a suite run inside a session would
+ * otherwise let one fixture spawn claim a lease as that live session while a
+ * sibling spawned sessionless is refused.
  *
  * The test preload, the suite runner and a dispatched run's targeted tests
  * all remove this list, so a new pass variable is added here once, and to the
@@ -48,6 +54,7 @@ export const PASS_ENV_PREFIXES = [
 ] as const;
 
 export const PASS_ENV_VARIABLES = [
+  "CLAUDE_PID",
   "JIG_DISPATCHED_FROM",
   "JIG_DRIVER_REPORT",
   "JIG_LAUNCH",
@@ -65,7 +72,7 @@ function isPassEnv(name: string): boolean {
   );
 }
 
-/** Remove drive and pass variables while preserving command routing. */
+/** Remove drive, pass and harness session variables while preserving command routing. */
 export function deletePassEnv(env: Record<string, string | undefined>): void {
   for (const name of Object.keys(env)) if (isPassEnv(name)) delete env[name];
 }
@@ -77,4 +84,16 @@ export function withoutPassEnv(
   const clean = { ...env };
   deletePassEnv(clean);
   return clean;
+}
+
+/**
+ * The drive-pr directory overrides the test preload sets, each under the
+ * per-process temp scope. The one place their directory names are written.
+ */
+export function scopedDrivePrDirs(scope: string) {
+  return {
+    DRIVE_PR_STATE_DIR: join(scope, "drive-pr-state"),
+    DRIVE_PR_HANDOFF_DIR: join(scope, "drive-pr-handoff"),
+    DRIVE_PR_MAILBOX_DIR: join(scope, "drive-pr-mailbox"),
+  };
 }

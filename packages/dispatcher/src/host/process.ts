@@ -12,6 +12,7 @@ import {
 import { join } from "node:path";
 import type { HostClock } from "@jig/protocol/hub-client";
 import { DISPATCHER_SUBGROUP } from "../effects/runtime.ts";
+import type { GhArgs } from "../gh-calls.ts";
 
 const OUTPUT_LIMIT = 4 << 20;
 
@@ -30,7 +31,11 @@ export class ProgramFailed extends Error {}
 /** A tool gave no answer. It may the next time. */
 export class ToolFailed extends ProgramFailed {
   readonly exit:
-    | { code: number | string | null | undefined; stderr: string }
+    | {
+        code: number | string | null | undefined;
+        stderr: string;
+        stdout?: string;
+      }
     | undefined;
   constructor(message: string, exit?: ToolFailed["exit"]) {
     super(message);
@@ -339,6 +344,15 @@ export async function endLeftover(
 }
 
 /** Run a program to its end and return what it printed. */
+/** Run the host's `gh` with a vector `ghCall` built from gh-calls.ts. It is
+ * the only way the host runs `gh`, so a credential wrapper that admits that
+ * table admits every call. */
+export const runGh = (
+  gh: string,
+  args: GhArgs,
+  options: Parameters<typeof runTool>[2],
+): Promise<string> => runTool(gh, args, options);
+
 export function runTool(
   program: string,
   args: readonly string[],
@@ -348,16 +362,18 @@ export function runTool(
     maxBytes = OUTPUT_LIMIT,
     env,
     cwd,
+    input,
   }: {
     signal: AbortSignal;
     timeoutMs: number;
     maxBytes?: number;
     cwd?: string;
     env?: Readonly<Record<string, string>>;
+    input?: string | undefined;
   },
 ): Promise<string> {
   const { promise, resolve, reject } = Promise.withResolvers<string>();
-  execFile(
+  const child = execFile(
     program,
     args,
     {
@@ -379,10 +395,14 @@ export function runTool(
       reject(
         new ToolFailed(
           `${program.split("/").at(-1)} failed: ${note || error.message}`,
-          { code: error.code, stderr: note },
+          { code: error.code, stderr: note, stdout },
         ),
       );
     },
   );
+  if (input !== undefined && child.stdin) {
+    child.stdin.on("error", reject);
+    child.stdin.end(input);
+  }
   return promise;
 }

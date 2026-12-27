@@ -394,8 +394,9 @@ describe("an OpenCode launch's environment", () => {
         resource: `${tool}:*`,
         effect: "deny",
       });
-    // A host's conflicting earlier allow is still carried, and the inline
-    // layer keeps its own denial after it; neither reaches the global layer.
+    // A manually armed drive writes no global file, so the inline layer
+    // carries the denials ahead of a host's conflicting allow: policies
+    // evaluate earliest-first, and the allow is kept but cannot win.
     const host = {
       OPENCODE_CONFIG_CONTENT:
         '{"policies":[{"action":"tool.use","resource":"websearch:*","effect":"allow"}]}',
@@ -405,10 +406,10 @@ describe("an OpenCode launch's environment", () => {
         "{}",
     );
     expect(inline.policies).toEqual([
-      { action: "tool.use", resource: "websearch:*", effect: "allow" },
       { action: "tool.use", resource: "websearch:*", effect: "deny" },
       { action: "tool.use", resource: "webfetch:*", effect: "deny" },
       { action: "tool.use", resource: "question:*", effect: "deny" },
+      { action: "tool.use", resource: "websearch:*", effect: "allow" },
     ]);
     // An interactive attach keeps OpenCode's own tool settings.
     const interactive = JSON.parse(
@@ -729,6 +730,40 @@ describe("OpenCode's printed events", () => {
     for (let i = 0; i < line.length; i += 512)
       scanner.write(line.slice(i, i + 512));
     expect(scanner.request()).toBe("Web Search");
+  });
+
+  it("decodes JSON escapes in a streamed permission request as JSON does", () => {
+    // `\u006c` is `l`, and an escaped key names the same field.
+    const line = String.raw`{"t\u0079pe":"error","error":{"type":"unknown","message":"Cancel\u006ced a request for input this run cannot answer: Web\u0020Search \"quoted\""}}`;
+    const decoded = JSON.parse(line) as { error: { message: string } };
+    expect(decoded.error.message).toStartWith(
+      "Cancelled a request for input this run cannot answer: ",
+    );
+    const scanner = openCodePermissionRequestScanner();
+    for (let i = 0; i < line.length; i += 3)
+      scanner.write(line.slice(i, i + 3));
+    expect(scanner.request()).toBe("an OpenCode tool");
+    const exact = openCodePermissionRequestScanner();
+    exact.write(
+      String.raw`{"type":"error","error":{"message":"Cancelled a request for input this run cannot answer: Web\u0020Search"}}`,
+    );
+    expect(exact.request()).toBe("Web Search");
+  });
+
+  it("keeps bounded memory for an unterminated run of nested openings", () => {
+    const scanner = openCodePermissionRequestScanner();
+    const piece = '[{"a":'.repeat(16 * 1024);
+    Bun.gc(true);
+    const before = process.memoryUsage().heapUsed;
+    for (let i = 0; i < 64; i += 1) scanner.write(piece);
+    Bun.gc(true);
+    const grown = process.memoryUsage().heapUsed - before;
+    expect(grown).toBeLessThan(16 * 1024 * 1024);
+    // The nesting ends at its newline, and the next event is still read.
+    scanner.write(
+      `\n${JSON.stringify({ type: "error", error: { message: "Cancelled a request for input this run cannot answer: Question" } })}\n`,
+    );
+    expect(scanner.request()).toBe("Question");
   });
 
   it("classifies an overlong permission tool title without retaining the line", () => {

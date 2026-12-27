@@ -12,6 +12,7 @@ import {
   clearLeaseCommand,
   leaseCommand,
   progressCommand,
+  refundAttemptCommand,
   resetCommand,
   setCiHoldCommand,
   setEscalatedCommand,
@@ -164,6 +165,7 @@ const COMMANDS = new Map<string, CommandHandler>([
   ],
   ["set-escalated", async (store, pr, a) => setEscalatedCommand(store, pr, a)],
   ["bump-attempt", async (store, _pr, a) => bumpAttemptCommand(store, a)],
+  ["refund-attempt", async (store) => refundAttemptCommand(store)],
   [
     "attempts",
     async (store) => {

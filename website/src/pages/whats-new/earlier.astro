@@ -1,0 +1,26 @@
+---
+import Release from "../../components/Release.astro";
+import Reading from "../../layouts/Reading.astro";
+import { byMonth, earlierReleases, rendered } from "../../lib/releases.ts";
+
+const months = await Promise.all(
+  byMonth(earlierReleases()).map(async (m) => ({ ...m, releases: await Promise.all(m.releases.map(rendered)) })),
+);
+---
+
+<Reading
+  title="Earlier releases"
+  description="The notes of every release of the jig plugin before the latest ones."
+  lead='<p>The notes of every release before the ones on <a href="/whats-new/">What&#39;s new</a>, newest first.</p>'
+  sections={months.map((m) => ({ label: m.month, href: `#${m.id}` }))}
+  source="CHANGELOG.md"
+>
+  {
+    months.map((m) => (
+      <section class="part" id={m.id}>
+        <h2>{m.month}</h2>
+        {m.releases.map((r) => <Release release={r} />)}
+      </section>
+    ))
+  }
+</Reading>

@@ -13,16 +13,20 @@ import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
 import type { HubHandler, HubReply, HubRequest } from "../server/types.ts";
-import type { RecoveredHubStorage } from "../storage/index.ts";
+import type { FeedPosition, RecoveredHubStorage } from "../storage/index.ts";
 import { checkAuthority } from "./recovery-authority.ts";
+import type { ViewPositions } from "./view-positions.ts";
 import { withReviewRounds } from "./work-rounds.ts";
 
 export interface WorkReadOptions {
   readonly hub: RecoveredHubStorage;
   readonly viewers: Pick<ViewerSessions, "verifyAccess" | "feedKey">;
   readonly repositories: readonly BoundRepository[];
+  readonly roundRepositories?: readonly BoundRepository[];
   readonly pickupLabels?: readonly string[];
   readonly now: () => number;
+  /** Shared with the other reads of Work. */
+  readonly positions: ViewPositions;
 }
 
 type Route = "work.list" | "work.show";
@@ -32,7 +36,9 @@ export function workReadHandlers({
   viewers,
   repositories,
   now,
+  positions,
   pickupLabels = [],
+  roundRepositories = repositories,
 }: WorkReadOptions): Readonly<Record<Route, HubHandler>> {
   const projection = createRecoveredWorkProjection({
     storage: hub,
@@ -42,6 +48,7 @@ export function workReadHandlers({
   const list = createRecoveredWorkList({
     storage: hub,
     repositories,
+    measuredRepositories: roundRepositories,
     cursorKey: viewers.feedKey,
     recoveryEpoch: hub.fence.recoveryEpoch,
     pickupLabels,
@@ -69,11 +76,11 @@ export function workReadHandlers({
     kind: Route,
     { id }: { readonly id: string },
     value: object,
-    { scopeDigest, grantRevision, grantExpiresAtMs }: ViewerAccess,
-    position: { readonly serial: number; readonly atMs: number },
+    access: ViewerAccess,
+    position: FeedPosition,
   ): HubReply => ({
     status: 200,
-    viewPosition: `${position.serial}:${position.atMs}`,
+    viewPosition: `${positions.of(access, position)}:${position.atMs}`,
     message: {
       kind,
       v: 1,
@@ -81,9 +88,9 @@ export function workReadHandlers({
       replyTo: id,
       payload: {
         ...value,
-        scopeDigest,
-        grantRevision,
-        grantExpiresAtMs,
+        scopeDigest: access.scopeDigest,
+        grantRevision: access.grantRevision,
+        grantExpiresAtMs: access.grantExpiresAtMs,
         serverTimeMs: now(),
       },
     },
@@ -94,7 +101,9 @@ export function workReadHandlers({
     access: ViewerAccess,
     rows: readonly ViewerRowUpdate[],
   ) =>
-    workRounds ? withReviewRounds(hub, repositories, access, rows) : [...rows];
+    workRounds
+      ? withReviewRounds(hub, roundRepositories, access, rows)
+      : [...rows];
 
   return {
     async "work.list"(request) {
@@ -114,7 +123,7 @@ export function workReadHandlers({
       await checkAuthority(hub, request.signal);
       context(request, access, "grant-changed");
       if (
-        hub.workLeftSince(read.position.serial, read.repositoryIds) ||
+        hub.workLeftSince(read.position.serial, read.scopedRepositories) ||
         hub.feedPurgeChanged(read.position, read.repositoryIds)
       )
         viewerValue(

@@ -117,6 +117,7 @@ export function settle(run: RunFile): Outcome<Settled, "unsettled"> {
     run.facts,
     run.archivedReferences,
     run.archiveReferenceFailures,
+    run.closedAtMergeReferences,
   );
   const { ending, because } = endingOf(
     run.facts.mode,
@@ -146,9 +147,12 @@ function unplannedItems(run: RunFile): string[] {
   if (!run.arms.apply.includes("tracker")) return [];
   // An `unread` verdict that records an ambiguous item leaves the closing
   // items to be planned; any other `unread` means the links were not read.
-  const ambiguous = referencedItems(run.facts).some(
-    (r) => r.kind === "ambiguous",
-  );
+  const ambiguous = referencedItems(
+    run.facts,
+    [],
+    [],
+    run.closedAtMergeReferences,
+  ).some((r) => r.kind === "ambiguous");
   if (run.verdicts.tracker?.verdict === "unread" && !ambiguous) return [];
   return run.facts.items
     .map((i) => i.key)
@@ -341,7 +345,7 @@ function endingLines(s: Settled): string[] {
       const unread = s.rows.some((r) => r.verdict === "unread");
       const why = unread
         ? "unread: nobody could tell whether the merge owes it"
-        : "an item the merge names is ambiguous: its links disagree, and a person decides it";
+        : "an item the merge names is ambiguous: its links, or its state since the merge, disagree, and a person decides it";
       return [
         `End: failed, on ${s.because.join(", ")} (${why}).`,
         `- Run by hand: ${markerFailed}, and say what could not be read`,

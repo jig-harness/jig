@@ -75,9 +75,11 @@ async function openQuestion() {
 test("a question needs an explicit choice, a preview and a confirmation", async () => {
   const { view, choose, github } = await openQuestion();
   const options = [...view.detail.querySelectorAll("input[type=radio]")];
+  // The recommendation first, the other options, then the person's own words.
   expect(options.map((option) => option.getAttribute("value"))).toEqual([
     "no",
     "yes",
+    "in-words",
   ]);
   expect(options.some((option) => (option as HTMLInputElement).checked)).toBe(
     false,

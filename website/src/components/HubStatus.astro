@@ -1,0 +1,28 @@
+---
+// How far the hub is, in one sentence. It stands wherever a page describes
+// the hub, so no reader takes the hub for something they can install. The
+// version is read from the repository.
+import { currentRelease } from "../lib/site.ts";
+
+const { version } = currentRelease();
+---
+
+<p class="hub-status">
+  The hub runs Jig's own development and has no public release. The version you can install, <a
+    href={`/whats-new/#v${version}`}>v{version}</a
+  >, runs Jig in your session.
+</p>
+
+<style>
+  .hub-status {
+    max-width: 62ch;
+    margin: 0;
+    color: var(--muted);
+    font-size: 15px;
+    line-height: 1.6;
+    text-wrap: pretty;
+  }
+  .hub-status a {
+    white-space: nowrap;
+  }
+</style>

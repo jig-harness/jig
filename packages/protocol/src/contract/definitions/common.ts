@@ -340,6 +340,12 @@ export const common: ContractDocument = {
         author: Type.String({ minLength: 1, maxLength: 128 }),
         body: Type.String({ minLength: 1, maxLength: 8192 }),
         createdAtMs: Type.Ref("#/$defs/epochMs"),
+        authorTrust: Type.Optional(
+          Type.Enum(["writer", "app", "outside", "unknown"], {
+            type: "string",
+          }),
+        ),
+        clipped: Type.Optional(Type.Literal(true)),
       },
       { additionalProperties: false },
     ),
@@ -416,6 +422,9 @@ export const common: ContractDocument = {
       ],
       { type: "string" },
     ),
+    weightedLane: Type.Enum(["core", "tactical", "peripheral", "bug-other"], {
+      type: "string",
+    }),
     mergeReadiness: Type.Enum(["ready", "checking", "blocked"], {
       type: "string",
     }),
