@@ -530,7 +530,7 @@ async function readsSecondMerge(on: Adopted) {
   expect(await on.reads.refresher.refresh(second)).toEqual(REFRESHED);
   const [, forgeId = "", repositoryId = ""] = PULL_WORK.split(":");
   expect(
-    on.store().mergedPullsToAdopt(forgeId, repositoryId, "main"),
+    on.store().mergesToSettle(forgeId, repositoryId, "main").toAdopt,
   ).toMatchObject([{ number: 8, issue: ISSUE_WORK }]);
 }
 
