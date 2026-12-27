@@ -26,13 +26,20 @@ const ALPHA = { repositoryId: "11001", repoId: "sample/alpha" };
 const BETA = { repositoryId: "11002", repoId: "sample/beta" };
 const TRACKER = "tracker:github.com";
 const HOUR = 3_600_000;
+const ROWS_PER_PIECE = 400;
 
-/** Count statements, rows, largest single-statement read, and largest unbroken
- * loop piece (no wall clock). */
+/** Count statements, rows, largest single-statement read, and the statements and
+ * rows of the largest unbroken loop piece (no wall clock). */
 function countStatements() {
-  const none = { statements: 0, rows: 0, largestRead: 0, largestPiece: 0 };
+  const none = {
+    statements: 0,
+    rows: 0,
+    largestRead: 0,
+    largestPiece: 0,
+    largestPieceRows: 0,
+  };
   const count = { ...none };
-  let piece = 0;
+  let [piece, pieceRows] = [0, 0];
   const wrapped = new WeakSet<object>();
   type Statement = ReturnType<Database["prepare"]>;
   const counted = (statement: Statement) => {
@@ -49,6 +56,8 @@ function countStatements() {
           const n = Array.isArray(found) ? found.length : found ? 1 : 0;
           count.rows += n;
           count.largestRead = Math.max(count.largestRead, n);
+          pieceRows += n;
+          count.largestPieceRows = Math.max(count.largestPieceRows, pieceRows);
         }
         return found;
       }) as never;
@@ -71,13 +80,13 @@ function countStatements() {
     } as typeof query),
   ];
   let next = setImmediate(function turn() {
-    piece = 0;
+    [piece, pieceRows] = [0, 0];
     next = setImmediate(turn);
   });
   return {
     async during<T>(read: () => Promise<T>) {
       Object.assign(count, none);
-      piece = 0;
+      [piece, pieceRows] = [0, 0];
       const answer = await read();
       return { answer, ...count };
     },
@@ -470,8 +479,11 @@ test.skipIf(isPostgres)(
     expect(large.warm.rows).toBeLessThan(large.cold.rows);
     expect(large.cold.largestRead).toBeLessThanOrEqual(600);
     expect(large.cold.largestPiece).toBeLessThanOrEqual(120);
+    // Below the 620 openings that a cold scan without pauses reads at once.
+    expect(large.cold.largestPieceRows).toBeLessThanOrEqual(ROWS_PER_PIECE);
     expect(large.warm.largestRead).toBeLessThanOrEqual(600);
     expect(large.warm.largestPiece).toBeLessThanOrEqual(120);
+    expect(large.warm.largestPieceRows).toBeLessThanOrEqual(ROWS_PER_PIECE);
   },
   30_000,
 );

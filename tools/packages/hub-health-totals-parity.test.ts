@@ -2,6 +2,7 @@
 // Proves exact match with `main` across every day, median, empty days, viewers,
 // time zones, late Hub-opened merges, and Hub reopen; and proves event-loop
 // yielding plus immediate refusal on rights/visibility changes between slices.
+import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import type { ViewerCapability } from "@jig/protocol/contract";
 import {
@@ -506,6 +507,52 @@ async function recordHubOpenedMerge(
   await recordMerge(hub, repo, prNumber, mergedAtMs, `merge-${tag}`);
 }
 
+/** The figures for ALPHA and BETA, worked out by hand from the merges that the
+ * parity test records. Nothing of the Hub's own reading goes into them. */
+function expectRecordedFigures(
+  { series, cycleMedian, firstMergeSeenAtMs }: HealthTotalsReply["payload"],
+  today: number,
+) {
+  const MINUTE = 60_000;
+  const none: HealthMeasuredValue = { kind: "absent", missing: 0 };
+  const sum = (
+    total: number,
+    count: number,
+    missing = 0,
+  ): HealthMeasuredValue => ({
+    kind: "measured",
+    total,
+    count,
+    missing,
+  });
+  const recorded = new Map<number, HealthMeasuredValue[]>([
+    [10, [sum(1, 1), sum(2 * HOUR, 1), sum(20 * MINUTE, 1)]],
+    [6, [sum(1, 1), sum(5 * HOUR, 1), sum(30 * MINUTE, 1)]],
+    // Nobody launched work for this one.
+    [1, [sum(1, 1), { kind: "absent", missing: 1 }, none]],
+    [0, [sum(3, 3), sum(4 * HOUR + 7 * HOUR, 2, 1), sum(55 * MINUTE, 2)]],
+  ]);
+  expect(
+    series.map(({ dayStartMs, merges, cycleTimeMs, agentDurationMs }) => [
+      dayStartMs,
+      [merges, cycleTimeMs, agentDurationMs],
+    ]),
+  ).toEqual(
+    Array.from({ length: 14 }, (_, i) => 13 - i).map((ago) => [
+      today - ago * DAY_MS,
+      recorded.get(ago) ?? [none, none, none],
+    ]),
+  );
+  // Of 2, 4, 5 and 7 hours.
+  expect(cycleMedian).toEqual({
+    kind: "measured",
+    medianMs: 4.5 * HOUR,
+    count: 4,
+    missing: 2,
+  });
+  expect(firstMergeSeenAtMs).toBe(today - 10 * DAY_MS + 3 * HOUR);
+}
+
 test("health.totals matches main across every day, median, empty days, viewers, time zones, late openings, and reopen", async () => {
   using scratch = enrollmentScratch();
   const today = dayOf(scratch.clock.now()) + 12 * DAY_MS;
@@ -575,6 +622,7 @@ test("health.totals matches main across every day, median, empty days, viewers, 
     const prevTz = process.env.TZ;
     process.env.TZ = tz;
     setClock(atMs);
+    let widest: HealthTotalsReply["payload"] | undefined;
     try {
       await hub.admin.allowViewer({
         viewer: ALICE,
@@ -640,21 +688,27 @@ test("health.totals matches main across every day, median, empty days, viewers, 
               ? { cycleMedian: payload.cycleMedian }
               : {}),
           }).toEqual(expected);
+          widest = payload;
         }
       }
     } finally {
       if (prevTz === undefined) delete process.env.TZ;
       else process.env.TZ = prevTz;
     }
+    assert(widest);
+    return widest;
   };
 
   try {
     await checkViewer(hub1, ALL_REPOS, "UTC", today + 23 * HOUR + 30 * 60_000);
-    await checkViewer(
-      hub1,
-      [ALPHA, BETA],
-      "America/Los_Angeles",
-      today + 23 * HOUR + 30 * 60_000,
+    expectRecordedFigures(
+      await checkViewer(
+        hub1,
+        [ALPHA, BETA],
+        "America/Los_Angeles",
+        today + 23 * HOUR + 30 * 60_000,
+      ),
+      today,
     );
     await checkViewer(
       hub1,
@@ -801,7 +855,10 @@ test("health.totals yields between slices and refuses immediately when rights or
   // 2a. Narrow viewer to ALPHA only (remove BETA) between slice 1 and slice 2.
   onFirstPause = () => grant([ALPHA.repoId]);
   const narrowed = await readTotals();
-  expect(narrowed.status).toBeGreaterThanOrEqual(400);
+  expect(narrowed).toMatchObject({
+    status: 403,
+    payload: { code: "grant-changed" },
+  });
   expect(narrowed.payload).not.toHaveProperty("series");
   expect(narrowed.payload).not.toHaveProperty("cycleMedian");
   expect(JSON.stringify(narrowed.payload)).not.toContain(BETA.repoId);
@@ -818,7 +875,10 @@ test("health.totals yields between slices and refuses immediately when rights or
   // 2b. Remove health.read capability between slice 1 and slice 2.
   onFirstPause = () => grant([ALPHA.repoId, BETA.repoId], ["work.read"]);
   const noCap = await readTotals();
-  expect(noCap.status).toBeGreaterThanOrEqual(400);
+  expect(noCap).toMatchObject({
+    status: 403,
+    payload: { code: "grant-changed" },
+  });
   expect(noCap.payload).not.toHaveProperty("series");
   expect(pausesAfterMutation).toBe(0);
 
@@ -869,7 +929,10 @@ test("health.totals yields between slices and refuses immediately when rights or
   onFirstPause = () =>
     hub.admin.revokeViewer({ viewer: ALICE, actor: "operator" });
   const revoked = await readTotals();
-  expect(revoked.status).toBeGreaterThanOrEqual(400);
+  expect(revoked).toMatchObject({
+    status: 403,
+    payload: { code: "outside-scope" },
+  });
   expect(revoked.payload).not.toHaveProperty("series");
   expect(pausesAfterMutation).toBe(0);
 }, 30_000);
