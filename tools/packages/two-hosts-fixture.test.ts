@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hasEffectInFlight, stepWhileIdle } from "./two-hosts-fixture.ts";
+import { hasEffectInFlight, stepWhileIdle } from "./two-hosts-clock.ts";
 
 function withEffectDb(
   run: (databasePath: string, db: Database) => void | Promise<void>,
