@@ -21,9 +21,8 @@ interface Asked {
   readonly told: boolean;
 }
 
-type AwaitingMerge = ReturnType<
-  RecoveredHubStorage["mergesAwaitingIssue"]
->[number];
+type MergesToSettle = ReturnType<RecoveredHubStorage["mergesToSettle"]>;
+type AwaitingMerge = MergesToSettle["awaiting"][number];
 
 const teamsOf = ({ linear }: IssueSource, repositoryId: string) =>
   linear?.issueNumbered
@@ -50,7 +49,6 @@ export function trackerKeysFor(
 }
 
 export function createAwaitedIssues(
-  storage: Pick<RecoveredHubStorage, "mergesAwaitingIssue">,
   nowMs: () => number,
   onWaiting: (workId: string, refused: RefusedCommand) => void,
   teamKeys: Map<string, TrackerKeys>,
@@ -103,16 +101,17 @@ export function createAwaitedIssues(
     }
   }
 
-  /** Ask for the issue of one merge, unless that was done a short while ago. */
+  /** Ask for the issue of one merge, unless that was done a short while ago.
+   * Says whether it asked. */
   async function ask(
     workId: string,
     key: string,
     read: () => Promise<void>,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const last = asked.get(workId);
     const { times, againAtMs, told } =
       last?.key === key ? last : { times: 0, againAtMs: 0, told: false };
-    if (againAtMs > nowMs()) return;
+    if (againAtMs > nowMs()) return false;
     await read();
     asked.set(workId, {
       key,
@@ -120,6 +119,7 @@ export function createAwaitedIssues(
       againAtMs: nowMs() + Math.min(LONGEST_MS, FIRST_MS * 2 ** times),
       told,
     });
+    return true;
   }
 
   function tell(workId: string, key: string): void {
@@ -136,42 +136,39 @@ export function createAwaitedIssues(
   }
 
   /** Drop the merges of a repository that no longer wait. */
-  function forget(prefix: string, left?: ReadonlyMap<string, string>): void {
+  function forget(prefix: string, left: ReadonlyMap<string, string>): void {
     for (const workId of asked.keys())
-      if (workId.startsWith(prefix) && !left?.has(workId)) asked.delete(workId);
+      if (workId.startsWith(prefix) && !left.has(workId)) asked.delete(workId);
   }
 
-  /** Read the issues that merges of the repository wait for. A merge whose
-   * issue does not turn up is asked about ever more rarely. */
+  /** Read the issues that merges of the repository wait for, and give what the
+   * look finds then. A merge whose issue does not turn up is asked about ever
+   * more rarely. */
   async function settle(
     source: IssueSource,
     repositoryId: string,
-    baseBranch: string,
+    look: () => MergesToSettle,
     signal: AbortSignal,
-  ): Promise<void> {
-    const { forgeId } = source;
-    const prefix = `pull:${forgeId}:${repositoryId}:`;
-    const waiting = () =>
-      storage.mergesAwaitingIssue(
-        forgeId,
-        repositoryId,
-        baseBranch,
-        trackerKeys(source, repositoryId),
-      );
-    const found = waiting();
-    if (!found.length) return forget(prefix);
-    for (const merge of found) {
-      if (signal.aborted) return;
-      await ask(`${prefix}${merge.number}`, merge.key, () =>
+  ): Promise<MergesToSettle> {
+    const prefix = `pull:${source.forgeId}:${repositoryId}:`;
+    let found = look();
+    let hasAsked = false;
+    for (const merge of found.awaiting) {
+      if (signal.aborted) return found;
+      const isAsked = await ask(`${prefix}${merge.number}`, merge.key, () =>
         readIssue(source, repositoryId, merge, signal),
       );
+      hasAsked ||= isAsked;
     }
-    if (signal.aborted) return;
+    if (signal.aborted) return found;
+    // Only an answer of the tracker can have changed what the look found.
+    if (hasAsked) found = look();
     const left = new Map(
-      waiting().map(({ number, key }) => [`${prefix}${number}`, key]),
+      found.awaiting.map(({ number, key }) => [`${prefix}${number}`, key]),
     );
     forget(prefix, left);
     for (const [workId, key] of left) tell(workId, key);
+    return found;
   }
 
   return { settle, trackerKeys };
