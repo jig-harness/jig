@@ -32,6 +32,8 @@ import {
   BRANCH,
   ISSUE_WORK,
   ledger,
+  mayDo,
+  MEMBER,
   MERGE,
   merged,
   openTakeover,
@@ -39,6 +41,7 @@ import {
   REPO,
   show,
   type Shown,
+  STRANGER,
 } from "./hub-takeover-fixture.ts";
 import {
   outage,
@@ -726,6 +729,118 @@ test("somebody who cannot write there does not settle a follow-up by a comment",
   expect(state()).toBe("done");
   await on.read({ comments: ["Thanks."], more: merged });
   expect(state()).toBe("due");
+});
+
+/** The follow-up of the taken-over pull request, as the Hub stores it. */
+const followupOf = (on: Awaited<ReturnType<typeof openTakeover>>) => {
+  using db = new Database(on.hub.config.databasePath, { readonly: true });
+  return followupState(drizzle(db), PULL_WORK, on.scratch.clock.now())?.kind;
+};
+const permissionsAsked = ({
+  reads,
+}: Awaited<ReturnType<typeof openTakeover>>) =>
+  reads.requests.flatMap(({ operation, variables }) =>
+    operation === "JigReviewPermission" ? [variables] : [],
+  );
+
+test.each([
+  // A private member, as an app without members: read may see one.
+  ["CONTRIBUTOR", "write", "done"],
+  ["NONE", "maintain", "done"],
+  ["NONE", "admin", "done"],
+  ["MEMBER", "read", "person"],
+  ["OWNER", "none", "person"],
+  ["COLLABORATOR", "triage", "person"],
+])(
+  "a marked comment counts by the permission, not the association (%s, %s)",
+  async (by, permission, state) => {
+    await using on = await openTakeover();
+    await on.takeOver();
+    await on.read({
+      comments: [{ body: FOLLOWUP, by, author: MEMBER }],
+      permission: (login) => mayDo(permission, login, MEMBER.databaseId),
+      more: merged,
+    });
+    expect(followupOf(on)).toBe(state as "done");
+    expect(on.followups()).toEqual([]);
+    expect(permissionsAsked(on)).toEqual([
+      { repositoryId: String(REPO_ID), login: MEMBER.login },
+    ]);
+  },
+);
+
+const refusedAs = (code: "access-missing" | "cancelled" | "quota-wait") =>
+  ({ kind: "refused", code }) as unknown as ReturnType<typeof success>;
+test.each([
+  ["403 or 404", () => refusedAs("access-missing")],
+  ["time-out", () => refusedAs("cancelled")],
+  ["budget spent", () => refusedAs("quota-wait")],
+  ["an unknown permission", () => mayDo("owner", MEMBER.login, 42)],
+  ["no user", () => success({ permission: "admin", user: null })],
+  ["another account", () => mayDo("admin", MEMBER.login, 99)],
+])(
+  "a permission that is not read is asked again later (%s)",
+  async (_label, permission) => {
+    await using on = await openTakeover();
+    await on.takeOver();
+    const shown = {
+      comments: [{ body: FOLLOWUP, by: "MEMBER", author: MEMBER }],
+      more: merged,
+    };
+    on.scratch.advance(1_000);
+    show(on.reads, { ...shown, permission });
+    expect(await on.reads.refresher.refresh(PULL)).toMatchObject({
+      kind: "unread",
+    });
+    expect(followupOf(on)).toBeUndefined();
+    expect(on.followups()).toEqual([]);
+    on.scratch.advance(3_600_000);
+    const due = on
+      .store()
+      .pendingSourceRefreshes(PULL.partition, 10, on.scratch.clock.now());
+    expect(due).toContainEqual(expect.objectContaining(PULL));
+    await on.read(shown);
+    expect(followupOf(on)).toBe("done");
+  },
+);
+
+test("an outage during the permission question proves nothing", async () => {
+  await using on = await openTakeover();
+  await on.takeOver();
+  on.scratch.advance(1_000);
+  show(on.reads, {
+    comments: [{ body: FOLLOWUP, by: "OWNER", author: MEMBER }],
+    more: merged,
+  });
+  on.reads.answer("JigReviewPermission", () => outage);
+  // It holds every read of the source, like an outage of any other request.
+  expect(await on.reads.refresher.refresh(PULL)).toMatchObject({
+    kind: "unread",
+    reason: "unreachable",
+  });
+  expect(followupOf(on)).toBeUndefined();
+  expect(on.followups()).toEqual([]);
+});
+
+test("one reading asks once for each author of a marked comment, after the merge", async () => {
+  await using on = await openTakeover();
+  await on.takeOver();
+  const stranger = { body: FOLLOWUP, by: "MEMBER", author: STRANGER };
+  const comments = [
+    stranger,
+    { body: "Hello.", by: "NONE", author: { ...STRANGER, login: "other" } },
+    ...Array(120).fill(FOLLOWUP),
+    stranger,
+    { body: FOLLOWUP, by: "OWNER", author: null },
+  ];
+  await on.read({ comments });
+  expect(permissionsAsked(on)).toEqual([]);
+  await on.read({ comments, more: merged });
+  expect(permissionsAsked(on).map(({ login }) => login)).toEqual([
+    "stranger",
+    "member",
+  ]);
+  expect(followupOf(on)).toBe("done");
 });
 
 test("nobody merges it from the dashboard while the earlier line drives it", async () => {
