@@ -237,8 +237,11 @@ export function feedReads({
     over.addEventListener("abort", wake, { once: true });
     try {
       let since: Exclude<ReturnType<typeof feed.quietSince>, "can-wait">;
-      while (await mayRead(access, over)) {
+      for (;;) {
+        // Before the first read of the round, the grant's: a decision that
+        // falls behind it starts another round.
         woken = Promise.withResolvers<void>();
+        if (!(await mayRead(access, over))) break;
         const reading = { ...access, workRounds, activeWork };
         const prepared = await feed.prepareChanges(payload, reading, over, {
           quiet: true,

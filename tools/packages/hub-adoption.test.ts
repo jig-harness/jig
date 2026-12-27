@@ -8,24 +8,16 @@ import {
 } from "../../packages/hub/src/core/log-record.ts";
 import {
   ADOPTION_LOG_EVENTS,
-  createAdoptions,
   logAdoption,
 } from "../../packages/hub/src/program/adoptions.ts";
 import { REPAIR_READ_BOUND_MS } from "../../packages/hub/src/drives/round.ts";
 import { RefusedCommand } from "../../packages/hub/src/program/administration-input.ts";
-import { createTakeOver } from "../../packages/hub/src/program/take-over.ts";
 import {
   type RecoveredHubStorage,
   repoPartition,
 } from "../../packages/hub/src/storage/index.ts";
 import { openHost, request, signedBy } from "./hub-enrollment-fixture.ts";
-import {
-  BASE,
-  FOREIGN_REPO_ID,
-  FORGE,
-  HEAD,
-  REPO_ID,
-} from "./hub-intake-fixture.ts";
+import { BASE, FORGE, HEAD, REPO_ID } from "./hub-intake-fixture.ts";
 import {
   baseAnswer,
   list,
@@ -38,80 +30,22 @@ import {
   ISSUE_WORK,
   ledger,
   merged,
-  openTakeover,
   PULL_WORK,
   REPO,
   show,
   type Shown,
 } from "./hub-takeover-fixture.ts";
-
 import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
+import {
+  AUTHORS,
+  BOT,
+  never,
+  openAdoption,
+  OTHER,
+  OTHER_REPO,
+} from "./hub-adoption-fixture.ts";
 
-const BOT = {
-  author: { __typename: "Bot", login: "dependency-bot", databaseId: 77 },
-};
-const AUTHORS = ["dependency-bot[bot]", "Person-501"];
-const never = new AbortController().signal;
-const OTHER = {
-  ...REPOSITORY,
-  repositoryId: String(FOREIGN_REPO_ID),
-  name: "ungranted",
-};
-const OTHER_REPO = "example-owner/ungranted";
 const REPOSITORY_IDS = [String(REPO_ID)];
-
-async function openAdoption(
-  takeOverAuthors: readonly string[] = AUTHORS,
-  secondRepository = false,
-) {
-  const on = await openTakeover({
-    takeOverAuthors,
-    ...(secondRepository
-      ? {
-          repositories: [
-            { repositoryId: String(REPO_ID), repoId: REPO },
-            { repositoryId: OTHER.repositoryId, repoId: OTHER_REPO },
-          ],
-        }
-      : {}),
-  });
-  const told: string[] = [];
-  const entries: LogInput[] = [];
-  const log = logAdoption({ log: (entry) => void entries.push(entry) });
-  const clock = {
-    wallMs: on.scratch.clock.now,
-    sleep: () => Promise.resolve("elapsed" as const),
-  };
-  const source = secondRepository
-    ? { ...on.source, repositories: [...on.source.repositories, OTHER] }
-    : on.source;
-  const storage = on.store();
-  const look = createAdoptions({
-    storage,
-    clock,
-    source,
-    takeOver: createTakeOver({ storage, clock, source }),
-    onAnswer: (workId, refused, holders) => {
-      log(workId, refused, holders);
-      told.push(
-        `${workId} ${refused?.code ?? "taken"}${holders?.length ? ` by ${holders.join(" ")}` : ""}`,
-      );
-    },
-  });
-  return Object.assign(on, {
-    told,
-    entries,
-    look: () => look(never),
-    /** The first read shows who opened it, and the next one reads it whole. */
-    async sees(shown: Shown) {
-      on.reads.answer("JigPull", () => pullAnswer({ ...shown.more }));
-      await on.reads.refresher.refresh(PULL);
-      await on.read(shown);
-      await look(never);
-    },
-    isTaken: () => on.store().isTakenOver(PULL_WORK),
-  });
-}
 
 let statusSeq = 0;
 
@@ -321,15 +255,6 @@ test("a bot's healthy pull request waits for a person, and a red one gets rounds
   expect(on.rounds()).toEqual([]);
   await on.read({ head: "7".repeat(40), more: { ...BOT, ...merged } });
   expect(on.followups()).toEqual([PULL_WORK]);
-});
-
-test("a healthy pull request that a person merges gets no follow-up", async () => {
-  await using on = await openAdoption();
-  await on.sees({ more: BOT });
-  await on.read({ more: { ...BOT, ...merged } });
-  await on.look();
-  expect(on.isTaken()).toBe(false);
-  expect(on.followups()).toEqual([]);
 });
 
 test.each([

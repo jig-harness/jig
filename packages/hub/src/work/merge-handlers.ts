@@ -47,10 +47,30 @@ const withoutBlockers = ({
   ...item
 }: MergeControl): MergeControl => item;
 
+/** A page from before findings had a word of their own refuses that word. It
+ * says that the review threads are open, which asks for the same thing. */
+function withoutFindings({
+  openFindings: _findings,
+  unread,
+  ...item
+}: MergeControl): MergeControl {
+  const known = unread?.filter((fact) => fact !== "findings");
+  return {
+    ...item,
+    waitsFor: [
+      ...new Set(
+        item.waitsFor.map((wait) => (wait === "findings" ? "threads" : wait)),
+      ),
+    ],
+    ...(known?.length ? { unread: known } : {}),
+  };
+}
+
 function forPage(request: HubRequest, items: readonly MergeControl[]) {
   return items.map((item) => {
     const reasoned = request.mergeWaitReason ? item : withoutReason(item);
-    return request.mergeBlockers ? reasoned : withoutBlockers(reasoned);
+    const named = request.mergeFindings ? reasoned : withoutFindings(reasoned);
+    return request.mergeBlockers ? named : withoutBlockers(named);
   });
 }
 

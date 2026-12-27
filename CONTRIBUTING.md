@@ -158,8 +158,18 @@ Jig's own form of [M7's loop](modules/M7-pr-lifecycle-review/templates/PR-LIFECY
    run.
 4. The pull request may merge once a round after Ready has settled: every
    reviewer has reported on the current head, no thread or summary finding is
-   left unanswered, and the required checks are green. A person merges,
-   or the dispatcher on `main`'s release admits the head under
+   left unanswered, and the required checks are green. Read
+   [ADR-0003](docs/adr/ADR-0003-a-person-merges.md#decision) from `main` to
+   determine who merges. It requires an independent check of the current
+   head and allows the checker to merge after repairs limited to tests or
+   wording. A change that is or may be reserved waits for the maintainer's
+   own approval at that head before an agent may merge it. A maintainer
+   merges a pull request from outside the maintainers.
+   `/jig:drive-pr`, a pickup and the other passes
+   Jig starts never merge. `jig:hold` keeps the dispatcher off a pull
+   request and does not say who may merge it; one the maintainer wants left
+   open says so in words, and no agent merges it. The dispatcher on `main`'s
+   release merges only a head admitted under
    [ADR-0030](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).
 5. Maintainers: after the merge, run `/jig:followup <PR>`
    ([followup](plugin/skills/followup/README.md)), or let a scheduler
@@ -472,7 +482,8 @@ what it skips and why: the Markdown gates leave vendored material (`seeds/`),
 everything, vendored material and templates included, except test `fixtures/`
 and its own pattern file.
 
-`main`'s ruleset requires a pull request with the `gates` check green and
+`main`'s ruleset requires a pull request with the `gates` check green, the AI
+review finished and
 every review thread resolved, and forbids force-pushes and deleting the
 branch. It requires nothing more: no approving review and
 no up-to-date branch, which would cost a pull, a push and a full CI run on

@@ -3,8 +3,10 @@ import {
   type HostedRecoveryLog,
   type RecoveryCoordinatorPort,
   type RecoveryFailureCode,
+  type RecoveryFence,
   type RecoveryResult,
 } from "../recovery-log/port.ts";
+import { matchesFence } from "../recovery-log/integrity.ts";
 import type { HubStartupEvidence } from "../server/types.ts";
 import type { HubClock } from "../core/clock.ts";
 import type { PushTransitionKeys } from "../storage/push-seed.ts";
@@ -21,6 +23,7 @@ import { Refusal, checked, checkedAsync, primary } from "./failure.ts";
 import {
   connect,
   type Logger,
+  type Meet,
   type RecoveryConnection,
 } from "./recovery-connection.ts";
 
@@ -37,6 +40,8 @@ export interface RecoveryPorts {
   readonly onRehearsed?: NonNullable<HubRecoveryOptions["onRehearsed"]>;
   /** Runs after the rehearsal. What it refuses has changed nothing. */
   readonly beforeFence?: () => Promise<void>;
+  /** Told of the new fence once the log has confirmed it. */
+  readonly onFenced?: NonNullable<HubRecoveryOptions["onFenced"]>;
   /** The package that starts, for a handover that was prepared to it. */
   readonly hubDigest?: string;
   /** Inspects replayed decisions so Push keeps transition first positions. */
@@ -120,6 +125,7 @@ export async function recoverAuthority(
     onFailure,
     onRehearsed,
     beforeFence,
+    onFenced,
     hubDigest,
     pushTransitionKeys,
   }: RecoveryPorts,
@@ -173,6 +179,7 @@ export async function recoverAuthority(
     now: clock.wallMs,
     ...(hubDigest === undefined ? {} : { start: { hubDigest, cleanStop } }),
     ...(onFailure ? { onFailure } : {}),
+    ...(onFenced ? { onFenced } : {}),
     ...(pushTransitionKeys ? { pushTransitionKeys } : {}),
   };
   verified(
@@ -206,6 +213,81 @@ export async function recoverAuthority(
   } catch (error) {
     authority[Symbol.dispose]();
     throw error;
+  }
+}
+
+/** The files that a recovery log keeps on this machine. */
+export const logFiles = (source: RecoverySource): string[] =>
+  "logPath" in source
+    ? [source.logPath, ...(source.copyPath ? [source.copyPath] : [])]
+    : [];
+
+/** Ends a start that was only tried. */
+class Proven extends Error {}
+
+/** What a start gives its recovery to check and record. */
+export type RecoveryChecks = Pick<
+  RecoveryPorts,
+  "hubDigest" | "pushTransitionKeys"
+>;
+
+/** Prove, for a Hub that paused under `fence`, that the recovery of its next
+ * start would succeed: room for its first writes, and the same checks in the
+ * same order, up to where it would first change something. Another start that
+ * moved the fence before or during this is refused, because ours would take the
+ * Hub away from it. */
+export async function proveRecovery(
+  source: RecoverySource,
+  storage: ListenerStorageConfig,
+  clock: HubClock,
+  logger: Logger,
+  fence: RecoveryFence,
+  checks: RecoveryChecks,
+): Promise<void> {
+  await using connection = connect(source, logger);
+  const { log, logPath } = connection;
+  try {
+    await using coordinator = connection.openCoordinator();
+    const requireOurFence = async () => {
+      const current = verified(
+        await coordinator.readCoordinator(fence.instanceId),
+      );
+      if (!matchesFence(current, fence))
+        throw new Refusal(
+          "recovery-unsafe",
+          undefined,
+          "another start took over",
+        );
+    };
+    await requireOurFence();
+    // First, because a rehearsal copies the database and names no full disk.
+    if (!("logPath" in source))
+      // The row of the run that serves, which stays as it is.
+      verified(await log.recordRun(fence, null));
+    await databaseOf(storage).requireRoom(logFiles(source));
+    try {
+      await recoverAuthority(
+        {
+          log,
+          coordinator,
+          onFailure: failures(logger),
+          ...(logPath === undefined ? {} : { logPath }),
+          ...checks,
+          // The room and the rehearsal can take long enough for another start.
+          async beforeFence() {
+            await requireOurFence();
+            throw new Proven();
+          },
+        },
+        storage,
+        clock,
+        "reconcile",
+      );
+    } catch (error) {
+      if (!(error instanceof Proven)) throw error;
+    }
+  } catch (error) {
+    throw explained(error, connection);
   }
 }
 
@@ -278,10 +360,16 @@ export async function connectRecovery(
   reason: Reason = "reconcile",
   checks: Pick<
     RecoveryPorts,
-    "onRehearsed" | "beforeFence" | "hubDigest" | "pushTransitionKeys"
+    | "onRehearsed"
+    | "beforeFence"
+    | "onFenced"
+    | "hubDigest"
+    | "pushTransitionKeys"
   > = {},
+  meet?: Meet,
 ) {
-  const connection = connect(source, logger);
+  const connection = connect(source, logger, meet);
+  const report = failures(logger);
   const { log, logPath } = connection;
   try {
     await using coordinator = connection.openCoordinator();
@@ -289,7 +377,10 @@ export async function connectRecovery(
       {
         log,
         coordinator,
-        onFailure: failures(logger),
+        onFailure(error, context) {
+          meet?.(error);
+          report(error, context);
+        },
         ...(logPath === undefined ? {} : { logPath }),
         ...checks,
       },

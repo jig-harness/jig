@@ -10,7 +10,7 @@ import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
 import { editedIssueAdmits, startWithdrawn } from "./edited-issue.ts";
 import { grantContinues } from "./enrollment-records.ts";
-import { isTrackerWrite } from "./followup.ts";
+import { followupRuns, isTrackerWrite } from "./followup.ts";
 import {
   checkDutyLease,
   type OwnerDuty,
@@ -127,7 +127,8 @@ export function readyAttempt(
   );
   const finished = publishesChange(target) && attempt.proposal !== null;
   const evidence = finished ? resultEvidence(strict) : strict;
-  if (evidence !== "current")
+  const runs = followupRuns(db, workId, number, nowMs, isLaunchTarget(target));
+  if (!runs || evidence !== "current")
     return conflict(
       evidence === "unread" ? "evidence-unread" : "stale-evidence",
     );

@@ -6,6 +6,7 @@ import type {
   ViewerInboxItem,
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
+import { mayOperate } from "./hub-actions.ts";
 import type { LiveState } from "./live-viewer.ts";
 
 export type Option = ViewerDecision["framing"]["call"]["options"][number];
@@ -42,11 +43,9 @@ export function hubDecision(
 }
 
 /** Whoever may operate the repository's work, as a person. */
-export function mayAnswer({ authority }: LiveState): boolean {
+export function mayAnswer(state: LiveState, repoId: string): boolean {
   return (
-    authority?.principalKind === "human" &&
-    authority.capabilities.includes("work.operate") &&
-    authority.capabilities.includes("work.read")
+    state.authority?.principalKind === "human" && mayOperate(state, repoId)
   );
 }
 
@@ -54,8 +53,10 @@ export function mayAnswer({ authority }: LiveState): boolean {
 export const showsNow = ({ phase, current, kept }: LiveState): boolean =>
   phase === "live" && current && !kept;
 
-/** What the asked work is called: the key of its issue. */
-export function issueOf({ destination }: ViewerDecision): string | undefined {
+/** What the asked work is called: the key of its issue, or the pull request
+ * whose follow-up asks. */
+export function workOf({ destination }: ViewerDecision): string | undefined {
+  if (destination.kind === "pull") return `PR #${destination.prNumber}`;
   if (destination.kind !== "issue") return undefined;
   const { issueKey } = destination.issueRef;
   return /^\d+$/.test(issueKey) ? `#${issueKey}` : issueKey;
@@ -77,7 +78,7 @@ export function consequences(
   item: ViewerInboxItem,
   row: ViewerRowUpdate | undefined,
 ): string[] {
-  const work = (item.decision && issueOf(item.decision)) ?? "this work";
+  const work = (item.decision && workOf(item.decision)) ?? "this work";
   const others = (row?.holds ?? []).some(
     ({ holdId }) => holdId !== item.occurrenceId,
   );
@@ -105,7 +106,13 @@ export const stillHeld = (
 const settled = new Set(["closed", "merged"]);
 
 /** Why an open card's question no longer waits, as far as the Hub tells. */
-export function endedText(row: ViewerRowUpdate | undefined): string {
+export function endedText(
+  { decision }: ViewerInboxItem,
+  row: ViewerRowUpdate | undefined,
+): string {
+  // A follow-up asks about a merge, which nothing that happens later changes.
+  if (decision?.destination.kind === "pull")
+    return "This question no longer waits for an answer. It was answered elsewhere, someone released its hold, or it left your view. No answer from this page was recorded.";
   const why =
     row && !settled.has(row.state)
       ? "It was answered elsewhere, its issue changed, or someone released its hold."

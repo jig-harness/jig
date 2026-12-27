@@ -79,6 +79,56 @@ const facts = (more: Partial<PullReadinessFacts> = {}): PullReadinessFacts => ({
   ...more,
 });
 
+const WITNESS: NonNullable<PullReadinessFacts["policy"]>["reviewWitness"] = {
+  mode: "sticky",
+  logins: ["reviewer"],
+  requireBot: true,
+  stickyMarker: "<!-- ai-code-review",
+  shaMarker: "ai-reviewed-sha",
+};
+const HIGH = { severity: "high", path: "src/a.ts", line: "12" } as const;
+const reviewed = (
+  reviewFindings?: PullReadinessFacts["reviewFindings"],
+): Partial<PullReadinessFacts> => ({
+  policy: { ...POLICY, reviewerApp: "reviewer", reviewWitness: WITNESS },
+  reviewedHead: true,
+  ...(reviewFindings === undefined ? {} : { reviewFindings }),
+});
+
+test("a finding of the reviewer's summary keeps the pull request from ready", () => {
+  const judge = (given: Partial<PullReadinessFacts>) =>
+    judgePull(pull(), facts(given), true);
+  expect(judge(reviewed([]))).toMatchObject({ reasons: [] });
+  expect(
+    judge(reviewed([HIGH, HIGH, { ...HIGH, severity: "blocker", line: null }])),
+  ).toMatchObject({
+    reasons: ["findings"],
+    openFindings: ["high at src/a.ts:12", "blocker at src/a.ts"],
+  });
+  const many = Array.from({ length: 50 }, (_, line) => ({
+    ...HIGH,
+    line: String(line),
+    path: "x".repeat(400),
+  }));
+  const names = judge(reviewed(many)).openFindings ?? [];
+  expect(names.every((name) => name.length <= 256)).toBe(true);
+  expect(names.length).toBeGreaterThan(0);
+  expect(names.length).toBeLessThanOrEqual(20);
+});
+
+test("a summary that nobody read or that cannot be read is never ready", () => {
+  for (const summary of [null, undefined])
+    expect(judgePull(pull(), facts(reviewed(summary)), true)).toMatchObject({
+      reasons: ["evidence"],
+      unread: ["findings"],
+    });
+  // Without a review of this head the merge waits for the review.
+  expect(
+    judgePull(pull(), facts({ ...reviewed(), reviewedHead: false }), true)
+      .reasons,
+  ).toEqual(["review"]);
+});
+
 test("a ready pull request has nothing failing and nothing unread", () => {
   const judgment = judgePull(pull(), facts(), true);
   expect(judgment.reasons).toEqual([]);
@@ -282,4 +332,52 @@ test("a page from before the names refuses a reply that has them", async () => {
   const [unread] = (await show(hub, older)).items;
   expect(unread?.waitsFor).toContain("evidence");
   expect(unread).not.toHaveProperty("unread");
+});
+
+test("a page that knows findings gets their names, an older one hears of threads", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers } = await configuredPublisher(scratch, hub);
+  const paths = ["src/widget.ts"];
+  const summarized = (findings: PullReadinessFacts["reviewFindings"]) => ({
+    ...reviewed(findings),
+    policy: {
+      ...POLICY,
+      requiredChecks: [],
+      reviewWitness: WITNESS,
+      dashboardMerge: {
+        whenReady: true,
+        checkRequired: false,
+        protectedGlobs: [],
+      },
+    },
+  });
+  await keep(hub, scratch.clock.now(), {
+    paths,
+    readiness: summarized([HIGH]),
+  });
+  const control = await firstControl(hub, headers);
+  expect(control).toMatchObject({
+    waitsFor: ["findings"],
+    openFindings: ["high at src/a.ts:12"],
+    button: "none",
+  });
+  const old = { ...headers, "x-jig-merge-blockers": "1" };
+  const older = await firstControl(hub, old);
+  expect(older.waitsFor).toEqual(["threads"]);
+  expect(older).not.toHaveProperty("openFindings");
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), {
+    paths,
+    missingChecks: true,
+    readiness: summarized(null),
+  });
+  expect((await firstControl(hub, headers)).unread).toEqual([
+    "checks",
+    "findings",
+  ]);
+  expect((await firstControl(hub, old)).unread).toEqual(["checks"]);
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), { paths, readiness: summarized(null) });
+  expect(await firstControl(hub, old)).not.toHaveProperty("unread");
 });

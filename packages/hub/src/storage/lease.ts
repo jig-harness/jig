@@ -1,3 +1,4 @@
+import type { GatheredMutation } from "./gathered-decisions.ts";
 import { sql } from "drizzle-orm/sql";
 import { recordAttemptContact } from "./attempt-contact.ts";
 import {
@@ -13,14 +14,10 @@ import {
 } from "./connection.ts";
 import { roundHeld, roundOfAttempt, roundRuns } from "./drive-rounds.ts";
 import { grantContinues } from "./enrollment-records.ts";
-import { followupOfAttempt, issueControls } from "./followup.ts";
+import { followupControls, followupOfAttempt } from "./followup.ts";
 import { recordFollowupWait } from "./followup-waits.ts";
 import { giveBackInterruptedTry, LAPSED, writeUnderWay } from "./lapse.ts";
-import {
-  pullRepositoryId,
-  recordSourceIneligible,
-  repoHoldLabels,
-} from "./repo-hold-labels.ts";
+import { recordSourceIneligible } from "./repo-hold-labels.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type CheckedHost, decidedNow, quarantined } from "./records.ts";
 import {
@@ -147,14 +144,7 @@ function leaseControls(
   const followup = followupOfAttempt(tx, workId, attempt);
   return [
     ...blockingControls(tx, workId, lease.target, nowMs),
-    ...(followup
-      ? issueControls(
-          tx,
-          followup,
-          nowMs,
-          repoHoldLabels(tx, pullRepositoryId(workId)),
-        )
-      : []),
+    ...(followup ? followupControls(tx, workId, followup, nowMs) : []),
   ];
 }
 
@@ -399,12 +389,17 @@ function checkLease({ leaseId, workId, attempt }: HeldLease) {
   safeInteger(attempt, "leased attempt", 1);
 }
 
-export function leaseOperations(mutate: RecoveryMutation, now: () => number) {
+export function leaseOperations(
+  mutate: RecoveryMutation,
+  now: () => number,
+  /** Renewals that wait for the writer together are one decision. */
+  gathered: GatheredMutation,
+) {
   return {
     /** Extend each lease that may go on. One that may not never affects another. */
     renewLeases(request: LeaseRenewal) {
       request.leases.forEach(checkLease);
-      return mutate("work", ["directory"], (tx) => {
+      return gathered("work", ["directory"], (tx) => {
         const input = decidedNow(request, now);
         const value = input.leases.map((held) => renewed(tx, input, held));
         const extended = value.some(

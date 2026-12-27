@@ -12,8 +12,11 @@ import {
   isReviewerLogin,
   stickyMarker,
 } from "../../../../../../plugin/shared/drive/overlay.ts";
-import { parseBodyFindings } from "./backlog.ts";
-import { fingerprintOf } from "./finding-fingerprint.ts";
+import { parseBodyFindings } from "../../../../../../plugin/shared/review-summary/backlog.ts";
+import {
+  fingerprintOf,
+  MARKER_SAFE_FINGERPRINT,
+} from "../../../../../../plugin/shared/review-summary/finding-fingerprint.ts";
 import {
   parseReviewRound,
   reviewerStickyBody,
@@ -23,7 +26,6 @@ import {
   findExactAnswers,
   findExactMarkers,
 } from "./summary-addressed.ts";
-import { MARKER_SAFE_FINGERPRINT } from "./summary-answer.ts";
 
 interface AddressProbeStickyMetadata {
   reviewedSha?: string;

@@ -32,6 +32,7 @@ export type SourceEventFamily =
   | "reviewer-health"
   | "pull-settlement"
   | "pull-takeover"
+  | "merge-author-policy"
   | "owner-priorities"
   | "inbox-message"
   | "link"

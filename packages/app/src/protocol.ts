@@ -61,6 +61,7 @@ import {
 } from "@jig/protocol/work-rounds";
 import {
   WRITE_ROUTES,
+  WRITE_TEXT_HEADER,
   type WriteCheckReply,
   type WriteCheckRequest,
   type WriteSettleReply,
@@ -169,6 +170,7 @@ export type ViewerAnswer<N extends ViewerSessionRoute> = Exclude<
   { kind: "error" }
 >["payload"];
 
+import { type HubPause, pauseOf } from "./pause-words.ts";
 import { readPosition, type ReadPosition } from "./view-position.ts";
 
 type Route =
@@ -242,7 +244,7 @@ const limits: Record<
   "work.publication.decide": [5_000, 16_384],
   "work.answer": [5_000, 16_384],
   // The Hub asks GitHub before it answers either of these.
-  "write.check": [15_000, 16_384],
+  "write.check": [15_000, 32_768],
   "write.settle": [15_000, 16_384],
   "work.dispatch": [10_000, 16_384],
   "host.capacity": [2_000, 1_048_576],
@@ -274,17 +276,21 @@ export class ViewerError extends Error {
   readonly code: string;
   readonly traceId: string | undefined;
   readonly retryMs: number | undefined;
+  /** What the Hub says of its pause. */
+  readonly pause: HubPause | undefined;
 
   constructor(
     code: string,
     traceId?: string,
     retryMs?: number,
     cause?: unknown,
+    pause?: HubPause,
   ) {
     super(code, { cause });
     this.code = code;
     this.traceId = traceId;
     this.retryMs = retryMs;
+    this.pause = pause;
   }
 }
 
@@ -389,6 +395,8 @@ function refusalOf(answer: ErrorEnvelope, unauthorized: boolean): ViewerError {
       : payload.code,
     meta?.traceId ?? payload.traceId,
     payload.retryMs ?? meta?.retryMs ?? undefined,
+    undefined,
+    pauseOf(payload),
   );
 }
 
@@ -496,9 +504,10 @@ export class ViewerProtocol {
   }
 
   #requestProfile(kind: Route): Record<string, string> {
-    return kind === "viewer.hello" ||
-      (this.#activeWork &&
-        (kind === "viewer.snapshot" || kind === "viewer.changes"))
+    if (kind === "viewer.hello")
+      return { [ACTIVE_WORK_HEADER]: "1", "x-jig-operate-repositories": "1" };
+    return this.#activeWork &&
+      (kind === "viewer.snapshot" || kind === "viewer.changes")
       ? { [ACTIVE_WORK_HEADER]: "1" }
       : {};
   }
@@ -575,11 +584,12 @@ export class ViewerProtocol {
       [FOLLOWUP_WRITES_HEADER]: "1",
       [PULL_STANDING_HEADER]: "1",
       "x-jig-merge-wait-reason": "1",
-      "x-jig-merge-blockers": "1",
+      "x-jig-merge-blockers": "2",
       [ROUND_READS_HEADER]: "1",
       [CYCLE_MEDIAN_HEADER]: "1",
       [OPEN_COMMENTS_HEADER]: "1",
       "x-jig-partial-machine-metrics": "1",
+      [WRITE_TEXT_HEADER]: "1",
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });

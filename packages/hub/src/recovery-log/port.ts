@@ -111,6 +111,9 @@ export interface RecoveryPurgeMarker {
 
 /** Serving and erasure in the same independent failure domain as the log. */
 export interface HostedRecoveryLog extends RecoveryLogPort {
+  /** Whether this handle refuses every call from now on, as one to a file does
+   * after a write of its own failed. */
+  isStopped(): boolean;
   /** Reads and hashes every payload once, in the order in which they are
    * stored, for the `readTail` calls of one pass over all partitions. It
    * reports no damage: the entry's `readTail` finds and names it. Undefined
@@ -127,10 +130,13 @@ export interface HostedRecoveryLog extends RecoveryLogPort {
     expected: RecoveryFence,
     partition: string,
   ): Promise<RecoveryResult<void>>;
-  /** Runs a synchronous boundary while the anchor prevents a fence advance. */
+  /** Runs a synchronous boundary while the anchor prevents a fence advance.
+   * With `check`, nothing leaves the boundary, so a log whose write waits for
+   * the disk may answer from the fence it reads beside that write. */
   withCurrentFence<T>(
     expected: RecoveryFence,
     emit: () => T,
+    purpose?: "check",
   ): Promise<RecoveryResult<T>>;
   readEvidence(
     expected: RecoveryFence,

@@ -42,6 +42,10 @@ export type NoHost =
 export const NO_ALLOWED_RUNNER =
   "No runner allowed by dispatch.allowed_providers serves this work.";
 
+/** Why pull request work waits that no connected host can take as it is. */
+export const HOSTS_OUTDATED =
+  "Every machine that serves this repository needs an update before it can take this.";
+
 export const noTestPostgres = (major: number) =>
   `No eligible host provides PostgreSQL ${major} for this pickup.`;
 
@@ -173,7 +177,7 @@ export function hostChoice(storage: Storage, nowMs: number) {
     const ready = connected.filter(
       ({ hostId, grantRevision }) =>
         (!takenOver || storage.takesOverPulls(hostId, grantRevision)) &&
-        (!answers || storage.carriesQuestions(hostId)),
+        (!answers || storage.carriesQuestions(hostId, workId)),
     );
     if (!ready.length) return { why: "hosts-outdated" };
     const capability = capableHosts(
@@ -298,6 +302,35 @@ export async function choosePickupHost(
 
 export type HostChoices = ReturnType<typeof hostChoice>;
 
+/** The host that the work would go to now, and why none could take it. With
+ * `retries`, those that a person asked for go first. */
+export function hostFor(
+  {
+    storage,
+    clock,
+  }: {
+    readonly storage: Storage;
+    readonly clock: { readonly wallMs: () => number };
+  },
+  needs: HostNeeds,
+  retries?: RetryTurns,
+): HostChoice & { readonly lifetimeMs: number } {
+  const choices = hostChoice(storage, clock.wallMs());
+  retries?.ahead(needs.workId).forEach(choices.keepSlot);
+  const lifetimeMs = choices.lifetime(needs.repo);
+  const chosen = choices.pick(
+    needs.repo,
+    needs.prefer,
+    needs.workId,
+    needs.takenOver,
+    needs.stage,
+    needs.allowedProviders,
+    needs.testPostgres,
+    needs.avoid,
+  );
+  return { ...chosen, lifetimeMs };
+}
+
 /** Choose a host for one offer and record the offer, in one turn, so that no
  * other offer takes the slot in between. With `retries`, those that a person
  * asked for go first. Reports why no host could take it or whether the offer
@@ -321,20 +354,9 @@ export const offerToHost = (
 ): Promise<boolean | NoHost | DeclineReason> =>
   inTurn(async () => {
     if (retries?.defers(needs)) return "hosts-busy";
-    const choices = hostChoice(storage, clock.wallMs());
-    retries?.ahead(needs.workId).forEach(choices.keepSlot);
-    const chosen = choices.pick(
-      needs.repo,
-      needs.prefer,
-      needs.workId,
-      needs.takenOver,
-      needs.stage,
-      needs.allowedProviders,
-      needs.testPostgres,
-      needs.avoid,
-    );
+    const chosen = hostFor({ storage, clock }, needs, retries);
     const result = chosen.host
-      ? (await offer(chosen.host, choices.lifetime(needs.repo))).ok
+      ? (await offer(chosen.host, chosen.lifetimeMs)).ok
       : chosen.why;
     retries?.tried(needs, result);
     return result;

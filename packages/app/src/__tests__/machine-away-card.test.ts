@@ -1,6 +1,7 @@
 // Scope: the Inbox card of a machine that stays away with a result it has not
-// published: what it asks, which machine it names and to whom, and that it
-// offers no press of its own.
+// published, or with a write of unknown outcome that no stop settles:
+// what it asks, which machine it names and to whom, and that it offers no press
+// of its own.
 import { expect, test } from "bun:test";
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
 import { InboxView } from "../inbox-view.ts";
@@ -43,7 +44,7 @@ const spent: ViewerInboxItem = {
   createdAtMs: NOW - 5 * HOUR,
 };
 
-async function open(fleetScope: "all" | "none") {
+async function open(fleetScope: "all" | "none", card = away) {
   const fixture = await writesFixture();
   const { hostId: _, ...unnamed } = row;
   const sees = fleetScope === "all";
@@ -55,11 +56,11 @@ async function open(fleetScope: "all" | "none") {
     view: {
       ...seen,
       health: { ...seen.health, ...(sees ? { hosts: [shared] } : {}) },
-      inbox: new Map([spent, away].map((item) => [item.inboxId, item])),
+      inbox: new Map([spent, card].map((item) => [item.inboxId, item])),
     },
   });
   const view = new InboxView(fixture.state, fixture.writes);
-  view.update(fixture.state, away.inboxId);
+  view.update(fixture.state, card.inboxId);
   return view;
 }
 
@@ -92,4 +93,24 @@ test("the card names the machine only to a viewer who may see it", async () => {
   expect(unseen.detail.textContent).not.toContain(shared.displayName);
   seen.dispose();
   unseen.dispose();
+});
+
+test("a write of unknown outcome has words of its own, which do not advise a stop", async () => {
+  const view = await open("all", {
+    ...away,
+    summary:
+      "Machine away with a write of unknown outcome: #22 · Export report",
+  });
+  const text = view.detail.textContent ?? "";
+  expect(text).toContain("#22 / Machine away");
+  expect(text).toContain("could not confirm whether a write of this machine");
+  expect(text).toContain("revoke the machine");
+  expect(text).toContain("Stop does not settle the write");
+  expect(text).not.toContain("finished work that it has not published");
+  // The card stays after a stop, also of work that has no pull request yet.
+  expect(text).toContain("Jig starts nothing more for this work");
+  expect(text).not.toContain("opened the pull request");
+  expect(text).not.toContain("choose Stop");
+  expect(view.detail.querySelectorAll("button")).toHaveLength(0);
+  view.dispose();
 });

@@ -1,7 +1,8 @@
-import { Database } from "bun:sqlite";
+import { Database, SQLiteError } from "bun:sqlite";
 import {
   closeSync,
   constants,
+  existsSync,
   fsyncSync,
   openSync,
   readFileSync,
@@ -12,6 +13,7 @@ import {
 import { observeLoopPass } from "../adapters/loop-stalls.ts";
 import type { RecordedRun } from "../recovery-log/port.ts";
 import { readAlone, unreadable } from "./alone.ts";
+import { overwriteFlushed, walFlusher, walPath } from "./disk-flush.ts";
 import { HubStorageError, LOCK_WAIT_MS } from "./connection.ts";
 import { migrateHub } from "./schema.ts";
 import { BACKUP_APPLICATION_ID, HUB_APPLICATION_ID } from "./version.ts";
@@ -132,7 +134,7 @@ export function inspectDatabase(
 
 /** The count beside the database. A file that cannot be read proves nothing,
  * just as a missing one. */
-function readRun(databasePath: string): Progress | undefined {
+export function readRun(databasePath: string): Progress | undefined {
   const text = attempt(() => readFileSync(runFile(databasePath), "utf8"));
   if ("error" in text) return undefined;
   const [, fence, commits] = /^(\d+) (\d+) *\n$/.exec(text.value) ?? [];
@@ -160,7 +162,14 @@ export function isLastRun(
   if (fence < last) return false;
   if (!recorded) return true;
   if (recorded.stoppedCommits !== null)
-    return commits === recorded.stoppedCommits;
+    // A power cut during a stop can keep its number in the log and lose the
+    // empty commit it counts. The file has that number only after the commit.
+    return (
+      commits === recorded.stoppedCommits ||
+      (commits === recorded.stoppedCommits - 1 &&
+        before?.fence === fence &&
+        before.commits === commits)
+    );
   // A Hub that still serves may commit between these reads.
   const after = readRun(databasePath);
   return (
@@ -183,6 +192,46 @@ export const sameDatabase = (
     );
     return main && !foreignLog ? progress : undefined;
   });
+
+/** SQLITE_READONLY_ROLLBACK: a transaction that a kill or a power failure cut
+ * off stands beside the file, and only a writer can undo it. */
+const cutOff = (error: unknown) =>
+  error instanceof SQLiteError && error.errno === 776;
+
+/** Whether a transaction was cut off in a database that no Hub ever served
+ * from, as far as the files here can tell. Only provisioning and the first
+ * start use such transactions: a Hub that serves keeps a write-ahead log and
+ * the count of its commits. Whatever speaks for a used database, or for a copy
+ * of one put beside an old journal, says no. This changes nothing. */
+export function isCutOffUnused(databasePath: string): boolean {
+  const whole = attempt(() => {
+    using db = openToRead(databasePath);
+    return db.query("SELECT 1 FROM main.sqlite_schema").get();
+  });
+  if (!("error" in whole) || !cutOff(whole.error)) return false;
+  if (
+    existsSync(runFile(databasePath)) ||
+    (statSync(`${databasePath}-wal`, { throwIfNoEntry: false })?.size ?? 0) > 0
+  )
+    return false;
+  const used = attempt(() =>
+    readAlone(databasePath, (db) => {
+      const id = Number(db.query("PRAGMA application_id").values()[0]?.[0]);
+      if (id === BACKUP_APPLICATION_ID) return true;
+      if (readOrigin(db).progress.fence > 0) return true;
+      const heads = db
+        .query("SELECT 1 FROM main.sqlite_schema WHERE name='partition_head'")
+        .get();
+      return Boolean(
+        heads &&
+          db.query("SELECT 1 FROM partition_head WHERE applied_seq>0").get(),
+      );
+    }),
+  );
+  // Pages that do not fit each other yet are what provisioning leaves. Any
+  // other error, such as one of the disk, proves nothing.
+  return "error" in used ? unreadable(used.error) : !used.value;
+}
 
 /** Make the main file of a copy a database of its own. The caller holds a new
  * recovery epoch, so a stop after this still leaves a copy to restore. A
@@ -211,18 +260,21 @@ export function writeApplicationId(databasePath: string, id: number) {
   }
 }
 
-export function writeRun(databasePath: string, { fence, commits }: Progress) {
+// The fixed width leaves no moment with a partial file when it is overwritten.
+const runText = ({ fence, commits }: Progress) =>
+  `${`${fence} ${commits}`.padEnd(40)}\n`;
+
+export function writeRun(databasePath: string, progress: Progress) {
   // A new run replaces whatever an earlier one, or another program, left.
-  if (commits === 0)
+  if (progress.commits === 0)
     rmSync(runFile(databasePath), { recursive: true, force: true });
-  // Overwrite in place: the fixed width leaves no moment with a partial file.
   const file = openSync(
     runFile(databasePath),
     constants.O_RDWR | constants.O_CREAT,
     0o600,
   );
   try {
-    writeSync(file, `${`${fence} ${commits}`.padEnd(40)}\n`, 0);
+    writeSync(file, runText(progress), 0);
     fsyncSync(file);
   } finally {
     closeSync(file);
@@ -246,6 +298,8 @@ export function runCommits(
   let commits = -1;
   let known = stamp(databasePath);
   let folded = readOrigin(sqlite).folded;
+  const wal = walFlusher(databasePath);
+  const logPath = walPath(databasePath);
   if (main && behind(folded, main)) folded = main;
   sqlite.run("PRAGMA wal_autocheckpoint=0");
 
@@ -264,42 +318,77 @@ export function runCommits(
   /** Whether no other program has changed the main file. */
   const unchanged = () => known !== undefined && stamp(databasePath) === known;
   const isLogFull = () =>
-    (statSync(`${databasePath}-wal`, { throwIfNoEntry: false })?.size ?? 0) >
-    logLimitBytes;
+    (statSync(logPath, { throwIfNoEntry: false })?.size ?? 0) > logLimitBytes;
+
+  /** Fold a full log. One that cannot be folded now stays for the next commit
+   * or reader, and one beside a replaced file stays for good. */
+  function foldFull(progress: Progress) {
+    if (!isLogFull() || !unchanged()) return;
+    try {
+      fold(progress);
+    } catch {
+      // Every commit stands in the log.
+    } finally {
+      known = stamp(databasePath);
+    }
+  }
+
+  /** Commit the open transaction with its number in this run. */
+  function commitCounted() {
+    // The copy can arrive while a decision waits for the independent log.
+    if (!unchanged())
+      throw new HubStorageError(
+        "invalid-database",
+        "The Hub database file was replaced",
+      );
+    const next = { fence, commits: commits + 1 };
+    sqlite.run(
+      `INSERT INTO database_origin VALUES (1,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET
+        fence=excluded.fence,commits=excluded.commits,
+        folded_fence=excluded.folded_fence,folded_commits=excluded.folded_commits`,
+      [next.fence, next.commits, folded.fence, folded.commits],
+    );
+    observeLoopPass("storage.local-flush", () => sqlite.run("COMMIT"));
+    commits = next.commits;
+    return next;
+  }
 
   return {
     unchanged,
     isLogFull,
-    /** Fold a full log between two commits. One that cannot be folded now
-     * stays for the next commit or reader. */
-    foldFullLog() {
-      if (commits < 0 || !isLogFull() || !unchanged()) return;
+    /** From here on only `commitServing` commits, and it flushes by itself. */
+    serve: () => void sqlite.run("PRAGMA synchronous=NORMAL"),
+    close: wal.close,
+    /** Commit while the Hub serves. Readers see the commit when `committed`
+     * runs, in the caller's turn. The promise keeps the order of the flushes,
+     * the database and then the run file, and whoever asked for the decision
+     * hears of it only after both. The caller starts no other commit before.
+     * The commit that ends a run leaves a full log to the next start. */
+    async commitServing(committed?: (commits: number) => void, ends = false) {
+      const next = observeLoopPass("storage.local-commit", commitCounted);
+      committed?.(next.commits);
+      await wal.flush("storage.local-flush");
       try {
-        fold({ fence, commits });
+        await overwriteFlushed(
+          runFile(databasePath),
+          runText(next),
+          "storage.run-file-flush",
+        );
       } catch {
-        // Every commit stands in the log.
-      } finally {
-        known = stamp(databasePath);
+        // The commit stands, and at worst the start after a crash asks for a
+        // restore.
       }
+      if (!ends) foldFull(next);
+      return next.commits;
     },
-    /** Commit the open transaction and return its number in this run. */
+    /** Fold a full log between two commits. */
+    foldFullLog() {
+      if (commits >= 0) foldFull({ fence, commits });
+    },
+    /** Commit before the Hub serves, and wait for the disk on this thread. */
     commit() {
       return observeLoopPass("storage.local-commit", () => {
-        // The copy can arrive while a decision waits for the independent log.
-        if (!unchanged())
-          throw new HubStorageError(
-            "invalid-database",
-            "The Hub database file was replaced",
-          );
-        const next = { fence, commits: commits + 1 };
-        sqlite.run(
-          `INSERT INTO database_origin VALUES (1,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET
-            fence=excluded.fence,commits=excluded.commits,
-            folded_fence=excluded.folded_fence,folded_commits=excluded.folded_commits`,
-          [next.fence, next.commits, folded.fence, folded.commits],
-        );
-        observeLoopPass("storage.local-flush", () => sqlite.run("COMMIT"));
-        commits = next.commits;
+        const next = commitCounted();
         try {
           // The run file's fsync is a second flush, apart from the COMMIT.
           observeLoopPass("storage.run-file-flush", () =>

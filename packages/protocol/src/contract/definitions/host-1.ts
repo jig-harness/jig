@@ -743,6 +743,7 @@ export const hostPart1 = {
           takenOverPulls: Type.Optional(Type.Literal(true)),
           followupPickupLabel: Type.Optional(Type.Literal(true)),
           questions: Type.Optional(Type.Literal(true)),
+          followupQuestions: Type.Optional(Type.Literal(true)),
           ackedStreamSeq: Type.Optional(
             Type.Ref("common.schema.json#/$defs/nonNegSeq"),
           ),

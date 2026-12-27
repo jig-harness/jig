@@ -3,15 +3,18 @@
 // its own gh. A worker sees them only in the attempt's snapshot, as data that
 // other people wrote.
 import type { WorldReadReply } from "@jig/protocol/contract";
+import { githubAuthorTrust } from "@jig/protocol/author-trust";
 import {
   DEFAULT_HOLD_LABELS,
   matchedHoldLabel,
 } from "@jig/protocol/hold-labels";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
+import { decodeUnfencedBacklog } from "../../../../plugin/shared/review-summary/backlog.ts";
+import { dropped } from "../../../../plugin/shared/dropped.ts";
 import { ghCall, type GhCallName, type GhCallValues } from "../gh-calls.ts";
 import type { HostConfig } from "./config.ts";
 import { hubUnreachable } from "./hub.ts";
-import { clip, CUT, IssueIneligible } from "./issue.ts";
+import { IssueIneligible, snapshotComment } from "./issue.ts";
 import { pause } from "./lease.ts";
 import { ProgramFailed, runGh, ToolFailed } from "./process.ts";
 import { logExcerpt, type JobLog } from "./round-log.ts";
@@ -45,6 +48,8 @@ export function roundOf({ actionKind, target }: Offer) {
 }
 
 const BODY_LIMIT = 8_192;
+/** The longest path that a checkout can hold. */
+const RAW_PATH_LIMIT = 4_096;
 /** The log of a whole job, and the texts of every thread of a round. */
 const MAX_BYTES = 64 << 20;
 const MAX_COMMENTS = 50;
@@ -65,13 +70,77 @@ function sampleJobs(jobs: readonly Json[]): readonly Json[] {
   ).filter((job) => job !== undefined);
 }
 
-function comment({ author, body, createdAt }: Json): Comment {
-  const written = typeof body === "string" ? body.trim() : "";
-  return {
-    author: clip(String(object(author).login ?? "ghost"), 128) || "ghost",
-    body: clip(written, BODY_LIMIT, CUT) || "(no text)",
-    createdAtMs: Temporal.Instant.from(String(createdAt)).epochMilliseconds,
-  };
+function comment(node: Json): Comment[] {
+  const { author, body, createdAt } = node;
+  return snapshotComment(
+    String(object(author).login ?? "") || "ghost",
+    typeof body === "string" ? body : "",
+    Temporal.Instant.from(String(createdAt)).epochMilliseconds,
+    githubAuthorTrust(node),
+  );
+}
+
+/** The severe findings that the reviewer recorded in a comment that no reader of
+ * the page sees, each as the record has it. The Hub counts them, so the worker
+ * needs their words. */
+function recordedFindings(body: string): readonly string[] {
+  try {
+    return decodeUnfencedBacklog(body)
+      .filter(({ severity }) => /^(?:blocker|high)$/i.test(severity))
+      .map(
+        ({ path, line, severity, comment: said }) =>
+          `${JSON.stringify({ path, line, severity, comment: said })}\n`,
+      );
+  } catch (error) {
+    dropped(error, "the text a reader sees is still the round's evidence");
+    return [];
+  }
+}
+
+/** A text in pieces that each fit one comment of the snapshot, with every line
+ * that fits one whole. GitHub's limit on a comment keeps them well below the
+ * most comments a thread may have. */
+function pieces(text: string): readonly string[] {
+  const parts: string[] = [];
+  let part = "";
+  const chunks = text
+    .split(/(?<=\n)/)
+    .flatMap((line) =>
+      line.trimEnd().length <= BODY_LIMIT
+        ? line
+        : (line.match(/[\s\S]{1,4000}/gu) ?? []),
+    );
+  for (const chunk of chunks) {
+    if (part && part.length + chunk.length > BODY_LIMIT) {
+      parts.push(part);
+      part = "";
+    }
+    part += chunk;
+  }
+  return [...parts, part];
+}
+
+/** The text that a reader of the page sees. A comment without an end hides
+ * all that follows it, up to the next one. */
+function withoutComments(text: string): string {
+  const [first = "", ...hidden] = text.split("<!--");
+  const seen = hidden.map((part) => {
+    const end = part.indexOf("-->");
+    return end === -1 ? "" : part.slice(end + 3);
+  });
+  return [first, ...seen].join("");
+}
+
+/** A summary whole, in as many comments as it needs, and nothing but its
+ * author's words. The hidden comments stay out, except the severe findings they
+ * record, which come first. */
+function summaryParts(node: Json): Comment[] {
+  const written = typeof node.body === "string" ? node.body : "";
+  const text = [
+    ...recordedFindings(written),
+    withoutComments(written).trim(),
+  ].join("");
+  return pieces(text).flatMap((body) => comment({ ...node, body }));
 }
 
 function pullLabelNames(raw: unknown): readonly string[] {
@@ -110,6 +179,13 @@ function checkGraphqlPull(pull: Json, holdLabels: readonly string[]) {
     throw new ToolFailed("The pull request has too many labels to check holds");
 }
 
+/** A path in another form than a snapshot's `path`, whole or not at all: a part
+ * of one would name another file. */
+const rawPathOf = (path: unknown): Pick<Thread, "rawPath"> =>
+  typeof path === "string" && path && path.length <= RAW_PATH_LIMIT
+    ? { rawPath: path.toWellFormed() }
+    : {};
+
 /** A thread as the hub counted it: a comment that came later is for the next
  * round. */
 function threadOf(
@@ -128,25 +204,22 @@ function threadOf(
     throw new ProgramFailed("A thread of the round is not on the pull request");
   checkGraphqlPull(pull, holdLabels);
   const { path, line, comments } = node;
-  const written = comments ? list(object(comments).nodes) : [node];
-  const kept = written
-    .slice(0, threadRevision)
-    .map(comment)
-    .slice(-MAX_COMMENTS);
+  const kept = comments
+    ? list(object(comments).nodes)
+        .slice(0, threadRevision)
+        .flatMap(comment)
+        .slice(-MAX_COMMENTS)
+    : summaryParts(node);
   const isPath = typeof path === "string" && PATH.test(path);
   return {
     threadId,
     threadRevision,
     ...(isPath ? { path } : {}),
+    ...(isPath ? {} : rawPathOf(path)),
+    ...(comments ? {} : { isSummary: true as const }),
     ...(typeof line === "number" ? { line } : {}),
     resolved: false,
-    comments:
-      typeof path === "string" && !isPath
-        ? kept.map((one) => ({
-            ...one,
-            body: clip(`[On the file ${path}]\n${one.body}`, BODY_LIMIT, CUT),
-          }))
-        : kept,
+    comments: kept,
   };
 }
 

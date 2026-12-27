@@ -17,6 +17,7 @@ import { writePrivate } from "../private-file.ts";
 import { accountWaits } from "./account-waits.ts";
 import type { HostPorts } from "./attempt.ts";
 import { type HostConfig, readHostConfig } from "./config.ts";
+import { readFailures } from "./failures.ts";
 import { hostHub } from "./hub.ts";
 import { keepReport, measureInstalled } from "./installed.ts";
 import { runHost } from "./loop.ts";
@@ -41,6 +42,7 @@ const COMMANDS = [
   "pause",
   "resume",
   "unit",
+  "failures",
   "report-limit",
   "clear-limit",
 ] as const;
@@ -70,6 +72,7 @@ type Effects = (
   | "refuses"
   | "over"
   | "linear"
+  | "ownIssues"
   | "mergeTick"
   | "mergePrivatePaths"
   | "publicationApproved"
@@ -219,6 +222,13 @@ function report(
   });
 }
 
+function printFailures(config: HostConfig) {
+  for (const failure of readFailures(config, clock.now(), (file) =>
+    console.error(`unreadable: ${file}`),
+  ))
+    console.log(JSON.stringify(failure));
+}
+
 function perform(
   command: Command,
   file: string,
@@ -228,6 +238,8 @@ function perform(
   switch (command) {
     case "report-limit":
       return report(config, reportOptions);
+    case "failures":
+      return printFailures(config);
     case "clear-limit":
       return clearLimit(config, reportOptions.runner);
     case "run":

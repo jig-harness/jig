@@ -84,7 +84,7 @@ record.
 | `call.options[].keep` | string[] | sometimes | What the option keeps as it is. |
 | `call.options[].rightWhen` | string | sometimes | When the option is the right one. |
 | `call.options[].obligation` | string | sometimes | What choosing the option obliges someone to do afterwards. |
-| `call.options[].next` | string | sometimes | For a decision a dispatched pickup pass framed, what the dispatcher does when a person chooses the option: `pass` starts another pass on the item, handed the option; `hold` holds the item, so no pass starts until a person releases the hold; `person` holds it the same way, for a person who takes the next step. An option that names none is `pass`; a reader that meets another value holds the item. |
+| `call.options[].next` | string | sometimes | For a decision that a dispatched pickup, or the follow-up of a merged pull request, framed: what the dispatcher or the hub does when a person chooses the option. `pass` starts another pass on the item, handed the option; `hold` holds the item, so no pass and no further follow-up starts until a person releases the hold; `person` holds it the same way, for a person who takes the next step. An option that names none is `pass`; a reader that meets another value holds the item. |
 | `call.options[].reversible` | boolean | sometimes | Whether what the option does can be undone. A card asks for a second step before it commits a pick of an option marked `false`. |
 | `call.recommended` | string | always | The id of the option the decision recommends: the option `approve` chooses. |
 | `call.why` | string | always | Why the decision recommends that option. |

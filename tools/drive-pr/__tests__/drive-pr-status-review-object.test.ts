@@ -10,8 +10,8 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { fingerprintOf } from "../../../packages/harness/src/skills/drive-pr/lib/finding-fingerprint.ts";
-import { parseCodeRabbitBody } from "../../../packages/harness/src/skills/drive-pr/lib/review-body.ts";
+import { fingerprintOf } from "../../../plugin/shared/review-summary/finding-fingerprint.ts";
+import { parseCodeRabbitBody } from "../../../plugin/shared/review-summary/coderabbit-body.ts";
 import {
   binDir,
   type CheckRunFixture,

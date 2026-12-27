@@ -4,14 +4,19 @@
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { attemptText } from "../../packages/hub/src/adapters/viewer/attempt-facts.ts";
-import { createInboxItems } from "../../packages/hub/src/adapters/viewer/inbox-items.ts";
-import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
 import { RESULT_AWAY_MS } from "../../packages/hub/src/storage/lapse.ts";
-import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
 import type {
   ViewerBatchReply,
   ViewerSnapshotReply,
 } from "../../packages/protocol/src/contract/entry.ts";
+import {
+  attemptOf,
+  cardsOf,
+  heldBy,
+  issueLine,
+  type Line,
+  pullLine,
+} from "./hub-away-fixture.ts";
 import { PATCH } from "./hub-effects-fixture.ts";
 import {
   enrollmentScratch,
@@ -19,9 +24,7 @@ import {
   type TestHub,
 } from "./hub-enrollment-fixture.ts";
 import { REPO_ID } from "./hub-intake-fixture.ts";
-import { claim, REPO, WORK_ID } from "./hub-offers-fixture.ts";
-import { openPickups } from "./hub-pickups-fixture.ts";
-import { merged, openTakeover, PULL_WORK } from "./hub-takeover-fixture.ts";
+import { REPO } from "./hub-offers-fixture.ts";
 import {
   askChanges,
   askSnapshot,
@@ -195,108 +198,6 @@ test("a write with an unknown outcome is asked about first, on its own card", as
   ]);
 });
 
-interface Lease {
-  readonly workId: string;
-  readonly attempt: number;
-  readonly leaseId: string;
-  readonly evidenceRevision: number;
-}
-
-async function issueLine() {
-  const on = await openPickups();
-  await on.change(12);
-  const offered = async () => {
-    await on.change(12);
-    await on.evaluate();
-    return on.feed.poll(null);
-  };
-  return {
-    ...on,
-    workId: WORK_ID,
-    async next(): Promise<Lease | undefined> {
-      const served = await offered();
-      const event = served.events.find(({ kind }) => kind === "work.offered");
-      if (event?.kind !== "work.offered") return undefined;
-      const claimed = await claim(on, { ...served, events: [event] }, LEASE);
-      assert(claimed.ok, JSON.stringify(claimed));
-      return {
-        workId: WORK_ID,
-        attempt: claimed.value.attempt,
-        leaseId: LEASE,
-        evidenceRevision: event.payload.evidenceRevision,
-      };
-    },
-  };
-}
-
-async function pullLine(kind: "offerRound" | "offerFollowup") {
-  const on = await openTakeover();
-  await on.takeOver();
-  const isRound = kind === "offerRound";
-  const shown = isRound ? { check: "FAILURE" as const } : { more: merged };
-  await on.read(shown);
-  return {
-    ...on,
-    workId: PULL_WORK,
-    async next(): Promise<Lease | undefined> {
-      if (isRound) await on.read(shown);
-      if (!(isRound ? on.rounds() : on.followups()).length) return undefined;
-      expect(await on.offer(kind)).toMatchObject({ ok: true });
-      const lease = await on.claim();
-      assert(typeof lease === "object", String(lease));
-      return lease;
-    },
-  };
-}
-
-type Result = Parameters<RecoveredHubStorage["recordWorkResult"]>[0];
-type Line = Awaited<ReturnType<typeof issueLine | typeof pullLine>>;
-
-/** What a person sees of this work who may see none of its hosts. */
-const cardsOf = ({ hub, scratch, workId }: Line) =>
-  createInboxItems({
-    storage: hub.hub,
-    repositories: [{ repositoryId: String(REPO_ID), repoId: REPO }],
-  })
-    .items(
-      {
-        repositories: [REPO],
-        visibleHostIds: [],
-        fleetScope: "none",
-      } as unknown as ViewerAccess,
-      [String(REPO_ID)],
-      scratch.clock.now(),
-    )
-    .items.filter((item) => item.workId === workId);
-
-/** Claim the work, and hand in its result. */
-async function heldBy(on: Line) {
-  const { hub, scratch } = on;
-  const lease = await on.next();
-  const [host] = hub.hub.enrollments();
-  assert(lease && host);
-  expect(
-    await hub.hub.recordWorkResult({
-      id: "proposed",
-      hostId: host.hostId,
-      authorityGeneration: 1,
-      nowMs: scratch.clock.now(),
-      verifiedHosts: [host.hostId],
-      result: {
-        ...lease,
-        idempotencyKey: "proposed",
-        resultKind: "proposal",
-        outcome: "proposed",
-        completedAtMs: scratch.clock.now(),
-      },
-    } as unknown as Result),
-  ).toMatchObject({ ok: true });
-  return { host, lease };
-}
-
-const attemptOf = ({ hub, workId }: Line) =>
-  hub.hub.workItem(workId, [String(REPO_ID)])?.attempt;
-
 /** Let the host stay away until the card comes, and return it. */
 function stayAway(on: Line) {
   const now = attemptOf(on);
@@ -381,7 +282,7 @@ test("the card leaves when the pull request is closed at its source", async () =
   expect(cardsOf(on)).toEqual([]);
 });
 
-test("an attempt whose pull request is open holds nothing back, so it has no card", async () => {
+test("the Hub itself ends an attempt whose pull request is open, so it has no card", async () => {
   await using on = await issueLine();
   await heldBy(on);
   stayAway(on);
@@ -410,6 +311,82 @@ test("an attempt whose pull request is open holds nothing back, so it has no car
   expect(said(false)).toStartWith(
     "The lease of attempt 1 ended, and the attempt is still open.",
   );
+
+  expect(await on.hub.hub.lapseAttempts()).toMatchObject({
+    value: [{ workId: on.workId, givenBack: false, targetsFreed: true }],
+  });
+  const ended = on.hub.hub.workItem(on.workId, [String(REPO_ID)]);
+  assert(ended);
+  expect(ended.attempt?.terminal).toBe("published");
+  expect(attemptText(ended, on.scratch.clock.now(), true).join(" ")).toContain(
+    "Attempt 1 opened draft pull request #7.",
+  );
+  expect(attemptText(ended, on.scratch.clock.now(), false).join(" ")).toBe(
+    "Attempt 1 ended.",
+  );
+  expect(await on.next()).toBeUndefined();
+});
+
+test("a write of unknown outcome beside an open pull request reaches a person who may see its machine", async () => {
+  await using on = await issueLine();
+  const { host } = await heldBy(on);
+  storeWork(on.hub, (db) => {
+    const store = (id: string, action: string, status: string, proof: object) =>
+      db.run(
+        `INSERT INTO effect VALUES ('work',?,?,1,?,'forge.write',?,'digest',1,?,?,1)`,
+        [
+          id,
+          on.workId,
+          id.padEnd(32, "0"),
+          JSON.stringify({ action, repo: REPO }),
+          status,
+          JSON.stringify(proof),
+        ],
+      );
+    const applied = { appliedProof: { forgeRecordId: "7" } };
+    store("a1", "pr-open", "confirmed-applied", applied);
+    store("a2", "comment", "possibly-sent", {});
+  });
+  const now = attemptOf(on);
+  assert(now);
+  const seen = () => cardsOf(on, [host.hostId]);
+  on.scratch.advance(
+    now.leaseExpiresAtMs + RESULT_AWAY_MS - 1 - on.scratch.clock.now(),
+  );
+  expect(seen()).toEqual([]);
+  on.scratch.advance(1);
+  const [card, ...more] = seen();
+  expect(more).toEqual([]);
+  assert(card);
+  expect(card.summary).toStartWith(
+    "Machine away with a write of unknown outcome: ",
+  );
+  expect(await on.hub.hub.lapseAttempts()).toMatchObject({ value: [] });
+  expect(seen()).toEqual([card]);
+  // One who may not see the machine is not told of its write.
+  expect(cardsOf(on)).toEqual([]);
+  // Closing the issue settles neither the write nor the attempt.
+  await on.change(12, { state: "CLOSED" });
+  expect(on.hub.hub.workItem(on.workId, [String(REPO_ID)])?.item.state).toBe(
+    "closed",
+  );
+  expect(seen().map(({ inboxId }) => inboxId)).toEqual([card.inboxId]);
+
+  // Its host never returns, so the owner revokes it and decides the write.
+  expect(
+    await on.hub.hub.revokeHost({ hostId: host.hostId }, "decommission"),
+  ).toMatchObject({ ok: true });
+  expect(on.hub.hub.escalatedEffects()).toEqual(["a2"]);
+  storeWork(on.hub, (db) =>
+    db.run(
+      "UPDATE effect SET status='operator-resolved' WHERE reservation='a2'",
+    ),
+  );
+  expect(await on.hub.hub.lapseAttempts()).toMatchObject({
+    value: [{ workId: on.workId }],
+  });
+  expect(attemptOf(on)?.terminal).toBe("published");
+  expect(seen().map(({ inboxId }) => inboxId)).not.toContain(card.inboxId);
 });
 
 test("an attempt without a result has no card, however late the Hub ends it", async () => {

@@ -94,16 +94,16 @@ test("a Team run answers for its times, and a small one for its counts alone", (
   });
 });
 
-test("every host of a Team holds its feed while a claim and a report get through", () => {
+test("every host of a Team holds its feed while a claim and a report get through", async () => {
   const { authentication, execution } = createLanes();
-  const at = (path: string) => laneFor("host", path, false);
-  const enter = (path: string) => () => {
-    for (const pool of [authentication, execution]) pool(at(path));
+  const { signal } = new AbortController();
+  const enter = async (path: string) => {
+    const lane = laneFor("host", path, false);
+    for (const pool of [authentication, execution]) await pool(lane, signal);
   };
-  for (let host = 0; host < TEAM.hosts; host += 1)
-    expect(enter("/v1/feed")).not.toThrow();
+  for (let host = 0; host < TEAM.hosts; host += 1) await enter("/v1/feed");
   for (const path of ["/v1/work/claim", "/v1/work/result", "/v1/lease/renew"])
-    expect(enter(path)).not.toThrow();
+    await enter(path);
 });
 
 /** Whether a promise has settled once the queued work has run. */

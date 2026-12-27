@@ -30,7 +30,20 @@ const once = (
 const above = once("above", "parent", "run", "parent_id", "run_id");
 const below = once("below", "run", "parent", "run_id", "parent_id");
 
+/** When evidence counts, in the words of its index. */
+const COUNTED = "COALESCE(o.occurred_ms,o.observed_ms)";
+
 export const DIFFERENCES: readonly StatementDifference[] = [
+  // An index serves a bound of its own type, and an order with its own place for
+  // nothing. Evidence always has a time, so that place changes no answer.
+  ...[">=", "<=", "<"].map((than) => ({
+    sqlite: `${COUNTED}${than}?`,
+    postgres: `${COUNTED}${than}CAST(? AS INTEGER)`,
+  })),
+  {
+    sqlite: `ORDER BY ${COUNTED},o.source,o.event_id,o.revision`,
+    postgres: `ORDER BY ${COUNTED} NULLS LAST,o.source NULLS LAST,o.event_id NULLS LAST,o.revision NULLS LAST`,
+  },
   {
     sqlite: `UNION SELECT o.parent_id FROM above JOIN observation AS o ON o.p='work' AND o.run_id=above.run
       WHERE o.parent_id IS NOT NULL ${trimmed("above", "parent", "run")}`,

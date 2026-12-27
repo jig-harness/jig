@@ -162,6 +162,14 @@ export function byOwner(
         signal,
         openOnly,
       ),
+    mergedPulls: (repositoryId, cursor, since, enabled, signal) =>
+      ofRepository(repositoryId).mergedPulls(
+        repositoryId,
+        cursor,
+        since,
+        enabled,
+        signal,
+      ),
     releaseInventory: (repositoryId, signal) =>
       ofRepository(repositoryId).releaseInventory(repositoryId, signal),
     followupThreads: (repositoryId, number, mergeSha, signal) =>

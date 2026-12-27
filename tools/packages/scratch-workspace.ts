@@ -105,7 +105,9 @@ function mirror(
 
 /** Borrows `lib/` and `plugin/`, copying the folders a package bundles; returns what is linked. */
 function linkShared(checkout: string, dest: string): string[] {
-  const bundled = bundledSources(dest);
+  // plugin/runtime, which is copied, imports the guard in plugin/hooks; a link
+  // there would lead out of the copy.
+  const bundled = [...bundledSources(dest), "plugin/hooks"];
   mkdirSync(join(dest, "lib"));
   mkdirSync(join(dest, "plugin"));
   return [

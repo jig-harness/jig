@@ -13,6 +13,7 @@ interface Written {
 }
 interface Issue extends Written {
   readonly number: number;
+  readonly node_id: string;
   readonly title: string;
   readonly repository_url: string;
   readonly labels: readonly string[];
@@ -37,6 +38,7 @@ export function openTracker(forge: Forge, repo: string) {
     const at = now();
     const issue: Issue = {
       number,
+      node_id: `issue-node-${number}`,
       title,
       body,
       state: "open",
@@ -128,6 +130,20 @@ export function openTracker(forge: Forge, repo: string) {
     return Response.json(
       part === "comments" ? comments.get(issue.number) : issue,
     );
+  };
+
+  /** Whom GitHub names as the author of an issue. A follow-up files from 200. */
+  forge.graphql = async (request) => {
+    const asked: unknown = await request.json();
+    const variables = isRecord(asked) ? asked.variables : undefined;
+    const ids = isRecord(variables) ? variables.ids : undefined;
+    const nodes = Array.isArray(ids)
+      ? ids.map((id) => {
+          const issue = issues.find(({ node_id }) => node_id === id);
+          return issue ? { id, viewerDidAuthor: issue.number >= 200 } : null;
+        })
+      : [];
+    return Response.json({ data: { nodes } });
   };
 
   return Object.assign(state, {

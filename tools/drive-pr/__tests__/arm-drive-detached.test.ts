@@ -62,6 +62,15 @@ import { lockNames, lockRow } from "./state-rows.ts";
 
 useDrivePrSuite();
 
+/**
+ * The end of a shell command that sends its output to `path` whole: written
+ * beside it and renamed. The test reads the file as soon as it exists, and a
+ * plain `>` makes it exist empty first (red on a hosted runner: '' for 'run').
+ */
+function publishedTo(path: string): string {
+  return `> ${shellQuote(`${path}.tmp`)} && mv ${shellQuote(`${path}.tmp`)} ${shellQuote(path)}`;
+}
+
 function signalIfAlive(pid: number, signal: NodeJS.Signals): void {
   try {
     process.kill(pid, signal);
@@ -248,8 +257,8 @@ function localLaunch(
   if (options.agentProgram !== undefined && options.agentProgram !== "claude")
     writeFakeProgram(
       join(bin, "claude"),
-      '#!/bin/sh\nprintf "wrong agent\\n" > ' +
-        shellQuote(join(dir, "agent-argv")) +
+      '#!/bin/sh\nprintf "wrong agent\\n" ' +
+        publishedTo(join(dir, "wrong-agent")) +
         "\n" +
         blockedPassScript(
           join(dir, "agent-started"),
@@ -640,8 +649,8 @@ it.each(["codex", "opencode"] as const)(
         },
         agentProgram: program,
         agent: (dir) =>
-          '#!/bin/sh\nprintf "%s\\n" "$@" > ' +
-          shellQuote(join(dir, "agent-argv")) +
+          '#!/bin/sh\nprintf "%s\\n" "$@" ' +
+          publishedTo(join(dir, "agent-argv")) +
           "\n" +
           blockedPassScript(
             join(dir, "agent-started"),
@@ -664,6 +673,7 @@ it.each(["codex", "opencode"] as const)(
         program === "codex" ? "/jig:fix-ci 999" : "/fix-ci 999",
       );
       expect(argv).toContain("Commit your changes on the current branch.");
+      expect(existsSync(join(dir, "wrong-agent"))).toBe(false);
       writeFileSync(join(dir, "release-agent"), "");
       expect(
         await pollUntil(() => leaseRefsFor(stateDir, "999").length === 0, 320),

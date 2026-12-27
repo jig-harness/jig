@@ -1,0 +1,13 @@
+{
+  "kind": "harness.handshake",
+  "v": 1,
+  "id": "hh-loc-2-followup",
+  "payload": {
+    "expectedManifestDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "expectedPackageDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+    "protocolVersion": 1,
+    "managedMode": false,
+    "questions": true,
+    "followupQuestions": true
+  }
+}

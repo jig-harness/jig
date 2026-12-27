@@ -14,6 +14,7 @@ import { sourceItemOf, workIdOf } from "./work-id.ts";
 
 export const TAKEOVER_FAMILY = "pull-takeover";
 const FAMILY = TAKEOVER_FAMILY;
+export const CONFIGURED_MERGE_ACTOR = "configured-author-merge";
 
 /** What was handed over, as it was then. */
 export interface Takeover {
@@ -126,7 +127,7 @@ const takenRows = (db: Queries, condition: SQL): readonly TakenRow[] =>
       WHERE h.p>='repo:' AND h.p<'repo;' AND e.p=h.p AND e.family=${FAMILY} AND ${condition}
         AND e.revision=(SELECT MAX(n.revision) FROM event_record AS n
           WHERE n.p=e.p AND n.family=e.family AND n.entity=e.entity)
-      ORDER BY e.p,e.entity`,
+      ORDER BY e.p,CAST(json_extract(e.entity,'$[1]') AS INTEGER),e.entity`,
   );
 
 /** All pull requests that were ever taken over and the work named for them, in
@@ -151,12 +152,13 @@ function takenThatClose(db: Queries, issue: string): readonly string[] {
   const ref = sourceItemOf(issue);
   if (!ref) return [];
   return itemLinks(db, ref.partition, ref.item)
-    .filter(
-      ({ relation, direction, peer }) =>
-        relation === "closes" &&
-        direction !== "outgoing" &&
-        takeoverOf(db, peer) !== undefined,
-    )
+    .filter(({ relation, direction, peer }) => {
+      if (relation !== "closes" || direction === "outgoing") return false;
+      const takeover = takeoverOf(db, peer);
+      return (
+        takeover !== undefined && takeover.actor !== CONFIGURED_MERGE_ACTOR
+      );
+    })
     .flatMap(({ peer }) => workIdOf(peer) ?? []);
 }
 
@@ -164,7 +166,9 @@ function takenThatClose(db: Queries, issue: string): readonly string[] {
  * are open or were merged. One that was closed is given up. */
 export const coveringPulls = (db: Queries, issue: string): readonly string[] =>
   [
-    ...takenFor(db, issue).map(({ pullId }) => pullId),
+    ...takenFor(db, issue)
+      .filter(({ actor }) => actor !== CONFIGURED_MERGE_ACTOR)
+      .map(({ pullId }) => pullId),
     ...takenThatClose(db, issue),
   ].filter((pullId) => {
     const ref = sourceItemOf(pullId);
@@ -174,6 +178,13 @@ export const coveringPulls = (db: Queries, issue: string): readonly string[] =>
         AND source_state='closed'`,
     );
   });
+
+/** The merges of listed authors that the Hub follows up for this work. They keep
+ * nothing from starting. */
+export const adoptedMerges = (db: Queries, issue: string): readonly string[] =>
+  takenFor(db, issue)
+    .filter(({ actor }) => actor === CONFIGURED_MERGE_ACTOR)
+    .map(({ pullId }) => pullId);
 
 /** Whether the Hub must not start this work by itself, because such a pull
  * request covers it. */

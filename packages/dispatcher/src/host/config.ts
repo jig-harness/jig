@@ -54,6 +54,8 @@ const MOST_SLOTS = 200;
 const LEAST_MIB_PER_SECOND = 10;
 /** More than any disk takes, so that a host can have no pace in effect. */
 const MOST_MIB_PER_SECOND = 100_000;
+export const DEFAULT_INPUT_DAYS = 90;
+const MOST_INPUT_DAYS = 3_650;
 const STAGES = ["pickup", "repair", "followup", "review"] as const;
 const TIERS = ["simple", "standard", "complex"] as const;
 export type RunnerStage = (typeof STAGES)[number];
@@ -126,6 +128,8 @@ export interface HostConfig {
   /** How fast all preparations of this host together may write, in MiB each
    * second (write-pace.ts). */
   readonly preparationMiBPerSecond?: number;
+  /** For how many days the input of a failed run is kept beside its cause. */
+  readonly failureInputDays?: number;
   /** Without it the host's memory limits nothing. */
   readonly memory?: MemorySettings;
   /** Without it nothing limits one agent but the unit. */
@@ -679,6 +683,7 @@ export function parseHostConfig(value: unknown): HostConfig {
     "limit",
     "preparations",
     "preparationMiBPerSecond",
+    "failureInputDays",
     "memory",
     "agentLimits",
     "git",
@@ -731,6 +736,10 @@ export function parseHostConfig(value: unknown): HostConfig {
             MOST_MIB_PER_SECOND,
             LEAST_MIB_PER_SECOND,
           ),
+    failureInputDays:
+      config.failureInputDays === undefined
+        ? DEFAULT_INPUT_DAYS
+        : count(config, "failureInputDays", MOST_INPUT_DAYS),
     ...(config.memory === undefined
       ? {}
       : { memory: readMemorySettings(config.memory) }),

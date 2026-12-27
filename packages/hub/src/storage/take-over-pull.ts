@@ -14,15 +14,30 @@ import {
   safeInteger,
   unchanged,
 } from "./connection.ts";
+import {
+  awaitedKey,
+  issuesNamed,
+  mergedByListed,
+  namedKeys,
+  type TrackerKeys,
+} from "./awaited-issue.ts";
+import { adoptedMergeWhole, followupMayLaunch } from "./followup.ts";
+import { newestConfirmation } from "./source-events.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { roundState } from "./drive-rounds.ts";
 import type { RepairServing } from "./host-load.ts";
 import { holdsWork } from "./lapse.ts";
+import {
+  mergeAuthorPolicyOperations,
+  mergeAuthors,
+  MERGE_LOOKBACK_MS,
+} from "./merge-author-policy.ts";
 import { opensPull } from "./publication.ts";
 import { readinessFacts } from "./pull-readiness.ts";
 import {
   type EarlierLineHold,
   authoredNumbers,
+  CONFIGURED_MERGE_ACTOR,
   earlierLineHold,
   isAuthor,
   recordTakeover,
@@ -35,6 +50,8 @@ import { quarantined, repoPartition } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type HeldSources, sourceId } from "./source-bindings.ts";
 import { pullItem } from "./source-facts.ts";
+import { completeMergeRead } from "./merge-evidence.ts";
+import { readUpToDate } from "./source-reads.ts";
 import { observedPlaceWait, recordPlaceWait } from "./round-waits.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { itemLinks } from "./source-links.ts";
@@ -79,30 +96,13 @@ export type TakeoverAnswer =
   | { readonly refused: TakeoverRefusal; readonly issues?: readonly string[] }
   | { readonly taken: Takeover };
 
-const KEYS = /(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]*-\d+(?![A-Za-z0-9])/g;
-
-/** The issues of one repository with this number or tracker key. */
-function issuesNamed(
-  db: Queries,
-  repositoryId: string,
-  name: string,
-): readonly string[] {
-  return db
-    .all<{ p: string; item: string }>(
-      sql`SELECT i.p,i.item FROM partition_head AS h CROSS JOIN source_item AS i
-        WHERE h.p>='tracker:' AND h.p<'tracker;' AND i.p=h.p
-          AND i.issue_key=${name} AND i.repo=${repositoryId} ORDER BY i.p,i.item`,
-    )
-    .flatMap(({ p: partition, item }) => workIdOf({ partition, item }) ?? []);
-}
-
 /** The issues that the pull request says it closes, and those whose tracker key
  * its title or its branch carries. */
 function issuesStated(
   db: Queries,
   { partition, item, title }: SourceItemView,
   branch: string,
-  { forgeId, repositoryId }: TakeoverTerms,
+  { forgeId, repositoryId }: Pick<TakeoverTerms, "forgeId" | "repositoryId">,
 ): readonly string[] {
   // The ID names the repository, so the Hub need not have read the issue yet.
   const closed = itemLinks(db, partition, item)
@@ -117,12 +117,11 @@ function issuesStated(
     )
     .flatMap(({ peer }) => workIdOf(peer) ?? [])
     .filter((id) => id.startsWith(`issue:${forgeId}:${repositoryId}:`));
-  const keys = `${title ?? ""} ${branch}`.match(KEYS) ?? [];
   return [
     ...new Set([
       ...closed,
-      ...keys.flatMap((key) =>
-        issuesNamed(db, repositoryId, key.toUpperCase()),
+      ...namedKeys(title, branch).flatMap((key) =>
+        issuesNamed(db, repositoryId, key),
       ),
     ]),
   ];
@@ -133,7 +132,7 @@ function issueBehind(
   db: Queries,
   item: SourceItemView,
   branch: string,
-  terms: TakeoverTerms,
+  terms: Pick<TakeoverTerms, "forgeId" | "repositoryId" | "number" | "issue">,
   taken: Takeover | undefined,
 ): Extract<TakeoverAnswer, { refused: unknown }> | { readonly issue: string } {
   const { forgeId, repositoryId, number, issue: named } = terms;
@@ -169,7 +168,10 @@ function busy(
   db: Queries,
   works: readonly string[],
   branch: string,
-  { forgeId: sourceInstanceId, repositoryId }: TakeoverTerms,
+  {
+    forgeId: sourceInstanceId,
+    repositoryId,
+  }: Pick<TakeoverTerms, "forgeId" | "repositoryId">,
 ): TakeoverRefusal | undefined {
   const among = sql`p='work' AND work_id IN (SELECT value FROM json_each(${JSON.stringify(works)}))`;
   const { kind, id } = targetKey({
@@ -307,6 +309,92 @@ function unwanted(
     : "no-work";
 }
 
+type MergedTakeover = Pick<
+  TakeoverTerms,
+  "forgeId" | "repositoryId" | "number" | "repo" | "baseBranch"
+> & { readonly trackerKeys?: TrackerKeys | undefined };
+
+function inEligibilityWindow(
+  tx: Queries,
+  item: SourceItemView,
+  { author }: PullReadinessFacts,
+  nowMs: number,
+) {
+  const { closedAtMs: mergedAt } = item;
+  return (
+    mergedByListed(tx, item, author) &&
+    mergedAt !== null &&
+    mergedAt >= nowMs - MERGE_LOOKBACK_MS &&
+    mergedAt <= nowMs
+  );
+}
+
+/** Whether a merge can be adopted. `later` says that another read or time alone
+ * can change the answer, and `never` that only a change at GitHub can. A merge
+ * into another branch than the managed base settles nothing yet. It needs no
+ * permission to push to the old head branch. Its evidence must still
+ * identify the author, merge, labels and all its linked issues. One that names
+ * an issue the Hub has not read waits for it, so it is not read again itself. */
+function mergeStanding(
+  tx: Queries,
+  ref: SourceItemRef,
+  terms: Omit<MergedTakeover, "repo">,
+  nowMs: number,
+  mayBeOlder = false,
+):
+  | "later"
+  | "never"
+  | { readonly awaits: string; readonly mergedAtMs: number | null }
+  | { readonly issue: string; readonly branch: string } {
+  const { forgeId, repositoryId, number, trackerKeys } = terms;
+  if (takeoverOf(tx, ref)) return "never";
+  const workId = `pull:${forgeId}:${repositoryId}:${number}`;
+  if (first(tx, sql`SELECT 1 FROM effect AS e WHERE ${opensPull(tx, workId)}`))
+    return "never";
+  const item = sourceItemOperations(tx).sourceItem(ref.partition, ref.item);
+  if (item?.state !== "merged") return "later";
+  const facts = completeMergeRead(tx, item, nowMs, mayBeOlder);
+  if (!facts || !item.approval) return "later";
+  if (item.approval.baseRef !== terms.baseBranch) return "never";
+  if (!inEligibilityWindow(tx, item, facts, nowMs)) return "never";
+  // A deleted head repository does not prevent settling the merge. The head
+  // name still identifies tracker keys when no closing link was reported.
+  const branch = facts.headBranch?.name ?? "";
+  const awaits = awaitedKey(tx, item, branch, repositoryId, trackerKeys);
+  if (awaits !== undefined) return { awaits, mergedAtMs: item.closedAtMs };
+  const behind = issueBehind(tx, item, branch, terms, undefined);
+  if ("refused" in behind) return "never";
+  const { issue } = behind;
+  if (busy(tx, [workId, issue], branch, terms)) return "later";
+  return { issue, branch };
+}
+
+/** The recent merges of listed authors that no follow-up was decided for. */
+function recentMerges(
+  db: Queries,
+  partition: string,
+  nowMs: number,
+): readonly number[] {
+  const authors = Object.entries(mergeAuthors(db, partition));
+  if (!authors.length) return [];
+  return db
+    .all<{ pr_number: bigint }>(sql`
+      SELECT i.pr_number FROM source_item AS i
+      WHERE i.p=${partition} AND i.source_state='merged'
+        AND i.closed_ms>=${nowMs - MERGE_LOOKBACK_MS}
+        AND EXISTS (SELECT 1 FROM json_each(${JSON.stringify(
+          authors.map(([author, since]) => [
+            author.replace(/\[bot\]$/, ""),
+            since,
+          ]),
+        )}) WHERE json_extract(value,'$[0]')=lower(i.author)
+          AND json_extract(value,'$[1]')<i.closed_ms)
+        AND NOT EXISTS (SELECT 1 FROM (${takenNumbers(partition)}) AS t
+          WHERE t.number=CAST(i.pr_number AS TEXT))
+      ORDER BY i.closed_ms DESC, i.pr_number`)
+    .map(({ pr_number }) => Number(pr_number));
+}
+
 interface PlaceHolder {
   readonly workId: string;
   readonly place: RepairPlace;
@@ -321,6 +409,10 @@ function runningPlace(db: Queries, workId: string): RepairPlace | undefined {
     ? "attempt"
     : undefined;
 }
+
+/** The follow-up of an adopted merge is not a repair. */
+const adoptedMerge = (db: Queries, ref: SourceItemRef) =>
+  takeoverOf(db, ref)?.actor === CONFIGURED_MERGE_ACTOR;
 
 function repairPlaces(
   db: Queries,
@@ -339,15 +431,13 @@ function repairPlaces(
     .all<{ number: string }>(takenNumbers(partition))
     .flatMap(({ number }) => {
       const workId = `pull:${forgeId}:${repositoryId}:${number}`;
+      const item = pullItem(Number(number));
+      if (adoptedMerge(db, { partition, item })) return [];
       const running = runningPlace(db, workId);
       const state = running
         ? undefined
         : roundState(db, workId, nowMs, { served });
-      observe?.(
-        workId,
-        { partition, item: pullItem(Number(number)) },
-        state?.waitToRecord ?? null,
-      );
+      observe?.(workId, { partition, item }, state?.waitToRecord ?? null);
       const place = running ?? state?.place;
       return place ? [{ workId, place }] : [];
     });
@@ -403,6 +493,13 @@ function repairPlaceReads(
   };
 }
 
+type MergeScope = readonly [
+  forgeId: string,
+  repositoryId: string,
+  baseBranch: string,
+  trackerKeys?: TrackerKeys,
+];
+
 export function takeOverOperations(
   mutate: RecoveryMutation,
   read: Queries,
@@ -410,7 +507,29 @@ export function takeOverOperations(
   held: HeldSources,
   served: RepairServing,
 ) {
+  const policy = mergeAuthorPolicyOperations(mutate, read, now);
+  const recentStandings = (
+    [forgeId, repositoryId, baseBranch, trackerKeys]: MergeScope,
+    mayBeOlder: boolean,
+  ) =>
+    readQuery(() => {
+      const partition = repoPartition(forgeId, repositoryId);
+      const nowMs = now();
+      return recentMerges(read, partition, nowMs).map((number) => ({
+        number,
+        standing: mergeStanding(
+          read,
+          { partition, item: pullItem(number) },
+          { forgeId, repositoryId, number, baseBranch, trackerKeys },
+          nowMs,
+          mayBeOlder,
+        ),
+      }));
+    });
   return {
+    configureMergeAuthors: policy.configureMergeAuthors,
+    mergeAuthors: policy.mergeAuthors,
+
     /** The open pull requests of these authors that would get a round, if the
      * Hub looked after them, the oldest first. */
     pullsToAdopt(
@@ -446,6 +565,149 @@ export function takeOverOperations(
               nowMs,
             );
           });
+      });
+    },
+
+    /** A recent merge is read again when it changed, when its trusted read
+     * failed or an adopted one's missed something, or while it could still be
+     * adopted: its evidence expires before the next listing. Other managed pulls keep their own polling path. */
+    listedMergeNeedsRead(
+      forgeId: string,
+      repositoryId: string,
+      number: number,
+      updatedAtMs: number,
+      baseBranch: string,
+      trackerKeys?: TrackerKeys,
+    ) {
+      return readQuery(() => {
+        const partition = repoPartition(forgeId, repositoryId);
+        const target = pullItem(number);
+        const taken = takeoverOf(read, { partition, item: target });
+        const workId = `pull:${forgeId}:${repositoryId}:${number}`;
+        if (taken) {
+          if (taken.actor !== CONFIGURED_MERGE_ACTOR) return false;
+        } else if (
+          first(
+            read,
+            sql`SELECT 1 FROM effect AS e WHERE ${opensPull(read, workId)}`,
+          )
+        )
+          return false;
+        const ref = { partition, target };
+        const last = newestConfirmation(read, ref)?.body.sourceUpdatedAtMs;
+        if (
+          typeof last !== "number" ||
+          last < updatedAtMs ||
+          !readUpToDate(read, ref)
+        )
+          return true;
+        if (taken) return !adoptedMergeWhole(read, { partition, item: target });
+        const standing = mergeStanding(
+          read,
+          { partition, item: target },
+          { forgeId, repositoryId, number, baseBranch, trackerKeys },
+          now(),
+          true,
+        );
+        return typeof standing === "object"
+          ? "issue" in standing
+          : standing === "later";
+      });
+    },
+
+    /** The merge and the issue behind it that the Hub reads again right
+     * before it offers the follow-up. Undefined unless it adopted the merge. */
+    adoptedMergeSource(workId: string) {
+      return readQuery(() => {
+        const ref = sourceItemOf(workId);
+        const takeover = ref && takeoverOf(read, ref);
+        if (!ref || takeover?.actor !== CONFIGURED_MERGE_ACTOR)
+          return undefined;
+        const { partition, item: target } = ref;
+        return { partition, target, issue: takeover.issue };
+      });
+    },
+
+    /** A host about to launch a follow-up asks for a fresh read of the merge
+     * and of the issue behind it. */
+    adoptedFollowupSource(
+      forgeId: string,
+      repositoryId: string,
+      prNumber: number,
+      mergeSha: string,
+    ) {
+      return readQuery(() => {
+        const partition = repoPartition(forgeId, repositoryId);
+        const item = pullItem(prNumber);
+        const takeover = takeoverOf(read, { partition, item });
+        if (takeover?.actor !== CONFIGURED_MERGE_ACTOR) return undefined;
+        const workId = `pull:${forgeId}:${repositoryId}:${prNumber}`;
+        const { issue } = takeover;
+        return {
+          partition,
+          target: item,
+          issue,
+          blocked: !followupMayLaunch(
+            read,
+            { partition, item },
+            workId,
+            { issue, prNumber, mergeSha },
+            now(),
+          ),
+        };
+      });
+    },
+
+    /** The merges that name an issue the Hub has not read, with its key
+     * and the time of the merge. An older read of the merge shows that as well as a new one. */
+    mergesAwaitingIssue(...repository: MergeScope) {
+      return recentStandings(repository, true).flatMap(
+        ({ number, standing }) =>
+          typeof standing === "object" && "awaits" in standing
+            ? [
+                {
+                  number,
+                  key: standing.awaits,
+                  mergedAtMs: standing.mergedAtMs,
+                },
+              ]
+            : [],
+      );
+    },
+
+    mergedPullsToAdopt(...repository: MergeScope) {
+      return recentStandings(repository, false).flatMap(
+        ({ number, standing }) =>
+          typeof standing === "object" && "issue" in standing
+            ? [{ number, issue: standing.issue }]
+            : [],
+      );
+    },
+
+    adoptMergedPull(terms: MergedTakeover & { readonly checkedIssue: string }) {
+      const { forgeId, repositoryId, number } = terms;
+      const partition = repoPartition(forgeId, repositoryId);
+      const ref = { partition, item: pullItem(number) };
+      return mutate(partition, ["directory", "work"], (tx) => {
+        const nowMs = now();
+        if (quarantined(tx, nowMs)) return refuse("quarantine-active");
+        if (held(tx, [sourceId(forgeId, repositoryId)]))
+          return refuse("recovery-paused");
+        const candidate = mergeStanding(tx, ref, terms, nowMs);
+        if (
+          typeof candidate !== "object" ||
+          !("issue" in candidate) ||
+          candidate.issue !== terms.checkedIssue
+        )
+          return unchanged;
+        const { repo, baseBranch } = terms;
+        recordTakeover(
+          tx,
+          ref,
+          { repo, baseBranch, ...candidate, actor: CONFIGURED_MERGE_ACTOR },
+          nowMs,
+        );
+        return changed;
       });
     },
 

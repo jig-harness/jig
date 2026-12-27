@@ -26,6 +26,7 @@ import { isPurged, purgeOf } from "./erased.ts";
 import { type MeasuredRow, measuredRow } from "./measured-row.ts";
 import {
   countedAt,
+  countedOrder,
   countedSql,
   type Evidence,
   MEASURES,
@@ -368,7 +369,7 @@ function nextEvidence(
   return readEvidence(
     tx,
     sql`o.p=${partition} AND ${countedSql}>=${fromMs} AND ${countedSql}<${toMs} AND ${newestSql} ${rest}
-      ORDER BY ${countedSql},o.source,o.event_id,o.revision LIMIT ${PAGE}`,
+      ${countedOrder} LIMIT ${PAGE}`,
   );
 }
 

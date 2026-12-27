@@ -6,6 +6,8 @@ import { sql } from "drizzle-orm/sql";
 import {
   FAILED_CHECK_NAMES,
   judgePull,
+  OPEN_FINDING_LENGTH,
+  OPEN_FINDING_NAMES,
   MERGE_REASONS,
   type MergeReason,
   type PullJudgment,
@@ -64,6 +66,7 @@ const ACTIVE: readonly MergeReason[] = [
   "conflict",
   "behind-base",
   "threads",
+  "findings",
   "changes-requested",
 ];
 const FOR_A_PERSON: readonly MergeReason[] = ["review", "approval", "hold"];
@@ -310,26 +313,39 @@ function recordedVerdict(
   };
 }
 
-/** The failed checks and unread facts a stored verdict names, where they are
- * of the expected form. An older verdict names neither. */
+/** Stored names, where all of them are of the expected form. */
+const namesOf = (value: unknown, most: number, longest: number) =>
+  Array.isArray(value) &&
+  value.length <= most &&
+  value.every(
+    (name) =>
+      typeof name === "string" && name.length > 0 && name.length <= longest,
+  )
+    ? [...new Set<string>(value)]
+    : [];
+
+/** The failed checks, open findings and unread facts a stored verdict names.
+ * An older verdict names none. */
 function blockerFacts({
   failedChecks,
+  openFindings,
   unread,
-}: PullJudgment): Pick<PullJudgment, "failedChecks" | "unread"> {
-  const names =
-    Array.isArray(failedChecks) &&
-    failedChecks.length <= FAILED_CHECK_NAMES &&
-    failedChecks.every(
-      (name) =>
-        typeof name === "string" && name.length > 0 && name.length <= 256,
-    )
-      ? [...new Set(failedChecks)]
-      : [];
+}: PullJudgment): Pick<
+  PullJudgment,
+  "failedChecks" | "openFindings" | "unread"
+> {
+  const names = namesOf(failedChecks, FAILED_CHECK_NAMES, 256);
+  const findings = namesOf(
+    openFindings,
+    OPEN_FINDING_NAMES,
+    OPEN_FINDING_LENGTH,
+  );
   const facts = Array.isArray(unread)
     ? UNREAD_FACTS.filter((fact) => unread.includes(fact))
     : [];
   return {
     ...(names.length ? { failedChecks: names } : {}),
+    ...(findings.length ? { openFindings: findings } : {}),
     ...(facts.length ? { unread: facts } : {}),
   };
 }
@@ -571,6 +587,7 @@ function duePulls(
   authors: readonly string[],
   limit: number,
 ): readonly DuePull[] {
+  // No pull-readiness writer creates a row whose binding differs from its item.
   return db
     .all<{
       number: string;
@@ -598,10 +615,10 @@ function duePulls(
         LEFT JOIN event_record AS gap ON gap.p=${partition}
           AND gap.entity=json_array('pull',CAST(o.number AS INTEGER)) AND gap.family='coverage-gap'
           AND gap.revision=(SELECT MAX(g.revision) FROM event_record AS g
-            WHERE g.p=gap.p AND g.entity=gap.entity AND g.family=gap.family)
+            WHERE g.p=${partition} AND g.entity=json_array('pull',CAST(o.number AS INTEGER)) AND g.family='coverage-gap')
         WHERE (i.source_state IS NULL OR i.source_state='open' OR (${unsettledMerge(partition)}) OR
           (i.source_state='closed' AND
-            (SELECT MAX(occurred_ms) FROM event_record WHERE p=i.p AND entity=i.item AND family=${FAMILY})
+            (SELECT MAX(occurred_ms) FROM event_record WHERE p=i.p AND entity=i.item AND family=${FAMILY} AND binding=i.item)
             <=${nowMs - 3_600_000}))
           AND (gap.body IS NULL OR json_extract(gap.body,'$.status')<>'open' OR
             json_extract(gap.body,'$.watermark')<COALESCE(f.latest,0) OR

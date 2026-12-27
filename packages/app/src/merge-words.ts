@@ -7,6 +7,7 @@ export const waits = {
   checks: "checks to finish",
   "check-failed": "a failed check to be fixed",
   threads: "review",
+  findings: "the reviewer’s severe findings to be answered",
   approval: "approval",
   review: "Jig’s reviewer to review this commit",
   conflict: "a conflict to be fixed",
@@ -29,6 +30,7 @@ const unreadWords = {
   checks: "the checks",
   policy: "the merge settings on the base branch",
   threads: "the review threads",
+  findings: "the findings in the reviewer’s summary",
   reviews: "the reviews of this commit",
   mergeability: "whether GitHub can merge it",
   "branch-rules": "which branch rule on GitHub holds it back",
@@ -44,14 +46,21 @@ function list(parts: readonly string[]): string {
 export function waitDetails({
   waitsFor,
   failedChecks,
+  openFindings,
   unread,
-}: Pick<MergeControl, "waitsFor" | "failedChecks" | "unread">): string[] {
+}: Pick<
+  MergeControl,
+  "waitsFor" | "failedChecks" | "openFindings" | "unread"
+>): string[] {
   const known = (unread ?? []).filter((fact) =>
     Object.hasOwn(unreadWords, fact),
   );
   return [
     ...(waitsFor.includes("check-failed") && failedChecks?.length
       ? [`Failed checks: ${failedChecks.join(", ")}.`]
+      : []),
+    ...(waitsFor.includes("findings") && openFindings?.length
+      ? [`Open findings: ${openFindings.join(", ")}.`]
       : []),
     ...(waitsFor.includes("evidence") && known.length
       ? [`Jig could not read ${list(known.map((fact) => unreadWords[fact]))}.`]
@@ -69,6 +78,7 @@ const personActs = {
   "behind-base": "update the branch",
   "changes-requested": "answer the requested changes",
   threads: "answer the review threads",
+  findings: "answer the reviewer’s findings on GitHub",
   "check-failed": "re-run the failed check or re-arm the drive",
   conflict: "fix the conflict",
 } satisfies Partial<Record<MergeControl["waitsFor"][number], string>>;
@@ -77,6 +87,7 @@ const personActs = {
 const agentFixes: ReadonlySet<string> = new Set([
   "changes-requested",
   "threads",
+  "findings",
   "check-failed",
   "conflict",
 ]);

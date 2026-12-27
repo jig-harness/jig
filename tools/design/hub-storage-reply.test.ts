@@ -37,6 +37,7 @@ function context(
     expectedManifestDigest: "manifest",
     signer: (headers) => headers.set(signature, "signed"),
     authority,
+    accepting: () => true,
     refusals: { waiting: 0 },
     now,
     onDefect: undefined,

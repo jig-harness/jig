@@ -1,17 +1,14 @@
 // Scope: one installed dispatcher in a systemd unit of its own, as a host's
 // owner runs and watches it: its unit, its log, the proposals that wait on this
 // host and the patches it kept.
-import {
-  mkdirSync,
-  existsSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
-import { registerPackageTestUnit } from "./package-test-units.ts";
+import {
+  fixtureUnitLimits,
+  startGuardedUnit,
+} from "./package-test-unit-owner.ts";
 
 interface Proposal {
   readonly id: string;
@@ -82,6 +79,10 @@ export function openHostUnit({
   const unit = `jig-first-run-${crypto.randomUUID()}.service`;
   const units = join(process.env.XDG_RUNTIME_DIR ?? "", "systemd", "user");
 
+  const unitFile = join(units, unit);
+  const dropIn = join(units, `${unit}.d`);
+  let owner: Disposable | undefined;
+
   function cli(args: string[], code = 0) {
     const ran = Bun.spawnSync(
       [process.execPath, "--no-install", "dispatcher/main.js", ...args],
@@ -100,34 +101,48 @@ export function openHostUnit({
     events,
     /** Install the unit the program prints, and start it. */
     startUnit() {
-      registerPackageTestUnit(unit);
-      mkdirSync(join(units, `${unit}.d`), { recursive: true });
-      writeFileSync(join(units, unit), cli(["unit", "--config", hostFile]));
-      const { CLAUDE_CODE_OAUTH_TOKEN: _, PATH: __, ...isolated } = env;
-      const variables = Object.entries({
-        ...isolated,
-        PATH: "/usr/bin:/bin",
-        BUN_OPTIONS: `--preload=${preload}`,
-      }).map(([name, value]) => `Environment="${name}=${value}"`);
-      writeFileSync(
-        join(units, `${unit}.d`, "test.conf"),
-        [
-          // A test may kill the dispatcher many times in a row, and the
-          // service manager removes the unit after it ends, even when it failed.
-          "[Unit]",
-          "StartLimitIntervalSec=0",
-          "CollectMode=inactive-or-failed",
-          "[Service]",
-          ...variables,
-          ...(workingDirectory ? [`WorkingDirectory=${workingDirectory}`] : []),
-          "RestartSec=100ms",
-          `StandardOutput=append:${output}`,
-          `StandardError=append:${errors}`,
-          "",
-        ].join("\n"),
+      owner = startGuardedUnit(
+        unit,
+        {
+          directory: cwd,
+          program: join(cwd, "dispatcher", "main.js"),
+          installedUnitFiles: [unitFile, dropIn],
+        },
+        (dependencies) => {
+          const content = cli(["unit", "--config", hostFile]);
+          mkdirSync(dropIn, { recursive: true });
+          const { CLAUDE_CODE_OAUTH_TOKEN: _, PATH: __, ...isolated } = env;
+          const variables = Object.entries({
+            ...isolated,
+            PATH: "/usr/bin:/bin",
+            BUN_OPTIONS: `--preload=${preload}`,
+          }).map(([name, value]) => `Environment="${name}=${value}"`);
+          writeFileSync(
+            join(dropIn, "test.conf"),
+            [
+              // Deliberate dispatcher crashes must still restart while the test runs.
+              "[Unit]",
+              ...dependencies,
+              "StartLimitIntervalSec=0",
+              "CollectMode=inactive-or-failed",
+              "[Service]",
+              ...fixtureUnitLimits,
+              ...variables,
+              ...(workingDirectory
+                ? [`WorkingDirectory=${workingDirectory}`]
+                : []),
+              "RestartSec=100ms",
+              `StandardOutput=append:${output}`,
+              `StandardError=append:${errors}`,
+              "",
+            ].join("\n"),
+          );
+          // Write the fragment only once its lifetime drop-in is in place.
+          writeFileSync(unitFile, content);
+          systemctl("daemon-reload");
+          systemctl("start", unit);
+        },
       );
-      systemctl("daemon-reload");
-      systemctl("start", unit);
     },
     restartUnit: () => systemctl("restart", unit),
     /** Stop the dispatcher in order, and start it after `action`. */
@@ -172,13 +187,11 @@ export function openHostUnit({
         readFileSync(join(state, file), "utf8"),
       ),
     [Symbol.dispose]() {
+      owner?.[Symbol.dispose]();
       Bun.spawnSync(["systemctl", "--user", "stop", unit]);
       Bun.spawnSync(["systemctl", "--user", "reset-failed", unit]);
       // With a failed test these say how far the host came.
       if (existsSync(output)) console.error(readFileSync(output, "utf8"));
-      rmSync(join(units, unit), { force: true });
-      rmSync(join(units, `${unit}.d`), { recursive: true, force: true });
-      Bun.spawnSync(["systemctl", "--user", "daemon-reload"]);
     },
   };
 }
