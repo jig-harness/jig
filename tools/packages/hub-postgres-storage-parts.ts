@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 
@@ -103,6 +104,68 @@ function startFile(file: string, deadline: AbortSignal, log: number) {
   }
 }
 
+interface Summary {
+  /** Non-zero pass, skip and fail counts from Bun's closing block. */
+  readonly tests: string;
+  /** Why a zero-exit run still failed, or empty when Bun reported a clean run. */
+  readonly problem: string;
+}
+
+/** Reads the `<count> <label>` block directly above Bun's closing `Ran` line. */
+function closingCounts(lines: readonly string[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (let i = lines.length - 2; i >= 0; i--) {
+    const line = /^\s*(\d+) (\S.*?)\s*$/.exec(lines[i] ?? "");
+    if (!line) break;
+    const label = line[2];
+    if (label && !counts.has(label)) counts.set(label, Number(line[1]));
+  }
+  return counts;
+}
+
+/** Formats non-zero pass, skip and fail counts from Bun's closing block. */
+function formatCounts(counts: ReadonlyMap<string, number>): string {
+  return (["pass", "skip", "fail"] as const)
+    .map((label) => [counts.get(label) ?? 0, label] as const)
+    .filter(([count]) => count > 0)
+    .map(([count, label]) => `${count} ${label}`)
+    .join(", ");
+}
+
+/** Why a zero-exit run with a closing summary still failed, or empty if clean. */
+function summaryProblem(
+  file: string,
+  said: string,
+  ran: number,
+  counts: ReadonlyMap<string, number>,
+): string {
+  if (!counts.has("pass") || !counts.has("fail"))
+    return `${file} did not say how many tests it ran\n${said}`;
+  const count = (label: string) => counts.get(label) ?? 0;
+  if (count("fail") > 0 || count("error") + count("errors") > 0)
+    return `${file} reported failures despite exiting 0\n${said}`;
+  if (ran === 0 || count("pass") + count("skip") === 0)
+    return `${file} ran no tests\n${said}`;
+  return "";
+}
+
+/** Reads Bun's closing summary at the end of a file's output. A file that exits
+ * zero before Bun prints its counts, runs no tests, or reports failures fails. */
+export function summaryOf(file: string, said: string): Summary {
+  const lines = stripVTControlCharacters(said).trimEnd().split(/\r?\n/);
+  const ran = /^Ran (\d+) tests? across 1 file\./.exec(lines.at(-1) ?? "");
+  if (!ran)
+    return {
+      tests: "",
+      problem: `${file} did not say how many tests it ran\n${said}`,
+    };
+  const counts = closingCounts(lines);
+  return {
+    tests: formatCounts(counts),
+    problem: summaryProblem(file, said, Number(ran[1]), counts),
+  };
+}
+
 /** Never throws: a file that cannot be started or read has failed, and the
  * files beside it run on and are waited for. */
 async function runFile(
@@ -126,13 +189,12 @@ async function runFile(
     const child = startFile(file, deadline, log);
     const exitCode = await child.exited;
     const said = readFileSync(output, "utf8");
-    tests = [...said.matchAll(/^ *([1-9]\d* (?:pass|skip|fail))$/gm)]
-      .map(([, count]) => count)
-      .join(", ");
+    const summary = summaryOf(file, said);
+    tests = summary.tests;
     if (deadline.aborted && child.signalCode === "SIGKILL")
       return ended("still running", said);
     expectSpawnExit({ exitCode, stdout: said, stderr: "" }, 0, file);
-    return ended("passed");
+    return summary.problem ? ended("failed", summary.problem) : ended("passed");
   } catch (error) {
     return ended("failed", String(error));
   }

@@ -9,7 +9,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eventually } from "./dispatcher-host-fixture.ts";
-import { dealt, runFiles, storageParts } from "./hub-postgres-storage-parts.ts";
+import {
+  dealt,
+  runFiles,
+  storageParts,
+  summaryOf,
+} from "./hub-postgres-storage-parts.ts";
 
 const design = join(import.meta.dir, "../design");
 const storageTests = readdirSync(design)
@@ -93,6 +98,50 @@ test.skip("left out", () => {});
   }
 }, 60_000);
 
+test("a file that ends well without a closing summary or with no tests fails, while an all-skipped file passes", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-storage-parts-"));
+  try {
+    const made = (name: string, body: string) => {
+      const file = join(dir, `${name}.test.ts`);
+      writeFileSync(file, body);
+      return file;
+    };
+    const hookExit = made(
+      "hook-exit",
+      `import { beforeAll, test } from "bun:test";\nbeforeAll(() => process.exit(0));\ntest("never", () => {});\n`,
+    );
+    const afterAllExit = made(
+      "after-all-exit",
+      `import { afterAll, expect, test } from "bun:test";\nafterAll(() => process.exit(0));\ntest("runs", () => expect(1).toBe(1));\n`,
+    );
+    const spoofExit = made(
+      "spoof-exit",
+      `import { test } from "bun:test";\ntest("made up", () => { console.log(" 1 pass"); process.exit(0); });\n`,
+    );
+    const empty = made("empty", "// no tests\n");
+    const allSkipped = made(
+      "all-skipped",
+      `import { test } from "bun:test";\ntest.skipIf(true)("left out", () => {});\n`,
+    );
+    const { times, problems } = await runFiles(
+      [hookExit, afterAllExit, spoofExit, empty, allSkipped],
+      new AbortController().signal,
+      5,
+    );
+    expect(problems).toMatch(/^4 files failed:/);
+    for (const silent of [hookExit, afterAllExit, spoofExit]) {
+      expect(problems).toContain(`${silent} did not say how many tests it ran`);
+      expect(times).toContain(`${silent} (failed)`);
+    }
+    expect(problems).toContain(`${empty} ran no tests`);
+    expect(times).toContain(`${empty} (failed)`);
+    expect(problems).not.toContain(allSkipped);
+    expect(times).toContain(`${allSkipped} (1 skip)`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
 test("a file that cannot be started fails by itself, and the files beside it end first", async () => {
   const dir = mkdtempSync(join(tmpdir(), "jig-storage-parts-"));
   try {
@@ -115,3 +164,76 @@ test("made up", () => Bun.sleep(300));
     rmSync(dir, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("summaryOf reads ANSI-coloured summaries and ignores earlier count-like lines", () => {
+  const esc = String.fromCharCode(27);
+  const colouredPass = [
+    `${esc}[0m${esc}[32m 2 pass${esc}[0m`,
+    `${esc}[0m${esc}[2m 0 fail${esc}[0m`,
+    " 2 expect() calls",
+    `Ran 2 tests across 1 file. ${esc}[0m${esc}[2m[${esc}[1m2.00ms${esc}[0m${esc}[2m]${esc}[0m`,
+  ].join("\n");
+  expect(summaryOf("coloured.test.ts", colouredPass)).toEqual({
+    tests: "2 pass",
+    problem: "",
+  });
+
+  const colouredSkip = [
+    `${esc}[0m${esc}[2m 0 pass${esc}[0m`,
+    `${esc}[0m${esc}[33m 1 skip${esc}[0m`,
+    `${esc}[0m${esc}[2m 0 fail${esc}[0m`,
+    "Ran 1 test across 1 file. [3.00ms]",
+  ].join("\r\n");
+  expect(summaryOf("skipped.test.ts", colouredSkip)).toEqual({
+    tests: "1 skip",
+    problem: "",
+  });
+
+  const noisyPass = [
+    " 1 pass",
+    "(pass) ok [0.05ms]",
+    "",
+    " 2 pass",
+    " 0 fail",
+    "Ran 2 tests across 1 file. [3.00ms]",
+  ].join("\n");
+  expect(summaryOf("noisy.test.ts", noisyPass)).toEqual({
+    tests: "2 pass",
+    problem: "",
+  });
+});
+
+test("summaryOf rejects failures, errors, todo-only and incomplete closing summaries", () => {
+  const withFail = " 1 pass\n 1 fail\nRan 2 tests across 1 file. [3.00ms]\n";
+  expect(summaryOf("failed.test.ts", withFail)).toEqual({
+    tests: "1 pass, 1 fail",
+    problem: `failed.test.ts reported failures despite exiting 0\n${withFail}`,
+  });
+
+  const withError =
+    " 1 pass\n 0 fail\n 1 error\nRan 1 test across 1 file. [3.00ms]\n";
+  expect(summaryOf("errored.test.ts", withError)).toEqual({
+    tests: "1 pass",
+    problem: `errored.test.ts reported failures despite exiting 0\n${withError}`,
+  });
+
+  const withErrors =
+    " 1 pass\n 0 fail\n 2 errors\nRan 1 test across 1 file. [3.00ms]\n";
+  expect(summaryOf("errored2.test.ts", withErrors)).toEqual({
+    tests: "1 pass",
+    problem: `errored2.test.ts reported failures despite exiting 0\n${withErrors}`,
+  });
+
+  const todoOnly =
+    " 0 pass\n 1 todo\n 0 fail\nRan 1 test across 1 file. [3.00ms]\n";
+  expect(summaryOf("todo.test.ts", todoOnly)).toEqual({
+    tests: "",
+    problem: `todo.test.ts ran no tests\n${todoOnly}`,
+  });
+
+  const incomplete = "Ran 1 test across 1 file. [3.00ms]\n";
+  expect(summaryOf("incomplete.test.ts", incomplete)).toEqual({
+    tests: "",
+    problem: `incomplete.test.ts did not say how many tests it ran\n${incomplete}`,
+  });
+});
