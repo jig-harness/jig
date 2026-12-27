@@ -2,12 +2,14 @@
 // stopped: exactly one more round at the commit the card shows, or no more
 // until a person releases the stop.
 import { strict as assert } from "node:assert";
+import { copyFileSync, rmSync } from "node:fs";
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import type {
   ViewerBatchReply,
   ViewerSnapshotReply,
 } from "../../packages/protocol/src/contract/entry.ts";
+import { copyDatabase } from "../../packages/hub/src/storage/copy.ts";
 import { sourceItemOf } from "../../packages/hub/src/storage/index.ts";
 import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
 import {
@@ -200,6 +202,51 @@ test("a stop survives a restart, stands in Work, and its release starts no round
   expect(on.due()).toEqual([]);
   expect((await snapshot(hub)).card).toBeDefined();
 });
+
+test.each(["with the stop in it", "older than the stop"])(
+  "a stop survives the restore of a backup %s, and its release lets a person ask again",
+  async (backup) => {
+    await using on = await handedOff();
+    const { hub, scratch } = on;
+    const { databasePath } = hub.config;
+    const image = `${databasePath}.backup`;
+    if (backup === "older than the stop") copyDatabase(databasePath, image);
+    expect((await stopHere(on, "stop", await browser(hub))).status).toBe(200);
+    const placed = (await snapshot(hub)).row?.holds;
+    expect(placed).toMatchObject([{ kind: "stop", placedBy: "viewer" }]);
+    if (backup === "with the stop in it") copyDatabase(databasePath, image);
+
+    await hub.restart(0, "restore", () => {
+      for (const suffix of ["", "-wal", "-shm"])
+        rmSync(databasePath + suffix, { force: true });
+      copyFileSync(image, databasePath);
+    });
+    // Past the minutes in which a restored Hub offers nothing at all.
+    scratch.advance(HOUR);
+    await on.read();
+    const stopped = await snapshot(hub);
+    expect(stopped.inbox).toEqual([]);
+    expect(stopped.row).toMatchObject({
+      state: "stopped",
+      blockerKinds: expect.arrayContaining(["stopped"]),
+      reason: expect.stringContaining("Stopped until a person releases it."),
+      holds: placed,
+    });
+    expect(on.due()).toEqual([]);
+    expect(await on.offer()).toMatchObject({ ok: false });
+
+    const alice = await browser(hub);
+    expect((await release(on, stopped, alice)).status).toBe(200);
+    const released = await snapshot(hub);
+    expect(released.row?.holds ?? []).toEqual([]);
+    expect(released.card).toBeDefined();
+    expect(on.due()).toEqual([]);
+    scratch.advance(1);
+    expect((await oneMore(on, released, "ask", alice)).status).toBe(200);
+    await on.read();
+    expect(on.due()).toEqual([PULL]);
+  },
+);
 
 test("a stop ends a round that a person asked for before it", async () => {
   await using on = await handedOff();

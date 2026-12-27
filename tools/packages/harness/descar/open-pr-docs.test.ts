@@ -147,6 +147,11 @@ describe("open-pr-docs", () => {
     expect(openPrDocs("docs", runner({ list, api }))).toEqual(["docs/a.md"]);
   });
 
+  it("counts a name that the list repeats once", () => {
+    const r = runner({ list: cut(101), api: pages([...source, "src/0.ts"]) });
+    expect(() => openPrDocs("docs", r)).toThrow(/#3.*listed 100 of 101/);
+  });
+
   it("aborts, saying what to do, when the full list stays incomplete", () => {
     const r = runner({ list: cut(3001), api: pages(source) });
     expect(() => openPrDocs("docs", r)).toThrow(

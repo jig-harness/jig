@@ -122,6 +122,122 @@ test("no decision of the daily pass reads more than one page of a day", async ()
   expect(stored(f)).toEqual(WHOLE);
 });
 
+/** Merges of the first day, whose work was offered again and again. */
+function seedMerges(f: Fixture, merges: number, offers: number) {
+  const add = (table: string, columns: string) =>
+    f.db.query(
+      `INSERT INTO ${table}(${columns}) VALUES (${columns.replaceAll(/\w+/g, "?")})`,
+    );
+  const merge = add(
+    "observation",
+    "p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,details",
+  );
+  const order = add(
+    "work_order",
+    "p,work_id,target,evidence_rev,evaluation,remaining,eligibility",
+  );
+  const offer = add(
+    "offer",
+    "p,offer_id,host_id,boot,work_id,grant_rev,evaluation,status,expires_ms,payload",
+  );
+  const attempt = add(
+    "attempt",
+    "p,work_id,attempt_no,host_id,boot,generation,lease_id,expires_ms,terminal,granted_ms",
+  );
+  const effect = add(
+    "effect",
+    "p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms",
+  );
+  f.db.transaction(() => {
+    for (let n = 0; n < merges; n++) {
+      const pull = 1_000 + n;
+      const target = JSON.stringify(["pull", pull]);
+      const work = `pull:forge:repository:${pull}`;
+      const at = DAY_ONE + HOUR + n;
+      merge.run(
+        ...[partition, "forge-landed", JSON.stringify([target, "merge"]), 1],
+        ...[target, at, at, "complete", '{"landed":{},"version":1}'],
+      );
+      order.run("work", work, work, 1, 1, 0, "eligible");
+      const payload = JSON.stringify({
+        inputs: [{ partition, target }, ALPHA.issue],
+      });
+      for (let round = 0; round < offers; round++)
+        offer.run(
+          ...["work", `${work}-${round}`, "host", "boot", work, 1, round],
+          ...["expired", 1, payload],
+        );
+      attempt.run("work", work, 1, "host", "boot", 1, work, 1, "{}", 1);
+      effect.run(
+        ...["work", work, work, 1, String(n).padStart(32, "0"), "launch"],
+        ...['{"workflow":"pickup"}', "digest", 1, "settled"],
+        ...[JSON.stringify({ startedAtMs: at - 1_000 }), 1],
+      );
+    }
+  })();
+}
+
+test("a merge reads its work once, however often that was offered", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f, { ms: DAY_ONE });
+  using _hub = m.hub;
+  seedMerges(f, 100, 40);
+  m.clock.ms = DAY_ONE + DAY + HOUR;
+  const rows = await rowsRead(m, partition);
+  // A merge asks for the work behind it, so a page of merges is a small one.
+  expect(Math.max(...rows)).toBeLessThan(400);
+  const [cycle] = f.db
+    .query<{ stats: string }, [string, number]>(
+      `SELECT stats FROM period_summary
+        WHERE p=? AND start_ms=? AND resolution='day' AND measure='cycle-time-ms'`,
+    )
+    .all(partition, DAY_ONE);
+  expect(JSON.parse(cycle?.stats ?? "{}")).toMatchObject({
+    count: 100,
+    total: 100_000,
+  });
+});
+
+test("evidence that has had its time goes in small portions", async () => {
+  using f = recoveryFixture();
+  const m = await afterMidnight(f);
+  using _hub = m.hub;
+  await m.settle();
+  m.clock.ms = DAY_ONE + 29 * DAY + HOUR;
+  const rows = await rowsRead(m, partition);
+  expect(rows.reduce((sum, read) => sum + read, 0)).toBeGreaterThan(CHECKS);
+  expect(Math.max(...rows)).toBeLessThan(200);
+  expect(
+    f.db
+      .query<{ n: number }, []>(
+        "SELECT count(*) AS n FROM observation WHERE source='ci'",
+      )
+      .get()?.n,
+  ).toBe(0);
+  expect(stored(f)).toEqual(WHOLE);
+});
+
+test("the first report of a check goes before a later one with an earlier time", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f, { ms: DAY_ONE });
+  using _hub = m.hub;
+  seed(f);
+  f.db.run(
+    `INSERT INTO observation(p,source,event_id,revision,binding,observed_ms,coverage,details)
+      SELECT p,source,event_id,2,binding,observed_ms-60000,coverage,details
+        FROM observation WHERE event_id='trusted:check-20'`,
+  );
+  m.clock.ms = DAY_ONE + 29 * DAY + HOUR;
+  await m.settle();
+  expect(
+    f.db
+      .query(
+        "SELECT revision FROM trimmed_evidence WHERE event_id='trusted:check-20'",
+      )
+      .all(),
+  ).toEqual([{ revision: 1 }]);
+});
+
 test("a page of runs is smaller, because each one asks for much more", async () => {
   using f = recoveryFixture();
   const m = await startedHub(f, { ms: DAY_ONE });
@@ -247,4 +363,55 @@ test("a claim in a counted page stands once a late report rules out the other on
     .all(DAY_ONE)
     .map(({ stats }) => (JSON.parse(stats) as { total: number }).total);
   expect(spent.reduce((sum, total) => sum + total, 0)).toBe(2 * DOLLAR);
+});
+
+test("a claim in a counted page stands once a report of another day rules out the other one", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const claims = (chargeId: string, atMs: number) => ({
+    charges: [claimOf(chargeId, { occurredAtMs: atMs })],
+  });
+  const next = DAY_ONE + DAY + HOUR;
+  await m.report(BETA, {
+    completedAtMs: DAY_ONE + 2 * HOUR,
+    runEvidence: runOf("other", claims("shared", DAY_ONE + HOUR)),
+  });
+  // The claim that stands for both was made on the day after.
+  await m.report(ALPHA, {
+    ...({ resultKind: "proposal" } as object),
+    completedAtMs: next,
+    runEvidence: runOf("child", {
+      parentRunId: "parent",
+      ...claims("shared", next),
+    }),
+  });
+  const filler = f.db.query(`INSERT INTO observation
+    (p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,details)
+    VALUES ('work','["host","filler"]',?,1,'filler',NULL,?,'complete','{"version":1}')`);
+  f.db.transaction(() => {
+    for (let check = 0; check < 200; check++)
+      filler.run(`["check",${check}]`, DAY_ONE + 3 * HOUR + check);
+  })();
+  m.clock.ms = next + HOUR;
+  for (let page = 0; page < 3; page++)
+    expect(await m.hub.maintainMeasurements("work")).toMatchObject({
+      more: true,
+    });
+  await m.report(ALPHA, {
+    completedAtMs: next,
+    runEvidence: runOf("parent", {
+      includesChildren: true,
+      ...claims("own", next),
+    }),
+  });
+  await m.settle();
+  const spent = f.db
+    .query<{ stats: string }, [number]>(
+      `SELECT stats FROM period_summary WHERE p='work' AND start_ms=?
+        AND resolution='day' AND measure='reported-spend'`,
+    )
+    .all(DAY_ONE)
+    .map(({ stats }) => (JSON.parse(stats) as { total: number }).total);
+  expect(spent.reduce((sum, total) => sum + total, 0)).toBe(DOLLAR);
 });

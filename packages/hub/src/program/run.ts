@@ -10,9 +10,15 @@ import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { hostFeed } from "../offers/feed.ts";
 import { LOG_FAULT_CODES } from "../recovery-log/sqlite.ts";
 import { startHub } from "../server.ts";
-import { databaseOf } from "../storage/database.ts";
 import { openAdministration } from "./administration-channel.ts";
-import { loadRelay, measurePackage } from "./artifacts.ts";
+import {
+  fenceChecks,
+  proveStart,
+  requirePackage,
+  requireProvisioned,
+  requireRelay,
+  serveOnceAnswered,
+} from "./installed.ts";
 import { readConfig, type Config } from "./config.ts";
 import { configFile, startupConfig } from "./config-argument.ts";
 import { connectConnectors } from "./connectors.ts";
@@ -21,14 +27,9 @@ import {
   viewerRepositories,
 } from "./connectors-config.ts";
 import { createDispatch } from "./dispatch.ts";
-import {
-  atStep,
-  checked,
-  checkedAsync,
-  diagnostic,
-  Refusal,
-} from "./failure.ts";
+import { atStep, checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
+import { PAUSE_EVENT, reportPause, watchPause } from "./pause-watch.ts";
 import {
   githubCloseLabelsFor,
   githubParkingFor,
@@ -39,6 +40,7 @@ import { connectProvider, SIGN_IN_LOG_EVENTS } from "./provider-sign-in.ts";
 import { providerRefusalFor } from "./provider-policy.ts";
 import {
   ADOPTION_LOG_EVENTS,
+  adoptionTrackers,
   logAdoption,
   startAdoptions,
 } from "./adoptions.ts";
@@ -70,7 +72,9 @@ import {
   stopStep,
 } from "./shutdown.ts";
 import { connectPriorities } from "./priorities-command.ts";
+import type { ServerWait } from "./server-wait.ts";
 import { createTakeOver } from "./take-over.ts";
+import { explainingCutOff } from "./unfinished-start.ts";
 import { connectSources } from "./sources.ts";
 import {
   familyOf,
@@ -116,8 +120,8 @@ import {
 } from "../push/runtime.ts";
 import { preparePushSeed } from "../push/seed.ts";
 
-function viewerPickupLabels(source: IssueSource | undefined): string[] {
-  return [source?.pickupLabel, source?.linear?.pickupLabel].filter(
+function viewerPickupLabels(s: IssueSource | undefined): string[] {
+  return [s?.pickupLabel, s?.linear?.pickupLabel, s?.jira?.pickupLabel].filter(
     (label) => label !== undefined,
   );
 }
@@ -127,18 +131,6 @@ function viewerPickupLabels(source: IssueSource | undefined): string[] {
  * A lock that stays ends the start at the first wait. No signal handler is
  * installed before the listeners, so a stop ends a start that waits at once. */
 const START_WAIT_MS = 10_000;
-
-// Starting never creates a database, and it never adopts one that provisioning
-// did not finish: the operator provisions again, which completes it.
-async function requireProvisioned(storage: Config["storage"]) {
-  const database = checked("storage-unavailable", () => databaseOf(storage));
-  if (await checkedAsync("storage-unavailable", database.isCopy))
-    throw Refusal.restore();
-  if (!(await checkedAsync("storage-unavailable", database.isProvisioned)))
-    throw new Refusal("unprovisioned-database");
-  // Refuse a foreign or damaged database before the anchor's fence moves.
-  await checkedAsync("storage-unavailable", database.verify);
-}
 
 // One deadline over the whole stop (listeners, storage, and logger flush),
 // cancelled once the flush completes so late socket teardown cannot trigger it.
@@ -165,6 +157,8 @@ function createShutdownDeadline(
         }
       });
     },
+    /** Whether somebody asked the Hub to stop. */
+    isArmed: () => handle !== undefined,
     step(name: string) {
       step = name;
     },
@@ -181,18 +175,19 @@ function termination(
   clock: Pick<ReturnType<typeof createSystemClock>, "monotonicMs">,
   armDeadline: (startedAtMs: number) => void,
 ) {
-  const stopped = Promise.withResolvers<void>();
+  const stopped = Promise.withResolvers<Refusal | undefined>();
   let startedAtMs: number | undefined;
-  const notify = () => {
+  const notify = (reason: Refusal | NodeJS.Signals) => {
     if (startedAtMs !== undefined) return;
     startedAtMs = clock.monotonicMs();
     armDeadline(startedAtMs);
-    stopped.resolve();
+    stopped.resolve(typeof reason === "string" ? undefined : reason);
   };
   const signals = ["SIGTERM", "SIGINT"] as const;
   for (const signal of signals) process.on(signal, notify);
   return {
     requested: stopped.promise,
+    end: notify,
     drainMs: () =>
       listenerDrainMs(shutdownMs, startedAtMs, clock.monotonicMs()),
     [Symbol.dispose]() {
@@ -228,27 +223,24 @@ async function serve(
   shutdown: Pick<ReturnType<typeof createShutdownDeadline>, "arm" | "step">,
   loopStalls: ReturnType<typeof enableLoopStalls>,
   startup: StartupLog,
+  wait: ServerWait,
 ) {
   const track = (step: string) => shutdown.step(step);
   const { server, expectedManifestDigest, expectedPackageDigest } = config;
   const storage = { ...config.storage, openWaitMs: START_WAIT_MS };
   await startup.step("startup.verify", () =>
-    observeLoopPass("startup.verify", () => requireProvisioned(storage)),
+    observeLoopPass("startup.verify", () =>
+      explainingCutOff(config, () => requireProvisioned(storage)),
+    ),
   );
   const packageDigest = await startup.step("startup.package", () =>
     observeLoopPass("startup.package", () =>
-      checked("package-incompatible", measurePackage),
+      // Refuse a wrong package before the anchor's fence moves for this start.
+      requirePackage(expectedPackageDigest),
     ),
   );
-  // Refuse a wrong package before the anchor's fence moves for this start.
-  if (packageDigest !== expectedPackageDigest)
-    throw new Refusal("package-incompatible");
   const hubDigest = `sha256:${packageDigest}`;
-  const relay = await startup.step("startup.relay", () =>
-    checked("relay-incompatible", () =>
-      loadRelay(config.relayPath, config.expectedRelayDigest),
-    ),
-  );
+  const relay = await startup.step("startup.relay", () => requireRelay(config));
   // Refuse before the anchor's fence moves, which would stop a running hub.
   const reserved = await startup.step("startup.listeners", () =>
     reserveListeners(server.listeners),
@@ -275,15 +267,21 @@ async function serve(
       };
     },
   );
+  const checks = {
+    hubDigest,
+    pushTransitionKeys: recoveryPushTransitions(pushConfig, nativeRepositories),
+  };
   const anchor = await startup.step("startup.recovery", () =>
     observeLoopPass("startup.recovery", () =>
-      connectRecovery(config.recovery, storage, clock, logger, "reconcile", {
-        hubDigest,
-        pushTransitionKeys: recoveryPushTransitions(
-          pushConfig,
-          nativeRepositories,
-        ),
-      }),
+      connectRecovery(
+        config.recovery,
+        storage,
+        clock,
+        logger,
+        "reconcile",
+        { ...checks, ...fenceChecks(storage, wait) },
+        wait.meet,
+      ),
     ),
   );
   await using _anchor = stopStep(track, "shutdown.close-recovery", anchor);
@@ -388,6 +386,7 @@ async function serve(
     releases,
     forge,
   } = intake ?? {};
+  const trackers = adoptionTrackers(issueSource);
   const rollout = rolloutOptions(config, hubDigest);
   const consents = jiraConsents(server.dashboardOrigin);
   let pushDelivery: PushDeliveryHandle | undefined;
@@ -441,7 +440,7 @@ async function serve(
       const views = {
         hub: authority,
         viewers: identity.viewers,
-        repositories: nativeRepositories,
+        repositories: trackers.repositories(nativeRepositories),
         now: clock.wallMs,
         positions: viewPositions({
           hub: authority,
@@ -471,7 +470,7 @@ async function serve(
       const viewReads = {
         ...workReadHandlers({
           ...views,
-          repositories: workRepositories,
+          repositories: trackers.repositories(workRepositories),
           roundRepositories: nativeRepositories,
           pickupLabels,
         }),
@@ -520,6 +519,15 @@ async function serve(
       return { inTurn, priorities, reviewerHealth, feed, viewReads };
     });
   using stop = termination(config.shutdownMs, clock, shutdown.arm);
+  await using pause = watchPause({
+    clock,
+    startedAtMs: startup.sinceMs,
+    whenPaused: authority.whenPaused,
+    proveStart: () =>
+      proveStart(config, storage, clock, logger, authority.fence, checks),
+    onReport: reportPause(logger),
+    end: stop.end,
+  });
   const result = await startup.step("startup.server", () =>
     startHub({
       ...server,
@@ -536,6 +544,7 @@ async function serve(
           fields: { phase, ...(listener ? { listener } : {}) },
         }),
       authority,
+      paused: pause.report,
       auth: {
         ...identity.auth,
         ...(intake ? { webhook: intake.webhook } : {}),
@@ -606,6 +615,7 @@ async function serve(
           jiraStanding: intake?.jiraStanding,
           bindings: intake?.bindings,
           rollout: createRolloutCommands(authority, rollout, hubDigest),
+          hasJira: issueSource?.jira !== undefined,
           dispatch: createDispatch({
             storage: authority,
             clock,
@@ -673,7 +683,7 @@ async function serve(
       startAdoptions({
         storage: authority,
         clock,
-        source: issueSource,
+        ...trackers.options,
         takeOver,
         onAnswer: logAdoption(logger),
         onDefect: () =>
@@ -834,7 +844,8 @@ async function serve(
     }),
   );
   shutdown.step("serving");
-  await stop.requested;
+  const ended = await stop.requested;
+  if (ended) throw ended;
 }
 
 export async function run(command: "start" | "provision", args: string[]) {
@@ -929,6 +940,7 @@ export async function run(command: "start" | "provision", args: string[]) {
           state: { codes: ["same-filesystem"] },
         },
         "hub.recovery-failure": FAILURE_EVENT,
+        "hub.recovery-pause": PAUSE_EVENT,
       },
     });
     const startup = createStartupLog({
@@ -943,13 +955,15 @@ export async function run(command: "start" | "provision", args: string[]) {
       throw loaded.error;
     }
     const { config } = loaded;
-    using shutdownDeadline = createShutdownDeadline(config.shutdownMs, clock);
+    using deadline = createShutdownDeadline(config.shutdownMs, clock);
     await using _flush = stopStep(
-      (step) => shutdownDeadline.step(step),
+      (step) => deadline.step(step),
       "shutdown.flush-logger",
       { [Symbol.asyncDispose]: () => logger.idle() },
     );
-    {
+    const isOver = () => startup.isComplete() || deadline.isArmed();
+    const wait = { config, clock, startedAtMs, logger, isOver };
+    await serveOnceAnswered(wait, async (wait) => {
       // Flush the last storage timings before reporting a clean stop.
       using loopStalls = enableLoopStalls({
         emit: (fields) =>
@@ -965,8 +979,8 @@ export async function run(command: "start" | "provision", args: string[]) {
             fields: { ...fields },
           }),
       });
-      await serve(config, clock, logger, shutdownDeadline, loopStalls, startup);
-    }
+      await serve(config, clock, logger, deadline, loopStalls, startup, wait);
+    });
     logger.log({ level: "info", event: "hub.stopped" });
   } catch (error) {
     console.error(diagnostic(error));

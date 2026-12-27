@@ -52,7 +52,10 @@ import {
   unitProperties,
 } from "./dispatcher-host-fixture.ts";
 import { isAlive } from "./harness/session.ts";
-import { registerPackageTestUnit } from "./package-test-units.ts";
+import {
+  fixtureUnitLimits,
+  startGuardedUnit,
+} from "./package-test-unit-owner.ts";
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "jig-unit-")));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -114,18 +117,25 @@ describe("the unit", () => {
       );
       const properties = unitProperties();
       expect(properties).toContain("KillMode=mixed");
-      const name = `jig-unit-test-${crypto.randomUUID()}`;
-      registerPackageTestUnit(`${name}.service`);
-      const started = run(
-        "systemd-run",
-        "--user",
-        "--quiet",
-        "--collect",
-        `--unit=${name}`,
-        ...properties.flatMap((property) => ["-p", property]),
-        program,
+      const name = `jig-unit-test-${crypto.randomUUID()}.service`;
+      using _owner = startGuardedUnit(
+        name,
+        { directory: scratch, program },
+        (dependencies) => {
+          const started = run(
+            "systemd-run",
+            "--user",
+            "--quiet",
+            "--collect",
+            `--unit=${name}`,
+            ...[...properties, ...dependencies, ...fixtureUnitLimits].flatMap(
+              (property) => ["-p", property],
+            ),
+            program,
+          );
+          expectSpawnExit(started, 0, "systemd-run");
+        },
       );
-      expectSpawnExit(started, 0, "systemd-run");
       const seen = (who: string) =>
         readFileSync(pids, "utf8")
           .split("\n")

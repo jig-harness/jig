@@ -42,6 +42,7 @@ export {
 } from "./scope.ts";
 export type {
   GovernedSource,
+  RestPage,
   SourceAnswer,
   SourceReader,
   SourceRequest,
@@ -68,6 +69,7 @@ export {
   type IssueListerOptions,
   type ListingResult,
 } from "./issue-listing.ts";
+export type { JiraProject } from "./jira-facts.ts";
 export type { LinkedForge } from "./linear-facts.ts";
 export {
   createLinearReader,

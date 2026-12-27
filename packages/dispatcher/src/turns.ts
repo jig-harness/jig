@@ -17,11 +17,13 @@ export function takeTurns() {
 }
 
 /** Turns of which at most `most` run at once; the others wait in the order
- * they came. A turn ends when it is disposed. One whose signal aborts while it
- * waits leaves the line with the signal's reason. */
+ * they came, those that go `ahead` before the rest. A turn ends when it is
+ * disposed. One whose signal aborts before its turn leaves the line with the
+ * signal's reason. */
 export function atMost(most: number) {
   let running = 0;
-  const line: Array<() => void> = [];
+  const ahead: Array<() => void> = [];
+  const rest: Array<() => void> = [];
   const turn = (): Disposable => {
     let isOver = false;
     return {
@@ -29,18 +31,19 @@ export function atMost(most: number) {
         if (isOver) return;
         isOver = true;
         // The next one in the line takes this turn's place.
-        const next = line.shift();
+        const next = ahead.shift() ?? rest.shift();
         if (next) next();
         else running -= 1;
       },
     };
   };
-  return (signal: AbortSignal): Promise<Disposable> => {
+  return (signal: AbortSignal, goesAhead = false): Promise<Disposable> => {
+    if (signal.aborted) return Promise.reject(signal.reason);
     if (running < most) {
       running += 1;
       return Promise.resolve(turn());
     }
-    if (signal.aborted) return Promise.reject(signal.reason);
+    const line = goesAhead ? ahead : rest;
     const { promise, resolve, reject } = Promise.withResolvers<Disposable>();
     const given = () => {
       signal.removeEventListener("abort", left);

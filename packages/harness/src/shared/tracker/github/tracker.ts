@@ -344,7 +344,7 @@ export function gitHubTracker(client: Client): Tracker {
     const ref = client.ref(key);
     if (keyOf(ref, home) !== `#${ref.number}`)
       throw new TrackerRequestError(
-        "invalid",
+        "refused",
         `${key} is an issue of ${slug(ref)}; its ${what} can be changed only on issues of ${slug(home)}`,
       );
   }
@@ -534,6 +534,8 @@ export function gitHubTracker(client: Client): Tracker {
       (patch.removeLabels ?? []).length > 0 ||
       patch.facetLabels !== undefined ||
       patch.priority !== undefined ||
+      patch.type !== undefined ||
+      patch.size !== undefined ||
       patch.project !== undefined ||
       client.facets.touches(patch)
     );
@@ -820,7 +822,7 @@ export function gitHubTracker(client: Client): Tracker {
         (exact !== undefined && !priorityInLabels)
       )
         throw new TrackerRequestError(
-          "invalid",
+          "refused",
           "exact facet labels require a label store",
         );
       const slot = client.facetSlots.priority;
@@ -978,5 +980,15 @@ export function gitHubTracker(client: Client): Tracker {
       return true;
     },
   };
-  return withFacets(tracker, client.facetSlots, client.facets.own);
+  const wrapped = withFacets(tracker, client.facetSlots, client.facets.own);
+  return {
+    ...wrapped,
+    async updateIssue(key, patch, signal) {
+      signal?.throwIfAborted();
+      checkPatch(key, patch);
+      if (touchesRepositoryNames(patch))
+        refuseForeign(key, "labels, priority, type, size or project");
+      return wrapped.updateIssue(key, patch, signal);
+    },
+  };
 }

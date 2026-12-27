@@ -3,7 +3,7 @@
 // on the server. Neither directory holds anything of the other. The viewer
 // commands need only the server's.
 import { expect } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HostScope } from "../../packages/protocol/src/contract/entry.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -31,6 +31,30 @@ async function* lines(output: ReadableStream<Uint8Array>) {
 }
 
 const VIEWER = "front:alice@example.com";
+
+/** Loaded only into `dispatcher join`. Once the test's own approval succeeds
+ * and writes `JIG_TEST_JOIN_APPROVED`, the join's 3-second poll sleep wakes
+ * without sitting out the rest of the interval. Before approval it still waits
+ * cleanly, and an abort signal still ends the sleep at once. */
+const JOIN_POLL_PRELOAD = `
+const { existsSync } = require("node:fs");
+const timers = require("node:timers/promises");
+const original = timers.setTimeout;
+const wakeFile = process.env.JIG_TEST_JOIN_APPROVED;
+timers.setTimeout = async (ms, value, options) => {
+  if (!wakeFile || !(ms >= 1000)) return original(ms, value, options);
+  if (options?.signal?.aborted) return original(0, value, options);
+  const end = performance.now() + ms;
+  while (performance.now() < end) {
+    if (existsSync(wakeFile)) {
+      if (options?.signal?.aborted) return original(0, value, options);
+      return value;
+    }
+    await original(Math.min(25, Math.max(1, end - performance.now())), undefined, options);
+  }
+  return value;
+};
+`;
 
 /** How many joins a host starts while the Hub refuses them for its request
  * deadline. A stalled runner can hold a request past that deadline; the join
@@ -185,9 +209,30 @@ export function enrollmentPrograms(
     onApproved: (hostId: string) => void,
   ) {
     writeScope(as.scope);
+    const joinId = crypto.randomUUID();
+    const joinPreload = join(cwd, `join-poll-${joinId}.js`);
+    writeFileSync(joinPreload, JOIN_POLL_PRELOAD);
+    const approvedFile = join(cwd, `join-approved-${joinId}`);
     const child = Bun.spawn(
-      command("dispatcher", ["join", ...hostArguments, ...joinArguments(as)]),
-      { cwd, env, stdout: "pipe", stderr: "pipe", timeout: 30_000 },
+      [
+        process.execPath,
+        "--no-install",
+        "--no-env-file",
+        ...preload,
+        "--preload",
+        joinPreload,
+        "dispatcher/main.js",
+        "join",
+        ...hostArguments,
+        ...joinArguments(as),
+      ],
+      {
+        cwd,
+        env: { ...env, JIG_TEST_JOIN_APPROVED: approvedFile },
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 30_000,
+      },
     );
     const errors = child.stderr.text();
     const output = lines(child.stdout);
@@ -231,6 +276,7 @@ export function enrollmentPrograms(
       const approved = await approve(notice.keyFingerprint);
       expect(approved).toMatchObject({ status: "approved" });
       onApproved(approved.hostId);
+      writeFileSync(approvedFile, "");
       const joined = JSON.parse(
         await waitForProgramOutput(
           child,
@@ -251,6 +297,8 @@ export function enrollmentPrograms(
       });
       return joined as { hostId: string };
     } finally {
+      rmSync(approvedFile, { force: true });
+      rmSync(joinPreload, { force: true });
       if (child.exitCode === null && child.signalCode === null)
         child.kill("SIGKILL");
       await child.exited;

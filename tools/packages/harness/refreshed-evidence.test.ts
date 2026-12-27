@@ -27,6 +27,7 @@ import {
 import { isWorkerSnapshotFile } from "../../../packages/protocol/src/worker-files.ts";
 import { Defect } from "../../../plugin/shared/outcome.ts";
 import { git } from "./git-fixture.ts";
+import type { AuthorTrust } from "../../../packages/protocol/src/author-trust.ts";
 import { BASE, HEAD, MERGE, message, newAttempt } from "./session.ts";
 
 type Fields = Record<string, unknown>;
@@ -236,7 +237,9 @@ describe("the facts a follow-up does not outlive", () => {
   const labelled = (...labels: string[]) => ({
     tracker: { ...TRACKER, labels },
   });
-  const commented = (...comments: (typeof EARLIER)[]) => ({
+  const commented = (
+    ...comments: (typeof EARLIER & { authorTrust?: AuthorTrust })[]
+  ) => ({
     tracker: { ...TRACKER, comments },
   });
 
@@ -296,9 +299,16 @@ describe("the facts a follow-up does not outlive", () => {
   });
 
   test("a comment dated before the snapshot is no new one", () => {
-    // The dispatcher dates what an earlier follow-up filed at the merge.
-    const filed = comment("Already filed", TAKEN_AT - 30_000);
-    expect(stale(commented(EARLIER, filed))).toEqual(["tracker.comments"]);
+    const edited = comment("Edited", TAKEN_AT - 30_000);
+    expect(stale(commented(EARLIER, edited))).toEqual(["tracker.comments"]);
+  });
+
+  test("a level of trust that changes is no change of the evidence", () => {
+    const known = { ...EARLIER, authorTrust: "writer" as const };
+    const before = { ...taken, ...commented(known) };
+    for (const authorTrust of ["unknown", "outside"] as const)
+      expect(stale(commented({ ...known, authorTrust }), before)).toEqual([]);
+    expect(stale(commented(EARLIER), before)).toEqual([]);
   });
 
   test("a snapshot takes as many comments as the window is made for", () => {

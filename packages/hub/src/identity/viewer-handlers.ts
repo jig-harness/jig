@@ -1,6 +1,11 @@
 // Scope: the operations a viewer's own session serves: hello, its tokens, and
 // the browser session itself (OP-VIEW-01, OP-ID-13 and OP-EXT-10).
-import { repositoriesWith, wholeFleetAccess } from "../core/viewer/access.ts";
+import {
+  holds,
+  operatesOn,
+  repositoriesWith,
+  wholeFleetAccess,
+} from "../core/viewer/access.ts";
 import { cli } from "@jig/protocol/bindings/cli";
 import type { ViewerHelloRequest } from "@jig/protocol/contract";
 import {
@@ -62,6 +67,16 @@ function workAccounts(access: ViewerAccess, requested: boolean | undefined) {
   return workIdentities.length ? { workIdentities } : {};
 }
 
+/** Where the viewer may act, unless that is wherever they may read. Only the
+ * parts of an access can differ in it. */
+function operateRepositories(access: ViewerAccess) {
+  const reads = repositoriesWith(access, "work.read");
+  const acts = reads.filter((repoId) => operatesOn(access, repoId));
+  return acts.length < reads.length && holds(access, "work.operate")
+    ? { operateRepositories: acts }
+    : {};
+}
+
 export function viewerHandlers(
   context: IdentityContext,
   viewers: ViewerSessions,
@@ -87,6 +102,9 @@ export function viewerHandlers(
       ...(request.activeWork &&
       (access.audience === "browser" || access.audience === "cli")
         ? { repositories: repositoriesWith(access, "work.read") }
+        : {}),
+      ...(request.operateRepositories && access.audience === "browser"
+        ? operateRepositories(access)
         : {}),
       ...(githubPickupLabel &&
       access.audience === "browser" &&

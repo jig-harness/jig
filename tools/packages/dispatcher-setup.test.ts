@@ -342,6 +342,40 @@ describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
   );
 
   test(
+    "is checked out while another one waits for a fetch in the same clone",
+    async () => {
+      const origin = repository();
+      const here = origin.commit(configured(["touch done"]));
+      const clone = join(scratch, "slow-origin");
+      git(scratch, ["clone", "-q", `file://${origin.clone}`, clone]);
+      const [asked, answer] = [join(scratch, "asked"), join(scratch, "answer")];
+      git(origin.clone, ["config", "uploadpack.allowAnySHA1InWant", "true"]);
+      git(clone, [
+        ...["config", "remote.origin.uploadpack"],
+        `touch '${asked}'; while [ ! -e '${answer}' ]; do sleep 0.05; done; git-upload-pack`,
+      ]);
+      const missing = origin.commit(configured(["touch late"]));
+      const turns = atMost(1);
+      const waiting = attempt(clone, [], turns);
+      const fetched = waiting.create({ sha: missing, base: missing }, never);
+      try {
+        while (!existsSync(asked)) await Bun.sleep(20);
+        const other = attempt(clone, [], turns);
+        await other.create(
+          { sha: here, base: here },
+          AbortSignal.timeout(20_000),
+        );
+        expect(other.read("done")).toBe("");
+      } finally {
+        writeFileSync(answer, "");
+        await fetched;
+      }
+      expect(waiting.read("late")).toBe("");
+    },
+    SLOW,
+  );
+
+  test(
     "finds nothing of the host's user and cannot move its repository",
     async () => {
       const secret = join(scratch, "token");
@@ -529,6 +563,26 @@ describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
         /^Setup command 2 of 2, .* still ran when .* were over\nbegun$/,
       );
       expect(readdirSync(root)).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "names the host's rate when a setup held to it takes longer than it may",
+    async () => {
+      const root = mkdtempSync(join(scratch, "held-"));
+      const setup = { commands: ["sleep 30"], minutes: 1 / 60, lockfiles: [] };
+      const pace = {
+        within: (program: string, args: readonly string[]) => [
+          program,
+          ...args,
+        ],
+        mibPerSecond: 60,
+        [Symbol.dispose]: () => undefined,
+      };
+      await expect(
+        prepareWorkspace(root, root, setup, never, { pace }),
+      ).rejects.toThrow(/ were over; .* about 60 MiB each second .* count$/);
     },
     SLOW,
   );

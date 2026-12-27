@@ -35,6 +35,7 @@ import {
   mapViewerFailure,
   recordedReply,
   refusedReply,
+  settledRefusal,
   toPersistedInteractionInput,
   toViewerAccess,
   toWorkRequest,
@@ -450,32 +451,21 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
       readonly refusalCode?: BridgeFailureCode;
       readonly refusalReason?: string;
     },
-    principalId: string,
+    actor: { link: ChatIdentityLink; grant: LiveViewerGrant },
     signal: AbortSignal,
   ): Promise<BridgeActionOutcome | null> {
-    if (record.status === "done" && record.receipt !== undefined) {
-      if (record.receipt.attribution.principalId !== principalId) {
-        return refuseAndReply(
-          envelope,
-          responder,
-          "key-reused",
-          "This interaction ID already belongs to a different linked principal.",
-          true,
-          signal,
-        );
-      }
-      return replyRecorded(envelope, responder, record.receipt, signal);
-    }
-    if (record.status === "refused") {
+    const refused = settledRefusal(config.instanceId, actor, envelope, record);
+    if (refused !== undefined)
       return refuseAndReply(
         envelope,
         responder,
-        record.refusalCode ?? "invalid-request",
-        record.refusalReason ?? "This interaction was already refused.",
+        refused.code,
+        refused.reason,
         true,
         signal,
       );
-    }
+    if (record.status === "done" && record.receipt !== undefined)
+      return replyRecorded(envelope, responder, record.receipt, signal);
     return null;
   }
 
@@ -534,7 +524,7 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
         envelope,
         responder,
         admitted.record,
-        authorized.link.principalId,
+        authorized,
         signal,
       );
       if (replayed !== null) return replayed;

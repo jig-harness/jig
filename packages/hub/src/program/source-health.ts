@@ -3,6 +3,7 @@
 // for one credential, so it belongs to the repositories that are read with it,
 // and a viewer of none of them is told nothing about it.
 import type { ViewerHealthSummary } from "@jig/protocol/contract";
+import { sourceKindOf } from "@jig/protocol/source-kind";
 import type { BreakerRecord } from "../core/breaker.ts";
 import type { BreakerRegistry } from "../core/breaker-registry.ts";
 import { type ConfiguredSource, mappedRepositories } from "../intake/index.ts";
@@ -10,7 +11,11 @@ import { projectHolds } from "../core/health-holds.ts";
 import { HubStorageError, type RecoveredHubStorage } from "../storage/index.ts";
 import type { GappedSource } from "../storage/source-gaps.ts";
 import { ownerKey } from "./source-owners.ts";
-import { GITHUB_FORGE, type SourcesConfig } from "./sources-config.ts";
+import {
+  GITHUB_FORGE,
+  namespaceMapping,
+  type SourcesConfig,
+} from "./sources-config.ts";
 import { inspectTokenRenewals } from "./token-renewal-health.ts";
 
 /** Sources that a health summary may name, as the contract allows. */
@@ -30,7 +35,10 @@ export interface SourceHealthOptions {
   >;
   /** The keys that one owner's requests take, before the owner's name. */
   readonly perOwner: readonly string[];
+  /** The key that every request to each tracker takes. */
   readonly linear: string;
+  readonly jira?: string;
+  readonly legacyKeys?: ReadonlyMap<string, string>;
   readonly sources: readonly ConfiguredSource[];
   /** The sources that are not read now. They leave no gap of their own. */
   readonly short: () => readonly ConfiguredSource[];
@@ -52,6 +60,8 @@ export function sourceHealth({
   storage,
   perOwner,
   linear,
+  jira,
+  legacyKeys,
   sources,
   short,
   nowMs = () => Temporal.Now.instant().epochMilliseconds,
@@ -63,6 +73,10 @@ export function sourceHealth({
 
   /** The repositories whose reads stop while this key is held. */
   function readWith(key: string): readonly string[] {
+    if (key === jira)
+      return (config.jira?.projects ?? []).map(
+        ({ repositoryId }) => repositoryId,
+      );
     if (key === linear)
       return Object.values(config.linear?.teamRepositories ?? {}).flatMap(
         mappedRepositories,
@@ -88,7 +102,12 @@ export function sourceHealth({
     for (const { key, destination } of registry.list()) {
       if (!readWith(key).some((id) => seen.has(id))) continue;
       try {
-        const record = storage.breakerRecord({ key, destination });
+        const legacyKey = legacyKeys?.get(key);
+        const record = storage.breakerRecord(
+          legacyKey === undefined
+            ? { key, destination }
+            : { key, destination, legacyKey },
+        );
         if (record) records.push(record);
       } catch (error) {
         if (!(error instanceof HubStorageError)) throw error;
@@ -115,28 +134,39 @@ export function sourceHealth({
           subject.kind === "repository"
             ? {
                 source: "forge",
+                trackerInstanceId: null,
                 repositoryId: subject.repoId,
                 namespace: null,
               }
             : {
                 source: "tracker",
+                trackerInstanceId: subject.trackerInstanceId,
                 repositoryId: null,
                 namespace: subject.trackerNamespace,
               },
       )
       .concat(storage.gappedSources(GITHUB_FORGE))
-      .flatMap(({ source, repositoryId, namespace }) => {
+      .flatMap((entry) => {
+        const { repositoryId, namespace } = entry;
+        const tracker =
+          entry.source === "forge"
+            ? null
+            : sourceKindOf(entry.trackerInstanceId);
         // An issue that was never read may belong to any repository of its team.
         const ids = repositoryId
           ? [repositoryId]
-          : mappedRepositories(
-              config.linear?.teamRepositories?.[namespace ?? ""],
-            );
+          : tracker === null
+            ? []
+            : mappedRepositories(
+                namespaceMapping(config, namespace ?? "", tracker),
+              );
         return repositories
           .filter((known) => ids.includes(known.repositoryId))
           .filter((known) => seen.has(known.repositoryId))
           .map(({ owner, name }) =>
-            source === "forge" ? `${owner}/${name}` : `linear:${owner}/${name}`,
+            tracker === null
+              ? `${owner}/${name}`
+              : `${tracker}:${owner}/${name}`,
           );
       });
     return [...new Set(names)]

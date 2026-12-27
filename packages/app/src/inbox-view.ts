@@ -33,6 +33,7 @@ import {
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { answerRepo, type PersonalWrites } from "./personal-write.ts";
 import { prose, revealProse } from "./prose.ts";
+import { type HubPause, pauseText } from "./pause-words.ts";
 import { QuestionPanel } from "./question-panel.ts";
 import { relayHref } from "./routes.ts";
 import { SendPanel } from "./send-panel.ts";
@@ -69,6 +70,15 @@ type Pressed = {
   readonly atMs: number;
   left?: boolean;
 };
+
+/** The Hub is paused and can store no item about it, so this stands for one. */
+const pauseCard = (pause: HubPause): HTMLElement =>
+  h(
+    "section",
+    "jig-pause",
+    h("h2", "eyebrow inbox-group", icon("warning", 15), "Jig is paused"),
+    notice(pauseText(pause)),
+  );
 
 /** What decides how the open card ends: its controls, or what became of it. */
 type Standing = {
@@ -417,9 +427,10 @@ export class InboxView {
   }
 
   #renderList(groups: readonly Group[], shown: string | undefined): void {
-    const { view, now } = this.#state;
+    const { view, now, pause } = this.#state;
+    const paused = pause ? [pauseCard(pause)] : [];
     if (!view) {
-      paint(this.root, [notice("Waiting for Jig.")]);
+      paint(this.root, [...paused, notice("Waiting for Jig.")]);
       return;
     }
     const unasked = unaskedWork(view);
@@ -437,6 +448,7 @@ export class InboxView {
         : []),
     ];
     paint(this.root, [
+      ...paused,
       ...warnings,
       ...(this.#messages ? [this.#messages.root] : []),
       ...groups
@@ -511,7 +523,7 @@ export class InboxView {
     return {
       kept,
       may: forHub
-        ? mayAnswer(this.#state)
+        ? mayAnswer(this.#state, item.repoId)
         : item !== undefined && this.#mayPress(item),
       over:
         entry?.stage === "Recorded" ||
@@ -575,7 +587,7 @@ export class InboxView {
 
   #mayPress(item: ViewerInboxItem): boolean {
     const press = pressOf(item);
-    return press !== undefined && mayPress(this.#state, press);
+    return press !== undefined && mayPress(this.#state, press, item.repoId);
   }
 
   /** A ready pull request whose Merge button can't come for this person. */
@@ -583,7 +595,7 @@ export class InboxView {
     return (
       pressOf(item) === "Merge" &&
       this.#state.authority !== undefined &&
-      !mayPress(this.#state, "Merge")
+      !mayPress(this.#state, "Merge", item.repoId)
     );
   }
 
