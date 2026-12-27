@@ -18,6 +18,9 @@ export const viewerRowParts = {
   ...viewerRowRounds,
   ...viewerRowAreas,
   ...namedHolds,
+  // Only `true` is said. A row without it makes no claim.
+  openedOutside: Type.Optional(Type.Literal(true)),
+  readySinceMs: Type.Optional(Type.Ref("common.schema.json#/$defs/epochMs")),
   attempt: Type.Optional(Type.Ref("common.schema.json#/$defs/posSeq")),
 };
 

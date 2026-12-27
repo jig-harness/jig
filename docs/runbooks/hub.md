@@ -1,7 +1,7 @@
 # Operating the Hub
 
 Use this guide with the [installed Hub procedure](../../packages/hub/README.md)
-on `hub-1.0`. The [architecture guide](../architecture/hub.md) explains
+on `main`. The [architecture guide](../architecture/hub.md) explains
 which actors can read, launch and publish.
 
 ## Give access

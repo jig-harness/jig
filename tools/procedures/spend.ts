@@ -44,6 +44,7 @@ import {
   decodeIdentity,
   encodeIdentity,
   isAliveSync,
+  isOwnIdentity,
   ownIdentity,
 } from "../../plugin/shared/liveness.ts";
 import { log } from "../../plugin/shared/log.ts";
@@ -767,10 +768,9 @@ export function closeReservations(store: Attempts): number | null {
   const open = rowsWhere(store, `held = 1 AND NOT ${LIVE}`);
   const left = rowsWhere(store, `held = 1 AND ${LIVE}`);
   if (open === null || left === null) return null;
-  const here = encodeIdentity(ownIdentity());
   return (
     open.filter((row) => !closeHeld(store, row)).length +
-    left.filter((row) => row.owner === here).length
+    left.filter((row) => isOwnIdentity(row.owner)).length
   );
 }
 
@@ -903,7 +903,7 @@ export function mayStillEnd(
 ): boolean {
   const row = rowOf(store, launch);
   if (row === null) return true;
-  return row.owner === encodeIdentity(ownIdentity()) ? !over : !ownerDied(row);
+  return isOwnIdentity(row.owner) ? !over : !ownerDied(row);
 }
 
 /** What `recover` did. */

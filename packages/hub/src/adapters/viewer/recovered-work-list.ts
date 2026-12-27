@@ -77,8 +77,8 @@ interface ListCursor {
 }
 
 const PAGE = 50;
-/** Items one filter or order may read. The Hub refuses more, and never judges
- * a part of them as if it were all. */
+/** Rows a filter may judge. The Hub refuses more, and never judges a part of
+ * them as if it were all. A page that storage can choose has no such limit. */
 const MAX_ITEMS = 10_000;
 /** How long the contract keeps ended work in the list. */
 const RECENTLY_DONE_MS = 14 * 24 * 60 * 60 * 1_000;
@@ -152,6 +152,15 @@ const narrows = ({ repoIds, group, ...others }: Query["filter"] & object) =>
       field !== "endedOn" &&
       field !== "workScope",
   );
+
+/** Whether storage knows all that chooses a page, before it loads a row. */
+const selectable = (
+  filter: Query["filter"] & object,
+  order: readonly WorkOrderTerm[],
+) =>
+  Object.keys(filter).every(
+    (field) => field === "includeRecentlyDone" || field === "endedOn",
+  ) && order.every(({ field }) => field !== "driveState");
 
 function selectPage(
   order: readonly WorkOrderTerm[],
@@ -247,15 +256,9 @@ export function createRecoveredWorkList({
     const search = searchFilter(others, group !== undefined);
     const searchAll = group !== undefined && search !== undefined;
     const showTrackerState = outsideProgress && group === "outside";
-    const canSelect =
-      whole &&
-      !searchAll &&
-      Object.keys(others).every(
-        (field) => field === "includeRecentlyDone" || field === "endedOn",
-      ) &&
-      order.every(
-        ({ field }) => field !== "driveState" && field !== "pickupPosition",
-      );
+    const canSelect = !searchAll && selectable(others, order);
+    // The Hub loads every row to know which ones the page has.
+    const judged = Boolean(whole) && !canSelect;
     const tally = endedTally(ended, Boolean(canSelect), narrows(filter));
     const page = selectPage(order, limit, after);
     const linkedRepositories = scope(access);
@@ -279,7 +282,7 @@ export function createRecoveredWorkList({
       },
       {
         linkedRepositories,
-        rejectOverflow: !!whole,
+        rejectOverflow: judged,
         ...tally.read,
         ...(others.workflowStates?.every(
           (state) => state === "done" || state === "cancelled",
@@ -309,6 +312,9 @@ export function createRecoveredWorkList({
                 return page(candidates);
               },
               updatedTimes: order.some(({ field }) => field === "updatedAtMs"),
+              pickupPositions: order.some(
+                ({ field }) => field === "pickupPosition",
+              ),
             }
           : {}),
       },
@@ -323,6 +329,7 @@ export function createRecoveredWorkList({
       searchCounts,
       tally,
       whole: Boolean(whole),
+      judged,
       visit(items: WorkItems["items"], links: WorkItems["links"]) {
         for (const work of items) {
           const row = rowOf(work, access, nowMs, "", links?.get(work.workId));
@@ -405,7 +412,7 @@ export function createRecoveredWorkList({
     }: Omit<WorkItems, "items" | "links">,
     access: ViewerAccess,
   ): ViewerResult<WorkPage> {
-    if (work.whole && candidates > MAX_ITEMS)
+    if (work.judged && candidates > MAX_ITEMS)
       return refuse("hub-busy", "There is too much work to filter.");
     work.rows.sort((a, b) => compareKeys(a.key, b.key, order));
     const total =

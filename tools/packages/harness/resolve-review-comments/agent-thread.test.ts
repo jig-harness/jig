@@ -38,11 +38,20 @@ interface Comment {
   login: string;
   body: string;
 }
+interface OpenThreadRequest {
+  commit_id: string;
+  path: string;
+  line: number;
+  side: string;
+  body: string;
+}
 interface Forge {
   state: "open" | "closed";
   /** The head while the finding is written; the fix lands after it. */
   headAtFinding: string;
   comments: Comment[];
+  /** Every request body posted to `pulls/42/comments`, in order. */
+  requests: OpenThreadRequest[];
   resolved: boolean;
 }
 
@@ -116,8 +125,10 @@ if (args[1] === "graphql") {
 const path = args.find((arg) => arg.startsWith("repos/acme/widgets/"))?.slice(19) ?? unhandled();
 if (path === "pulls/42") answer({ state: forge.state, head: forge.headAtFinding });
 if (path === "pulls/42/comments") {
+  const request = input();
+  forge.requests = [...(forge.requests ?? []), request];
   const threads = new Set(forge.comments.map(({ thread }) => thread));
-  answer(posted(add(input().body, threads.size)));
+  answer(posted(add(request.body, threads.size)));
 }
 const parents = {
   "${FIX}": ["${REVIEWED}"],
@@ -171,6 +182,7 @@ function scene() {
     state: "open",
     headAtFinding: REVIEWED,
     comments: [],
+    requests: [],
     resolved: false,
   });
   const run = (
@@ -473,6 +485,37 @@ describe("an answer whose proof GitHub does not confirm", () => {
 });
 
 describe("open-thread", () => {
+  it("posts the finding on the reviewed commit and line", () => {
+    const s = scene();
+    expectSpawnExit(s.open(), 0);
+    const requests = s.read().requests;
+    expect(requests).toHaveLength(1);
+    const request = requests[0];
+    if (!request) throw new Error("open-thread sent no request");
+    expect(Object.keys(request).sort()).toEqual([
+      "body",
+      "commit_id",
+      "line",
+      "path",
+      "side",
+    ]);
+    expect(request.commit_id).toBe(REVIEWED);
+    expect(request.path).toBe("src/guard.ts");
+    expect(request.line).toBe(7);
+    expect(request.side).toBe("RIGHT");
+    expect(request.body).toMatch(
+      /<!-- jig:agent-comment station=independent-check run=run-1 -->$/,
+    );
+  });
+
+  it("posts the finding on the left side when asked", () => {
+    const s = scene();
+    expectSpawnExit(s.open("--side", "LEFT"), 0);
+    const requests = s.read().requests;
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.side).toBe("LEFT");
+  });
+
   it("refuses a closed pull request and a bad name", () => {
     const s = scene();
     expectSpawnExit(s.open("--run", "a b"), 2);

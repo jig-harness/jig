@@ -17,13 +17,20 @@ import {
   type Queries,
   storedInteger,
 } from "./connection.ts";
+import { STOPPED, writeUnderWay } from "./lapse.ts";
 import {
   type AgentRun,
   agentRunOf,
   type PublicationWithApproval,
   publicationOf,
 } from "./publication.ts";
-import { ASKED, openQuestion, type StoredQuestion } from "./questions.ts";
+import { proposalRecord } from "./publication-record.ts";
+import { ASKED } from "./question-record.ts";
+import {
+  answeredNext,
+  openQuestion,
+  type StoredQuestion,
+} from "./questions.ts";
 import { parseStoredJson } from "./records.ts";
 import { RELEASED_BEFORE_START } from "./unstarted.ts";
 
@@ -44,6 +51,8 @@ export interface WorkAttempt {
   readonly releasedBeforeStart?: true;
   /** The decline the host reported for a failed attempt. */
   readonly attemptDecline?: string | null;
+  /** A repair round failed, and its host said nothing of why. */
+  readonly gaveNoReason?: true;
   /** Safe catalog refusal message from a Hub refusal hold (visible to any repository viewer). */
   readonly publicationRefusal?: string;
   readonly followupSummary?: string;
@@ -55,10 +64,15 @@ export interface WorkAttempt {
     readonly occurrenceId: string;
     readonly question: StoredQuestion;
   };
+  /** What a person's answer to it leads to. */
+  readonly answeredNext?: "pass" | "hold" | "person";
   /** Absent without proof that its agent started. */
   readonly agentRun?: AgentRun;
   /** Absent until it has a result. */
   readonly publication?: PublicationWithApproval;
+  /** It has a result, and is open or was ended by a stop while the outcome of
+   * a write is unknown. */
+  readonly hasUnknownWrite?: true;
 }
 
 const BOUNDED_CODE = /^[a-z][a-z0-9-]{0,31}$/;
@@ -71,6 +85,28 @@ export function refusalMessage(code: string | null): string {
 
 const unstartedField = (unstarted: bigint) =>
   unstarted === 1n ? { releasedBeforeStart: true as const } : {};
+
+const noReasonField = (proposal: string | null) =>
+  proposalRecord(proposal)?.gaveNoReason ? { gaveNoReason: true as const } : {};
+
+const unknownWriteField = (
+  db: Queries,
+  workId: string,
+  attempt: number,
+  terminal: string | null,
+  publication: PublicationWithApproval | undefined,
+) =>
+  publication !== undefined &&
+  (terminal === null || terminal === STOPPED) &&
+  writeUnderWay(db, workId, attempt)
+    ? { hasUnknownWrite: true as const }
+    : {};
+
+function answeredField(proposal: string | null) {
+  const question = proposalRecord(proposal)?.question;
+  const next = question && answeredNext(question);
+  return next ? { answeredNext: next } : {};
+}
 
 function writesField(stored: string | null) {
   const lines = parseStoredJson(stored ?? "[]");
@@ -219,14 +255,16 @@ function readNewestAttempt(
       ...(refusal ? { refusal } : {}),
       ...unstartedField(row.unstarted),
       attemptDecline: row.attempt_decline,
+      ...noReasonField(row.proposal),
       ...refusalHold,
       ...(row.followup_summary
         ? { followupSummary: row.followup_summary }
         : {}),
       ...writesField(row.followup_writes),
-      ...(question ? { question } : {}),
+      ...(question ? { question } : answeredField(row.proposal)),
       ...(agentRun ? { agentRun } : {}),
       ...(publication ? { publication } : {}),
+      ...unknownWriteField(db, workId, number, row.terminal, publication),
     },
   };
 }

@@ -371,3 +371,71 @@ test("nine busy repositories share one governed query per owner slot", async () 
     await watching;
   }
 });
+
+test("a source is as old as its last listing that came through", async () => {
+  let short = false;
+  const { clock, schedule } = await open({
+    sources: [BUSY],
+    list: () => ({ read: 0, holdUntilAtMs: null, ...(short ? { short } : {}) }),
+  });
+  const first = schedule.readAt(BUSY);
+  expect(first).toBe(clock.wallMs());
+  short = true;
+  await clock.advance(5 * MINUTE_MS);
+  expect(schedule.short()).toEqual([BUSY]);
+  expect(schedule.readAt(BUSY)).toBe(first);
+  short = false;
+  await clock.advance(5 * MINUTE_MS);
+  expect(schedule.readAt(BUSY)).toBe(clock.wallMs());
+  await schedule[Symbol.asyncDispose]();
+});
+
+test("a listing that fails outright leaves its source short, like a refused one", async () => {
+  let fault = false;
+  const { clock, schedule } = await open({
+    sources: [BUSY],
+    list: () => {
+      if (fault) throw new Error("the listing broke");
+      return { read: 0, holdUntilAtMs: null };
+    },
+  });
+  const first = schedule.readAt(BUSY);
+  expect(schedule.short()).toEqual([]);
+  fault = true;
+  await clock.advance(5 * MINUTE_MS);
+  expect(schedule.short()).toEqual([BUSY]);
+  expect(schedule.readAt(BUSY)).toBe(first);
+  fault = false;
+  await clock.advance(5 * MINUTE_MS);
+  expect(schedule.short()).toEqual([]);
+  await schedule[Symbol.asyncDispose]();
+});
+
+test("a tracker nothing lists is as old as its last whole scan", async () => {
+  const TEAM = configuredSource({
+    kind: "tracker",
+    trackerInstanceId: "other.instance",
+    trackerNamespace: "team",
+  });
+  let result: ScanResult = { kind: "refused", code: "busy" };
+  const { clock, schedule } = await open({
+    sources: [TEAM],
+    scan: async () => result,
+  });
+  expect(schedule.readAt(TEAM)).toBeUndefined();
+  expect(schedule.short()).toEqual([TEAM]);
+  result = COMPLETED;
+  await clock.advance(5 * MINUTE_MS);
+  const read = schedule.readAt(TEAM);
+  expect(read).toBe(clock.wallMs());
+  expect(schedule.short()).toEqual([]);
+  // A later scan that fails makes it short again, and its age stands still.
+  result = { kind: "interrupted", reason: "incomplete-read" };
+  await clock.advance(60 * MINUTE_MS);
+  expect(schedule.short()).toEqual([TEAM]);
+  expect(schedule.readAt(TEAM)).toBe(read);
+  result = COMPLETED;
+  await clock.advance(5 * MINUTE_MS);
+  expect(schedule.short()).toEqual([]);
+  await schedule[Symbol.asyncDispose]();
+});

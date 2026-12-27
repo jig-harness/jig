@@ -65,7 +65,7 @@ const guard = unmanagedGuard(
         becomeManaged();
       return {
         ok: true,
-        value: { github: estate.github(), registries: [] },
+        value: { github: estate.github(), stated: estate.stated() },
       };
     },
   },

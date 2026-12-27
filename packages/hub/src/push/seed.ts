@@ -107,6 +107,7 @@ export async function refreshReadyPulls(
   nowMs: number,
   signal: AbortSignal,
 ): Promise<void> {
+  if (signal.aborted) return;
   while (
     measureLoopWork(() => env.store.clearReadyPullBatch(SEED_WRITES_PER_TURN))
   ) {
@@ -114,6 +115,7 @@ export async function refreshReadyPulls(
     if (signal.aborted) return;
   }
   for await (const { workIds } of openPullPages(env.storage, env, signal)) {
+    if (signal.aborted) return;
     measureLoopWork(() => {
       for (const workId of workIds) {
         const ready = inspectPushWork(
@@ -154,13 +156,14 @@ function capturePushSeed(
   return storage.withPushSeedBoundary(async (reads, at) => {
     if (signal?.aborted) return undefined;
     const entries: SeedPull[] = [];
-    for await (const { workIds } of openPullPages(reads, scope)) {
+    for await (const { workIds } of openPullPages(reads, scope, signal)) {
       measureLoopWork(() => {
         entries.push(...captureEntries(reads, scope, workIds, at));
       });
     }
+    if (signal?.aborted) return undefined;
     return { at, entries };
-  });
+  }, signal);
 }
 
 /** Capture a missing or expired baseline before startup can decide new work.
@@ -190,40 +193,52 @@ export async function preparePushSeed(
  * once the store holds all of it. */
 export function createPushSeed(env: SeedEnvironment) {
   const seed = env.store.seed;
-  async function save({ at, entries }: PushSeedCapture): Promise<void> {
+  async function save(
+    { at, entries }: PushSeedCapture,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    if (signal.aborted) return false;
     while (
       measureLoopWork(() => seed.discardUnsealedBatch(SEED_WRITES_PER_TURN))
-    )
+    ) {
       await nextTurn();
+      if (signal.aborted) return false;
+    }
     for (let from = 0; from < entries.length; from += SEED_WRITES_PER_TURN) {
       await nextTurn();
+      if (signal.aborted) return false;
       measureLoopWork(() =>
         seed.stage(entries.slice(from, from + SEED_WRITES_PER_TURN)),
       );
     }
+    if (signal.aborted) return false;
     measureLoopWork(() => seed.seal(at));
+    return true;
   }
 
   async function resumeOrCapture(signal: AbortSignal): Promise<void> {
-    if (seed.boundary()) return;
+    if (signal.aborted || seed.boundary()) return;
     const durable =
       env.storage.pushSeedBoundary() ??
       (await capturePushSeed(env.storage, env, signal));
-    if (durable) await save(durable);
+    if (durable) await save(durable, signal);
   }
 
   return async (signal: AbortSignal): Promise<number | undefined> => {
     await resumeOrCapture(signal);
+    if (signal.aborted) return undefined;
 
     const captured = seed.boundary();
-    if (!captured || !(await env.storage.ready())) return undefined;
+    if (!captured || signal.aborted || !(await env.storage.ready()))
+      return undefined;
     while (!signal.aborted) {
       await nextTurn();
       if (signal.aborted) return undefined;
       if (
         measureLoopWork(() => seed.applyBatch(captured, SEED_WRITES_PER_TURN))
       ) {
-        await env.storage.clearPushSeedBoundary();
+        if (signal.aborted) return undefined;
+        await env.storage.clearPushSeedBoundary(signal);
         return captured.atMs;
       }
     }

@@ -1,7 +1,7 @@
 /** The tracker settings: defaults, validation and opening the adapter they name. */
 import { afterEach, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -9,6 +9,7 @@ import {
   defaultStateName,
   parseTrackerConfig,
   requireTeamKey,
+  trackerConfigFromBranch,
 } from "../../tracker/config.ts";
 import {
   knownAdapters,
@@ -202,6 +203,99 @@ try { openTracker(); } catch (e) { console.log(e.message); process.exit(3); }`,
         3,
       );
       expect(r.stdout).toContain("now called do_item");
+    });
+  });
+
+  describe("tracker settings from a branch", () => {
+    const dirs: string[] = [];
+    afterEach(() => {
+      for (const dir of dirs.splice(0))
+        rmSync(dir, { recursive: true, force: true });
+    });
+    function checkout(userText: string | null) {
+      const dir = mkdtempSync(join(tmpdir(), "tracker-branch-"));
+      dirs.push(dir);
+      const home = join(dir, "home");
+      const root = join(dir, "repo");
+      mkdirSync(home, { recursive: true });
+      mkdirSync(join(root, ".config"), { recursive: true });
+      writeFileSync(
+        join(root, ".config", "jig.yaml"),
+        "issue_tracker:\n  adapter: github\n",
+      );
+      if (userText !== null) writeFileSync(join(home, "jig.yaml"), userText);
+      return { root, env: { JIG_HOME: home } };
+    }
+    const branch =
+      "issue_tracker:\n  adapter: linear\n  team: ENG\n  states:\n    in_review: Branch Review\n";
+    const userWithApp =
+      "issue_tracker:\n  linear:\n    app:\n      client_id: op://vault/app/id\n      client_secret: op://vault/app/secret\n  states:\n    in_review: User Review\n";
+
+    it("lays the user layer under the branch's tracker settings", () => {
+      const { root, env } = checkout(userWithApp);
+      const config = trackerConfigFromBranch(root, branch, env);
+      expect(config.adapter).toBe("linear");
+      expect(config.team).toBe("ENG");
+      // The branch's own settings win over the user layer.
+      expect(config.states.in_review).toBe("Branch Review");
+      expect(config.linear?.app).toEqual({
+        clientId: "op://vault/app/id",
+        clientSecret: "op://vault/app/secret",
+      });
+    });
+
+    it("takes nothing but the application from the user file and the environment", () => {
+      const { root, env } = checkout(
+        `${userWithApp}    todo: User Todo\n  adapter: jira\n`,
+      );
+      const layers = { ...env, JIG__ISSUE_TRACKER__STATES__BACKLOG: "Env" };
+      const silent = trackerConfigFromBranch(
+        root,
+        "issue_tracker:\n  adapter: linear\n  team: ENG\n",
+        layers,
+      );
+      expect(silent.states).toEqual(parseTrackerConfig({}).states);
+      expect(silent.linear?.app?.clientId).toBe("op://vault/app/id");
+      expect(trackerConfigFromBranch(root, null, layers).adapter).toBe(
+        "github",
+      );
+    });
+
+    it("names the branch's file, not JIG_OVERLAY's, for a setting the branch may not hold", () => {
+      const { root, env } = checkout(null);
+      const read = () =>
+        trackerConfigFromBranch(
+          root,
+          "issue_tracker:\n  linear:\n    app:\n      client_id: op://vault/app/id\n",
+          { ...env, JIG_OVERLAY: join(root, "elsewhere.yaml") },
+        );
+      expect(read).toThrow(join(root, ".config", "jig.yaml"));
+      expect(read).not.toThrow("elsewhere.yaml");
+    });
+
+    it("leaves the application absent without a user file or with the user layer off", () => {
+      const none = checkout(null);
+      expect(
+        trackerConfigFromBranch(none.root, branch, none.env).linear?.app,
+      ).toBeNull();
+      const off = checkout(userWithApp);
+      expect(
+        trackerConfigFromBranch(off.root, branch, {
+          ...off.env,
+          JIG_USER_LAYER: "off",
+        }).linear?.app,
+      ).toBeNull();
+    });
+
+    it("refuses a branch file that sets the user-only application", () => {
+      const { root, env } = checkout(userWithApp);
+      expect(() =>
+        trackerConfigFromBranch(
+          root,
+          "issue_tracker:\n  adapter: linear\n  team: ENG\n  linear:\n    app:\n      client_id: op://vault/app/id\n",
+          env,
+        ),
+      ).toThrow("issue_tracker.linear.app.client_id");
     });
   });
 });

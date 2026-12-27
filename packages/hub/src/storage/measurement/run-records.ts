@@ -76,6 +76,7 @@ export type FailureClass =
 
 const FAILURES: Readonly<Record<string, FailureClass | null>> = {
   "released:completed": null,
+  published: null,
   "released:runner-budget-exhausted": "account",
   "released:tracker-rate-limited": "tracker-limit",
   "released:runner-tool-unavailable": "runner",

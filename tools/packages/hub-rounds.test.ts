@@ -34,7 +34,12 @@ import type {
   WorkShowReply,
 } from "../../packages/protocol/src/contract/entry.ts";
 import type { PublishEffect } from "../../packages/dispatcher/src/publisher/effects.ts";
-import { openHost, request, scope } from "./hub-enrollment-fixture.ts";
+import {
+  joinUntilAnswered,
+  openHost,
+  request,
+  scope,
+} from "./hub-enrollment-fixture.ts";
 import {
   attemptOnHub,
   claimed,
@@ -553,7 +558,7 @@ test("a round that its host lets expire goes to another host, and only that one 
   const { hub, scratch, enrollment } = on;
   const store = hub.hub;
   const second = openHost(scratch, hub, "second");
-  await second.join({
+  await joinUntilAnswered(second, {
     ...request,
     scope: { ...scope, repositories: [REPO] },
     totalSlots: 1,

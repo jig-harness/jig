@@ -32,6 +32,7 @@ import {
   registry,
 } from "../../packages/protocol/src/contract/index.ts";
 import { formatted } from "../../packages/protocol/scripts/contract/format.ts";
+import { messagesOutput } from "../../packages/protocol/scripts/messages-output.ts";
 import {
   ContractError,
   contractOutputs,
@@ -222,6 +223,7 @@ async function outputInventory(
 ): Promise<void> {
   const packageRoot = join(root, PACKAGE);
   const expected = new Map(outputs);
+  expected.set("messages.ts", messagesOutput(packageRoot));
   expected.set(
     "outputs.json",
     `${JSON.stringify(["messages.ts", ...outputs.keys()])}\n`,
@@ -259,10 +261,7 @@ function outputProblem(
   present: readonly string[],
 ): string | undefined {
   if (!present.includes(path)) return "was not written by the generator";
-  if (text === undefined)
-    return path === "messages.ts"
-      ? undefined
-      : "is not an output of the generator";
+  if (text === undefined) return "is not an output of the generator";
   return readFileSync(join(dir, path), "utf8") === text
     ? undefined
     : "differs from a second run of the generator";

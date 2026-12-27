@@ -94,13 +94,23 @@ test.each(["during the first listing", "between listing passes"])(
 
     const source = intake.issues;
     if (!source) throw new Error("Missing issues source");
-    await createPickups({
+    const evaluation = AbortSignal.timeout(
+      Math.max(0, untilMs - performance.now()),
+    );
+    const next = await createPickups({
       storage: hub.hub,
       clock,
       random: randomBytes,
       source,
       inTurn: (run) => run(),
-    }).evaluate(AbortSignal.timeout(5_000));
+    }).evaluate(evaluation);
+    // An evaluation cut short returns null, and so can one that finished with
+    // nothing to do: the aborted signal names the first, and the offer
+    // assertion catches the second.
+    expect(
+      next === null && evaluation.aborted,
+      "the pickups evaluation was cut short at the case deadline",
+    ).toBe(false);
     expect((await feed.poll(null)).events).toMatchObject([
       {
         kind: "work.offered",

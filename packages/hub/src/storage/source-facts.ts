@@ -192,6 +192,12 @@ function reported(families: readonly FactFamily[]): readonly FactFamily[] {
   );
 }
 
+/** Whether `labels` holds `name`, compared without regard to case. */
+export function holds(labels: readonly unknown[], name: string): boolean {
+  const wanted = name.toLowerCase();
+  return labels.some((label) => String(label).toLowerCase() === wanted);
+}
+
 /** Whether the stored tracker read in `details` states the issue closed: by
  * its state, its close time or a finished workflow. */
 export const readsClosed = (details: SQL) =>

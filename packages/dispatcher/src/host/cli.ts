@@ -17,6 +17,7 @@ import { writePrivate } from "../private-file.ts";
 import { accountWaits } from "./account-waits.ts";
 import type { HostPorts } from "./attempt.ts";
 import { type HostConfig, readHostConfig } from "./config.ts";
+import { readFailures } from "./failures.ts";
 import { hostHub } from "./hub.ts";
 import { keepReport, measureInstalled } from "./installed.ts";
 import { runHost } from "./loop.ts";
@@ -29,13 +30,9 @@ import {
   StillRunning,
 } from "./process.ts";
 import { hostEffects, type ResumePublication } from "./publication.ts";
-import {
-  accountDigest,
-  accountWaitKey,
-  quotaWindows,
-  reportLimit,
-} from "./quotas.ts";
+import { accountWaitKey, quotaWindows, reportLimit } from "./quotas.ts";
 import { SIGN_IN_VARS, signInFile } from "./runners.ts";
+import { accountUses, followSignIns } from "./sign-in-moves.ts";
 import { openSlots } from "./slot.ts";
 import { hostUnit, REPLACED } from "./unit.ts";
 
@@ -44,6 +41,7 @@ const COMMANDS = [
   "pause",
   "resume",
   "unit",
+  "failures",
   "report-limit",
   "clear-limit",
 ] as const;
@@ -73,6 +71,7 @@ type Effects = (
   | "refuses"
   | "over"
   | "linear"
+  | "ownIssues"
   | "mergeTick"
   | "mergePrivatePaths"
   | "publicationApproved"
@@ -186,24 +185,24 @@ function clearLimit(config: HostConfig, name?: string) {
   using _alone = holdAlone(join(config.state, `${config.instance}.lock`));
   const waits = accountWaits(config);
   const unitSignIn = takeSignIn();
-  const keyOf = (each: typeof runner) =>
-    accountWaitKey(each, signInFile(each, unitSignIn));
-  const key = keyOf(runner);
-  const members = config.runners.filter((each) => keyOf(each) === key);
+  const uses = accountUses(config.runners, unitSignIn, (each) =>
+    signInFile(each, unitSignIn),
+  );
+  // The wait may still be filed under the file its sign-in led to before.
+  followSignIns(config, waits, uses);
+  const key = accountWaitKey(runner, signInFile(runner, unitSignIn));
+  const members = uses.filter((use) => use.key === key);
   waits.migrate(
     key,
-    members.map((each) => ({
-      runner: each,
-      credential: signInFile(each, unitSignIn),
-      windows: quotaWindows(each),
-      source: accountDigest(each, unitSignIn),
-    })),
+    members.map((use) => ({ ...use, windows: quotaWindows(use.runner) })),
     clock.now(),
   );
   waits.clear(key);
   log("account-limit-cleared", {
     runner: runner.name,
-    runners: members.map(({ name }) => name).sort(),
+    runners: members
+      .map((use) => use.runner.name)
+      .sort((left, right) => left.localeCompare(right)),
   });
 }
 
@@ -221,6 +220,13 @@ function report(
   });
 }
 
+function printFailures(config: HostConfig) {
+  for (const failure of readFailures(config, clock.now(), (file) =>
+    console.error(`unreadable: ${file}`),
+  ))
+    console.log(JSON.stringify(failure));
+}
+
 function perform(
   command: Command,
   file: string,
@@ -230,6 +236,8 @@ function perform(
   switch (command) {
     case "report-limit":
       return report(config, reportOptions);
+    case "failures":
+      return printFailures(config);
     case "clear-limit":
       return clearLimit(config, reportOptions.runner);
     case "run":

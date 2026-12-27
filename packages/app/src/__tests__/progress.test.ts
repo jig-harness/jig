@@ -8,6 +8,7 @@ import { ViewerError } from "../protocol.ts";
 import {
   approvalSummary,
   progress,
+  pullFacts,
   reasonText,
   statusBadges,
 } from "../record-presentation.ts";
@@ -114,6 +115,44 @@ test("the steps show how far an issue is, and link the pull request", () => {
   }));
   expect(progress({ ...opened, linkedPulls: linked ?? [] })).toBeUndefined();
   expect(progress(ready)).toBeUndefined();
+});
+
+test("pull facts say one comment and one file in the singular", () => {
+  const facts = (row: Parameters<typeof pullFacts>[0]) =>
+    [...pullFacts(row).querySelectorAll("li")].map((item) => item.textContent);
+  expect(
+    facts({
+      author: "example",
+      isDraft: true,
+      requestedReviewers: ["reviewer"],
+      mergeableState: "clean",
+      ciStatus: "passed",
+      commentCount: 1,
+      unresolvedThreadCount: 2,
+      additions: 10,
+      deletions: 3,
+      changedFiles: 1,
+    }),
+  ).toEqual([
+    "Draft",
+    "By example",
+    "Review requested from reviewer",
+    "Mergeability clean",
+    "Checks passed",
+    "1 comment",
+    "2 unresolved",
+    "+10",
+    "−3",
+    "1 file",
+  ]);
+  expect(facts({ commentCount: 3, changedFiles: 12 })).toEqual([
+    "3 comments",
+    "12 files",
+  ]);
+  expect(facts({ commentCount: 0, changedFiles: 0 })).toEqual([
+    "0 comments",
+    "0 files",
+  ]);
 });
 
 test("a reason keeps its commands whole and reads its times as local ones", () => {

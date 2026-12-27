@@ -346,6 +346,33 @@ The reason names these as "held but not dispatched: re-hold to dispatch".
 Verify the promised fix before re-holding, then push and finish the round so
 the answer is posted. The diagnostic does not certify that the code is fixed.
 
+`staleHolds` lists every thread hold whose recorded `round` is not the current
+round — an earlier round's hold, or an unconfirmed hold still at `-1` — as
+`{ key, kind: "thread", round, currentRound }`, or `null` when held state
+was not measured. The report uses the stored round after any counting by
+this gate. Finding holds are not listed here:
+`claim-held --kind finding` checks `verifiedSha` rather than `round`,
+`hold --kind finding` forbids `--unconfirmed`, and undispatched finding holds
+are reported in `work.summaryHeldUndispatchedKeys` above.
+`finish-round.ts`'s `claim-held --kind thread` refuses a stale thread hold
+("was held in round N, but the current round is M") only after the round's push
+has landed. Before triaging (§ 3), re-confirm each one: `drive-state.ts`'s
+`held` verb returns the stored hold record (including `outcome` and
+`commentUrl`), while the reply body itself lives on GitHub (read it from the
+thread's comments in § 2 or at `commentUrl`) and check it against the thread
+and current tree. When it still stands, record a fresh accepting decline-ladder
+verdict for this round if the outcome is `accepted` (`triage-ladder --pr <PR>
+--key <threadId>`, which `hold` requires via `assertLadderAccepted`), then
+re-run `drive-state.ts`'s `hold` verb with `--key <threadId> --kind thread
+--outcome <accepted|moot> --comment-url <commentUrl>` so it records the current
+round; re-holding builds a fresh record without `verifiedSha`, so the round's
+push (`finish-round.ts`) must stamp it before `claim-held` accepts it. When it
+no longer stands, reconcile the thread per § 3 (supersede the reply on GitHub
+and run `triage-thread`). For a thread already resolved on GitHub, follow
+§ 3's stale-hold cleanup, which requires a confirmed superseding verdict.
+A thread hold that goes stale after this gate is still refused by
+`finish-round.ts` as before.
+
 Run this command as shown even inside a pass `drive.ts` spawned — always pass
 `--bump-attempt`, never conditionally. `drive.ts` already recorded this exact
 pass's attempt itself, before spawning you, and the script detects that case
@@ -430,10 +457,10 @@ read it as what to expect after the push rather than as permission to start.
 double the spacing up to `review.reviewer_poll_max_seconds` (default 300
 seconds). A completed neutral check titled `Review did not complete…`, or
 one that says the reviewer will not retry (in its title, or in its summary
-under a failure title), with no review of the current head ends the wait
-with `REVIEWER_FAILED`; the stop records that the reviewer gave up, and the
-dispatcher then waits for a review of that head or a new head instead of
-re-arming it.
+under a [failure title](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#failure-title)),
+with no review of the current head ends the wait with `REVIEWER_FAILED`;
+when the check says it will not retry, the stop records the
+[reviewer-gave-up mark](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#reviewer-gave-up-mark).
 
 **Unchanged waiting polls use conditional REST detectors.**
 `evaluate()` reuses only an `AWAITING_REVIEWER` observation with a reviewer

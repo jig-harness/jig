@@ -26,6 +26,8 @@ import {
 import {
   type InTurn,
   type IssueSource,
+  isTrackerReadable,
+  isWorkReadable,
   issueWork,
   pickupTerms,
   repoName,
@@ -33,9 +35,19 @@ import {
   teamRoute,
   trackerBindingMatchesRepository,
   trackerIssueWork,
+  trackerOf,
   trackerSubject,
 } from "../program/issue-offers.ts";
 import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
+import {
+  asSentence,
+  forViewer,
+  obstacleOf,
+  offerObstacleAfterReading,
+  type OfferHub,
+  pullReaderOf,
+  type RefusalReader,
+} from "./linked-pulls.ts";
 import type { HubHandler, HubRequest } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
 import { trackerPartition } from "../storage/records.ts";
@@ -89,10 +101,10 @@ export function dispatchTarget(
     );
   }
   const [, workspace, teamId, issueId] = workId.split(":");
-  const linear = source.linear;
+  const linear = trackerOf(source, workspace);
   if (
     !linear ||
-    workspace !== linear.organizationId ||
+    !workspace ||
     !teamId ||
     !issueId ||
     !sourceItemOf(workId) ||
@@ -113,7 +125,7 @@ export function dispatchTarget(
       sourceInstanceId: source.forgeId,
       repositoryId: repository.repositoryId,
     }),
-    label: linear.pickupLabel,
+    label: linear.readOnly ? undefined : linear.pickupLabel,
     refusal,
     linear: {
       subject: trackerSubject(workspace, teamId),
@@ -122,6 +134,8 @@ export function dispatchTarget(
       isRouted: team.labelled !== undefined,
       labelIssue: linear.labelIssue,
       startOf: linear.startOf,
+      isReadable: () => isTrackerReadable(linear),
+      readOnly: linear.readOnly,
     },
   };
 }
@@ -137,24 +151,26 @@ const routeRefused = (refusal: RouteRefusal) =>
   );
 
 /** The target by the labels that the issue has now. Labels that changed since
- * the last read may name another repository, so it is read again first. */
+ * the last read may name another repository, so it is read again first.
+ * `requireVisible` refuses a repository that the reader may not see, before
+ * anything is said of the labels that lead there. */
 export async function routedTarget(
-  hub: Pick<
-    RecoveredHubStorage,
-    "offerObstacle" | "readUpToDate" | "sourceItem"
-  >,
+  hub: OfferHub & Pick<RecoveredHubStorage, "readUpToDate" | "sourceItem">,
   source: IssueSource,
   target: DispatchTarget,
+  reader: RefusalReader,
   signal: AbortSignal,
+  requireVisible: (repo: string) => void,
 ): Promise<DispatchTarget> {
   if (!target.linear?.isRouted) return target;
   const { work, source: read } = target.issue;
   // Reading it again would end an offer or an attempt that rests on it.
-  const free = hub.offerObstacle(work);
-  if (!free.ok) throw mapDispatchRefusal(free.code);
+  const obstacle = await offerObstacleAfterReading(hub, reader, work, signal);
+  if (obstacle) throw mapDispatchRefusal(obstacle.code, obstacle.reason);
   await ensureFresh(hub, source, read, signal);
   const routed = dispatchTarget(work.workId, source, hub);
   if (!routed) throw new RequestRefusal("not-found");
+  requireVisible(repoName(routed.repository));
   if (routed.refusal) throw routeRefused(routed.refusal);
   return routed;
 }
@@ -213,7 +229,9 @@ export async function requireStartable(
 ) {
   if (!linear) return;
   const start = await linear.startOf?.(linear.teamId, linear.issueId, signal);
-  if (start === undefined) throw new RequestRefusal("dependency-unavailable");
+  // A tracker can answer for one issue and still refuse the Hub's other reads.
+  if (start === undefined || !linear.isReadable())
+    throw new RequestRefusal("dependency-unavailable");
   if (start !== "ready") throw new RequestRefusal(START_REFUSALS[start]);
 }
 
@@ -231,7 +249,7 @@ export async function labelLinear(
   signal: AbortSignal,
 ): Promise<"confirmed" | "unconfirmed" | undefined> {
   const { linear } = target;
-  if (!linear) return undefined;
+  if (!linear || linear.readOnly) return undefined;
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(2_000)]);
   try {
     return (await linear.labelIssue?.(
@@ -276,8 +294,18 @@ const DISPATCH_REFUSALS: Readonly<Record<string, RefusalCode>> = {
 export const DISPATCH_HELD_REASON =
   "The issue is held or stopped. A person can list its holds with jig hub work show and lift one with jig hub work release --hold. If the hold comes from related work, release it there. If a tracker label holds the issue, remove it in the tracker. Then dispatch again.";
 
-export function mapDispatchRefusal(code: string): RequestRefusal {
-  if (code === "busy") return new RequestRefusal("hub-busy", 1_000);
+/** `reason` is what a person reads, where the code alone says too little. */
+export function mapDispatchRefusal(
+  code: string,
+  reason?: string,
+): RequestRefusal {
+  if (code === "busy")
+    return new RequestRefusal(
+      "hub-busy",
+      1_000,
+      undefined,
+      reason && asSentence(reason),
+    );
   return new RequestRefusal(
     DISPATCH_REFUSALS[code] ?? "dependency-unavailable",
     undefined,
@@ -286,7 +314,7 @@ export function mapDispatchRefusal(code: string): RequestRefusal {
       ? DISPATCH_HELD_REASON
       : code === "reviewer-silent"
         ? "The repository’s reviewer is silent. Work resumes after it reports."
-        : undefined,
+        : reason && asSentence(reason),
   );
 }
 
@@ -425,17 +453,37 @@ export function workDispatchActions(
         requireVisible(repoName(known.repository));
         if (hub.quarantine().active)
           throw new RequestRefusal("quarantine-active");
+        // Before the open offer or attempt is refused: the page did not show it.
+        if (hub.attemptUnseen(known.issue.work.workId, message.payload.attempt))
+          throw new RequestRefusal("stale-revision");
         const signal = AbortSignal.any([
           request.signal,
           AbortSignal.timeout(READ_MS),
         ]);
-        const target = await routedTarget(hub, source, known, signal);
+        const reader = forViewer(
+          pullReaderOf(source),
+          access,
+          viewers.verifyAccess,
+        );
+        const target = await routedTarget(
+          hub,
+          source,
+          known,
+          reader,
+          signal,
+          requireVisible,
+        );
         const { repository, number, issue, label } = target;
         const repo = repoName(repository);
         requireVisible(repo);
         await boundTarget(source, target);
-        const free = hub.offerObstacle(issue.work);
-        if (!free.ok) throw mapDispatchRefusal(free.code);
+        const obstacle = await offerObstacleAfterReading(
+          hub,
+          reader,
+          issue.work,
+          signal,
+        );
+        if (obstacle) throw mapDispatchRefusal(obstacle.code, obstacle.reason);
         requireDispatchHost(
           hostChoice(hub, clock.wallMs()).pick(
             repo,
@@ -472,6 +520,8 @@ export function workDispatchActions(
             base.holdLabels,
             base.holdLabelsObservedAtMs ?? clock.wallMs(),
           );
+        if (!isWorkReadable(source, issue.work.workId))
+          throw new RequestRefusal("dependency-unavailable");
         const offerId = random(16).toString("hex");
         const decision = await hub.dispatchViewerWork(
           {
@@ -491,7 +541,15 @@ export function workDispatchActions(
             verify: () => viewers.verifyAccess(access),
           },
         );
-        if (!decision.ok) throw mapDispatchRefusal(decision.code);
+        if (!decision.ok) {
+          const { code, reason } = obstacleOf(
+            decision.code,
+            hub,
+            reader,
+            issue.work.workId,
+          );
+          throw mapDispatchRefusal(code, reason);
+        }
         return replyRecorded(
           message.id,
           decision.receipt,

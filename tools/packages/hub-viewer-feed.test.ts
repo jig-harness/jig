@@ -500,6 +500,22 @@ test("a narrowed grant resets the feed, also while a poll is held", async () => 
   expect(await held).toEqual(refused(403, "outside-scope"));
 });
 
+test("a grant that is revoked while a held poll waits to read again ends the poll", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { cursor } = await snapshot(hub);
+  const held = askChanges(hub, { cursor, waitMs: 20_000 });
+  // Two decisions that tell this viewer nothing: the poll then waits to read.
+  for (const viewer of ["front:bob1@example.com", "front:bob2@example.com"]) {
+    await Bun.sleep(100);
+    await hub.admin.allowViewer({ ...terms, viewer });
+  }
+  await Bun.sleep(10); // wherever a slow disk puts the revoke, it ends the poll
+  await hub.admin.revokeViewer({ viewer: ALICE, actor: "operator" });
+  const answer = await Promise.race([held, Bun.sleep(8_000)]);
+  expect(answer).toEqual(refused(403, "outside-scope"));
+});
+
 test("a cursor serves only the viewer and the Hub it was made for", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
@@ -788,15 +804,11 @@ test("a large change comes in parts of one moment and survives a restart between
   expect(await secondOf(oldest)).toEqual(gone);
   const [kept = first] = newer;
   expect((await secondOf(kept)).status).toBe(200);
-  // Expire the feed inside the read so the artificial serial does not race
-  // the coordinator's independent proof or a background decision.
-  const workLeftSince = hub.hub.workLeftSince;
-  hub.hub.workLeftSince = (...args) => {
-    storeWork(hub, (db) =>
-      db.run("UPDATE recovery_position SET serial=serial+20001"),
-    );
-    return workLeftSince(...args);
-  };
+  // The feed expires inside the read: this many decisions later, it no longer
+  // reaches back. Nothing here writes, so no decision of the Hub is in the way.
+  const { workLeftSince } = hub.hub;
+  hub.hub.workLeftSince = (serial, repositoryIds) =>
+    workLeftSince(serial - 20_001, repositoryIds);
   expect(await secondOf(kept)).toEqual(gone);
 });
 

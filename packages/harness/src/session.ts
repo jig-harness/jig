@@ -154,6 +154,10 @@ async function shakeHands(
     ready: true,
     // Said only to a caller that asks, for an older one refuses the field.
     ...(first.value.payload.questions ? { questions: true } : {}),
+    ...(first.value.payload.followupQuestions
+      ? { followupQuestions: true }
+      : {}),
+    ...(first.value.payload.authorTrust ? { authorTrust: true } : {}),
     ...(takesTestPostgres ? { testPostgres: true } : {}),
   });
   if (!body.ok) return body;

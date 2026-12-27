@@ -6,6 +6,7 @@ import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { HubClock } from "../core/clock.ts";
 import type { GroupAccess } from "../core/viewer/group-access.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
+import type { SourceRefusals } from "../program/credential-refusals.ts";
 import type { SourcesConfig } from "../program/sources-config.ts";
 import { pushHandlers } from "../viewer/push-handlers.ts";
 import {
@@ -133,6 +134,8 @@ export function startOptionalPushDelivery(input: {
   readonly storage: PushDeliveryStorage;
   readonly repositories: readonly BoundRepository[];
   readonly sources?: SourcesConfig | undefined;
+  /** The credentials a source refuses now. */
+  readonly refusals?: SourceRefusals | undefined;
   readonly groups?: GroupAccess | undefined;
   readonly clock: HubClock;
   readonly config: PushRuntimeConfig | undefined;
@@ -168,6 +171,7 @@ export function startOptionalPushDelivery(input: {
     transport,
     repositories: input.repositories,
     ...(input.sources ? { sources: input.sources } : {}),
+    refusals: input.refusals,
     groups: input.groups,
     clock: input.clock,
     frontTermMs: (config.frontTermDays ?? DEFAULT_PUSH_TERM_DAYS) * DAY_MS,

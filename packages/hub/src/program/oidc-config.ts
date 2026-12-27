@@ -1,5 +1,6 @@
 // Scope: the settings of the company's identity provider: how people sign in
 // there, and what each group it names gives them here.
+import { isAbsolute } from "node:path";
 import type { ViewerCapability } from "@jig/protocol/contract";
 import type { GroupGrant } from "../core/viewer/group-access.ts";
 import { uniqueSorted } from "../core/viewer/sorted.ts";
@@ -125,6 +126,31 @@ const endpointHost = (value: unknown): string =>
     ? value
     : fail("Invalid oidc endpointHosts: name hosts in lower case, no address");
 
+/** Every field of `oidc`. Each of them is required. */
+const FIELDS = [
+  "issuer",
+  "clientId",
+  "clientSecretFile",
+  "scopes",
+  "endpointHosts",
+  "groupClaim",
+  "groupGrants",
+];
+
+/** Which fields of `oidc` are missing, and how many it should not have. The name
+ * of an unknown field is not told: it may be a secret in the wrong place. */
+export function wrongFields(value: unknown): readonly string[] {
+  const names =
+    typeof value === "object" && value !== null ? Object.keys(value) : [];
+  const unknown = names.filter((name) => !FIELDS.includes(name)).length;
+  return [
+    ...FIELDS.filter((name) => !names.includes(name)).map(
+      (name) => `${name} is missing`,
+    ),
+    ...(unknown ? [`${unknown} unknown field${unknown > 1 ? "s" : ""}`] : []),
+  ];
+}
+
 const isEmpty = (value: unknown) => Array.isArray(value) && !value.length;
 
 /** The client secret, as its file holds it. */
@@ -150,24 +176,21 @@ export function readOidc(
     !dashboardOrigin.startsWith("https://")
   )
     return fail("oidc needs a dashboardOrigin with HTTPS");
-  exact(value, [
-    "issuer",
-    "clientId",
-    "clientSecretFile",
-    "scopes",
-    "endpointHosts",
-    "groupClaim",
-    "groupGrants",
-  ]);
-  const { clientId, endpointHosts, groupClaim, groupGrants } = value;
+  exact(value, FIELDS);
+  const { clientId, clientSecretFile, endpointHosts, groupClaim, groupGrants } =
+    value;
   if (typeof clientId !== "string" || !CLIENT_ID.test(clientId))
     return fail("Invalid oidc clientId");
+  if (typeof clientSecretFile !== "string" || !isAbsolute(clientSecretFile))
+    return fail(
+      "Invalid oidc clientSecretFile: name the file by its full path",
+    );
   if (typeof groupClaim !== "string" || !CLAIM.test(groupClaim))
     return fail("Invalid oidc groupClaim");
   return {
     issuer: issuer(value.issuer),
     clientId,
-    clientSecretFile: path(value.clientSecretFile),
+    clientSecretFile: path(clientSecretFile),
     scopes: scopes(value.scopes),
     endpointHosts: isEmpty(endpointHosts)
       ? []

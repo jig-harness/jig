@@ -3,7 +3,7 @@
 import { type MessagePort, workerData } from "node:worker_threads";
 import { PostgresFailure } from "./failure.ts";
 import { type PostgresServer, serverOf } from "./server.ts";
-import { heldValue, storedRow } from "./values.ts";
+import { heldValue, storedAnswer } from "./values.ts";
 
 export interface SessionRequest {
   readonly text: string;
@@ -39,16 +39,30 @@ function failed(error: unknown): SessionReply {
   return { code, message: String(message ?? error) };
 }
 
+/** Why there is no connection. A server that cannot be reached can come back.
+ * Any other refusal, such as a missing TLS, has the code that names it. */
+function unconnected(error: unknown): SessionReply {
+  const { errno, code, message } = error as Record<string, unknown>;
+  const named = typeof errno === "string" ? errno : code;
+  return typeof named !== "string" ||
+    /^(?:ERR_POSTGRES_CONNECTION_|E[A-Z]+$)/.test(named)
+    ? failed(error)
+    : { code: named, message: String(message ?? error) };
+}
+
 const connecting = serverOf(server).reserve();
 
 port.on("message", async ({ text, params }: SessionRequest) => {
+  let connection: Awaited<typeof connecting>;
   try {
-    const connection = await connecting;
+    connection = await connecting;
+  } catch (error) {
+    return answer(unconnected(error));
+  }
+  try {
     const query = connection.unsafe(text, params.map(heldValue));
-    const rows: Record<string, unknown>[] = await (params.length
-      ? query
-      : query.simple());
-    answer({ rows: rows.map(storedRow) });
+    const rows = await (params.length ? query : query.simple());
+    answer({ rows: storedAnswer(rows, rows.columns ?? []) });
   } catch (error) {
     answer(failed(error));
   }

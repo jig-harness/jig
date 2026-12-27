@@ -17,14 +17,16 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { followupOfAttempt } from "./followup.ts";
 import { endHeldWishes } from "./merge-wish-rows.ts";
 import {
   isolationVerified,
   proposalRecord,
   publicationStarted,
 } from "./publication-record.ts";
+import { settlementOf } from "./pull-settlement.ts";
 import { questionEvidence } from "./question-evidence.ts";
-import { questionDigest } from "./question-record.ts";
+import { ASKED, questionDigest } from "./question-record.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { canonicalJson, decidedNow } from "./records.ts";
 import {
@@ -36,10 +38,10 @@ import {
 } from "./replay.ts";
 import { closedSinceDispatch } from "./source.ts";
 import { decodeOffer } from "./work.ts";
+import { sourceItemOf } from "./work-id.ts";
 
-/** How an attempt ended that asked a person. It cost no try. */
-export const ASKED = "asked";
-/** After so many questions in a row the work is handed to a person. */
+/** After so many questions in a row the work is handed to a person. The
+ * follow-up of a merge asks no more than that in all. */
 const MAX_IN_A_ROW = 2;
 
 /** A question as its attempt keeps it, in `attempt.proposal`. */
@@ -64,19 +66,25 @@ const isWaiting = sql`c.p='work' AND c.actor='hub' AND c.action='hold'
   AND c.request_id LIKE 'question:%' AND c.disposition IS NULL`;
 
 const REFUSED = {
-  "not-an-issue": "only work on an issue may ask",
+  "may-not-ask": "only work on an issue or the follow-up of a merge may ask",
   published: "its result was already being published",
   "not-verified": "its host is not verified to carry questions",
   limit: `the work had already asked ${MAX_IN_A_ROW} times in a row`,
 } as const;
 
+/** Of a pull request only the follow-up of its merge asks. */
+const isPull = (workId: string) => workId.startsWith("pull:");
+
 /** The questions that the work's newest attempts ended with, oldest first. An
- * attempt that its host gave back without a result does not end the row. */
+ * attempt that its host gave back without a result does not end the row. A
+ * follow-up's row does not end: a failed try leaves its answers in force, so
+ * the next one does not ask the same person again. */
 function askedInARow(tx: Queries, workId: string): readonly StoredQuestion[] {
   const ends = tx.all<{ terminal: string; proposal: string | null }>(
     sql`SELECT terminal,proposal FROM attempt WHERE p='work' AND work_id=${workId}
       AND terminal IS NOT NULL
       AND (terminal='released:completed' OR terminal NOT LIKE 'released:%')
+      ${isPull(workId) ? sql`AND terminal=${ASKED}` : sql``}
       ORDER BY attempt_no DESC LIMIT ${MAX_IN_A_ROW}`,
   );
   const other = ends.findIndex(({ terminal }) => terminal !== ASKED);
@@ -94,7 +102,8 @@ export function questionRefusal(
   hostId: string,
   verifiedHosts: readonly string[],
 ): string | undefined {
-  if (!workId.startsWith("issue:")) return REFUSED["not-an-issue"];
+  if (!workId.startsWith("issue:") && !followupOfAttempt(tx, workId, attempt))
+    return REFUSED["may-not-ask"];
   if (publicationStarted(tx, workId, attempt)) return REFUSED.published;
   if (!isolationVerified(tx, hostId, verifiedHosts))
     return REFUSED["not-verified"];
@@ -174,12 +183,21 @@ function waitingQuestions(tx: Queries, workId?: string): readonly Waiting[] {
     });
 }
 
-/** Whether the issue is still the one that the agent asked about. */
+/** Whether the issue is still the one that the agent asked about. A follow-up
+ * asks about a merge, which is final whatever happens to its issue. */
 function standing(
   tx: Queries,
-  { offer }: Waiting,
+  { offer, workId }: Waiting,
 ): "waits" | "unread" | "changed" | "closed" {
-  const { inputs } = offer;
+  const { inputs, followup } = offer;
+  if (followup) {
+    const ref = sourceItemOf(workId);
+    const settled = ref && settlementOf(tx, ref);
+    return settled?.outcome === "merged" &&
+      settled.mergeSha === followup.mergeSha
+      ? "waits"
+      : "changed";
+  }
   if (inputs.some((position) => closedSinceDispatch(tx, position)))
     return "closed";
   const found = inputs.map((position) => questionEvidence(tx, position));
@@ -211,12 +229,21 @@ export function openQuestion(tx: Queries, workId: string) {
   );
 }
 
-/** What an offer of this work tells its host of questions: the ones a person
- * answered, and whether its agent may ask another. */
+/** What follows the answer that a person gave, or undefined without one. */
+export function answeredNext({
+  record,
+  answer,
+}: StoredQuestion): "pass" | "hold" | "person" | undefined {
+  const chosen = record.call.options.find(({ id }) => id === answer?.option);
+  return chosen && (chosen.next ?? "pass");
+}
+
+/** What the offer of an issue or a follow-up tells its host of questions: the
+ * ones a person answered, and whether its agent may ask another. */
 export function questionsForOffer(tx: Queries, workId: string) {
   const asked = askedInARow(tx, workId);
   return {
-    mayAsk: workId.startsWith("issue:") && asked.length < MAX_IN_A_ROW,
+    mayAsk: asked.length < MAX_IN_A_ROW,
     answers: asked.flatMap(({ record, digest, answer }): AnsweredQuestion[] =>
       answer
         ? [

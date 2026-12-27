@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
@@ -346,12 +347,19 @@ describe("the oracle accepts a correct journal and names each fault", () => {
   });
 });
 
+/** The benchmark keeps its databases in the home folder, to measure the real
+ * disk. Here nothing is measured, and a host that keeps its temporary files in
+ * memory is spared the writes, so the runs get this test's own folder as home. */
 async function run(args: string[]) {
   const child = Bun.spawn(
     [process.execPath, runner, "--engine", "sqlite", "--seconds", "2", ...args],
     {
       cwd: root,
-      env: { ...process.env, JIG_BENCHMARK_TEST_CLOCK: "1" },
+      env: {
+        ...process.env,
+        HOME: tmpdir(),
+        JIG_BENCHMARK_TEST_CLOCK: "1",
+      },
       stdout: "pipe",
       stderr: "pipe",
     },

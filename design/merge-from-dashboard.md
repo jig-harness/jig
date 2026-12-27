@@ -76,7 +76,7 @@ At 390 px the right side is a page of its own, with the same controls:
 - **Lift hold** sends `work.release`
   ([`OP-VIEW-11`](hub-protocol/catalog-identity-and-sources.md)), for a hold or
   stop the Hub recorded. It lifts the one that the request names and leaves any
-  other in force. A request that names none lifts nothing. Any person with `work.operate` may lift it, whoever placed it. The Hub records who lifted it. A hold stays until a person
+  other in force. A request that names none lifts nothing. Any person with `work.read` and `work.operate` may lift it, whoever placed it. The Hub records who lifted it. A hold stays until a person
   lifts it. The merge wish stays ended. A hold label on GitHub is removed there.
 
 **On a phone** a person merges as on a computer: the press is a request, the
@@ -251,7 +251,7 @@ the forge login too, never the sign-in name, which is often an email address.
 
 ## The merge check
 
-- **Policy**, from the default branch: `pull_requests.merge.check` is `none`,
+- **Policy**, from the pull request's base branch: `pull_requests.merge.check` is `none`,
   `always` or `by-change` (only above a size, or on listed paths). Missing
   means `always`.
 - **Reads** the diff, the merged result in a worktree, the issue's acceptance

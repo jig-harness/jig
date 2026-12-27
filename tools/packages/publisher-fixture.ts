@@ -33,6 +33,7 @@ import {
   type WorkResult,
 } from "../../packages/dispatcher/src/publisher/publish.ts";
 import { parseSettings } from "../../packages/dispatcher/src/publisher/settings.ts";
+import { throttledRefusal } from "../../packages/dispatcher/src/effects/ledger.ts";
 
 export const REPO = "sample/widgets";
 export const BRANCH = "jig/issue-7-1";
@@ -123,7 +124,34 @@ interface TrackerIssue {
   labels?: { name: string }[];
   readonly created_at: string;
   updated_at: string;
+  /** Somebody else wrote it, and not the publisher's account. */
+  readonly isForeign?: true;
 }
+
+/** The node ID that GitHub gives an issue. */
+const nodeIdOf = ({ number }: Pick<TrackerIssue, "number">) =>
+  `issue-node-${number}`;
+
+/** GitHub's refusal of one request for a rate limit. */
+export interface Throttle {
+  readonly method: string;
+  readonly path: RegExp;
+  /** For GraphQL: a text the query holds. */
+  readonly query?: string;
+  readonly status: number;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly message?: string;
+  /** For GraphQL: the type of the error that the answer names. */
+  readonly graphqlType?: string;
+}
+
+const throttleAnswer = ({ status, headers, message, graphqlType }: Throttle) =>
+  Response.json(
+    graphqlType
+      ? { data: null, errors: [{ type: graphqlType }] }
+      : { message: message ?? "API rate limit exceeded" },
+    { status, ...(headers ? { headers } : {}) },
+  );
 
 /** The three answers of GitHub that the publisher reads. */
 function scriptedForge(headOf: (branch: string) => string) {
@@ -154,6 +182,17 @@ function scriptedForge(headOf: (branch: string) => string) {
     threadReplies: [] as string[],
     threadResolved: false,
     refuseLabelRemoval: false,
+    /** Refuse the next request that matches each of these, before it acts. */
+    throttled: [] as Throttle[],
+  };
+  const throttle = (method: string, pathname: string, query = "") => {
+    const at = script.throttled.findIndex(
+      (one) =>
+        one.method === method &&
+        one.path.test(pathname) &&
+        query.includes(one.query ?? ""),
+    );
+    return at < 0 ? undefined : script.throttled.splice(at, 1)[0];
   };
   const listed = (pull: Pull) => ({
     number: pull.number,
@@ -181,8 +220,19 @@ function scriptedForge(headOf: (branch: string) => string) {
   async function handleGraphql(request: Request) {
     const { query, variables } = (await request.json()) as {
       query: string;
-      variables: { id: string; body: string };
+      variables: { id: string; body: string; ids?: readonly string[] };
     };
+    const throttled = throttle("POST", "/graphql", query);
+    if (throttled) return throttleAnswer(throttled);
+    if (query.includes("query JigIssueAuthors"))
+      return Response.json({
+        data: {
+          nodes: variables.ids?.map((id) => {
+            const found = script.issues.find((one) => nodeIdOf(one) === id);
+            return found ? { id, viewerDidAuthor: !found.isForeign } : null;
+          }),
+        },
+      });
     if (variables.id !== script.reviewThread)
       return Response.json({ data: null, errors: [{ type: "NOT_FOUND" }] });
     if (query.includes("mutation JigReply")) {
@@ -260,7 +310,14 @@ function scriptedForge(headOf: (branch: string) => string) {
   ): Promise<Response | undefined> {
     if (pathname === `/repos/${REPO}/issues`) {
       if (request.method === "GET")
-        return Response.json([...script.issues].reverse());
+        return Response.json(
+          script.issues
+            .map(({ isForeign: _, ...one }) => ({
+              ...one,
+              node_id: nodeIdOf(one),
+            }))
+            .reverse(),
+        );
       const asked = (await request.json()) as { title: string; body: string };
       const at = nextIso();
       const created: TrackerIssue = {
@@ -335,60 +392,68 @@ function scriptedForge(headOf: (branch: string) => string) {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    async fetch(request) {
-      const { pathname, searchParams } = new URL(request.url);
+    fetch(request) {
+      const { pathname } = new URL(request.url);
       script.requests.push({
         method: request.method,
         path: pathname,
         authorization: request.headers.get("authorization") ?? "",
       });
-      if (pathname === "/graphql") return handleGraphql(request);
-      if (pathname === `/repos/${REPO}`)
-        return Response.json({
-          full_name: script.name,
-          default_branch: script.defaultBranch,
-        });
-      const handled =
-        (await handleLabels(request, pathname)) ??
-        (await handleIssues(request, pathname)) ??
-        handlePullFiles(request, pathname, searchParams);
-      if (handled) return handled;
-      const individual = script.pulls.find(
-        ({ number }) => pathname === `/repos/${REPO}/pulls/${number}`,
-      );
-      if (individual && request.method === "GET") {
-        const status = script.unreadPull.shift();
-        return status
-          ? Response.json({}, { status })
-          : Response.json(listed(individual));
-      }
-      if (pathname !== `/repos/${REPO}/pulls`)
-        return Response.json({}, { status: 404 });
-      const refused = request.method === "GET" && script.unread.shift();
-      if (refused) return Response.json({}, { status: refused });
-      if (request.method === "GET")
-        return Response.json(
-          script.pulls
-            .filter(
-              ({ head, base }) =>
-                searchParams.get("head") === `sample:${head}` &&
-                searchParams.get("base") === base,
-            )
-            .map(listed),
-        );
-      const status = script.failing.shift();
-      if (status) return Response.json({}, { status });
-      const asked = (await request.json()) as Omit<Pull, "number">;
-      const pull = { ...asked, number: script.pulls.length + 41 };
-      script.pulls.push(pull);
-      if (script.loseAnswer) {
-        script.loseAnswer = false;
-        pull.body = script.edited(pull.body);
-        return Response.json({}, { status: 502 });
-      }
-      return Response.json(listed(pull), { status: 201 });
+      const throttled =
+        pathname === "/graphql"
+          ? undefined
+          : throttle(request.method, pathname);
+      return throttled ? throttleAnswer(throttled) : answer(request);
     },
   });
+  async function answer(request: Request): Promise<Response> {
+    const { pathname, searchParams } = new URL(request.url);
+    if (pathname === "/graphql") return handleGraphql(request);
+    if (pathname === `/repos/${REPO}`)
+      return Response.json({
+        full_name: script.name,
+        default_branch: script.defaultBranch,
+      });
+    const handled =
+      (await handleLabels(request, pathname)) ??
+      (await handleIssues(request, pathname)) ??
+      handlePullFiles(request, pathname, searchParams);
+    if (handled) return handled;
+    const individual = script.pulls.find(
+      ({ number }) => pathname === `/repos/${REPO}/pulls/${number}`,
+    );
+    if (individual && request.method === "GET") {
+      const status = script.unreadPull.shift();
+      return status
+        ? Response.json({}, { status })
+        : Response.json(listed(individual));
+    }
+    if (pathname !== `/repos/${REPO}/pulls`)
+      return Response.json({}, { status: 404 });
+    const refused = request.method === "GET" && script.unread.shift();
+    if (refused) return Response.json({}, { status: refused });
+    if (request.method === "GET")
+      return Response.json(
+        script.pulls
+          .filter(
+            ({ head, base }) =>
+              searchParams.get("head") === `sample:${head}` &&
+              searchParams.get("base") === base,
+          )
+          .map(listed),
+      );
+    const status = script.failing.shift();
+    if (status) return Response.json({}, { status });
+    const asked = (await request.json()) as Omit<Pull, "number">;
+    const pull = { ...asked, number: script.pulls.length + 41 };
+    script.pulls.push(pull);
+    if (script.loseAnswer) {
+      script.loseAnswer = false;
+      pull.body = script.edited(pull.body);
+      return Response.json({}, { status: 502 });
+    }
+    return Response.json(listed(pull), { status: 201 });
+  }
   return Object.assign(script, {
     origin: `http://127.0.0.1:${server.port}`,
     [Symbol.asyncDispose]: () => server.stop(true),
@@ -439,6 +504,20 @@ function ledger(file: string, observer: () => Publisher) {
   const write = (slot: string, step: Step) => {
     writeFileSync(file, JSON.stringify({ ...read(), [slot]: step }));
   };
+  /** A write that a rate limit refused: the ledger counts it as no try, and
+   * admits the next one. */
+  const throttledEnd = (
+    error: unknown,
+    { effectKind }: PublishEffect,
+    slot: string,
+  ): EffectOutcome | undefined => {
+    const nowMs = Temporal.Now.instant().epochMilliseconds;
+    const proof = throttledRefusal(error, effectKind, nowMs);
+    if (!proof) return undefined;
+    const { [slot]: _refused, ...others } = read();
+    writeFileSync(file, JSON.stringify(others));
+    return { state: "refused", proof, reported: true };
+  };
   const perform: PublisherEffects["perform"] = async (
     lease,
     effect,
@@ -487,8 +566,8 @@ function ledger(file: string, observer: () => Publisher) {
     let ended: HandedOver;
     try {
       ended = await handOver();
-    } catch {
-      return settle();
+    } catch (error) {
+      return throttledEnd(error, effect, slot) ?? settle();
     }
     if (matchesSlot(slot, script.killAfter)) throw new Killed();
     const state = "applied" in ended ? "applied" : "refused";

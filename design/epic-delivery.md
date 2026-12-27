@@ -786,7 +786,8 @@ Configuration added in Wave 1 (documented in
 ## Build order
 
 One pull request per step. Each pull request is shippable alone and updates
-tests, documentation, and the audit where applicable.
+tests, documentation, and the audit where applicable. Steps 1–3 are built on
+`main`; step 4 and the steps after it are not built yet.
 
 ### Wave 1 — Epic acceptance stage (detailed)
 

@@ -1,6 +1,7 @@
 // Scope: deterministic priority-lane and objective ranking ported from v0.442.5
 // (`plugin/shared/priorities/ranker.ts`, `lanes.ts`, `week.ts`, `priorities-order.ts`).
 // Pure: no I/O, no wall clock, identical inputs produce identical ordering.
+import { carriedLabel } from "../../../../../plugin/shared/pr-labels/projection.ts";
 import {
   type LaneEpochs,
   type ObjectiveSpec,
@@ -333,7 +334,7 @@ function unallocatedHoldReason(
   const { labels, priority } = policy;
   const labelled =
     labels === undefined ||
-    labels.some((label) => candidate.labels?.includes(label));
+    labels.some((label) => carriedLabel(candidate.labels, label) !== undefined);
   const urgent =
     priority === undefined ||
     (candidate.priority !== undefined && candidate.priority <= priority);

@@ -10,6 +10,7 @@ import {
   type Queries,
   type StorageRefusal,
 } from "./connection.ts";
+import { UnflushedCommit } from "./disk-flush.ts";
 import { runCommits } from "./origin.ts";
 import { openSqlite } from "./sqlite-reader.ts";
 import { recoveryRows, type RowWrite } from "./row-changes.ts";
@@ -30,9 +31,43 @@ export interface RunCommits {
   unchanged(): boolean;
   isLogFull(): boolean;
   foldFullLog(): void;
-  /** Commit the open transaction and return its number in this run. When it
-   * throws, the transaction left nothing. */
+  /** Commit the open transaction before the Hub serves, and return its number
+   * in this run. When it throws, the transaction left nothing. */
   commit(): number;
+  /** The same once the Hub serves, without holding up its reads while the disk
+   * is slow. `committed` runs in the caller's turn, as soon as readers see the
+   * commit. The promise settles once the commit is durable. It rejects with
+   * `UnflushedCommit` when nobody can say so, and with anything else when the
+   * transaction left nothing. `ends` says that the run makes no other commit,
+   * so the next start folds the log. */
+  commitServing(
+    committed?: (commits: number) => void,
+    ends?: boolean,
+  ): Promise<number>;
+}
+
+/** Make the last commit of a run and `record` its number. That starts as soon as
+ * the commit stands, and both then wait for the disk, so a stop that is killed
+ * while it waits has recorded its end. */
+export async function endRun<T>(
+  run: Pick<RunCommits, "commitServing">,
+  record: (commits: number) => Promise<T>,
+): Promise<T> {
+  const recorded = Promise.withResolvers<T>();
+  const commit = run.commitServing(
+    (commits) => recorded.resolve(record(commits)),
+    true,
+  );
+  // A commit that left nothing has no number to record.
+  commit.catch(recorded.reject);
+  // The caller closes both files next, so neither may still flush.
+  const [committed, ended] = await Promise.allSettled([
+    commit,
+    recorded.promise,
+  ]);
+  if (committed.status === "rejected") throw committed.reason;
+  if (ended.status === "rejected") throw ended.reason;
+  return ended.value;
 }
 
 export interface RecoveryStore {
@@ -64,6 +99,17 @@ export function isPaused(refusal: { readonly code: StorageRefusal }): boolean {
   return refusal.code === "recovery-paused";
 }
 
+/** The entry of a write that may stand although it failed: one that had begun
+ * to be durable, or a commit that nobody saw reach the disk. */
+export function unsureCommit<Entry>(
+  error: unknown,
+  durable: { readonly entry: Entry | undefined } | undefined,
+): { readonly entry: Entry | undefined } | undefined {
+  return error instanceof UnflushedCommit
+    ? (durable ?? { entry: undefined })
+    : durable;
+}
+
 const dialect = new SQLiteSyncDialect();
 
 /** The store in a SQLite file that `connect` opened and checked. */
@@ -76,17 +122,30 @@ export function sqliteStore(
   // Bun SQLite is synchronous. A busy wait could stall an in-process writer
   // awaiting the anchor. Refuse contention before append and let it finish.
   sqlite.run("PRAGMA busy_timeout=0");
-  const run = runCommits(sqlite, databasePath, fence, main);
-  const rows = recoveryRows(sqlite);
-  let reader: Database | undefined;
-  let read: Queries | undefined;
+  const reader = openSqlite(databasePath);
+  const close = () => {
+    // The last connection to close folds the log if it can write. The reader
+    // cannot, so the next start does it, after `settleLog`: the last commit
+    // may be on no disk.
+    sqlite.close();
+    reader.close();
+  };
+  let run: ReturnType<typeof runCommits>;
+  let rows: ReturnType<typeof recoveryRows>;
+  try {
+    // From its first read on it keeps `sqlite` from being the last to close.
+    // That is before the first fold: Linux reports a flush that failed in
+    // another program once, so after a fold that failed the next would succeed.
+    reader.prepare("SELECT 1 FROM main.sqlite_schema").get();
+    run = runCommits(sqlite, databasePath, fence, main);
+    rows = recoveryRows(sqlite);
+  } catch (error) {
+    close();
+    throw error;
+  }
   return {
     db,
-    get read() {
-      reader ??= openSqlite(databasePath);
-      read ??= drizzle(reader);
-      return read;
-    },
+    read: drizzle(reader),
     begin: () => void sqlite.run("BEGIN IMMEDIATE"),
     get isOpen() {
       return sqlite.inTransaction;
@@ -96,7 +155,7 @@ export function sqliteStore(
     apply: rows.apply,
     writes: rows.writes,
     capture: rows.capture,
-    serve: () => undefined,
+    serve: run.serve,
     openReader() {
       const own = openSqlite(databasePath);
       return {
@@ -115,8 +174,8 @@ export function sqliteStore(
       return refused?.ok === false ? refused : undefined;
     },
     close() {
-      reader?.close();
-      sqlite.close();
+      run.close();
+      close();
     },
   };
 }

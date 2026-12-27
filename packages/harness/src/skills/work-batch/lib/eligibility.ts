@@ -21,6 +21,7 @@ import {
   type IssueState,
   type PoolIssue,
 } from "../../../../../../plugin/shared/tracker/port.ts";
+import { carriedLabel } from "../../../../../../plugin/shared/pr-labels/projection.ts";
 import { matchOne } from "../../../../../../plugin/shared/rule-matcher.ts";
 import { areaNamedBy, type BatchPolicy, labelPrefix } from "./policy.ts";
 
@@ -30,7 +31,12 @@ export type ExclusionReason =
   | { kind: "solo-area"; area: string; flags: string[] }
   | { kind: "urgent" }
   | { kind: "conflicting-size-labels"; sizes: string[] }
-  | { kind: "not-batchable-size"; size: string | null; unavailable?: true }
+  | {
+      kind: "not-batchable-size";
+      size: string | null;
+      unavailable?: true;
+      screenUnchecked?: true;
+    }
   | { kind: "conflicting-repo-labels"; repos: string[] }
   | { kind: "wrong-repo"; repo: string | null }
   | { kind: "conflicting-type-labels"; types: string[] }
@@ -142,7 +148,11 @@ export function batchableSizeOf(
     return issue.size !== null && policy.batchSizes.includes(issue.size)
       ? issue.size
       : null;
-  return policy.batchSizes.find((s) => issue.labels.includes(s)) ?? null;
+  return (
+    policy.batchSizes.find(
+      (s) => carriedLabel(issue.labels, s) !== undefined,
+    ) ?? null
+  );
 }
 
 /** Whether a label is one of the context labels the policy names. */
@@ -211,6 +221,22 @@ const urgentReason: Check = (issue) =>
 // Size is a pick-one group: two size labels are a labelling error, not a
 // size to pick by order, which could batch an issue its own labels also call
 // too large. A size facet holds one value, or none when its store holds two.
+const SIZE_SCREEN_UNCHECKED = Symbol("work-batch.size-screen-unchecked");
+
+/** Mark an issue whose edit screen could not be read for `size`, so neither gaps nor epic exclusions emit ordinary "set size" advice for it. */
+export function markSizeScreenUnchecked(issue: PoolIssue): PoolIssue {
+  return Object.assign({ ...issue }, { [SIZE_SCREEN_UNCHECKED]: true });
+}
+
+/** Whether `batchScreens` failed to check this issue's edit screen for `size`. */
+export function isSizeScreenUnchecked(issue: PoolIssue): boolean {
+  return (
+    (issue as PoolIssue & { [SIZE_SCREEN_UNCHECKED]?: true })[
+      SIZE_SCREEN_UNCHECKED
+    ] === true
+  );
+}
+
 const sizeReason: Check = (issue, policy) => {
   if (policy.facets)
     return batchableSizeOf(issue, policy) === null
@@ -219,10 +245,14 @@ const sizeReason: Check = (issue, policy) => {
           size: issue.size,
           ...(issue.unavailableFacets?.includes("size")
             ? { unavailable: true as const }
-            : {}),
+            : isSizeScreenUnchecked(issue)
+              ? { screenUnchecked: true as const }
+              : {}),
         }
       : null;
-  const sizeLabels = issue.labels.filter((l) => policy.knownSizes.includes(l));
+  const sizeLabels = issue.labels.filter(
+    (l) => carriedLabel(policy.knownSizes, l) !== undefined,
+  );
   if (sizeLabels.length > 1)
     return { kind: "conflicting-size-labels", sizes: [...sizeLabels].sort() };
   if (batchableSizeOf(issue, policy) === null)
@@ -237,10 +267,15 @@ const sizeReason: Check = (issue, policy) => {
 // about which repository the issue belongs to.
 const repoReason: Check = (issue, policy) => {
   if (policy.repoLabel === null) return null;
-  const repos = issue.labels.filter((l) => policy.repoLabels.includes(l));
+  const repos = issue.labels.filter(
+    (l) => carriedLabel(policy.repoLabels, l) !== undefined,
+  );
   if (repos.length > 1)
     return { kind: "conflicting-repo-labels", repos: [...repos].sort() };
-  if (!policy.repoLabelImplied && !issue.labels.includes(policy.repoLabel))
+  if (
+    !policy.repoLabelImplied &&
+    carriedLabel(issue.labels, policy.repoLabel) === undefined
+  )
     return { kind: "wrong-repo", repo: repos[0] ?? null };
   return null;
 };
@@ -249,10 +284,13 @@ const typeReason: Check = (issue, policy) => {
   const typeLabels = policy.typeLabels;
   if (typeLabels === null) return null;
   if (policy.typeFacet)
-    return issue.type !== null && typeLabels.includes(issue.type)
+    return issue.type !== null &&
+      carriedLabel(typeLabels, issue.type) !== undefined
       ? null
       : { kind: "no-type-label" };
-  const types = issue.labels.filter((l) => typeLabels.includes(l));
+  const types = issue.labels.filter(
+    (l) => carriedLabel(typeLabels, l) !== undefined,
+  );
   if (types.length > 1)
     return { kind: "conflicting-type-labels", types: [...types].sort() };
   return types.length === 0 ? { kind: "no-type-label" } : null;
@@ -439,9 +477,11 @@ const DESCRIBE: Describers = {
   "not-batchable-size": (r, policy) =>
     r.unavailable
       ? "size is unavailable for this issue, so it cannot join a batch"
-      : r.size === null
-        ? noSizeLabel(policy)
-        : `size ${code(r.size)} is too large to batch`,
+      : r.screenUnchecked
+        ? "no size; its edit screen could not be checked, so whether size can be set is unknown"
+        : r.size === null
+          ? noSizeLabel(policy)
+          : `size ${code(r.size)} is too large to batch`,
   "conflicting-repo-labels": (r) =>
     `conflicting repository labels (${codes(r.repos)}); keep one and re-run`,
   "wrong-repo": (r, policy) =>

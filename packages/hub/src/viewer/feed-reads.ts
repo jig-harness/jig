@@ -108,7 +108,7 @@ export function feedReads({
       },
       ended.signal,
     ).then(
-      (read) => read !== undefined,
+      () => true,
       () => false,
     );
     return warming;
@@ -237,8 +237,11 @@ export function feedReads({
     over.addEventListener("abort", wake, { once: true });
     try {
       let since: Exclude<ReturnType<typeof feed.quietSince>, "can-wait">;
-      while (await mayRead(access, over)) {
+      for (;;) {
+        // Before the first read of the round, the grant's: a decision that
+        // falls behind it starts another round.
         woken = Promise.withResolvers<void>();
+        if (!(await mayRead(access, over))) break;
         const reading = { ...access, workRounds, activeWork };
         const prepared = await feed.prepareChanges(payload, reading, over, {
           quiet: true,
@@ -300,7 +303,8 @@ export function feedReads({
           const { payload } = message;
           let reader = await current(access, request.signal);
           const found =
-            payload.pageCursor === undefined
+            payload.pageCursor === undefined ||
+            feed.startsPart(payload.pageCursor)
               ? await feed.snapshotInSlices(
                   payload,
                   reader,

@@ -169,8 +169,9 @@ export function hostFeed(options: HubIdentityOptions) {
     const { hostId, boot, grantRevision, grantExpiresAtMs } = enrollment;
     // Who asks is there, and may be chosen for the next offer.
     const takesOver = message.payload.takenOverPulls === true;
-    const carries = message.payload.questions === true;
-    hub.feedAsked(hostId, takesOver, carries, grantRevision);
+    const pickup = message.payload.questions === true;
+    const followup = message.payload.followupQuestions === true;
+    hub.feedAsked(hostId, takesOver, pickup, grantRevision, followup);
     const {
       after,
       publicationAfter = 0,
@@ -199,7 +200,11 @@ export function hostFeed(options: HubIdentityOptions) {
             deferred,
             takesOver,
             readsPickupLabel: message.payload.followupPickupLabel === true,
-            ...(carries ? { questions: { verifiedHosts: questionHosts } } : {}),
+            ...(pickup || followup
+              ? {
+                  questions: { verifiedHosts: questionHosts, pickup, followup },
+                }
+              : {}),
             limit: remaining,
           });
     const hasEvents = page.ready.length + decisions.length > 0;

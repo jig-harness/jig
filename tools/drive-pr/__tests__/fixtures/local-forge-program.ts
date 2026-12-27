@@ -42,7 +42,7 @@ const guard = unmanagedGuard(
     }),
     admission: () => ({
       ok: true,
-      value: { github: estate.github(), registries: [] },
+      value: { github: estate.github(), stated: estate.stated() },
     }),
   },
   (line) => console.error(line),

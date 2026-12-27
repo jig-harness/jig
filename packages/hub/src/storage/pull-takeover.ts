@@ -5,6 +5,7 @@ import { once } from "./item-facts.ts";
 import { type SQL, sql } from "drizzle-orm/sql";
 import type { PullReadinessFacts } from "../core/pull-readiness.ts";
 import { isDriven } from "@jig/protocol/earlier-line";
+import { carriedLabel } from "../../../../plugin/shared/pr-labels/projection.ts";
 import { first, HubStorageError, type Queries } from "./connection.ts";
 import { appendEvent, eventBody, latestEvent } from "./source-events.ts";
 import { itemLinks } from "./source-links.ts";
@@ -13,6 +14,7 @@ import { sourceItemOf, workIdOf } from "./work-id.ts";
 
 export const TAKEOVER_FAMILY = "pull-takeover";
 const FAMILY = TAKEOVER_FAMILY;
+export const CONFIGURED_MERGE_ACTOR = "configured-author-merge";
 
 /** What was handed over, as it was then. */
 export interface Takeover {
@@ -78,6 +80,16 @@ export type TakenPull = Takeover & {
 export const allTaken = (db: Queries): readonly TakenPull[] =>
   allTakenRows(db).flatMap(takenPull);
 
+/** The newest pull request that was taken over for each work, also one with a
+ * damaged record, in one read. */
+export const newestTaken = (db: Queries): ReadonlyMap<string, string> =>
+  new Map(
+    allTakenRows(db).flatMap(({ p: partition, entity: item, binding }) => {
+      const pullId = workIdOf({ partition, item });
+      return pullId ? [[binding, pullId] as const] : [];
+    }),
+  );
+
 interface TakenRow {
   readonly p: string;
   readonly entity: string;
@@ -115,7 +127,7 @@ const takenRows = (db: Queries, condition: SQL): readonly TakenRow[] =>
       WHERE h.p>='repo:' AND h.p<'repo;' AND e.p=h.p AND e.family=${FAMILY} AND ${condition}
         AND e.revision=(SELECT MAX(n.revision) FROM event_record AS n
           WHERE n.p=e.p AND n.family=e.family AND n.entity=e.entity)
-      ORDER BY e.p,e.entity`,
+      ORDER BY e.p,CAST(json_extract(e.entity,'$[1]') AS INTEGER),e.entity`,
   );
 
 /** All pull requests that were ever taken over and the work named for them, in
@@ -140,23 +152,25 @@ function takenThatClose(db: Queries, issue: string): readonly string[] {
   const ref = sourceItemOf(issue);
   if (!ref) return [];
   return itemLinks(db, ref.partition, ref.item)
-    .filter(
-      ({ relation, direction, peer }) =>
-        relation === "closes" &&
-        direction !== "outgoing" &&
-        takeoverOf(db, peer) !== undefined,
-    )
+    .filter(({ relation, direction, peer }) => {
+      if (relation !== "closes" || direction === "outgoing") return false;
+      const takeover = takeoverOf(db, peer);
+      return (
+        takeover !== undefined && takeover.actor !== CONFIGURED_MERGE_ACTOR
+      );
+    })
     .flatMap(({ peer }) => workIdOf(peer) ?? []);
 }
 
-/** Whether work must not start, because a pull request that was taken over for
- * it, or that closes it, is open or was merged. One that was closed is given
- * up. */
-export const coveredByTakeover = (db: Queries, issue: string): boolean =>
+/** The pull requests that were taken over for this work, or that close it, and
+ * are open or were merged. One that was closed is given up. */
+export const coveringPulls = (db: Queries, issue: string): readonly string[] =>
   [
-    ...takenFor(db, issue).map(({ pullId }) => pullId),
+    ...takenFor(db, issue)
+      .filter(({ actor }) => actor !== CONFIGURED_MERGE_ACTOR)
+      .map(({ pullId }) => pullId),
     ...takenThatClose(db, issue),
-  ].some((pullId) => {
+  ].filter((pullId) => {
     const ref = sourceItemOf(pullId);
     return !first(
       db,
@@ -164,6 +178,18 @@ export const coveredByTakeover = (db: Queries, issue: string): boolean =>
         AND source_state='closed'`,
     );
   });
+
+/** The merges of listed authors that the Hub follows up for this work. They keep
+ * nothing from starting. */
+export const adoptedMerges = (db: Queries, issue: string): readonly string[] =>
+  takenFor(db, issue)
+    .filter(({ actor }) => actor === CONFIGURED_MERGE_ACTOR)
+    .map(({ pullId }) => pullId);
+
+/** Whether the Hub must not start this work by itself, because such a pull
+ * request covers it. */
+export const coveredByTakeover = (db: Queries, issue: string): boolean =>
+  coveringPulls(db, issue).length > 0;
 
 /** The open pull requests of these authors in one repository. The item knows a
  * login without saying whether it is an app's, so this only says which ones to
@@ -214,7 +240,9 @@ export function earlierLineHold(
 ): EarlierLineHold | undefined {
   if (!facts?.earlierLine) return "unread";
   if (isDriven(facts.earlierLine, nowMs)) return "driven";
-  return facts.policy?.driveLabels?.some((label) => labels.includes(label))
+  return facts.policy?.driveLabels?.some(
+    (label) => carriedLabel(labels, label) !== undefined,
+  )
     ? "asked"
     : undefined;
 }

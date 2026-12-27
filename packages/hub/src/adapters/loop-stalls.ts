@@ -8,6 +8,9 @@ export interface LoopStall {
   readonly bytes: number;
 }
 
+/** A wait for the disk that held up its caller, and not the loop. */
+export type StorageWait = Pick<LoopStall, "name" | "milliseconds">;
+
 interface Sample {
   readonly stall: LoopStall;
   readonly endedAt: number;
@@ -125,6 +128,7 @@ const readsOf = (turn: Turn) => ({
 
 function monitor(
   emit: (stall: LoopStall) => void,
+  emitWait: (wait: StorageWait) => void,
   limitMs: number,
   now: () => number,
   schedule: ScheduleFlush,
@@ -253,6 +257,15 @@ function monitor(
         pass.measuring = false;
       }
     },
+    async wait<T>(name: string, work: () => Promise<T>): Promise<T> {
+      const started = now();
+      try {
+        return await work();
+      } finally {
+        const milliseconds = Math.ceil(now() - started);
+        if (milliseconds > limitMs) emitWait({ name, milliseconds });
+      }
+    },
     worst(): LoopStall | null {
       expire();
       return candidates[first]?.stall ?? null;
@@ -266,17 +279,19 @@ function monitor(
 
 export function enableLoopStalls({
   emit,
+  emitWait = () => undefined,
   limitMs = LIMIT_MS,
   now = () => performance.now(),
   schedule = scheduleFlush,
 }: {
   readonly emit: (stall: LoopStall) => void;
+  readonly emitWait?: (wait: StorageWait) => void;
   readonly limitMs?: number;
   readonly now?: () => number;
   readonly schedule?: ScheduleFlush;
 }) {
   if (active) throw new LoopMonitorAlreadyEnabled();
-  const installed = monitor(emit, limitMs, now, schedule);
+  const installed = monitor(emit, emitWait, limitMs, now, schedule);
   active = installed;
   return {
     worst: installed.worst,
@@ -294,6 +309,15 @@ export function observeLoopPass<T>(name: string, work: () => T): T {
   if (!installed) return work();
   const pass: Pass = { name, measuring: false, turn: undefined };
   return context.run(pass, () => installed.measure(pass, work));
+}
+
+/** Report a long wait for the disk under its own name. The loop goes on
+ * meanwhile, so it is no stall. */
+export function observeWait<T>(
+  name: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  return active ? active.wait(name, work) : work();
 }
 
 /** Count only the synchronous portion of a call. Async I/O and long polls

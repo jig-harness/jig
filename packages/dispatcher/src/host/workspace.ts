@@ -15,6 +15,8 @@ import { prepareWorkspace, removeTree } from "./dependencies.ts";
 import type { Grant } from "./hub.ts";
 import { readOpenIssueWithLabels } from "./issue.ts";
 import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
+import { readGitHub } from "./request-limit.ts";
+import { currentMs } from "../../../../plugin/shared/time.ts";
 import { readHoldLabels, readReviewSizeBounds, readSetup } from "./setup.ts";
 import type { Offer } from "./slot.ts";
 import { atMost, takeTurns } from "../turns.ts";
@@ -280,10 +282,13 @@ export function holdLabelReads(
 
 /** Reads open GitHub issues against the hold labels configured at the offer's
  * base commit. Those cannot change, so git is asked once: again, after the
- * claim, it would wait behind whatever another attempt does in the clone. */
+ * claim, it would wait behind whatever another attempt does in the clone. A
+ * read reads the answer's headers too, so that a refusal for a request limit
+ * says how long it lasts. */
 export function issueReads(
   config: Pick<HostConfig, "gh" | "git" | "repositories">,
   withHolds = holdLabelReads(config),
+  now: () => number = currentMs,
 ) {
   return (
     repo: string,
@@ -297,7 +302,17 @@ export function issueReads(
       baseSha,
       limits,
       (holdLabels, remaining) =>
-        readOpenIssueWithLabels(config.gh, repo, itemId, remaining, holdLabels),
+        readOpenIssueWithLabels(
+          config.gh,
+          repo,
+          itemId,
+          remaining,
+          holdLabels,
+          {
+            includeHeaders: true,
+            run: (args) => readGitHub(config.gh, args, remaining, now),
+          },
+        ),
       isRunning,
     );
 }

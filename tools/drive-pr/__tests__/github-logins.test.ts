@@ -6,7 +6,13 @@
  * answers with the login under test.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -293,7 +299,8 @@ console.log(${JSON.stringify(login)});
     opts: { gh?: (dir: string) => string; ghCallTimeoutSec?: number } = {},
   ): Promise<{
     out: unknown;
-    elapsedMs: number;
+    /** From the stand-in's pid reaching its marker to the snippet's exit. */
+    sincePidMs: number | null;
     markerExists: boolean;
     markerPid: number | null;
     finishedExists: boolean;
@@ -302,7 +309,6 @@ console.log(${JSON.stringify(login)});
     try {
       const marker = join(dir, "started");
       const finished = join(dir, "finished");
-      const began = Date.now();
       const result = await runWithFakeGh({
         dir,
         unset: [
@@ -338,14 +344,14 @@ const waitGone = async (pid) => {
 };
 ${code(JSON.stringify(marker), JSON.stringify(finished))}`,
       });
-      const elapsedMs = Date.now() - began;
+      const ended = Date.now();
       expectSpawnExit(result, 0);
       const markerExists = existsSync(marker);
       const rawPid = markerExists ? readFileSync(marker, "utf8").trim() : "";
       const parsedPid = Number.parseInt(rawPid, 10);
       return {
         out: JSON.parse(result.stdout.trim().split("\n").at(-1) ?? ""),
-        elapsedMs,
+        sincePidMs: markerExists ? ended - statSync(marker).mtimeMs : null,
         markerExists,
         markerPid: Number.isFinite(parsedPid) ? parsedPid : null,
         finishedExists: existsSync(finished),
@@ -417,26 +423,61 @@ console.log(
   });
 
   test("a sole caller's deadline stops the shared gh child instead of holding the process open", async () => {
+    // The 150 ms deadline starts counting once the stand-in has written its
+    // pid. A Bun stand-in can take longer than that to start on a busy runner,
+    // and a deadline that passes before the child runs leaves no child to stop
+    // (red after 283 ms on a hosted runner, with no pid written).
     const runResult = await run(
       8000,
-      () => `const result = await ledger.readLogin(0.15);
-console.log(JSON.stringify(result));`,
+      (
+        marker,
+      ) => `const { setTimeout: realSetTimeout, clearTimeout: realClearTimeout } = globalThis;
+let gated = 0;
+globalThis.setTimeout = (fn, ms, ...rest) => {
+  if (ms !== 150) return realSetTimeout(fn, ms, ...rest);
+  gated += 1;
+  const handle = { timer: undefined, cleared: false };
+  const until = Date.now() + 5000;
+  const arm = () => {
+    if (handle.cleared) return;
+    handle.timer =
+      existsSync(${marker}) || Date.now() > until
+        ? realSetTimeout(fn, ms, ...rest)
+        : realSetTimeout(arm, 5);
+  };
+  arm();
+  return handle;
+};
+globalThis.clearTimeout = (handle) => {
+  if (handle !== null && typeof handle === "object" && "cleared" in handle) {
+    handle.cleared = true;
+    realClearTimeout(handle.timer);
+  } else realClearTimeout(handle);
+};
+const result = await ledger.readLogin(0.15);
+console.log(JSON.stringify({ result, gated }));`,
       { ghCallTimeoutSec: 8 },
     );
     expect(runResult.out).toEqual({
-      ok: false,
-      failure: {
-        code: "unreadable",
-        reason: "the GitHub login lookup exceeded its deadline",
+      result: {
+        ok: false,
+        failure: {
+          code: "unreadable",
+          reason: "the GitHub login lookup exceeded its deadline",
+        },
       },
+      gated: 1,
     });
     expect(runResult.markerExists).toBe(true);
     const pid = runResult.markerPid;
     expect(pid).toBeTypeOf("number");
     expect(runResult.finishedExists).toBe(false);
-    expect(runResult.elapsedMs).toBeLessThan(4000);
+    // Counted from the pid, so a stand-in slow to start does not count.
+    expect(runResult.sincePidMs).toBeLessThan(4000);
     if (typeof pid === "number") expect(pidAlive(pid, "")).toBe(false);
-  });
+    // Over the stand-in's 8 s, so a child left running fails the checks above
+    // rather than the test's limit.
+  }, 15_000);
 
   test("aborting the last active caller stops the shared gh child and lets a later caller start fresh", async () => {
     const runResult = await run(

@@ -32,6 +32,8 @@ export interface ReplyContext {
   readonly expectedManifestDigest: string;
   readonly signer: ReplySigner;
   readonly authority: HubOptions["authority"];
+  readonly paused?: HubOptions["paused"];
+  readonly accepting: () => boolean;
   /** Refusals waiting to be signed under the authority's fence. */
   readonly refusals: { waiting: number };
   readonly now: () => number;
@@ -45,6 +47,8 @@ export interface ReplyCorrelation {
   traceId?: string;
   method?: string;
   deadlineAtMs?: number;
+  /** The host may send this request only once: a repeat never gets its answer. */
+  once?: boolean;
   /** Who a webhook request says it comes from, for its refusal report. */
   webhook?: {
     readonly source: WebhookSource | "unknown";
@@ -83,6 +87,7 @@ export function viewerRowFields(
     pausedLane,
     followupWrites,
     workChangeAreas,
+    pullStanding,
   }: Pick<
     HubRequest,
     | "workTiming"
@@ -94,6 +99,7 @@ export function viewerRowFields(
     | "pausedLane"
     | "followupWrites"
     | "workChangeAreas"
+    | "pullStanding"
   >,
 ): HubReply {
   if (
@@ -105,7 +111,8 @@ export function viewerRowFields(
     workParentRef &&
     pausedLane &&
     followupWrites &&
-    workChangeAreas
+    workChangeAreas &&
+    pullStanding
   )
     return reply;
   const message = object(reply.message);
@@ -120,6 +127,10 @@ export function viewerRowFields(
     if (!pausedLane) delete fields.pausedLane;
     if (!followupWrites) delete fields.followupWrites;
     if (!workChangeAreas) delete fields.changeAreas;
+    if (!pullStanding) {
+      delete fields.openedOutside;
+      delete fields.readySinceMs;
+    }
     if (!workParentRef) delete fields.parentIssueRef;
     if (!workIdentity) {
       delete fields.assigneeId;
@@ -400,6 +411,9 @@ export const withoutTokenRenewals = (reply: HubReply) =>
 export const withoutWebhookRefusals = (reply: HubReply) =>
   withoutHealthField(reply, "webhookRefusals");
 
+export const withoutSourceReads = (reply: HubReply) =>
+  withoutHealthField(reply, "sourceReads");
+
 export const withoutReviewerHealth = (reply: HubReply) =>
   withoutHealthField(
     withoutHealthField(reply, "reviewers"),
@@ -538,6 +552,30 @@ export function reportWebhookRefusal(
   }
 }
 
+/** Tell the dashboard what ends a pause. The words are closed, because nobody
+ * can be signed in while the Hub is paused. */
+function pauseDetails(
+  context: ReplyContext,
+  listener: HubListener,
+  code: RefusalCode,
+) {
+  if (
+    code !== "recovery-paused" ||
+    (listener !== "feed" && listener !== "auth")
+  )
+    return {};
+  const pause = context.paused?.();
+  return pause === undefined
+    ? {}
+    : {
+        details: {
+          pausedSinceMs: pause.sinceMs,
+          pausedBy: pause.cause,
+          pauseNeeds: pause.needs,
+        },
+      };
+}
+
 export function frameRefusal(
   context: ReplyContext,
   listener: HubListener,
@@ -588,6 +626,7 @@ export function frameRefusal(
               ? `Reinstall the tested release with manifest digest sha256:${context.expectedManifestDigest}.`
               : refused.reason,
           ...(refused.code === "internal-defect" ? { traceId } : {}),
+          ...pauseDetails(context, listener, refused.code),
         },
         meta: {
           serverTimeMs,
@@ -600,6 +639,21 @@ export function frameRefusal(
     },
     permitSigning,
   );
+}
+
+/** Signing may run out of its database budget after the decision committed.
+ * Report the temporary failure without another wait or an unfenced signature. */
+function unsignedWhileServing({ once }: ReplyCorrelation): RequestFailure {
+  return once
+    ? {
+        ...requestFailure("deadline-passed"),
+        reason:
+          "The Hub could not sign the reply in time. Do not repeat the request. Check first what it did.",
+      }
+    : {
+        ...requestFailure("hub-busy", 2_000),
+        reason: "The Hub could not sign the reply. Try again.",
+      };
 }
 
 async function signingRefusal(
@@ -618,13 +672,12 @@ async function signingRefusal(
     );
     if (safeRefusal.ok) return safeRefusal.value;
   }
-  return frameRefusal(
-    context,
-    "host",
-    correlation,
-    requestFailure("recovery-paused"),
-    false,
-  );
+  const busy =
+    code === "busy" && context.accepting() && authority.serving?.() === true;
+  const refusal = busy
+    ? unsignedWhileServing(correlation)
+    : requestFailure("recovery-paused");
+  return frameRefusal(context, "host", correlation, refusal, false);
 }
 
 /** An unauthenticated caller can provoke refusals at no cost, and signing one

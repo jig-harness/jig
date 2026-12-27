@@ -273,6 +273,7 @@ still denies and records calls to bind a socket.
 | `harness/skill-program.ts`, `harness/guarded-skill-program.ts` | Test support: the `jig skill` command from source, the second with a target that turns managed. |
 | `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures.                 |
 | `start-hub-postgres.sh`                                           | Starts a disposable PostgreSQL primary and synchronous standby. |
+| `hub-postgres-logs.ts`, `check-hub-postgres-standby.sh` | What a failed PostgreSQL shard prints about its servers; a check on real containers that the standby catches up after it lost its connection. |
 | `hub-server-data.ts`, `hub-server-fixture.ts`, `hub-server-inbox.ts`, `hub-server-install.ts`, `hub-server-wire.ts` | Test support: installed Hub process, its messages, wire requests and fixtures. |
 | `hub-intake-fixture.ts`, `hub-read-fixture.ts` | Test support: a running Hub that takes webhooks over real storage, and a scripted source for its readers. |
 | `hub-enrollment-fixture.ts`, `hub-enrollment-programs.ts` | Test support: whole Hubs with the real host client, and the installed programs that enroll a host. |
@@ -321,6 +322,12 @@ JIG_LOG_ROUNDS=60 JIG_LOG_ENTRIES=400000 \
 `hub-log-file-program.test.ts` runs the installed Hub on such a log, with no
 database server: it provisions, decides, is killed, starts again, backs up and
 restores, and meets each refusal that an operator can cause.
+`hub-pause-program.test.ts` fails one write of a decision under the installed
+Hub, as a full disk does, and follows it to the start that settles it. Its cases
+on PostgreSQL need `JIG_HUB_POSTGRES_TEST_URL`.
+`hub-start-wait.test.ts` starts the installed Hub while its PostgreSQL server is
+away or a cut-off session holds the lock on the decisions, also beside a second
+Hub. It needs the same variable.
 
 ## Installed Hub walkthrough on PostgreSQL
 
@@ -420,7 +427,7 @@ stopped and fails, and the evidence is written all the same.
 | `restore` (`log-damage.test.ts`) | With an entry missing, a payload missing or changed, or the log unreachable, a start and a restore open no listener, and a Hub that already serves answers `503 recovery-paused` to a claim. A restore over a sound decision of a later release, which this one cannot represent, is refused and changes nothing. | Damage by someone who also rewrites the log's digests. While the Hub serves, only damage to the newest decision about work is tried. |
 | `restore` (`old-backup.test.ts`) | A token, a sign-in, a viewer, a host, a host's key and a wider host grant that ended after the backup stay ended when that backup is restored, also for a second time. What was not withdrawn goes on. | The installed program: this runs the Hub's own listeners and storage in one process, with the log in a file. |
 | `probe-owner` | Which process may send the one request that tests a failing dependency, and what a replaced owner may still settle. | The limits of a real provider. |
-| `fresh-clone` | What a new clone of a repository that a Hub manages may still do without that Hub. | That a person's `registries.json` is true. When it says there is no registry although one is kept under another name than the conventional one, or on another branch, the harness believes it and the work goes ahead. Four cases marked as failing show that. |
+| `fresh-clone` | What a new clone of a repository that a Hub manages may still do without that Hub. | That a person's `registries.json` is true. A file that says nothing of the owner refuses the work, but one that says of the owner by its ID that it has no registry is believed for a personal account when no registry is found and no open pull request carries a hub's mark. |
 | `model-replay` | The storage code follows the formal models' recovery traces, and each seeded fault is caught. | States outside the recorded traces, and the rest of a case that stops at a step another issue still owes. The check's report names each. |
 
 The `bootstrap` suite, the drill and the log damage suite run the installed Hub on
@@ -494,15 +501,16 @@ machine that has little else to do.
 | --- | --- |
 | Webhook answers stay within 1 s at the 99th percentile, snapshots within 300 ms and host reads within 500 ms at the 95th. | The times of a real network, or of a machine that other work slows down. |
 | Every delivery is recorded, and the last change of every issue reaches Work. | The limits of the real GitHub, which is a stand-in here. |
-| Of two hosts that claim one offer, one gets it. Every renewal is accepted. | What a host does with the work. |
+| Of two hosts that claim one offer, one gets it. Every lease is renewed, and a late `deadline-passed` answer is told apart from a refused or lost lease. | What a host does with the work. |
 | A usage report sent again on a new connection leaves the first row as it was, with its source and time. | A report that the Hub has from before a restore: the [recovery gate](#recovery-gate) restores backups. |
 | When a person loses a repository during the load, no later answer names it, and their Health totals count only the other repositories' attempts. | The dashboard's drawing in a browser. |
 
 The JSON it prints, and writes to `--out`, names the commit, the package digests
 and the machine, and has each target and count beside what was found. It also
 records what has no limit: the delay at the source apart from the time between a
-change and the first page that shows it, the calls to the source, and the growth
-of the database and the size of what the program logged.
+change and the first page that shows it, the calls to the source, the growth
+of the database, the size of what the program logged, and how many renewals
+were answered after the Hub's own deadline.
 
 The command exits 0 when every target and count holds, 1 when one does not, and
 2 when the run did not reach its end. `--small` runs 4 hosts for 4 seconds and

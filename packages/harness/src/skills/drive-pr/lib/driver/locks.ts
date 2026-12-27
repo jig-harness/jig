@@ -4,13 +4,13 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   isAliveSync,
-  lockIdentity,
+  ownIdentity,
 } from "../../../../../../../plugin/shared/liveness.ts";
 import { fail } from "../../../../../../../plugin/shared/drive/cli.ts";
 import {
   type ClaimDiag,
-  claimLive,
   parseDiagText,
+  recordedHolderLive,
   samePidNamespace,
 } from "../claim.ts";
 import { formatAccountIdentity } from "../identity.ts";
@@ -29,7 +29,6 @@ import {
   pendingPassOf,
   pendingPassReason,
 } from "./pending-pass-record.ts";
-import { currentMs, parseMs } from "../../../../../../../plugin/shared/time.ts";
 
 // ── Single-instance locking ─────────────────────────────────────────────────
 
@@ -51,9 +50,11 @@ import { currentMs, parseMs } from "../../../../../../../plugin/shared/time.ts";
  * the holder's process identity, the token of this acquisition, the
  * diagnostics (`ClaimDiag`) and the heartbeat. Staleness is keyed to the
  * holder's LIVENESS (`claim.ts`'s `claimLive`) rather than to a fixed age: a
- * lock whose holder is judged dead is stale however young, and a live pid is
- * honoured only while the holder keeps renewing its heartbeat, because a pid
- * alone cannot tell the driver from a stranger the OS handed its number to.
+ * lock whose holder is judged dead is stale however young. A live pid whose
+ * recorded start time still matches is the holder itself and is honoured
+ * however old its heartbeat. Any other live pid is honoured only while the
+ * heartbeat is renewed, because a pid alone cannot tell the driver from a
+ * stranger the OS handed its number to.
  * Every later write and removal addresses this acquisition's token, so a
  * driver whose lock was recovered by another can neither renew nor release
  * its successor's.
@@ -130,25 +131,11 @@ export function inspectLock(stateDir: string, name: string): Claim | null {
  * Is the holder alive? `claim.ts`'s rule, shared with the operator listing
  * so `drives.ts` can never call a lock live that recovery would take, or
  * the reverse: a holder judged dead by its recorded identity is gone; a
- * live pid counts only while its heartbeat is inside the window.
+ * live pid counts while its heartbeat is inside the window, and past it only
+ * when the process at the pid is confirmed to be the recorded holder.
  */
 export function claimAlive(claim: Claim): boolean {
-  const verdict = isAliveSync({
-    hostId: claim.hostId,
-    host: claim.host,
-    bootId: claim.bootId,
-    pid: claim.pid,
-    start: claim.start,
-  });
-  if (verdict.ok && verdict.value.state === "dead") return false;
-  const age = currentMs() - parseMs(claim.renewedAt);
-  return claimLive({
-    pid: claim.pid,
-    host: claim.host,
-    hostId: claim.hostId,
-    platform: claim.platform,
-    ageMs: Number.isFinite(age) ? age : null,
-  });
+  return recordedHolderLive(claim);
 }
 
 /**
@@ -184,7 +171,9 @@ function takeLock(lock: DriveLock, seen: LockRow | null): boolean {
     taken = takeLockRow(driveDb(lock.stateDir), lock.name, seen, {
       token: nonce,
       label: lock.label ?? "drive.ts",
-      holder: lockIdentity(),
+      // With its creation time on Windows too, which tells this driver from a
+      // later process at its pid once the heartbeat has aged out.
+      holder: ownIdentity(),
       detail: lock.diag === undefined ? null : JSON.stringify(lock.diag),
     });
   } catch (error) {
@@ -221,7 +210,7 @@ export function acquire(lock: DriveLock, pr: string, checked?: LockRow): void {
       `drive.ts: another driver already holds the ${lock.what} lock (pid ${held.pid} on ${held.host || "this host"}) — refusing to start a second loop.`,
       ...about,
       `Lock: ${lockLabel(lock)}. List live drives: drives.ts (same directory); stop one: drives.ts --stop <PR>.`,
-      "If that loop is genuinely gone, run drives.ts --stop <PR> or wait for its heartbeat to age out.",
+      "If that loop hangs or is gone, run drives.ts --stop <PR>. An aged heartbeat frees the lock only when its holder cannot be confirmed running.",
     );
   }
   if (

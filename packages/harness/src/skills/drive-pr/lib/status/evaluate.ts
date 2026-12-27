@@ -86,7 +86,11 @@ import {
   skipNote,
   type UnstampedSkipPolicyProof,
 } from "./reviewed-sha.ts";
-import { readHeldEvidence, isFindingHoldCurrent } from "./held-evidence.ts";
+import {
+  heldReportFields,
+  isFindingHoldCurrent,
+  readHeldEvidence,
+} from "./held-evidence.ts";
 import { applyRoundEvidence, roundEvidence } from "./round-evidence.ts";
 import { standingParkGate } from "./standing-park.ts";
 import { budgetParkReason } from "../state/budget-decision.ts";
@@ -965,25 +969,7 @@ async function evaluateFresh(
     ctx.helperTimeoutSec,
     report.reviewedSha === report.apiHead ? report.apiHead : "",
   );
-  report.summaryHeldKeys =
-    heldEvidence.reviewRound === null
-      ? null
-      : summary.unaddressed
-          .filter((finding) => {
-            const held = heldEvidence.byKey.get(finding.fingerprint);
-            return held?.kind === "finding";
-          })
-          .map((finding) => finding.fingerprint)
-          .sort((a, b) => a.localeCompare(b));
-  report.summaryHeldUndispatchedKeys =
-    report.summaryHeldKeys === null
-      ? null
-      : report.summaryHeldKeys.filter((fingerprint) => {
-          const held = heldEvidence.byKey.get(fingerprint);
-          return (
-            typeof held?.verifiedSha !== "string" || held.verifiedSha === ""
-          );
-        });
+  Object.assign(report, heldReportFields(heldEvidence, summary.unaddressed));
   const heldByKey = new Map(
     [...heldEvidence.byKey].map(([key, record]) => [
       key,

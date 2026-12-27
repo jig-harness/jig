@@ -75,7 +75,7 @@ export function emptyReasons(use: HealthUsePayload): string[] {
   if (idle > 0)
     reasons.push(
       use.waitingForHost > 0
-        ? `${plural(idle, "slot")} free while ${plural(use.waitingForHost, "item")} wait for a machine`
+        ? `${plural(idle, "slot")} free while ${plural(use.waitingForHost, "item")} ${use.waitingForHost === 1 ? "waits" : "wait"} for a machine`
         : `${plural(idle, "slot")} free: no work is waiting`,
     );
   return reasons;
@@ -144,7 +144,7 @@ function modelRow(host: HealthUseHost, model: HealthUseModel, open: boolean) {
       ? h(
           "p",
           "muted",
-          `${reported(model.week.unmeasured)} runs ended without a recorded end, so their time is not counted.`,
+          `${plural(model.week.unmeasured, "run")} ended without a recorded end, so ${model.week.unmeasured === 1 ? "its" : "their"} time is not counted.`,
         )
       : h("span"),
   );

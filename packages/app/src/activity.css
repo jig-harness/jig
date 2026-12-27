@@ -96,6 +96,11 @@
   .budget-usage meter { min-width: 15px; }
 }
 
+/* The mark of an account's provider, also in Work. A mark never ends a line
+   whose next line starts with its name. */
+.provider-mark { flex: none; display: inline-block; margin-inline-end: 6px; vertical-align: -3px; }
+.account-name { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
+
 /* Accounts in Fleet Health. The calendar and the runway use the same columns. */
 .budget-list { margin-block-end: 14px; container-type: inline-size; }
 .budget-list .budget-highlights { margin-block: 4px; font-weight: 650; min-height: 1.5em; }

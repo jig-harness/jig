@@ -34,6 +34,7 @@
  * exempt entries bind to it there too.
  */
 
+import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   mkdtempSync,
@@ -42,7 +43,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { constants as osConstants, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runningCompiled } from "../../../../plugin/shared/bun-child.ts";
@@ -60,6 +61,7 @@ import {
   nonEmptyLines,
   normalizePathEntry,
   parseGitCommand,
+  prepareChildLaunch,
   resolvePushUrls,
   runGitProbe,
   safeRealpath,
@@ -687,7 +689,26 @@ function resolveTargetWorktree(
     process.env,
   );
   if (!toplevel.ok) return null;
-  return safeRealpath(toplevel.stdout.trim());
+  const raw = toplevel.stdout.trim();
+  return raw === "" ? null : safeRealpath(raw);
+}
+
+function isScratchWorktree(worktree: string, config: ShimConfig): boolean {
+  return (
+    isWithinTempRoot(worktree, config) &&
+    (config.drivenWorktree === null ||
+      !isSameOrNested(worktree, config.drivenWorktree))
+  );
+}
+
+function isBareTargetRepo(realGit: string, prefixArgs: string[]): boolean {
+  const bare = runGitProbe(
+    realGit,
+    [...prefixArgs, "rev-parse", "--is-bare-repository"],
+    process.cwd(),
+    process.env,
+  );
+  return bare.ok && bare.stdout.trim() === "true";
 }
 
 /**
@@ -726,14 +747,21 @@ function isIsolatedScratchGitOp(
     // worktree probe cannot resolve — gets no exception, whatever the
     // common directory says.
     const targetWorktree = resolveTargetWorktree(realGit, prefixArgs);
-    return (
-      targetWorktree !== null &&
-      isWithinTempRoot(targetWorktree, config) &&
-      (config.drivenWorktree === null ||
-        !isSameOrNested(targetWorktree, config.drivenWorktree))
-    );
+    return targetWorktree !== null && isScratchWorktree(targetWorktree, config);
   }
   if (subcommand !== "push") return false;
+  // A push with an effective working tree outside the temp root (e.g.
+  // `--git-dir=/tmp/scratch/.git --work-tree=/real/checkout push ...`) is not
+  // an isolated scratch repo either; only a scratch worktree or a positively
+  // identified bare scratch repo qualifies.
+  const targetWorktree = resolveTargetWorktree(realGit, prefixArgs);
+  if (
+    targetWorktree !== null
+      ? !isScratchWorktree(targetWorktree, config)
+      : !isBareTargetRepo(realGit, prefixArgs)
+  ) {
+    return false;
+  }
   const urls = resolvePushUrls(realGit, prefixArgs, subArgs);
   return (
     urls?.every((url) => isSafeScratchDestination(url, effectiveCwd, config)) ??
@@ -790,42 +818,41 @@ export function readPassGuardShimConfig(shimDir: string): ShimConfig | null {
 }
 
 /**
- * The shell-convention exit status for a signal name, so a caller can tell a
- * killed child from an ordinary failure; an unmapped signal still reads as
- * "killed by a signal" (128) rather than as success or failure.
+ * The shell-convention exit status (`128 + signal`) for a signal name using
+ * the host operating system's own signal numbers (`os.constants.signals`), so
+ * macOS/BSD and Linux each report their native values; an unmapped signal
+ * still reads as "killed by a signal" (128).
  */
-const SIGNAL_NUMBERS: Record<string, number> = {
-  SIGHUP: 1,
-  SIGINT: 2,
-  SIGQUIT: 3,
-  SIGILL: 4,
-  SIGTRAP: 5,
-  SIGABRT: 6,
-  SIGBUS: 7,
-  SIGFPE: 8,
-  SIGKILL: 9,
-  SIGUSR1: 10,
-  SIGSEGV: 11,
-  SIGUSR2: 12,
-  SIGPIPE: 13,
-  SIGALRM: 14,
-  SIGTERM: 15,
-};
+export function signalExitCode(
+  signal: string,
+  signals: Record<string, number> = osConstants.signals,
+): number {
+  const num = Object.hasOwn(signals, signal) ? signals[signal] : undefined;
+  return 128 + (typeof num === "number" ? num : 0);
+}
 
 function forwardToReal(
   realBinary: string,
   args: string[],
   input?: Uint8Array,
 ): number {
-  const result = Bun.spawnSync([realBinary, ...args], {
-    stdin: input ?? "inherit",
-    stdout: "inherit",
-    stderr: "inherit",
+  let launch: ReturnType<typeof prepareChildLaunch>;
+  try {
+    launch = prepareChildLaunch(realBinary, args, process.cwd(), process.env);
+  } catch (error) {
+    swallow(error, "forwarding a guarded command failed");
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`drive pass guard: ${message}\n`);
+    return 1;
+  }
+  const result = spawnSync(launch.command, launch.args, {
+    stdio: [input === undefined ? "inherit" : "pipe", "inherit", "inherit"],
+    ...(input === undefined ? {} : { input }),
     env: process.env,
+    windowsVerbatimArguments: launch.windowsVerbatimArguments,
   });
-  if (result.exitCode !== null) return result.exitCode;
-  const signal = result.signalCode;
-  if (signal != null) return 128 + (SIGNAL_NUMBERS[signal] ?? 0);
+  if (result.status !== null) return result.status;
+  if (result.signal !== null) return signalExitCode(result.signal);
   return 1;
 }
 

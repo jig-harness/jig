@@ -385,4 +385,24 @@ describe("work in no objective that an owner holds", () => {
       "unallocated work starts here only with a label of safety and priority High or higher; a dispatch of the issue still starts it",
     );
   });
+
+  test("the named label matches without regard to case", () => {
+    const result = rankItems(
+      [
+        candidate("1", {
+          lane: "unallocated",
+          priority: 2,
+          labels: ["SAFETY"],
+        }),
+        candidate("2", {
+          lane: "unallocated",
+          priority: 2,
+          labels: ["docs"],
+        }),
+      ],
+      policy({ unallocatedPolicy: { labels: ["safety"], priority: 2 } }),
+    );
+    expect(result.ordered.map((r) => r.workId)).toEqual(["acme/app#1"]);
+    expect(result.withheld.map((w) => w.workId)).toEqual(["acme/app#2"]);
+  });
 });

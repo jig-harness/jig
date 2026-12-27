@@ -392,4 +392,55 @@ exit 1
       else process.env.TMPDIR = previous;
     }
   }, 60_000);
+
+  it("does not charge a durable attempt and reports the refusal on stderr when review-pass shim installation fails", async () => {
+    const repo = repoWithRemote("review-shim-refusal");
+    const { dir, stateDir } = writeFixture(
+      { threads: [{ id: "PRRT_a", path: "a.ts", bot: true }], head: repo.head },
+      repo.dir,
+    );
+    const marker = join(tmpRoot, "review-shim-refusal-marker.txt");
+    const r = await runDriveIn(
+      dir,
+      stateDir,
+      [
+        "--no-head-sync",
+        "--max-rounds",
+        "1",
+        "--",
+        process.execPath,
+        "-e",
+        `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "spawned");`,
+        "prompt for 999",
+      ],
+      repo.dir,
+      { env: { TMPDIR: join(tmpRoot, "missing-review-tmpdir") } },
+    );
+    expectSpawnExit({ ...r, stdout: null }, 1, "drive stops on shim refusal");
+    expect(r.stderr).toContain("refusing to spawn the pass");
+    expect(r.stderr).toContain(
+      "a pass cannot run with the process-boundary guard disarmed",
+    );
+    expect(existsSync(marker)).toBe(false);
+    // Durable attempt was NOT charged because nothing was spawned.
+    const stateRead = spawnSync(
+      process.execPath,
+      [join(SCRIPTS, "drive-state.ts"), "get", "999"],
+      {
+        cwd: repo.dir,
+        env: {
+          ...withoutLeakyGitEnv(process.env),
+          DRIVE_PR_STATE_DIR: stateDir,
+        },
+        encoding: "utf8",
+      },
+    );
+    expectSpawnExit(
+      { ...stateRead, exitCode: stateRead.status },
+      0,
+      "drive-state get",
+    );
+    const state = JSON.parse(stateRead.stdout) as { attempts?: number };
+    expect(state.attempts ?? 0).toBe(0);
+  }, 120_000);
 });

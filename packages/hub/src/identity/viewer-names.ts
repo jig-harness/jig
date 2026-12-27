@@ -31,6 +31,10 @@ export function frontPrincipal(identity: string): string | undefined {
   return principal.length <= MAX_LENGTH ? principal : undefined;
 }
 
+/** Whether the principal came in with the front's own identity. */
+export const isFrontPrincipal = (principalId: string) =>
+  principalId.startsWith(FRONT);
+
 /** Whether the principal is a person of the company's identity provider. */
 export const isOidcPrincipal = (principalId: string) =>
   principalId.startsWith(OIDC);

@@ -41,6 +41,11 @@ const noAccount = (): never => {
   );
 };
 
+/** Every write of the invented team got its answer, so none waits here. */
+const noUnknownWrite = (): never => {
+  throw new Refusal("not-found", "No write waits for an answer.");
+};
+
 export function find(team: Team, workId: string): Item {
   const item = team.items.find((candidate) => workIdOf(candidate) === workId);
   if (!item) throw new Refusal("not-found", "No such work.");
@@ -239,6 +244,8 @@ export const acts: { readonly [K in Mutation]: Act<K> } = {
     pull.changedAtMs = now;
     return payload.requestId;
   },
+  "write.check": noUnknownWrite,
+  "write.settle": noUnknownWrite,
   "viewer.token.issue": noAccount,
   "viewer.token.revoke": noAccount,
   "push.subscribe": noAccount,

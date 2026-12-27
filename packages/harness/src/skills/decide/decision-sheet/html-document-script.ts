@@ -39,7 +39,10 @@ var d=document,W=window,D;
 try{D=JSON.parse(d.getElementById('decision-source').textContent)}catch(e){return}
 var multi=D.calls.length>1,KEY='decision-sheet:'+D.id,S={p:Object.create(null),n:Object.create(null),why:false,open:false,note:''};
 ${KS.helpers}
-function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')}
+function el(tag,a,kids){var n=d.createElement(tag);
+ if(a)Object.keys(a).forEach(function(k){if(k==='cls')n.className=a[k];else if(k==='txt')n.textContent=a[k];else if(a[k]!==undefined)n.setAttribute(k,a[k])});
+ if(kids)kids.forEach(function(c){if(c!==null&&c!==undefined&&c!==false)n.appendChild(typeof c==='string'?d.createTextNode(c):c)});
+ return n}
 function words(call,opt){return [call===undefined?'':'('+call+')',opt===undefined?'':L.refOption+' '+opt].filter(Boolean).join(' ')}
 function plain(s){return String(s||'').replace(new RegExp(REF,'g'),function(m,c,o1,o2){return words(c,o1===undefined?o2:o1)})}
 var byId=Object.create(null);D.calls.forEach(function(c){byId[c.id]=c});
@@ -67,9 +70,9 @@ $$('.pick').forEach(function(b){b.hidden=false});
 function noteKey(k,id){return k+'-'+id}
 function pickNote(k){var v=S.p[k],t=v&&S.n[noteKey(k,v)];return t&&t.trim()?t.trim():''}
 function setPick(k,id){if(!byId[k]||byId[k].ruling||!opt(byId[k],id))return;if(S.p[k]===id)delete S.p[k];else S.p[k]=id;save();sync()}
-function mentions(k,id){var seen={},out=[],n=0;
+function mentions(k,id){var seen=Object.create(null),out=[],n=0;
  $$('.ref[data-t="o-'+k+'-'+id+'"]').forEach(function(r){if(r.closest('#o-'+k+'-'+id))return;var p=r.closest('[data-place]');var lab=p?p.getAttribute('data-place'):'';if(!lab||seen[lab])return;seen[lab]=1;
-  if(!r.id)r.id='ref-'+k+'-'+id+'-'+(++n);out.push('<a href="#'+esc(r.id)+'">'+esc(lab)+'</a>')});return out.join(', ')}
+  if(!r.id)r.id='ref-'+k+'-'+id+'-'+(++n);if(out.length)out.push(', ');out.push(el('a',{href:'#'+r.id,txt:lab}))});return out}
 // The text names every pick by call id and option id, so the agent that records the ruling never has to guess.
 function text(){var out=[D.id+': '+D.title,D.url,'',multi?L.copyPicksHead:L.copyPickHead];
  calls.forEach(function(c){var o,line=multi?'('+c.id+') ':'';
@@ -87,40 +90,57 @@ function text(){var out=[D.id+': '+D.title,D.url,'',multi?L.copyPicksHead:L.copy
 function renderTray(){if(!tray)return;
  // Rebuilding the list destroys the focused button, so remember it and focus its twin.
  var ae=d.activeElement,fk=ae&&tray.contains(ae)&&ae.hasAttribute('data-call')?{c:ae.getAttribute('data-call'),o:ae.getAttribute('data-opt'),rm:ae.classList.contains('rm')}:null;
- list.innerHTML=calls.map(function(c){var h='<li>'+(multi?'<span class="t">('+esc(c.id)+') '+esc(c.title)+'</span>':'');
-  if(c.ruling){var r=opt(c,c.ruling.option);return h+'<span class="nm">'+L.stateDone+' '+esc(LRULED)+' '+esc(c.ruling.ruledAt)+': '+esc(r.id+'. '+r.name)+'</span></li>'}
-  h+='<span class="row" role="group" aria-label="'+esc(L.refOption+(multi?' ('+c.id+')':''))+'">'+c.options.map(function(o){
-   return '<button type="button" class="o" data-call="'+esc(c.id)+'" data-opt="'+esc(o.id)+'" aria-pressed="'+(S.p[c.id]===o.id)+'" title="'+esc(o.name)+'"><span class="vh">'+esc(L.refOption)+' </span>'+esc(o.id)+'</button>'}).join('')+'</span>';
-  if(S.p[c.id]){var o=opt(c,S.p[c.id]),m=mentions(c.id,o.id);h+='<span class="nm">'+esc(o.id+'. '+o.name)+'</span><button type="button" class="tbtn rm" data-call="'+esc(c.id)+'" data-opt="'+esc(o.id)+'">'+esc(L.removePick)+'</button>'+(m?'<span class="ment">'+esc(L.alsoMentioned)+': '+m+'</span>':'')+'<label class="pn"><span>'+esc(L.pickNote)+'</span><textarea rows="2" data-note="'+esc(noteKey(c.id,o.id))+'"></textarea></label>'}
-  else h+='<span class="nm none">'+esc(L.noPickYet)+'</span>';
-  return h+'</li>'}).join('');
- $$('textarea[data-note]',list).forEach(function(t){t.value=S.n[t.getAttribute('data-note')]||''});
+ var frag=d.createDocumentFragment();
+ calls.forEach(function(c){var li=el('li');
+  if(multi)li.appendChild(el('span',{cls:'t',txt:'('+c.id+') '+c.title}));
+  if(c.ruling){var r=opt(c,c.ruling.option);li.appendChild(el('span',{cls:'nm',txt:L.stateDone+' '+LRULED+' '+c.ruling.ruledAt+': '+r.id+'. '+r.name}));frag.appendChild(li);return}
+  li.appendChild(el('span',{cls:'row',role:'group','aria-label':L.refOption+(multi?' ('+c.id+')':'')},c.options.map(function(o){
+   return el('button',{type:'button',cls:'o','data-call':c.id,'data-opt':o.id,'aria-pressed':String(S.p[c.id]===o.id),title:o.name},[el('span',{cls:'vh',txt:L.refOption+' '}),String(o.id)])})));
+  if(S.p[c.id]){var o=opt(c,S.p[c.id]),m=mentions(c.id,o.id),nk=noteKey(c.id,o.id),nt=el('textarea',{rows:'2','data-note':nk});
+   nt.value=S.n[nk]||'';
+   li.appendChild(el('span',{cls:'nm',txt:o.id+'. '+o.name}));
+   li.appendChild(el('button',{type:'button',cls:'tbtn rm','data-call':c.id,'data-opt':o.id,txt:L.removePick}));
+   if(m.length)li.appendChild(el('span',{cls:'ment'},[L.alsoMentioned+': '].concat(m)));
+   li.appendChild(el('label',{cls:'pn'},[el('span',{txt:L.pickNote}),nt]))}
+  else li.appendChild(el('span',{cls:'nm none',txt:L.noPickYet}));
+  frag.appendChild(li)});
+ list.textContent='';list.appendChild(frag);
  pre.textContent=text();
  if(fk){var back=tray.querySelector('.o[data-call="'+fk.c+'"][data-opt="'+fk.o+'"]');if(fk.rm)back=tray.querySelector('.rm[data-call="'+fk.c+'"]')||back;if(back)back.focus()}}
 function sync(){
  $$('.pick').forEach(function(b){var on=S.p[b.getAttribute('data-call')]===b.getAttribute('data-opt');b.setAttribute('aria-pressed',on);b.querySelector('.pl').textContent=on?L.yourPick:L.pick;b.title=on?L.unpickTitle:''});
  $$('.mine').forEach(function(e){e.classList.remove('mine')});
  Object.keys(S.p).forEach(function(k){$$('[data-t="o-'+k+'-'+S.p[k]+'"]').forEach(function(e){e.classList.add('mine')})});
- $$('[data-pick-for]').forEach(function(e){var v=S.p[e.getAttribute('data-pick-for')];e.hidden=!v;e.innerHTML=v?'<span class="vh">'+esc(L.yourPick)+' </span>'+esc(v):''});
+ $$('[data-pick-for]').forEach(function(e){var v=S.p[e.getAttribute('data-pick-for')];e.hidden=!v;e.textContent='';if(v){e.appendChild(el('span',{cls:'vh',txt:L.yourPick+' '}));e.appendChild(d.createTextNode(v))}});
  $$('[data-pick-long]').forEach(function(e){var k=e.getAttribute('data-pick-long'),v=S.p[k],c=byId[k],o=v&&opt(c,v);
-  e.innerHTML=o?'<a class="chip mine" href="#o-'+esc(k)+'-'+esc(o.id)+'" data-t="o-'+esc(k)+'-'+esc(o.id)+'">'+esc(o.id)+'</a> '+esc(o.name):'<span class="none">–</span>'});
+  e.textContent='';
+  if(o){e.appendChild(el('a',{cls:'chip mine',href:'#o-'+k+'-'+o.id,'data-t':'o-'+k+'-'+o.id,txt:o.id}));e.appendChild(d.createTextNode(' '+o.name))}
+  else e.appendChild(el('span',{cls:'none',txt:'–'}))});
  if(btn){var n=open.filter(function(c){return S.p[c.id]}).length;btn.querySelector('b').textContent=multi?n+' '+L.of+' '+open.length:(S.p[calls[0].id]||'')}
  renderTray()}
 function toggle(on,keep){if(!tray)return;tray.hidden=!on;btn.setAttribute('aria-expanded',on);if(on){var f=tray.querySelector('.o[aria-pressed="true"]')||tray.querySelector('.o,.x');if(f)f.focus()}else if(!keep)btn.focus()}
-if(btn&&open.length){btn.hidden=false;tray=d.createElement('aside');tray.id='tray';tray.className='tray';tray.hidden=true;tray.setAttribute('role','dialog');tray.setAttribute('aria-label',multi?L.myPicks:L.myPick);
- tray.innerHTML='<div class="tray-h"><h2>'+esc(multi?L.myPicks:L.myPick)+'</h2><button type="button" class="tbtn x">'+esc(L.close)+'</button></div>'+
- '<p class="tray-sub">'+esc(L.trayNote)+'</p><ol class="tray-list"></ol>'+
- '<label class="ck"><input type="checkbox" data-s="why"> '+esc(L.addRightWhen)+'</label><label class="ck"><input type="checkbox" data-s="open"> '+esc(L.addOpenInputs)+'</label>'+
- '<label class="nt"><span>'+esc(L.note)+'</span><textarea rows="2"></textarea></label><h3 class="lab">'+esc(L.textToCopy)+'</h3><pre class="preview" tabindex="0"></pre>'+
- '<div class="tray-a"><button type="button" class="copy">'+esc(L.copyText)+'</button><span class="done" role="status"></span><button type="button" class="tbtn clear">'+esc(L.clearPicks)+'</button></div>';
- d.body.appendChild(tray);list=tray.querySelector('.tray-list');pre=tray.querySelector('.preview');done=tray.querySelector('.done');
+if(btn&&open.length){btn.hidden=false;
+ list=el('ol',{cls:'tray-list'});pre=el('pre',{cls:'preview',tabindex:'0'});done=el('span',{cls:'done',role:'status'});
+ var xBtn=el('button',{type:'button',cls:'tbtn x',txt:L.close}),copyBtn=el('button',{type:'button',cls:'copy',txt:L.copyText}),clearBtn=el('button',{type:'button',cls:'tbtn clear',txt:L.clearPicks}),ta=el('textarea',{rows:'2'});
+ tray=el('aside',{id:'tray',cls:'tray',role:'dialog','aria-label':multi?L.myPicks:L.myPick},[
+  el('div',{cls:'tray-h'},[el('h2',{txt:multi?L.myPicks:L.myPick}),xBtn]),
+  el('p',{cls:'tray-sub',txt:L.trayNote}),
+  list,
+  el('label',{cls:'ck'},[el('input',{type:'checkbox','data-s':'why'}),' '+L.addRightWhen]),
+  el('label',{cls:'ck'},[el('input',{type:'checkbox','data-s':'open'}),' '+L.addOpenInputs]),
+  el('label',{cls:'nt'},[el('span',{txt:L.note}),ta]),
+  el('h3',{cls:'lab',txt:L.textToCopy}),
+  pre,
+  el('div',{cls:'tray-a'},[copyBtn,done,clearBtn])]);
+ tray.hidden=true;
+ d.body.appendChild(tray);
  $$('input[data-s]',tray).forEach(function(i){var k=i.getAttribute('data-s');i.checked=!!S[k];i.addEventListener('change',function(){S[k]=i.checked;save();renderTray()})});
- var ta=tray.querySelector('textarea');ta.value=S.note||'';ta.addEventListener('input',function(){S.note=ta.value;save();pre.textContent=text()});
+ ta.value=S.note||'';ta.addEventListener('input',function(){S.note=ta.value;save();pre.textContent=text()});
  btn.addEventListener('click',function(){toggle(tray.hidden)});
- tray.querySelector('.x').addEventListener('click',function(){toggle(false)});
+ xBtn.addEventListener('click',function(){toggle(false)});
  list.addEventListener('input',function(e){var t=e.target,k=t.getAttribute&&t.getAttribute('data-note');if(!k)return;if(t.value)S.n[k]=t.value;else delete S.n[k];save();pre.textContent=text()});
- tray.querySelector('.clear').addEventListener('click',function(){S.p=Object.create(null);S.n=Object.create(null);save();sync()});
- tray.querySelector('.copy').addEventListener('click',function(){var t=text();function ok(){done.textContent=L.copied;setTimeout(function(){done.textContent=''},2500)}
+ clearBtn.addEventListener('click',function(){S.p=Object.create(null);S.n=Object.create(null);save();sync()});
+ copyBtn.addEventListener('click',function(){var t=text();function ok(){done.textContent=L.copied;setTimeout(function(){done.textContent=''},2500)}
   function fb(){var ae=d.activeElement,a=d.createElement('textarea');a.value=t;a.style.position='fixed';a.style.opacity='0';d.body.appendChild(a);a.select();try{if(d.execCommand('copy'))ok();else done.textContent=L.copyFallback}catch(e){done.textContent=L.copyFallback}d.body.removeChild(a);if(ae&&ae.focus)ae.focus()}
   if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(ok,fb);else fb()});
  tray.addEventListener('click',function(e){if(e.target.closest('.ment a')&&W.innerWidth<=720)toggle(false,true)});

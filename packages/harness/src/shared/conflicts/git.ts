@@ -7,6 +7,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { gitIdentityEnv } from "../../../../../plugin/shared/git-env.ts";
+import { windowsCommand } from "../../../../../plugin/shared/windows-command.ts";
 
 export interface GitResult {
   code: number;
@@ -70,13 +71,22 @@ function spawnGit(
   program?: string,
 ) {
   const full = [...STABLE, ...(root === null ? [] : ["-C", root]), ...args];
-  const r = spawnSync(program ?? "git", full, {
+  const childEnv = env ?? boundGitEnv();
+  const launch =
+    process.platform === "win32"
+      ? windowsCommand([program ?? "git", ...full], {
+          cwd: process.cwd(),
+          env: childEnv,
+        })
+      : { command: program ?? "git", args: full };
+  const r = spawnSync(launch.command, launch.args, {
     encoding,
     maxBuffer: MAX_BUFFER,
     input,
-    env: env ?? boundGitEnv(),
+    env: childEnv,
     timeout: timeoutMs,
     killSignal: "SIGKILL",
+    windowsVerbatimArguments: launch.windowsVerbatimArguments,
   });
   if (
     r.error &&

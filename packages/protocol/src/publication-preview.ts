@@ -85,6 +85,18 @@ export const publicationRefusals = {
   "write-refused": "A publication write was refused by the destination.",
   "write-failed": "A publication write did not succeed.",
   "issue-changed": "The issue changed while the attempt worked on it.",
+  "issue-closed": "The issue was closed while the attempt worked on it.",
+  "issue-held": "The issue got a hold label while the attempt worked on it.",
+  "hold-settings-invalid":
+    "The repository's hold-label settings are invalid, which holds its issues.",
+  "issue-unmarked":
+    "The issue's pickup label was taken off while the attempt worked on it.",
+  "issue-reassigned":
+    "The issue was taken back from its assignee while the attempt worked on it.",
+  "issue-hidden":
+    "Jig can no longer see the issue: it is gone, or Jig may not read it any more.",
+  "issue-unread":
+    "Jig could not read the issue again, so it did not publish the result.",
   "issue-missing": "The issue is not there any more.",
   "merge-not-found":
     "GitHub does not show this merge of a pull request that Jig looks after.",

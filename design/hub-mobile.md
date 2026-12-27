@@ -21,7 +21,8 @@ This design extends [the hosted hub](hosted-hub.md),
 | Cache-safe [service worker](../GLOSSARY.md#service-worker) (`/sw.js`), server-side permanent kill switch (`"serviceWorker": false`), offline navigation fallback, and cache purge on scope change or revocation | **Built** | `packages/app/src/{sw-policy.ts,sw.ts,sw-register.ts,relay.ts}`, `tools/packages/build-package.ts`, `packages/hub/src/{program/artifacts.ts,program/config.ts,server/relay.ts}`, `packages/front/src/front.ts` |
 | Private-network sign-in through the trusted front (`authMode: "front"`) and browser-local GitHub credentials ([ADR-0019](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md), [ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)) | **Built** | `packages/front/src/{front.ts,github-sign-in.ts}`, `packages/app/src/{credential-vault.ts,credentials-view.ts,github-sign-in.ts}` |
 | [Web Push](../GLOSSARY.md#web-push) notifications (Hub: per-hub [VAPID](../GLOSSARY.md#vapid-voluntary-application-server-identification) key, device subscriptions, `push.*` operations, governed delivery; Dashboard: settings switch, worker `push`/`notificationclick`, ready-to-merge badge) | **Built** | `packages/protocol/src/web-push.ts`, `packages/hub/src/{push/*,viewer/push-handlers.ts,program/push-cli.ts,server/routes.ts}`, `packages/app/src/{push-settings.ts,ready-badge.ts,sw.ts,sw-policy.ts,protocol.ts,live-viewer.ts,relay.ts}` (tracked in [#4205](https://github.com/jig-harness/jig/issues/4205)) |
-| Hub-native browser authentication (`auth` listener `/auth/login`, GitHub OAuth, [OIDC](../GLOSSARY.md#oidc), `__Host-jig_session` cookies) | **Not built (design only)** | Specified in [hub-enterprise-auth.md](hub-enterprise-auth.md) |
+| Company sign-in through the front (`authMode: "both"`, [OIDC](../GLOSSARY.md#oidc), `__Host-jig_session` cookies) | **Built** | `packages/front/src/company-sign-in.ts`, `packages/app/src/company-sign-in.ts`, `packages/hub/src/identity/` |
+| GitHub OAuth sign-in, and a dashboard reached without the front | **Not built (design only)** | Specified in [hub-enterprise-auth.md](hub-enterprise-auth.md) |
 | Post-1.0 thin hosted-URL native shell | **Not built (deferred past Hub 1.0)** | Extension path below |
 
 ## How it works
@@ -36,7 +37,7 @@ required for Hub 1.0.
 | Requirement | How the Hub-served PWA satisfies it |
 | --- | --- |
 | Single dashboard codebase | `packages/app` is plain TypeScript and CSS (no React, Base UI, Tailwind CSS or TanStack Router/Query/Table/Virtual), built by `tools/packages/build-package.ts` into a digested, flat artifact loaded by `packages/hub/src/program/artifacts.ts`. The same responsive views serve desktop and phone widths. (The earlier [Relay prototype](prototypes/relay-dashboard/README.md) remains design reference only.) |
-| Same-origin authentication and [CSRF](../GLOSSARY.md#csrf) | Runs on `dashboardOrigin`, preserving exact `Origin` matching and `X-Jig-Csrf` synchronizer tokens on every state-changing `POST /feed/*`. Today (`authMode: "front"`), `packages/front` verifies the caller on the private network (via Tailscale Serve's `Tailscale-User-Login` header over a private Unix socket, or Tailscale peer lookup under an owner's own HTTPS domain) and forwards `X-Jig-Front-Secret` and `X-Jig-Viewer` to the Hub's loopback `feed` listener ([packages/front/README.md](../packages/front/README.md)). Once hub-native auth lands (`authMode: "hub"` or `"both"`), the same shell runs on the `auth` listener with `__Host-jig_session` cookies, OIDC and GitHub OAuth redirects ([listener matrix](hub-protocol/README.md#four-listener-topology)). |
+| Same-origin authentication and [CSRF](../GLOSSARY.md#csrf) | Runs on `dashboardOrigin`, preserving exact `Origin` matching and `X-Jig-Csrf` synchronizer tokens on every state-changing `POST /feed/*`. Today (`authMode: "front"`), `packages/front` verifies the caller on the private network (via Tailscale Serve's `Tailscale-User-Login` header over a private Unix socket, or Tailscale peer lookup under an owner's own HTTPS domain) and forwards `X-Jig-Front-Secret` and `X-Jig-Viewer` to the Hub's loopback `feed` listener ([packages/front/README.md](../packages/front/README.md)). With `authMode: "both"`, the front also passes a person's `__Host-jig_session` cookie and the OIDC redirects to the `auth` listener, without its own identity ([listener matrix](hub-protocol/README.md#four-listener-topology)). |
 | Browser-local GitHub credentials | Personal GitHub credentials live only in the browser's `CredentialVault` (`localStorage`, optionally encrypted under [ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md) local unlock) and go straight to `https://api.github.com`. On desktop, `packages/front` can optionally proxy the GitHub App device flow (`/github/app`, `/github/device/code`, `/github/access-token`) while keeping no tokens; on phones, ADR-0023 keeps merge-capable credentials off the device, so phones use a pasted fine-grained token without repository contents access ([ADR-0019 v1.4](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md#2026-12-21--sign-in-through-the-hubs-github-app-v14)). Neither the Hub nor any host holds the viewer's personal GitHub token. |
 | One dashboard build per page | Each release identifies the public files of its dashboard. A return from the device opens a complete installed build while the browser checks for an update. |
 | Self-hosted notifications without a central relay | Designed below: each Hub generates its own [VAPID (Voluntary Application Server Identification)](../GLOSSARY.md#vapid-voluntary-application-server-identification) key pair and delivers Web Push directly to browser push services (Apple, Google, Mozilla). |
@@ -47,7 +48,8 @@ required for Hub 1.0.
 `tools/packages/build-package.ts` emits a flat, digested `packages/app`
 artifact (regular files only, no subdirectories) verified at Hub startup by
 `packages/hub/src/program/artifacts.ts` (`loadRelay`). `packages/hub/src/server/relay.ts`
-serves these files on `feed` in `authMode: "front"` (or `auth` in `hub`/`both`),
+serves these files on `feed` in `authMode: "front"`, on `auth` in `hub` and on
+both in `both`,
 and `packages/front/src/front.ts` passes each listed path through unchanged:
 
 - **Web app manifest (`GET /manifest.webmanifest`).** Declares `id: "/"`,
@@ -187,7 +189,7 @@ app icon badge) are built.
 #### Viewer operations
 
 All Web Push endpoints mount on the Hub's viewer listener (`feed` behind a
-trusted private front in `authMode: "front"`, and `auth` in `hub`/`both`) as
+trusted private front in `front` and `both`, and `auth` in `hub` and `both`) as
 optional routes outside the frozen contract, requiring an active authenticated
 human browser viewer, exact `Origin` match, and valid `X-Jig-Csrf` token:
 

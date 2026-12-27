@@ -41,6 +41,10 @@ test("the repository's turbo.json and package scripts meet the policy", () => {
   expect(cachePolicyProblems(real, scripts)).toEqual([]);
 });
 
+test("the cache key holds the formatter configuration generation reads", () => {
+  expect(real.globalDependencies).toContain("biome.json");
+});
+
 test("only generate, typecheck and build are cached", () => {
   expect(
     Object.entries(real.tasks)

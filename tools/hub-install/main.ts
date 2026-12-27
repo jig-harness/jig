@@ -8,13 +8,14 @@ import {
   collectAgentsJob,
 } from "./answers.ts";
 import { buildAndInstall } from "./build.ts";
+import { readCompanySignIn } from "./company-sign-in.ts";
 import { INSTALL_ROOT } from "./install.ts";
-import { layoutWith } from "./layout.ts";
+import { layoutWith, pathsOf } from "./layout.ts";
 import { checkMachine } from "./machine.ts";
 import { HubInstallError } from "./staging.ts";
 
 const USAGE =
-  "usage: bun --no-env-file tools/hub-install/main.ts --key <private signing key path> [--repository owner/name] [--hub-token-file path] [--dispatcher-token-file path] [--publish-token-file path] [--agent name] [--agent-token-file path]";
+  "usage: bun --no-env-file tools/hub-install/main.ts --key <private signing key path> [--oidc-file path] [--repository owner/name] [--hub-token-file path] [--dispatcher-token-file path] [--publish-token-file path] [--agent name] [--agent-token-file path]";
 
 interface PrivilegedOutput {
   readonly installed: string;
@@ -23,6 +24,7 @@ interface PrivilegedOutput {
 
 interface MainOptions {
   readonly key?: string;
+  readonly "oidc-file"?: string;
   readonly repository?: string;
   readonly "hub-token-file"?: string;
   readonly "dispatcher-token-file"?: string;
@@ -72,13 +74,17 @@ async function runPrivilegedInstall(
   fd: number,
   commit: string,
   built: string | undefined,
+  oidcFile: string | undefined,
 ): Promise<PrivilegedOutput> {
-  const proc = Bun.spawn(sudoCommand("privileged.ts", [commit, built ?? ""]), {
-    cwd: "/",
-    stdin: fd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const proc = Bun.spawn(
+    sudoCommand("privileged.ts", [commit, built ?? "", oidcFile ?? ""]),
+    {
+      cwd: "/",
+      stdin: fd,
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
   const out = Bun.readableStreamToText(proc.stdout);
   const err = Bun.readableStreamToText(proc.stderr);
   const code = await proc.exited;
@@ -153,6 +159,7 @@ async function main(): Promise<number> {
     {
       options: {
         key: { type: "string" },
+        "oidc-file": { type: "string" },
         repository: { type: "string" },
         "hub-token-file": { type: "string" },
         "dispatcher-token-file": { type: "string" },
@@ -174,6 +181,16 @@ async function main(): Promise<number> {
   const report = checkMachine({ layout });
   console.log("Checking this machine (nothing changes yet)");
   for (const check of report.checks) console.log(`  ok  ${check.detail}`);
+  // The protected step reads the file again. Here a mistake in it costs no build.
+  const oidcFile = values["oidc-file"] && resolve(values["oidc-file"]);
+  if (oidcFile) {
+    readCompanySignIn(
+      oidcFile,
+      pathsOf(layout),
+      report.tailscale.dashboardOrigin,
+    );
+    console.log("  ok  the company sign-in settings are complete");
+  }
   console.log("Building the programs from this clone");
   let dashboardOrigin: string | undefined;
   const dir = await buildAndInstall(
@@ -181,7 +198,7 @@ async function main(): Promise<number> {
     values.key,
     INSTALL_ROOT,
     async (fd, commit, built) => {
-      const output = await runPrivilegedInstall(fd, commit, built);
+      const output = await runPrivilegedInstall(fd, commit, built, oidcFile);
       dashboardOrigin = output.dashboardOrigin;
       return output.installed;
     },

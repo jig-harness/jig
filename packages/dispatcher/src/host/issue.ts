@@ -1,5 +1,6 @@
 // Scope: what an offered issue says now, read from its forge with the host's
 // own gh. A worker sees it only through the attempt's snapshot.
+import type { AuthorTrust } from "@jig/protocol/author-trust";
 import {
   DEFAULT_HOLD_LABELS,
   matchedHoldLabel,
@@ -9,7 +10,7 @@ import { ghCall, type GhArgs } from "../gh-calls.ts";
 import { ProgramFailed, runGh, ToolFailed } from "./process.ts";
 
 /** How one issue read runs its `gh` call: plain, or with the answer's headers
- * (`--include`) for a follow-up that reads rate-limit headers. */
+ * (`--include`) for a reader of rate-limit headers. */
 export interface IssueReader {
   readonly includeHeaders?: boolean;
   readonly run: (args: GhArgs) => Promise<string>;
@@ -22,6 +23,7 @@ export type Issue = NonNullable<WorkerSnapshotFile["tracker"]>;
 
 const TITLE_LIMIT = 256;
 const BODY_LIMIT = 32_768;
+const COMMENT_LIMIT = 8_192;
 const LABEL_LIMIT = 64;
 export const CUT = "\n[The rest is cut off here.]";
 
@@ -29,6 +31,30 @@ export const clip = (text: string, limit: number, mark = "") =>
   text.length <= limit
     ? text.toWellFormed()
     : text.slice(0, limit - mark.length).toWellFormed() + mark;
+
+/** An issue's description as a worker's snapshot holds it. */
+export const snapshotBody = (text: string) => clip(text, BODY_LIMIT, CUT);
+
+/** A comment as a worker's snapshot holds it: its author's words alone, and
+ * beside them whether some are missing. One without a text is left out. */
+export function snapshotComment(
+  author: string,
+  written: string,
+  createdAtMs: number,
+  authorTrust: AuthorTrust,
+): NonNullable<Issue["comments"]> {
+  const body = written.trim();
+  if (!body) return [];
+  return [
+    {
+      author: clip(author, 128),
+      body: clip(body, COMMENT_LIMIT),
+      createdAtMs,
+      authorTrust,
+      ...(body.length > COMMENT_LIMIT ? { clipped: true as const } : {}),
+    },
+  ];
+}
 
 /** Why a GitHub pickup may not launch on the issue as GitHub shows it now. An
  * assignee is no reason: the Hub offers assigned issues too, and the host does
@@ -61,8 +87,9 @@ export async function readOpenIssueWithLabels(
   itemId: string,
   limits: Parameters<typeof readIssue>[3],
   holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
+  reader?: IssueReader,
 ) {
-  const snapshot = await readIssue(gh, repo, itemId, limits);
+  const snapshot = await readIssue(gh, repo, itemId, limits, false, reader);
   const refusal = issueClaimRefusal(
     { state: snapshot.issue.state, labels: snapshot.labels },
     holdLabels,
@@ -159,7 +186,7 @@ export async function readIssue(
       .sort((one, other) => (one < other ? -1 : 1))
       .slice(0, 64),
     title: clip(shown.title, TITLE_LIMIT) || "(no title)",
-    body: clip(shown.body ?? "", BODY_LIMIT, CUT),
+    body: snapshotBody(shown.body ?? ""),
   };
   const nativeType =
     typeof shown.type?.name === "string" ? shown.type.name : null;

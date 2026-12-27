@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import { administer, isAdministration } from "./program/administration-cli.ts";
+import { runDoctor } from "./program/doctor.ts";
 import { runBindSource } from "./program/bind-source.ts";
 import { guardHubExit } from "./program/fatal-exit.ts";
 import { runPushInit } from "./program/push-cli.ts";
@@ -180,6 +181,7 @@ if (import.meta.main) {
   else if (steps === "transfer") await runTransfer(process.argv.slice(3));
   else if (steps === "sign-release") signRelease(process.argv.slice(3));
   else if (steps === "renew-tokens") await renewTokens(process.argv.slice(3));
+  else if (steps === "doctor") await runDoctor(process.argv.slice(3));
   else if (steps === "push-init") runPushInit(process.argv.slice(3));
   else if (isAdministration(steps))
     await administer(steps, process.argv.slice(3));

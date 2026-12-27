@@ -220,6 +220,16 @@ test("start keeps the operator connection out of the configuration", () => {
     ).toBe(0);
     for (const pushFrontTermDays of [0, 31, 1.5, "7", null])
       expect(() => term({ pushFrontTermDays })).toThrow();
+    writeFileSync(
+      join(dir, "leads.json"),
+      JSON.stringify({
+        ...JSON.parse(text),
+        runOutWarning: { accountHours: 2 },
+      }),
+    );
+    expect(
+      readConfig(join(dir, "leads.json"), "provision").runOutLeads,
+    ).toEqual({ diskMs: 24 * 3_600_000, accountMs: 2 * 3_600_000 });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

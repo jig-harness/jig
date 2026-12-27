@@ -3,6 +3,7 @@
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import { isUrgent } from "../../packages/hub/src/adapters/writer-turn.ts";
 import type { OfferedTarget } from "../../packages/hub/src/work/leases.ts";
 import { claim, openOffers, REPO, SCOPE } from "./hub-offers-fixture.ts";
 import { reserveLaunch } from "./hub-enrollment-effects.ts";
@@ -93,6 +94,23 @@ test("replaying a lost claim after its lease expires frees the issue", async () 
       evaluationGeneration: 2,
     }),
   ).toMatchObject({ status: 200, payload: { attempt: 2 } });
+});
+
+test("a renewal takes the writer before waiting deliveries, a claim in its turn", async () => {
+  using scratch = enrollmentScratch();
+  const w = await world(scratch);
+  await using hub = w.hub;
+  await w.offer(w.host);
+  const urgent: boolean[] = [];
+  const { recordNonce } = hub.hub;
+  hub.hub.recordNonce = (nonce) => {
+    urgent.push(isUrgent());
+    return recordNonce(nonce);
+  };
+  const claimed = await w.claim();
+  expect(claimed).toMatchObject({ status: 200 });
+  expect(await w.renew(leaseOf(claimed))).toMatchObject({ status: 200 });
+  expect(urgent).toEqual([false, true]);
 });
 
 test("replaying an expired claim preserves an attempt that reserved a launch", async () => {

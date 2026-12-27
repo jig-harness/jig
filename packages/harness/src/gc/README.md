@@ -408,25 +408,49 @@ detached tree and clearing the record. If startup is killed before removal
 finishes, the killed run's own scope stays clean and a later startup sweep
 recovers the detached staging directory once its recorded sweeper has exited.
 
-The fixture registry caps new registrations at the
-[host's configured limit](../../../../plugin/CONFIGURATION.md#the-machines-collection-policy).
-At the limit, a writer checks a bounded set of existing registrations and
-retires the ones it can prove dead. If that check cannot make room, the
-writer returns a fixture registration failure with the limit. A store
-already over the limit must come back within it before it admits new
-top-level registrations. Jig's test runner logs the refusal and uses
-report-only mode for a fresh scope when there is no slot or a confirmed
-dead collector still owns the scratch writer record. An inherited scope
-uses its existing registration.
+A test process that ends normally removes its scratch and then retires the
+registration it made, by the retirement rule below with itself counted as
+ended. What stays is what that rule keeps: a run that was killed, a child that
+still runs, a launch without its child's acknowledgement, a root that still
+exists, or native launches inside another scope or registered root. A run that
+cannot have the lock within a few seconds also leaves its registration. Later
+runs and collection retire those.
 
-The collector reads up to 10,000 registration folders a page, with a
-30-second read budget. It builds a name index from the existing directory
-and records where a collecting run stopped. The next run starts from there
-without listing the earlier pages again. A report leaves this position
-unchanged. An unreadable registration gets an `unverified` receipt line.
-Removing a root that still exists requires a complete read of the registry
-within the scratch proof's scan budget. An opaque launch can still require
-an enclosure check across the store to decide whether it can be retired.
+The fixture registry caps new registrations at the [host's configured
+limit](../../../../plugin/CONFIGURATION.md#the-machines-collection-policy). At
+the limit, a writer checks a bounded set of existing registrations and retires
+the ones it can prove dead. In a store of more than 2,000 it leaves those with
+native launches to collection, because proving them reads the whole store while
+every other test process waits. If that check cannot make room, the writer
+returns a fixture registration failure with the limit. A store already over the
+limit must come back within it before it admits new top-level registrations.
+Jig's test runner prints one line with the count, the limit and the command to
+run, and uses report-only mode for a fresh scope when there is no slot, when
+another process holds the lock past the wait, or when a confirmed dead
+collector still owns the scratch writer record. An inherited scope uses its
+existing registration.
+
+A run inside another scope does not go on in report-only mode when a
+collection holds the lock past the wait: it fails with `collection in
+progress`, `retry creation`. Such a run is a child that
+inherits a run's registration, or a scope made under another scope's root. It
+needs the lock to acknowledge its launch, to write its owner record and to add
+its root to the registration it joins, and a collection that holds the lock
+may be proving that enclosing tree abandoned and moving it. Only the admission
+puts the new scope's records before that proof, so such a run refuses rather
+than risk its scratch. A full registry does not stop it, because it takes no
+new slot. Run it again once the collection has ended.
+
+The collector reads up to 100,000 registration folders a page, the default
+limit, with a two-minute read budget, so one run covers a full store. It builds
+a name index from the existing directory and records where a collecting run
+stopped. The next run starts from there without listing the earlier pages
+again. A report leaves this position unchanged. An unreadable registration gets
+an `unverified` receipt line. Removing a root that still exists requires a
+complete read of the registry within the scratch proof's scan budget. An opaque
+launch can still require an enclosure check across the store to decide whether
+it can be retired. That check reads the store once, before the first lock, and
+afterwards reads only the folders that changed.
 
 A registration whose every root is gone has nothing left to remove, so it is
 retired on lighter evidence than a root: every registered process has exited
@@ -447,13 +471,12 @@ Retiring a scope that shares its registration with other scopes removes only
 that scope's file. A registration inside the store whose membership cannot be
 read is still kept and reported as unverified.
 
-A scheduled run exits nonzero when the store remains over its limit and the
-run retires no registrations, and the failure is the scratch kind's alone:
+A scheduled run exits nonzero when the store remains at or over its limit and
+the run retires no registrations, and the failure is the scratch kind's alone:
 the receipt marks `scratch` as `failed` in its kinds, with the reason, and the
-run's failure and exit name it. Every other kind runs in both modes, worktrees first,
-and collects only on a collecting run. A run whose
-selection does not include scratch (`--kind worktrees`) never reads the
-registry.
+run's failure and exit name it. Every other kind runs in both modes, worktrees
+first, and collects only on a collecting run. A run whose selection does not
+include scratch (`--kind worktrees`) never reads the registry.
 
 ### Worktrees an agent tool makes
 

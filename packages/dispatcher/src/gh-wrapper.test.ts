@@ -127,6 +127,7 @@ test("GraphQL is admitted only with the round's own query", () => {
   const round = ghCall("roundThreadsRead", { thread: ["thread-1"] });
   expect(round).toContain(`query=${ROUND_THREADS_QUERY}`);
   expect(admissionProblem(round)).toBeUndefined();
+  expect(ROUND_THREADS_QUERY).toContain("... on IssueComment {");
 });
 
 test("a repeated GraphQL id is rendered as another flag pair", () => {

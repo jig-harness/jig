@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { reviewerStickyBody } from "../../../packages/harness/src/skills/drive-pr/lib/status/reviewer-sticky.ts";
-import { parseDeclaredUnanchored } from "../../../packages/harness/src/skills/drive-pr/lib/status/summary-sticky.ts";
+import { parseDeclaredUnanchored } from "../../../plugin/shared/review-summary/unanchored.ts";
 
 const MARKER = "<!-- sticky -->";
 const comment = (body: string) => ({

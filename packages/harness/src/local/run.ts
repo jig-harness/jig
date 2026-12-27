@@ -64,7 +64,7 @@ import {
   machineTransport,
 } from "./github.ts";
 import { LAUNCH_PROOF } from "./launch-proof.ts";
-import { operatorRegistries } from "./registries.ts";
+import { operatorStatement } from "./registries.ts";
 import { runTargets } from "./run-targets.ts";
 import { WORKFLOW_NAMES, type WorkflowName, WORKFLOWS } from "./workflows.ts";
 
@@ -159,7 +159,7 @@ function toolOf(
     : (programProblem(tool.program, tool.id) ?? ok(tool));
 }
 
-/** What the proof reads with: the operator's registries and the person's own credential, for the public API only. */
+/** What the proof reads with: what the operator says of the registries and the person's own credential, for the public API only. */
 export function admissionFor(
   { record }: Installed,
   place: Place,
@@ -172,13 +172,13 @@ export function admissionFor(
       "authority-unverified",
       `the installation record does not name ${GITHUB_API} for ${GITHUB}, the one address a credential may go to`,
     );
-  const registries = operatorRegistries(place);
-  if (!registries.ok) return registries;
+  const stated = operatorStatement(place);
+  if (!stated.ok) return stated;
   const read = githubToken(record.programs, place.caller.cwd, env);
   return "token" in read
     ? ok({
         github: githubAs(read.token, machineTransport(read.token, env), signal),
-        registries: registries.value,
+        stated: stated.value,
         env,
       })
     : refuse(

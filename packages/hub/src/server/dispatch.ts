@@ -1,8 +1,10 @@
+import { WRITE_TEXT_HEADER } from "@jig/protocol/write-check";
 import {
   countLoopRead,
   measureLoopWork,
   observeLoopPass,
 } from "../adapters/loop-stalls.ts";
+import { writeFirst } from "../adapters/writer-turn.ts";
 import { computerBrowser } from "./computer-browser.ts";
 import { randomUUID } from "node:crypto";
 import {
@@ -10,9 +12,11 @@ import {
   FOLLOWUP_WRITES_HEADER,
   PAUSED_LANE_HEADER,
   VIEWER_ICONS_ACCEPT,
+  PULL_STANDING_HEADER,
   WORK_PARENT_REF_HEADER,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
+import { CYCLE_MEDIAN_HEADER } from "@jig/protocol/health-totals";
 import {
   OPEN_COMMENTS_HEADER,
   ROUND_READS_HEADER,
@@ -57,6 +61,7 @@ import {
   withoutTokenRenewals,
   withoutWebhookRefusals,
   withoutReviewerHealth,
+  withoutSourceReads,
   viewerRowFields,
   withoutWorkRanOn,
 } from "./reply.ts";
@@ -105,7 +110,6 @@ export interface DispatchContext
   readonly lanes: ReturnType<typeof createLanes>;
   readonly challengeQuota: ReturnType<typeof createChallengeQuota>;
   readonly serviceWorker: boolean;
-  readonly accepting: () => boolean;
 }
 
 async function authenticate(
@@ -168,7 +172,8 @@ function withHealthOptIns(request: HubRequest, reply: HubReply): HubReply {
   const webhooks = request.webhookRefusals
     ? renewals
     : withoutWebhookRefusals(renewals);
-  return request.reviewerHealth ? webhooks : withoutReviewerHealth(webhooks);
+  const reads = request.sourceReads ? webhooks : withoutSourceReads(webhooks);
+  return request.reviewerHealth ? reads : withoutReviewerHealth(reads);
 }
 
 /** A request body as its listener reads it. A webhook must have one, and a
@@ -384,6 +389,9 @@ async function dispatchMessage(
     request.message,
   );
   if (!context.accepting()) throw new RequestRefusal("recovery-paused");
+  correlation.once =
+    route.audience !== "native" &&
+    route.contract.idempotencyClass === "at-most-once-no-retry";
   const answer =
     local ?? (await replyForRoute(context, request, route.name, correlation));
   return measureLoopWork(() => {
@@ -486,6 +494,9 @@ async function authenticateRequest(
     releaseUpload,
   );
   scope.check();
+  // A forge sends a delivery once. A complete one is kept, also when its sender
+  // has stopped waiting for the answer.
+  if (route.lane === "webhooks") scope.outlive();
   checkedInstance(headers, context.instanceId);
   const request = {
     ...scope.deadline,
@@ -508,14 +519,17 @@ async function authenticateRequest(
     pausedLane: headers.get(PAUSED_LANE_HEADER) === "1",
     followupWrites: headers.get(FOLLOWUP_WRITES_HEADER) === "1",
     roundReads: headers.get(ROUND_READS_HEADER) === "1",
+    cycleMedian: headers.get(CYCLE_MEDIAN_HEADER) === "1",
     reviewOpenComments: headers.get(OPEN_COMMENTS_HEADER) === "1",
     partialHostMetrics: headers.get("x-jig-partial-machine-metrics") === "1",
     workRounds: headers.get("x-jig-work-rounds") === "1",
     workChangeAreas: headers.get("x-jig-work-change-areas") === "1",
+    pullStanding: headers.get(PULL_STANDING_HEADER) === "1",
     workIdentity: headers.get("x-jig-work-identity") === "1",
     workParentRef: headers.get(WORK_PARENT_REF_HEADER) === "1",
     workOutside: headers.get("x-jig-work-outside") === "1",
     activeWork: headers.get(ACTIVE_WORK_HEADER) === "1",
+    operateRepositories: headers.get("x-jig-operate-repositories") === "1",
     inboxReplaced: headers.get("x-jig-inbox-replaced") === "1",
     repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,
     hostCapacityReason: headers.get("x-jig-host-capacity-reason") === "1",
@@ -524,13 +538,18 @@ async function authenticateRequest(
     tokenRenewals: headers.get("x-jig-token-renewals") === "1",
     webhookRefusals: headers.get("x-jig-webhook-refusals") === "1",
     reviewerHealth: headers.get("x-jig-reviewer-health") === "1",
+    sourceReads: headers.get("x-jig-source-reads") === "1",
     accountReasons: headers.get("x-jig-account-reasons") === "1",
     accountDetails: headers.get("x-jig-account-details") === "1",
     accountWindowDuration: headers.get("x-jig-account-window-duration") === "1",
     askMergeAgain: headers.get("x-jig-merge-ask-again") === "1",
     mergeWaitReason: headers.get("x-jig-merge-wait-reason") === "1",
-    mergeBlockers: headers.get("x-jig-merge-blockers") === "1",
+    mergeBlockers: ["1", "2"].includes(
+      headers.get("x-jig-merge-blockers") ?? "",
+    ),
+    mergeFindings: headers.get("x-jig-merge-blockers") === "2",
     shownOccurrence: headers.get("x-jig-shown-occurrence") === "1",
+    writeText: headers.get(WRITE_TEXT_HEADER) === "1",
     ...deliveryHint(listener, headers, target.path),
     ...(isSignInRoute(listener, target.path)
       ? { cookies: signInCookies(headers) }
@@ -552,7 +571,11 @@ async function authenticateRequest(
         )
       : undefined;
   scope.check();
-  const releaseAuth = context.lanes.authentication(route.lane);
+  const releaseAuth = await context.lanes.authentication(
+    route.lane,
+    scope.deadline.signal,
+    rawBody.byteLength,
+  );
   try {
     if (prepared) {
       await checkChallenge(
@@ -600,59 +623,67 @@ async function runRequest(
 ): Promise<HubReply> {
   const timeoutMs =
     PATH_DEADLINE_MS[route.target.path] ?? REQUEST_DEADLINE_MS[route.lane];
-  return await withinRequestDeadline(
-    raw.socket,
-    context.now(),
-    timeoutMs,
-    async (scope) => {
-      correlation.deadlineAtMs = scope.deadline.deadlineAtMs;
-      const { request, prepared } = await observeLoopPass(
-        "request.authenticate",
-        () =>
-          authenticateRequest(
-            context,
-            listener,
-            raw,
-            headers,
-            route,
-            correlation,
-            scope,
-          ),
-      );
-      scope.check();
-      const leave = context.lanes.execution(route.lane);
-      try {
-        if (request.principal.kind === "challenge") {
-          context.challengeQuota(
-            request.path,
-            request.remoteAddress,
-            context.now(),
-          );
-        }
-        await checkRate(context, request);
-        scope.check();
-        const selected =
-          prepared ??
-          observeLoopPass("request.decode", () =>
-            prepareRequest(context, request, route.candidates, correlation),
-          );
-        scope.check();
-        return await observeLoopPass(`request.${selected.route.name}`, () =>
-          dispatchMessage(context, selected, correlation),
+  const answer = () =>
+    withinRequestDeadline(
+      raw.socket,
+      context.now(),
+      timeoutMs,
+      async (scope) => {
+        correlation.deadlineAtMs = scope.deadline.deadlineAtMs;
+        const { request, prepared } = await observeLoopPass(
+          "request.authenticate",
+          () =>
+            authenticateRequest(
+              context,
+              listener,
+              raw,
+              headers,
+              route,
+              correlation,
+              scope,
+            ),
         );
-      } finally {
-        // Reclaim capacity when the cooperative hook or handler settles.
-        leave();
-      }
-    },
-    (cause) =>
-      reportDefect(context.onDefect, {
-        phase: "request",
-        listener,
-        traceId: replyTraceId(correlation),
-        cause,
-      }),
-  );
+        scope.check();
+        const leave = await context.lanes.execution(
+          route.lane,
+          scope.deadline.signal,
+          request.rawBody.byteLength,
+        );
+        try {
+          if (request.principal.kind === "challenge") {
+            context.challengeQuota(
+              request.path,
+              request.remoteAddress,
+              context.now(),
+            );
+          }
+          await checkRate(context, request);
+          scope.check();
+          const selected =
+            prepared ??
+            observeLoopPass("request.decode", () =>
+              prepareRequest(context, request, route.candidates, correlation),
+            );
+          scope.check();
+          return await observeLoopPass(`request.${selected.route.name}`, () =>
+            dispatchMessage(context, selected, correlation),
+          );
+        } finally {
+          // Reclaim capacity when the cooperative hook or handler settles.
+          leave();
+        }
+      },
+      (cause) =>
+        reportDefect(context.onDefect, {
+          phase: "request",
+          listener,
+          traceId: replyTraceId(correlation),
+          cause,
+        }),
+    );
+  // A renewal has two seconds and passes a burst of deliveries. Every other
+  // request keeps its place in the writer's queue.
+  return await (route.lane === "renew" ? writeFirst(answer) : answer());
 }
 
 export async function dispatch(

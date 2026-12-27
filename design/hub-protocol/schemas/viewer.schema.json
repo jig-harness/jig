@@ -490,6 +490,13 @@
           },
           "maxItems": 20
         },
+        "openedOutside": {
+          "const": true,
+          "type": "boolean"
+        },
+        "readySinceMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
         "attempt": {
           "$ref": "common.schema.json#/$defs/posSeq"
         },
@@ -1734,6 +1741,58 @@
           },
           "additionalProperties": false
         },
+        "sourceReads": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["source", "name", "state", "readAtMs", "reason"],
+            "properties": {
+              "source": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]{0,63}$"
+              },
+              "name": { "type": "string", "minLength": 1, "maxLength": 256 },
+              "state": {
+                "oneOf": [
+                  { "type": "string", "const": "ok" },
+                  { "type": "string", "const": "waiting" },
+                  { "type": "string", "const": "failing" },
+                  { "type": "string", "const": "refused" }
+                ]
+              },
+              "readAtMs": {
+                "$ref": "common.schema.json#/$defs/nullableEpochMs"
+              },
+              "reason": {
+                "$ref": "common.schema.json#/$defs/nullableString"
+              },
+              "deliveries": {
+                "type": "object",
+                "required": ["count", "averageMs", "slowestMs"],
+                "properties": {
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "averageMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "slowestMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          },
+          "maxItems": 64
+        },
         "reviewersOmitted": {
           "type": "integer",
           "minimum": 1,
@@ -1994,6 +2053,13 @@
               "$ref": "#/$defs/workIdentities"
             },
             "repositories": {
+              "type": "array",
+              "items": {
+                "$ref": "common.schema.json#/$defs/repoSlug"
+              },
+              "maxItems": 500
+            },
+            "operateRepositories": {
               "type": "array",
               "items": {
                 "$ref": "common.schema.json#/$defs/repoSlug"
@@ -3246,6 +3312,16 @@
             },
             "idempotencyKey": {
               "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "attempt": {
+              "oneOf": [
+                {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "additionalProperties": false
@@ -3823,6 +3899,7 @@
         "checks",
         "check-failed",
         "threads",
+        "findings",
         "approval",
         "review",
         "conflict",
@@ -4110,6 +4187,17 @@
           "maxItems": 20,
           "uniqueItems": true
         },
+        "openFindings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true
+        },
         "unread": {
           "type": "array",
           "items": {
@@ -4120,13 +4208,14 @@
               "checks",
               "policy",
               "threads",
+              "findings",
               "reviews",
               "mergeability",
               "branch-rules"
             ]
           },
           "minItems": 1,
-          "maxItems": 8,
+          "maxItems": 9,
           "uniqueItems": true
         },
         "comparison": {

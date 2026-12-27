@@ -18,6 +18,8 @@ const MAX_GROUPS = 200;
 const MAX_GROUP_LENGTH = 256;
 
 export type GroupProblem = "missing" | "malformed" | "too-many";
+/** Why the groups of a sign-in give nothing: no mapped group is among them. */
+export type GroupLack = GroupProblem | "unmapped";
 export interface VerifiedGroups {
   readonly groups: readonly string[];
   readonly problem?: GroupProblem;

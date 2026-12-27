@@ -424,6 +424,7 @@ test("a never-restarted dispatcher greets the restored Hub on its own, ends pre-
             config: hostConfig,
             hub,
             slots,
+            ownIssues: async () => new Set(),
             clock: hostClock,
             log: (event, details) =>
               events.push({
@@ -555,6 +556,11 @@ test("a never-restarted dispatcher greets the restored Hub on its own, ends pre-
         }
         expect(isDisowned(fencedError)).toBe(true);
         expect(state.current().incarnation).toBe(newIncarnation);
+
+        // End the dispatcher while the Hub still answers: a stopping Hub would
+        // cut off its last lease release, which the dispatcher rightly reports.
+        shutdown.abort();
+        await loopPromise;
       }, start);
     } finally {
       shutdown.abort();

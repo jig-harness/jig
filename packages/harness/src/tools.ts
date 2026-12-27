@@ -166,6 +166,14 @@ function perModel(table: unknown): readonly ModelUsage[] | undefined {
 /** The most turns one managed Claude Code order takes; its deadline ends it too. */
 const MOST_TURNS = 200;
 
+/**
+ * What a managed Claude Code order may use, and so all it is offered: each
+ * tool's description is part of every request, and one that would be refused
+ * is only read.
+ */
+const CLAUDE_TOOLS =
+  "Bash,Edit,Glob,Grep,NotebookEdit,Read,Skill,Task,TodoWrite,Write";
+
 /** The person's own files Claude Code takes variables from, the older name of its state file included. */
 function claudeFiles(
   env: Readonly<Record<string, string | undefined>>,
@@ -204,6 +212,13 @@ const TABLE = {
       settings: {
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
         DISABLE_AUTOUPDATER: "1",
+        // An order follows the Jig plugin's procedure, and not a skill that
+        // Claude Code brings along.
+        CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: "1",
+        // For a subscription Claude Code asks for an hour, which costs more
+        // to write and pays only in a session with long waits. An order
+        // takes minutes.
+        CLAUDE_CODE_PROMPT_CACHE_TTL: "5m",
         // The gateway answers for the model's host itself (held-hosts.ts).
         NODE_EXTRA_CA_CERTS: GATEWAY_CERTIFICATE,
       },
@@ -232,8 +247,10 @@ const TABLE = {
       ...(launch.guidance === undefined
         ? []
         : ["--append-system-prompt", launch.guidance]),
+      "--tools",
+      CLAUDE_TOOLS,
       "--allowed-tools",
-      "Bash,Edit,Glob,Grep,NotebookEdit,Read,Skill,Task,TodoWrite,Write",
+      CLAUDE_TOOLS,
       "--plugin-dir",
       launch.pluginRoot,
       "--add-dir",
@@ -333,7 +350,10 @@ const TABLE = {
           output: "output_tokens",
           cacheRead: "cached_input_tokens",
         });
-        return one === undefined ? undefined : [one];
+        if (one === undefined) return undefined;
+        // Codex counts what it read from the cache as input too.
+        const input = Math.max(0, one.input - (one.cacheRead ?? 0));
+        return [{ ...one, input }];
       }),
   },
   antigravity: {

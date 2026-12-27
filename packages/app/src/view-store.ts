@@ -115,6 +115,25 @@ const sameScope = (a: KeptScope, b: KeptScope) =>
   a.grantRevision === b.grantRevision &&
   a.scopeDigest === b.scopeDigest;
 
+/** Whether two maps hold the same entries, absent matching only absent. */
+const sameMap = <K, V>(
+  a: ReadonlyMap<K, V> | undefined,
+  b: ReadonlyMap<K, V> | undefined,
+): boolean => {
+  if (a === b) return true;
+  if (!a || !b || a.size !== b.size) return false;
+  for (const [key, value] of a) if (b.get(key) !== value) return false;
+  return true;
+};
+
+/** Whether `kept` shows what `last` showed, so nothing is to be written. */
+const sameKept = (last: Written | KeptView | undefined, kept: KeptView) =>
+  last?.work === kept.work &&
+  last?.view.cursor === kept.view.cursor &&
+  last.view.rows === kept.view.rows &&
+  sameMap(last.view.repoIcons, kept.view.repoIcons) &&
+  sameMap(last.view.repoIconsAt, kept.view.repoIconsAt);
+
 function randomId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(12)), (n) =>
     n.toString(16).padStart(2, "0"),
@@ -356,6 +375,8 @@ export class ViewStore {
   readonly #now: () => number;
   readonly #writer = randomId();
   #written: Written | undefined;
+  /** The newest view handed to a write that has not ended yet. */
+  #queued: KeptView | undefined;
   #pending: KeptView | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #queue: Promise<void> = Promise.resolve();
@@ -399,13 +420,8 @@ export class ViewStore {
   /** Remembers the newest confirmed list; it is written within a few seconds. */
   keep(kept: KeptView): void {
     if (!this.#records || this.#broken || this.#signIn() === undefined) return;
-    const last = this.#pending ?? this.#written;
-    if (
-      last?.work === kept.work &&
-      last?.view.cursor === kept.view.cursor &&
-      last.view.rows === kept.view.rows
-    )
-      return;
+    // A write under way may end with another view than the one written.
+    if (sameKept(this.#pending ?? this.#queued ?? this.#written, kept)) return;
     this.#pending = kept;
     this.#timer ??= setTimeout(() => void this.flush(), this.#writeMs);
   }
@@ -416,7 +432,13 @@ export class ViewStore {
     this.#timer = undefined;
     const kept = this.#pending;
     this.#pending = undefined;
-    if (kept) this.#queue = this.#queue.then(() => this.#write(kept));
+    if (kept) {
+      this.#queued = kept;
+      this.#queue = this.#queue.then(async () => {
+        await this.#write(kept);
+        if (this.#queued === kept) this.#queued = undefined;
+      });
+    }
     return this.#queue;
   }
 
@@ -426,6 +448,7 @@ export class ViewStore {
     clearTimeout(this.#timer);
     this.#timer = undefined;
     this.#pending = undefined;
+    this.#queued = undefined;
     this.#written = undefined;
     const records = this.#records;
     if (!records) return Promise.resolve();

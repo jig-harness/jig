@@ -3,11 +3,15 @@
  * Errors that name a process which ended are accepted, and so is one whose
  * working directory its owner cannot read because it holds privileges its
  * owner lacks or runs in a nested PID namespace (a container's) that does
- * not mount the tree (nested-mounts.test.ts has one that does); any other
+ * not mount the tree (nested-mounts.test.ts has one that does); a process
+ * whose working directory path is too long for the kernel to return also
+ * makes the listing no answer, naming that process; any other
  * error, an ordinary process of the probe's own PID namespace whose
- * directory cannot be read included, makes the listing no answer.
+ * directory cannot be read and that does not prove to be exiting included,
+ * makes the listing no answer.
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import {
   cwdHolders,
   detachedCarriers,
@@ -15,6 +19,7 @@ import {
   parseCwdListing,
   scanCwds,
   type AsyncProbeRun,
+  type CwdAnswer,
   type ProbeRun,
 } from "../../../packages/harness/src/shared/process-cwd.ts";
 import type { RunResult } from "../../../packages/harness/src/shared/orca-workspace/runner.ts";
@@ -60,6 +65,8 @@ function runner(
   listing: RunResult,
   statuses: Record<string, RunResult> = {},
   resolved: Record<string, RunResult> = {},
+  /** The mount probe's return code for a pid; one without an entry is read. */
+  mounted: Record<string, 1 | 2> = {},
 ): { run: ProbeRun; calls: string[][] } {
   const calls: string[][] = [];
   const run: ProbeRun = (argv, cwd) => {
@@ -77,7 +84,11 @@ function runner(
       expect(cwd).toBe("/");
       const sections = argv
         .slice(4)
-        .map((pid) => `==pid:${pid}==\n90 80 0:50 / /\n==rc:0==\n`);
+        .map((pid) =>
+          mounted[pid] === undefined
+            ? `==pid:${pid}==\n90 80 0:50 / /\n==rc:0==\n`
+            : `==pid:${pid}==\n==rc:${mounted[pid]}==\n`,
+        );
       return result(
         0,
         `==self==\n20 1 8:1 / /\n==rc:0==\n${sections.join("")}`,
@@ -171,6 +182,21 @@ describe("cwdHolders", () => {
       ),
     );
     expect(cwdHolders(run, TOP, "linux")).toEqual({ pids: [] });
+  });
+
+  test("is no answer when a working directory path is too long to read, naming that process", () => {
+    const { run, calls } = runner(
+      result(
+        1,
+        "/proc/1\t/\n/proc/42\t\n",
+        "find: '/proc/42/cwd': File name too long\n",
+      ),
+    );
+    expect(cwdHolders(run, TOP, "linux")).toEqual({
+      unknown: "process 42's working directory path is too long to read",
+    });
+    // The refusal comes before any status probe is asked.
+    expect(calls).toHaveLength(1);
   });
 
   test("accepts a process that exits while find visits its task directory", () => {
@@ -550,6 +576,11 @@ describe("scanCwds and holdersIn", () => {
       result(1, "/proc/1\t/\n", "find: boom\n"),
       {},
     ],
+    [
+      "a working directory path too long to read",
+      result(1, "/proc/1\t/\n", "find: '/proc/42/cwd': File name too long\n"),
+      {},
+    ],
     ["a failed listing", result(2, "", "lsof: not found\n"), {}],
     [
       "a partial lsof name beside a denied ordinary process",
@@ -758,12 +789,102 @@ describe("scanCwds and holdersIn", () => {
       };
       // Own process has no elevated capabilities and is in our PID namespace,
       // while nonexistent pid 999999999 vanished; the live probe must inspect
-      // both in one shell run and fail closed on own.
+      // both in one shell run and fail closed on own, which the mount probe
+      // then does not find exiting.
       const answer = cwdHolders(run, TOP, "linux");
-      expect(calls).toHaveLength(2);
+      expect(calls).toHaveLength(3);
+      expect(calls[1]?.slice(4)).toEqual([own, "999999999"]);
+      expect(calls[2]?.slice(3)).toEqual(["mounts", own]);
       expect(answer).toEqual({
         unknown: `process ${own}'s working directory cannot be read`,
       });
     },
+  );
+});
+
+// A process that is exiting loses its working directory before it stops being
+// listed, while its status still reads like a live one's.
+describe("an ordinary process whose directory went as it exited", () => {
+  const listing = result(0, "/proc/1\t/\n/proc/2\t/w/holder\n/proc/42\t\n");
+  const statuses = { "42": statusFile(NO_CAPS, "42") };
+  const unknown = { unknown: "process 42's working directory cannot be read" };
+
+  test.each<[string, 1 | 2 | undefined, CwdAnswer]>([
+    [
+      "is passed over once the mount probe proves it exited",
+      1,
+      { pids: ["2"] },
+    ],
+    ["blocks when its exit cannot be proved", 2, unknown],
+    ["blocks while its mounts still read", undefined, unknown],
+  ])("%s", async (_label, rc, answer) => {
+    const { run } = runner(
+      listing,
+      statuses,
+      {},
+      rc === undefined ? {} : { "42": rc },
+    );
+    expect(cwdHolders(run, "/w/holder", "linux")).toEqual(answer);
+    const scan = await scanCwds(
+      async (argv, cwd) => run(argv, cwd),
+      {},
+      "linux",
+    );
+    expect(holdersIn(scan, "/w/holder", "/w/holder")).toEqual(answer);
+  });
+
+  test("another one that is not exiting still blocks beside it", () => {
+    const { run } = runner(
+      result(0, "/proc/42\t\n/proc/43\t\n"),
+      { ...statuses, "43": statusFile(NO_CAPS, "43") },
+      {},
+      { "42": 1 },
+    );
+    expect(cwdHolders(run, TOP, "linux")).toEqual({
+      unknown: "process 43's working directory cannot be read",
+    });
+  });
+
+  test.skipIf(process.platform !== "linux")(
+    "a real process that exited and was not reaped is passed over",
+    async () => {
+      // `sleep` never reaps the child its shell started; the shell might, so
+      // the child ends (at the end of its input) only once `sleep` runs.
+      const parent = Bun.spawn(
+        [
+          "sh",
+          "-c",
+          "exec 3<&0; (read -r x) <&3 >&- & echo $!; exec sleep 30 3<&- >&-",
+        ],
+        { stdin: "pipe", stdout: "pipe", stderr: "ignore" },
+      );
+      try {
+        const pid = (await new Response(parent.stdout).text()).trim();
+        const state = () =>
+          /^State:\s+(\S)/m.exec(
+            readFileSync(`/proc/${pid}/status`, "utf8"),
+          )?.[1];
+        const until = performance.now() + 10_000;
+        const comm = () =>
+          readFileSync(`/proc/${parent.pid}/comm`, "utf8").trim();
+        while (comm() === "sh" && performance.now() < until) await Bun.sleep(5);
+        parent.stdin.end();
+        while (state() !== "Z" && performance.now() < until) await Bun.sleep(5);
+        expect(state()).toBe("Z");
+        const run: ProbeRun = (argv, cwd) => {
+          if (argv.length === 3)
+            return result(0, `/proc/1\t/\n/proc/${pid}\t\n`);
+          const proc = Bun.spawnSync(argv, {
+            ...(cwd === undefined ? {} : { cwd }),
+          });
+          return result(proc.exitCode ?? 1, proc.stdout.toString());
+        };
+        expect(cwdHolders(run, TOP, "linux")).toEqual({ pids: [] });
+      } finally {
+        parent.kill("SIGKILL");
+        await parent.exited;
+      }
+    },
+    20_000,
   );
 });

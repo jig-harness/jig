@@ -7,6 +7,7 @@ import type {
   WorkListFilter,
   WorkListSortSpec,
 } from "@jig/protocol/contract";
+import { carriedLabel } from "../../../../../plugin/shared/pr-labels/projection.ts";
 import type { WorkItem } from "../../storage/index.ts";
 
 type Row = ViewerRowUpdate;
@@ -41,7 +42,7 @@ function labelled(
   labels: readonly string[] = [],
   { any, all, none }: LabelFilter,
 ): boolean {
-  const has = (label: string) => labels.includes(label);
+  const has = (label: string) => carriedLabel(labels, label) !== undefined;
   return (
     (any?.some(has) ?? true) && (all?.every(has) ?? true) && !none?.some(has)
   );

@@ -14,10 +14,25 @@ import {
   keptView,
   ViewStore,
 } from "../view-store.ts";
-import type { CommittedView } from "../viewer-state.ts";
-import { checking, hello, NOW, ready, snapshot } from "./fixtures.ts";
+import {
+  BatchAssembly,
+  type CommittedView,
+  SnapshotAssembly,
+} from "../viewer-state.ts";
+import {
+  checking,
+  firstPart,
+  hello,
+  NOW,
+  ready,
+  snapshot,
+} from "./fixtures.ts";
 
 const DAY = 86_400_000;
+
+/** An icon of its own text, as the Hub sends one. */
+const iconOf = (title: string) =>
+  `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg"><title>${title}</title></svg>`, "utf8").toString("base64")}`;
 
 /** One origin's database, as the page sees it through its steps. */
 function memoryRecords() {
@@ -560,4 +575,97 @@ test("kept icons come back, a carried one with its time and none carried for a d
   const older = await store(db.records, NOW + 3 * DAY).load();
   expect(older?.view.repoIcons?.get("example/app")).toBe(uri);
   expect(older?.view.repoIconsAt).toBeUndefined();
+});
+
+test("a kept list writes changed icons and their carried times when only they moved", async () => {
+  const [uri, other] = [iconOf("app"), iconOf("other")];
+  const base = viewOf(rowsOf(1));
+  // A replaced icon is kept even when the rows and cursor did not move.
+  const replaced = memoryRecords();
+  const page = store(replaced.records);
+  page.keep(keptOf({ ...base, repoIcons: new Map([["example/app", uri]]) }));
+  await page.flush();
+  page.keep(keptOf({ ...base, repoIcons: new Map([["example/app", other]]) }));
+  await page.flush();
+  expect(
+    (await store(replaced.records).load())?.view.repoIcons?.get("example/app"),
+  ).toBe(other);
+
+  // An icon the Hub leaves out keeps the time from which it may stand.
+  const carried = memoryRecords();
+  const first = store(carried.records);
+  const icons = new Map([["example/app", uri]]);
+  first.keep(keptOf({ ...base, repoIcons: icons }));
+  await first.flush();
+  first.keep(
+    keptOf({
+      ...base,
+      repoIcons: icons,
+      repoIconsAt: new Map([["example/app", NOW]]),
+    }),
+  );
+  await first.flush();
+  const later = await store(carried.records, NOW + DAY).load();
+  expect(later?.view.cursor).toBe("feed-start");
+  expect(later?.view.repoIcons?.get("example/app")).toBeUndefined();
+});
+
+test("a view confirmed while a write is under way is written after it", async () => {
+  const [a, b] = [iconOf("a"), iconOf("b")];
+  const base = viewOf(rowsOf(1));
+  const db = memoryRecords();
+  const page = store(db.records);
+  page.keep(keptOf({ ...base, repoIcons: new Map([["example/app", a]]) }));
+  await page.flush();
+  // The write of icon B waits for the disk; the next confirmed view is A again.
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  db.stallOn((step) => (step === "apply" ? held : undefined));
+  page.keep(keptOf({ ...base, repoIcons: new Map([["example/app", b]]) }));
+  const writing = page.flush();
+  await Promise.resolve();
+  db.stallOn(undefined);
+  page.keep(keptOf({ ...base, repoIcons: new Map([["example/app", a]]) }));
+  release();
+  await writing;
+  await page.flush();
+  const kept = await store(db.records).load();
+  expect(kept?.view.repoIcons?.get("example/app")).toBe(a);
+});
+
+test("icons that come in parts of a snapshot or a batch are kept", async () => {
+  const [a, b] = [iconOf("a"), iconOf("b")];
+  const pages = new SnapshotAssembly();
+  pages.add({
+    ...snapshot,
+    repoIcons: { "example/app": a },
+    page: { ...snapshot.page, hasMore: true, nextCursor: "snapshot-next" },
+  });
+  const second = { ...checking, workId: "w-second" };
+  const whole = pages.add({ ...snapshot, streamSeq: 21, rows: [second] });
+  if (typeof whole === "string") throw new Error("snapshot did not commit");
+  const db = memoryRecords();
+  const page = store(db.records);
+  page.keep(keptOf(whole));
+  await page.flush();
+  expect(
+    (await store(db.records).load())?.view.repoIcons?.get("example/app"),
+  ).toBe(a);
+  // A batch whose second part only names a new icon leaves the rows as they were.
+  const batch = new BatchAssembly(whole);
+  batch.add({ ...firstPart, updates: [] });
+  const next = batch.add({
+    ...firstPart,
+    batchPart: 2,
+    streamSeq: 22,
+    cursor: "feed-next",
+    updates: [],
+    repoIcons: { "example/app": b },
+  });
+  if (!("rows" in next)) throw new Error("batch did not commit");
+  expect(next.rows).toBe(whole.rows);
+  page.keep(keptOf({ ...next, cursor: whole.cursor }));
+  await page.flush();
+  const kept = await store(db.records).load();
+  expect(kept?.view.repoIcons?.get("example/app")).toBe(b);
+  expect(kept?.view.rows.size).toBe(2);
 });

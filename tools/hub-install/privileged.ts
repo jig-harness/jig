@@ -8,7 +8,7 @@ import { HubInstallError } from "./staging.ts";
 
 if (import.meta.main)
   cli(async () => {
-    const [commit, built, ...extra] = process.argv.slice(2);
+    const [commit, built, oidcFile, ...extra] = process.argv.slice(2);
     if (process.getuid?.() !== 0 || !commit || extra.length > 0)
       throw new HubInstallError(
         "The privileged installer step requires root and a commit",
@@ -19,7 +19,10 @@ if (import.meta.main)
       commit,
       built || undefined,
     );
-    const result = await setupHub({ installed });
+    const result = await setupHub({
+      installed,
+      ...(oidcFile ? { oidcFile } : {}),
+    });
     console.log(JSON.stringify(result));
     return 0;
   });

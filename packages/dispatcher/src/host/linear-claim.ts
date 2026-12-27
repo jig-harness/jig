@@ -7,7 +7,7 @@ import type { EffectTry, Step } from "../effects/journal.ts";
 import {
   type EffectLedger,
   type HandedOver,
-  linearRateRefusal,
+  rateRefusal,
   TRACKER_WRITE_RECEIPT,
 } from "../effects/ledger.ts";
 import type { AppliedProof, TrackerTarget } from "../publisher/effects.ts";
@@ -32,7 +32,12 @@ import { IssueIneligible } from "./issue.ts";
 import { pause, untilRead } from "./lease.ts";
 import { isPausedBy } from "./pause.ts";
 import { ProgramFailed } from "./process.ts";
-import { RequestLimited, SpendCapped } from "./request-limit.ts";
+import {
+  GitHubLimited,
+  GitHubUnanswered,
+  RequestLimited,
+  SpendCapped,
+} from "./request-limit.ts";
 import type { Offer } from "./slot.ts";
 
 const RETRY_MS = 2_000;
@@ -241,7 +246,7 @@ async function performClaimWrite(
         ),
       signal,
     );
-    if (outcome.state === "refused" && linearRateRefusal(outcome.proof))
+    if (outcome.state === "refused" && rateRefusal(outcome.proof))
       throw new LinearRateLimited(retryAfterMs);
     // It has waited for the read already, and does not start to wait anew.
     if (outcome.state === "not-started" && outcome.code === "hub-busy")
@@ -574,9 +579,19 @@ async function waited(ms: number, signal: AbortSignal, pauseFile?: string) {
   return mayGoOn();
 }
 
+/** How long a refusal that passes by itself asks to wait, or undefined for
+ * one that does not pass: Linear's or GitHub's request limit, and a GitHub read
+ * that got no answer or a fault of GitHub's own. */
+function passingWait(error: unknown): { readonly waitMs: number } | undefined {
+  if (error instanceof LinearRateLimited)
+    return { waitMs: error.retryAfterMs ?? 0 };
+  if (error instanceof GitHubLimited) return { waitMs: error.waitMs ?? 0 };
+  return error instanceof GitHubUnanswered ? { waitMs: 0 } : undefined;
+}
+
 /** A throttled pickup spends at most its original lease window waiting. Each
  * try reads the issue again before it writes, so it needs several requests, and
- * Linear may name the wait for one. The pauses grow until enough are free. */
+ * the source may name the wait for one. The pauses grow until enough are free. */
 export async function retryLinearClaim<T>(
   options: Pick<ClaimOptions, "grant" | "now" | "signal" | "pauseFile">,
   ask: (retried: boolean) => Promise<T>,
@@ -586,13 +601,14 @@ export async function retryLinearClaim<T>(
     try {
       return await ask(backoff > 0);
     } catch (error) {
-      if (!(error instanceof LinearRateLimited)) throw error;
+      const passing = passingWait(error);
+      if (!passing) throw error;
       backoff ||= FIRST_BACKOFF_MS;
       const left = Math.max(0, grant.endsAtMs - now());
-      const wait = Math.max(backoff, error.retryAfterMs ?? 0);
+      const wait = Math.max(backoff, passing.waitMs);
       const mayGoOn = await waited(Math.min(wait, left), signal, pauseFile);
       if (!mayGoOn || wait >= left || now() >= grant.endsAtMs)
-        throw new LinearClaimDeferred(error.message);
+        throw new LinearClaimDeferred((error as Error).message);
     }
   }
 }

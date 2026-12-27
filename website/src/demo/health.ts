@@ -204,6 +204,15 @@ export function totalsOf(
   const midnight = Math.floor(stamp.serverTimeMs / DAY_MS) * DAY_MS;
   const keptFromMs = midnight - 28 * DAY_MS;
   const merges = [1, 0, 3, 1, 2, 0, 1, 2, 0, 1, 3, 2, 1, 2 + team.merges];
+  const cycleOf = (index: number) => (index + 9) * 241_000;
+  // The merges of one day took the same time, so the middle one is on the day
+  // where half of them have passed.
+  const shown = merges
+    .map((count, index) => ({ count, cycleMs: cycleOf(index) }))
+    .slice(-days);
+  const times = shown.flatMap(({ count, cycleMs }) =>
+    Array.from({ length: count }, () => cycleMs),
+  );
   const time = (count: number, each: number): HealthDayTotals["cycleTimeMs"] =>
     count
       ? { kind: "measured", total: count * each, count, missing: 0 }
@@ -219,11 +228,17 @@ export function totalsOf(
         (count, index): HealthDayTotals => ({
           dayStartMs: midnight - (merges.length - index - 1) * DAY_MS,
           merges: { kind: "measured", total: count, count: 1, missing: 0 },
-          cycleTimeMs: time(count, (index + 9) * 241_000),
+          cycleTimeMs: time(count, cycleOf(index)),
           agentDurationMs: time(count, (index + 5) * 64_000),
         }),
       )
       .slice(-days),
+    cycleMedian: {
+      kind: "measured",
+      medianMs: times[times.length >> 1] ?? 0,
+      count: times.length,
+      missing: 0,
+    },
   };
 }
 

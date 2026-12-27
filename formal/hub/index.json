@@ -1641,10 +1641,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "23648b5ad41ea8c26780c7bcd6bb047e82ea7b440c501d8e1da721f3e19f072f",
+      "specSha256": "5a0e37345d2ce05b0f60e965a27d70a9e3651f8688ccefe0e877ada7e75400aa",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "The bounded models have no escalated state, and they treat a proof as valid or not: which names a valid one compares, and whose word ends the effects of a revoked host, also once it is enrolled again, are below them. The Lean admission model, which has the state, lets an administrator end any launch, so it proves more than the Hub allows."
+      "unchangedReason": "The bounded models have no escalated state, and they treat a proof as valid or not: which names a valid one compares, and whose word ends the effects of a revoked host, also once it is enrolled again, are below them. The Lean admission model, which has the state, lets an administrator end any launch, so it proves more than the Hub allows. That the Hub itself or a dashboard operator may name the outcome of a write uses the same operator decision, so no modeled rule reads who decides."
     },
     {
       "id": "OP-EFF-05",
@@ -1692,10 +1692,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "fbdaecbfb243ca5d9cca5e236723b4655115dff4a3105d45530a9b682542985c",
+      "specSha256": "16e72123b3199843e366f0f6a6e54535fff5f64a03b61a1df9e645a903535bd6",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "The existing escalation is unchanged; its section now ends before the new hosted merge operation."
+      "unchangedReason": "Clarifies effect.sent-text coded failure mode wording to match the HTTP handler (reconciliation-proof-invalid for settled effects or invocationId mismatch, not-found for unknown or unowned reservations, never lease-lost); OP-EFF-09 behavior and models are unchanged."
     },
     {
       "id": "OP-EFF-10",
@@ -1929,7 +1929,7 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "8bfd5a605b22f29126a1ec802244f7f4c033bcf4747bb3d104e6cb01f94dd39f",
+      "specSha256": "dd7b5ee8d06477ab163ead07db694ca5858a176bdfc45fdc5383ad0f9299f7c3",
       "disposition": "modeled",
       "rules": [
         "instance-boundary",
@@ -1937,7 +1937,7 @@
         "decisions",
         "source-intake"
       ],
-      "unchangedReason": "A host states that it takes work on pull requests that Jig did not open. This narrows which hosts an offer goes to. Offer ordering and grant fencing stay the same. A host that carries questions gets optional offer fields, and an answered item is withheld from other hosts. Eligibility, generations and offers keep their transitions. The negotiated follow-up fields describe the labels the publisher can remove. Offer eligibility, offer order, claims and grants keep their existing transitions."
+      "unchangedReason": "A host states that it takes work on pull requests that Jig did not open. This narrows which hosts an offer goes to. Offer ordering and grant fencing stay the same. A host that carries questions gets optional offer fields, and an answered item is withheld from other hosts; the same holds for a follow-up and the hosts that carry its questions. Eligibility, generations and offers keep their transitions. The negotiated follow-up fields describe the labels the publisher can remove. Offer eligibility, offer order, claims and grants keep their existing transitions."
     },
     {
       "id": "OP-HOST-02",
@@ -2001,10 +2001,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "39c1679fc90609353cd7b9eecd8cba07fb6057eff05d3f4dc8e5acaae6fa9553",
+      "specSha256": "e3dd5da6408174548debcafa6d4c36b1c9f87184eeb3f37cb99b5824056d5906",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "Execution place, calls, turns and long cache writes are optional measurement data, and an older Hub gets the same result without them. A stopped attempt reports its usage after its lease is back, as any late result. Follow-up approval is host policy. Result ownership, replay and publication transitions stay the same. A question closes its attempt through the same terminal transition and then adds a hold; the hold and its answer are the deferred obligation of OP-VIEW-22."
+      "unchangedReason": "Execution place, calls, turns and long cache writes are optional measurement data, and an older Hub gets the same result without them. A stopped attempt reports its usage after its lease is back, as any late result. Follow-up approval is host policy. Result ownership, replay and publication transitions stay the same. A question, also that of a follow-up, closes its attempt through the same terminal transition and then adds a hold; the hold and its answer are the deferred obligation of OP-VIEW-22."
     },
     {
       "id": "OP-HOST-08",
@@ -2012,10 +2012,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "2a9673019de24944f14887cd54eff209ae1a4f919bcf64afbdb58126285e5acd",
+      "specSha256": "80d03b3769794ed54762649c1b51cc451919a2d5d39a25f83817ba265f3c6d12",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "The section now says how a change request with a text of its own is listed among the threads. The models read the answer as one value under its grant and its key, and have no threads."
+      "unchangedReason": "The section now says how a change request with a text of its own is listed among the threads, and that a host can ask for the level of trust of each comment author. The models read the answer as one value under its grant and its key, and have no threads; the level is data in that value and grants nothing."
     },
     {
       "id": "OP-HOST-09",
@@ -2391,10 +2391,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "1a115affc7eabe893825ff6a4f049fbed54ad233f5abbb45a2e125ac70a67c38",
+      "specSha256": "e1ab1d205f0fa10141b7612ff9440c960b17d8311a97890e93f3189734895029",
       "disposition": "modeled",
       "rules": ["source-intake"],
-      "unchangedReason": "Optional viewer fields and HTTP opt-ins, including the change areas read from the repository's catalog at a pinned base commit, leave source-binding models unchanged. The catalog section now also states that intake.inventory stays allowed during quarantine-active and a long recovery hold because it records or reconciles observations only and admits no work, grant, lease or effect. The source-intake model does not model quarantine or recovery holds."
+      "unchangedReason": "Optional viewer fields and HTTP opt-ins, including the change areas read from the repository's catalog at a pinned base commit, and what a pull row says of outside work and of its ready wait, leave source-binding models unchanged. The catalog section now also states that intake.inventory stays allowed during quarantine-active and a long recovery hold because it records or reconciles observations only and admits no work, grant, lease or effect. The source-intake model does not model quarantine or recovery holds. An Inbox question can name a merged pull request as what it is about. This is a view of the hold that the question placed."
     },
     {
       "id": "OP-VIEW-01",
@@ -2402,10 +2402,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "3541457d059858654beda5d187e8582175784389fc96277ea66b968c531b43b8",
+      "specSha256": "b5707bc9ffe151b4402c46a9ab4df2377b3c6e5fb59b086c4576e0733852c3fb",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "The greeting names the optional work.list filters a reader of the whole fleet may ask for. It reads the same grant and adds no transition."
+      "unchangedReason": "The hello may also name, to a page that asks, the repositories where its person both reads and operates. It is read from the grant and changes nothing; the modelled transitions and guards do not name viewer rights and stay as they are"
     },
     {
       "id": "OP-VIEW-02",
@@ -2424,10 +2424,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "354c0ca1b3fdacbc6a427008e1b9ab7755a11108f9fad5d536b1cb9530d927ef",
+      "specSha256": "6f718f15e948ad5a07261063cc4b0b5de596974e2a630f5d30cdbb6bfd277c1b",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "The section now states that a batch may carry the whole Inbox in place of the one the client has. The instance-boundary model covers only which instance's key and grant a read uses, and models no payload; the whole Inbox is made under the same current grant."
+      "unchangedReason": "The section now states that a revision is also split when its changes are too large for one reply, and that a row or an Inbox no reply can carry is refused as payload-too-large. The instance-boundary model covers only which instance's key and grant a read uses, and models no payload, part or size; every part is still read under the same key and current grant."
     },
     {
       "id": "OP-VIEW-04",
@@ -2487,10 +2487,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "b6d8c9a4cb14d2e1727411ea01992d98b0a6ebdee1507cb471c721cc105518d8",
+      "specSha256": "b623c4c77f4232e8354ab157e894f0c1d0c3786d84d32c4fc0bc841175e3ef22",
       "disposition": "modeled",
       "rules": ["scheduling"],
-      "unchangedReason": "The request names what its caller was shown and the writer compares the name in the same transaction, so it only refuses more; the modelled transitions and guards stay as they are"
+      "unchangedReason": "The caller now needs work.read beside work.operate in the repository, checked before the request is decided. It only refuses more, and a refused request changes nothing; the modelled transitions and guards do not name viewer rights and stay as they are"
     },
     {
       "id": "OP-VIEW-10",
@@ -2498,9 +2498,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "ea1392f4608e0d7b2c4670fff8df474915e21c7475eb626642056289bd2dabc4",
+      "specSha256": "914690eec2536408b66de2115a02902860c87b9c109d911200a2d58cb9f2f130",
       "disposition": "modeled",
-      "rules": ["scheduling"]
+      "rules": ["scheduling"],
+      "unchangedReason": "The caller now needs work.read beside work.operate in the repository, checked before the request is decided. It only refuses more, and a refused request changes nothing; the modelled transitions and guards do not name viewer rights and stay as they are"
     },
     {
       "id": "OP-VIEW-11",
@@ -2508,10 +2509,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "fef8ed8e6ad489845bd9075a32b1744dc153551d4a6035e0dfcc85787cc5eed7",
+      "specSha256": "0ebe15cf0cceda5d054ce0a23fa1d2cf72adedece5de6efb9a87ad1cc00f1e3e",
       "disposition": "modeled",
       "rules": ["scheduling"],
-      "unchangedReason": "The request names what its caller was shown and the writer compares the name in the same transaction, so it only refuses more; the modelled transitions and guards stay as they are"
+      "unchangedReason": "The caller now needs work.read beside work.operate in the repository, checked before the request is decided. It only refuses more, and a refused request changes nothing; the modelled transitions and guards do not name viewer rights and stay as they are"
     },
     {
       "id": "OP-VIEW-12",
@@ -2519,12 +2520,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "f5d296f32cfab9382b1de49b2a4ba08722ba1857436166410205696767e2b3aa",
+      "specSha256": "a4b584a3eddf99649029829aa56622f1961ef65b4900b79f93ddf41689e6f606",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
-      "unchangedReason": "The request names what its caller was shown and the writer compares the name in the same transaction, so it only refuses more; the modelled transitions and guards stay as they are"
+      "unchangedReason": "The caller now needs work.read beside work.operate in the repository, checked before the request is decided. It only refuses more, and a refused request changes nothing; the modelled transitions and guards do not name viewer rights and stay as they are"
     },
     {
       "id": "OP-VIEW-13",
@@ -2589,11 +2590,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "d7d675cd23c6319aab7e4771037abe6feaf99f30a8a164573cca391ac024080d",
+      "specSha256": "7d23e50851161c6a3fa14c6e5466608462cbd20fbae737f7263748f353253e0b",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
-      "unchangedReason": "Naming the failed checks and the unread facts of the last read, for a viewer that asks for them, adds no permission, decision or stored state change."
+      "unchangedReason": "Naming the failed checks, the open findings and the unread facts of the last read, for a viewer that asks for them, adds no permission, decision or stored state change."
     },
     {
       "id": "OP-VIEW-19",
@@ -2627,12 +2628,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "182d694cff2d6708d4ae826826a6ff395a11c64522ad7cc0d70c57b88d2e32ab",
+      "specSha256": "974f2661254ef1a5c06ba93dcbd74c001f02c3bb7a9291f7f953560d951b8ac8",
       "disposition": "deferred",
       "rules": [],
       "reason": "The scheduling model covers offer admission and replay. Direct dashboard dispatch is exercised through the real viewer route and contract cases and still owes a dedicated formal transition.",
       "issue": "#4117",
-      "unchangedReason": "The new direct dashboard dispatch transition is recorded as a deferred formal obligation in #4117."
+      "unchangedReason": "The request may name the newest attempt its caller was shown and the writer compares it in the same transaction, so it only refuses more; direct dashboard dispatch still owes its dedicated formal transition in #4117"
     },
     {
       "id": "OP-VIEW-22",
@@ -2640,12 +2641,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "af1a91f8c91b7ca42140af63337414f9aa09f53ef76ead0915831756b58e2cfd",
+      "specSha256": "498e4f232bec94695f6908f09d46d91ca2ce1c7929e13dbdcce7f8f85666ae90",
       "disposition": "deferred",
       "rules": [],
       "reason": "The scheduling model covers holds, offers and replay. A person's answer to an agent's question is exercised through the real viewer and host routes and contract cases and still owes a dedicated formal transition.",
       "issue": "#4443",
-      "unchangedReason": "The new answer transition is recorded as a deferred formal obligation in #4443."
+      "unchangedReason": "The new answer transition is recorded as a deferred formal obligation in #4443. The question of a follow-up takes the same transition; only what the answer is about differs."
     },
     {
       "id": "OP-WORK-01",
@@ -2653,11 +2654,11 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "f78d5900cff612ca1c6eeadfe0429d76948bdb920a1370fa8b1e59e76287bd74",
+      "specSha256": "7db5a28e40351d8b7460e40b4978d11a404c9c08a85367c6b7af6e1f18bf5940",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Local boundary, telemetry or removed route: no multi-step authority; the matrix requires subprocess and hostile-input tests, not a model.",
-      "unchangedReason": "The request and the reply can say that an agent may ask a person. This is a local read of the harness with no authority."
+      "unchangedReason": "The request and the reply can say that an agent may ask a person, on an issue or in a follow-up, and whether the harness takes a snapshot with levels of trust. This is a local read of the harness with no authority."
     },
     {
       "id": "OP-WORK-02",
@@ -2707,9 +2708,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "7ddd8579ebfa55a9f0d1529306aac1451d723ca2a6a57acfebd6d16ad9ec2a08",
+      "specSha256": "bbd79089dd273f63d8867b0680ffc90518da8f2aaabc60f26fc8cf2066b0f6b7",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": ["publication"],
+      "unchangedReason": "A question ends the attempt without a proposal, so nothing of it is published, and an answer is data for the agent."
     },
     {
       "id": "OP-WORK-07",

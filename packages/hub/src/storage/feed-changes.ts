@@ -7,6 +7,7 @@ import { sql } from "drizzle-orm/sql";
 import { READINESS_ATTEMPT } from "./readiness-attempt.ts";
 import { REPO_PROVIDER_POLICY } from "./repo-provider-policy.ts";
 import { REPAIR_PLACE_WAIT } from "./round-waits.ts";
+import { STANDING_WAIT } from "./standing-waits.ts";
 import { ATTEMPT_CONTACT } from "./attempt-contact.ts";
 import { first, type Queries } from "./connection.ts";
 import { lastReports } from "./host-reports.ts";
@@ -102,6 +103,15 @@ const READ_COLUMNS: ReadonlySet<string> = new Set([
 /** An approval holds for ten minutes from its read. An open page learns of a
  * later end once per step, and so before the end it knows. */
 const APPROVAL_STEP_MS = 300_000;
+
+/** Records of a pull request whose every change shows on its row. */
+const ROW_EVENTS: ReadonlySet<string> = new Set([
+  "pull-takeover",
+  "pull-settlement",
+  "mergeability-attempt",
+  REPAIR_PLACE_WAIT,
+  STANDING_WAIT,
+]);
 
 /** Whether each group of facts is confirmed, without the read that did it. */
 const confirmed = (families: unknown) =>
@@ -415,13 +425,7 @@ export function feedChangeOf(
     if (row.family === REPO_PROVIDER_POLICY)
       providerPolicyScopes.add(`repository:${row.entity}`);
     if (row.family === ATTEMPT_CONTACT) attempt(String(row.entity));
-    if (
-      row.family === "pull-takeover" ||
-      row.family === "pull-settlement" ||
-      row.family === "mergeability-attempt" ||
-      row.family === REPAIR_PLACE_WAIT
-    )
-      touch(row.p, row.entity);
+    if (ROW_EVENTS.has(String(row.family))) touch(row.p, row.entity);
     if (row.family === READINESS_ATTEMPT) add(waiting, row.p, row.entity);
     const isPull = String(row.entity).startsWith('["pull",');
     if (row.family === "coverage-gap" && isPull) add(rounds, row.p, row.entity);

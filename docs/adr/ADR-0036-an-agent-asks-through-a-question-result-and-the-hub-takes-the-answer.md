@@ -4,8 +4,8 @@ type: adr
 status: approved
 description: "An agent of the hosted hub asks a person by ending its attempt with a third kind of result, question; the hub holds the work, takes the person's answer itself instead of reading a forge comment, and hands it to the next attempt"
 lifecycle: permanent
-version: "1.0"
-last_updated: 2026-12-22
+version: "1.1"
+last_updated: 2026-12-25
 owner: maintainers
 decision_date: 2026-12-22
 supersedes: ~
@@ -68,7 +68,7 @@ does not take that comment as an answer.
   person's decision within its order. The choice never widens what the attempt
   may do. The agent's own text stays data: the hub and the dashboard show it and
   never follow it.
-- **At most two questions in a row for one work item.** After that the item is
+- **At most two questions in a row for one issue.** After that the item is
   handed to a person like any other the line could not finish.
 - **Both sides must know the message.** An agent is told that it may ask only
   when its host and the hub both say they support questions.
@@ -82,7 +82,15 @@ does not take that comment as an answer.
   (`dashboardApprovalHosts`). Without it the host is not told that its agents
   may ask. A question that arrives anyway is an ordinary failed attempt, and the
   hub keeps its words. The hub checks again when a person answers.
-- **Issues first.** Review rounds follow later.
+- **The follow-up of a merge asks the same way.** What the options lead to
+  applies to it as to an issue: `hold` or `person` starts no further follow-up
+  until a person releases the hold, and the work's row says that the person
+  chose to wait or takes the next step. Any other option hands the choice to
+  the next follow-up. The merge is final, so nothing that happens to its issue
+  ends the question. A follow-up asks twice at most in all, and an answer stays
+  in force through its later failed tries, because each of its tries does the
+  same work again.
+- **Review rounds follow later.**
 
 [ADR-0010](ADR-0010-parking-is-reserved-for-registry-classes.md) still says
 which decisions a run may stop for.

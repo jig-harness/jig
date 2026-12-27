@@ -1,7 +1,7 @@
 // Scope: the decisions on people of a company's identity provider, on each
 // engine: a session with groups, the end of the person's record, a changed
-// mapping, a revocation before the first sign-in, and a group's part of a
-// measurement read.
+// mapping, a revocation before the first sign-in, the issuer of a stored name,
+// and a group's part of a measurement read.
 import { expect, test } from "bun:test";
 import type { GroupGrant } from "../../packages/hub/src/core/viewer/group-access.ts";
 import { viewerSubject } from "../../packages/hub/src/storage/viewers.ts";
@@ -91,6 +91,37 @@ test("a session's groups, the record's end and a narrowed mapping are decided al
   await hub.adoptGroupGrants([READERS]);
   expect(hub.findViewer(ONE)).toMatchObject({ grantRevision: 3 });
   expect(hub.findViewer(TWO)).toMatchObject({ grantRevision: 2 });
+});
+
+test("a name keeps the issuer it was first written under, on each engine", async () => {
+  using f = recoveryFixture();
+  let nowMs = Date.UTC(2099, 0);
+  using hub = await open(f, { now: () => nowMs });
+  const startWith = (issuer: string) => {
+    nowMs += 1;
+    return hub.adoptGroupGrants([], { issuer, groupClaim: "groups" });
+  };
+  await startWith("https://one.example.test");
+  await hub.revokeViewer(ONE, "operator");
+  await startWith("https://two.example.test");
+  await hub.revokeViewer(TWO, "operator");
+  expect(hub.issuerNames()).toEqual([
+    { principalId: ONE, issuer: "https://one.example.test" },
+    { principalId: TWO, issuer: "https://two.example.test" },
+  ]);
+  // The old revocation is lifted, so nothing is left to deal with.
+  await hub.grantViewer(
+    {
+      principalId: ONE,
+      principalKind: "human",
+      repositories: [],
+      capabilities: [],
+      fleetScope: "none",
+      expiresAtMs: Date.UTC(2100, 0),
+    },
+    "operator",
+  );
+  expect(hub.issuerNames()).toMatchObject([{ principalId: TWO }]);
 });
 
 test("a group's part of a measurement read holds while its session is open, on each engine", async () => {

@@ -28,6 +28,12 @@ import {
 import type { RecoveryStore } from "./recovery-store.ts";
 import { recoveryRows } from "./row-changes.ts";
 
+/** What a rehearsal that succeeded has tried. */
+export interface Rehearsed {
+  /** The decisions of the log that the database misses. */
+  readonly replayed: number;
+}
+
 /** The database that a rehearsal leaves as it is. */
 export interface RehearsedStore {
   read<Result>(read: (db: Queries) => Result): Result;
@@ -48,7 +54,7 @@ export type OpenRehearsedStore = (
 const rehearsedSqlite =
   (config: ListenerStorageConfig): OpenRehearsedStore =>
   (reason) => {
-    const files = inspectDatabase(config.databasePath);
+    const files = inspectDatabase(config.databasePath, config.openWaitMs);
     const { foreignLog, backup } = files;
     if (reason === "reconcile" && foreignLog)
       throw new RecoveryStopped("restore-required");
@@ -58,7 +64,12 @@ const rehearsedSqlite =
         const directory = mkdtempSync(`${config.databasePath}-rehearsal-`);
         const databasePath = join(directory, "hub.sqlite");
         try {
-          copyDatabase(config.databasePath, databasePath, foreignLog);
+          copyDatabase(
+            config.databasePath,
+            databasePath,
+            foreignLog,
+            config.openWaitMs,
+          );
           admitAlone(databasePath, backup);
           const { sqlite, db } = connect({ ...config, databasePath });
           try {
@@ -80,7 +91,7 @@ export async function rehearseStore(
   config: Pick<ListenerStorageConfig, "instance">,
   options: HubRecoveryOptions,
   open: OpenRehearsedStore,
-): Promise<RecoveryResult<void>> {
+): Promise<RecoveryResult<Rehearsed>> {
   const place = new RecoveryPlace();
   try {
     const { previous, next } = fences(config, options);
@@ -107,7 +118,7 @@ export async function rehearseStore(
         onRehearsed?.(trial.db);
       });
     else if (onRehearsed) store.read(onRehearsed);
-    return success(undefined);
+    return success({ replayed: replay.entries.length });
   } catch (error) {
     diagnose(options.onFailure, error, place.of(error));
     return stopped(error);

@@ -85,7 +85,7 @@ export class QuestionPanel {
   /** `item` is the open question while it waits and the Hub has confirmed it. */
   update(state: LiveState, item: ViewerInboxItem | undefined): void {
     this.#state = state;
-    const may = mayAnswer(state);
+    const may = item !== undefined && mayAnswer(state, item.repoId);
     const built = item
       ? JSON.stringify([item.inboxId, item.questionDigest, may, !item.decision])
       : "";

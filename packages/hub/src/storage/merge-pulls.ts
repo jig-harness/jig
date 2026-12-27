@@ -1,7 +1,7 @@
 import { holds, holdsOn, repositoriesWith } from "../core/viewer/access.ts";
 import { publisherBasePending } from "./base-mergeability.ts";
 import type { MergeCheckSummary, MergeControl } from "@jig/protocol/contract";
-import { withWorkControls } from "../core/pull-readiness.ts";
+import { type MergeReason, withWorkControls } from "../core/pull-readiness.ts";
 import type { ViewerAccess } from "../core/viewer/ports.ts";
 import { evaluateMergeControls } from "../work/merge-controls.ts";
 import { heldElsewhere } from "./drive-rounds.ts";
@@ -296,18 +296,19 @@ export function liveMergeWish(
     : wish;
 }
 
-/** The failed checks and unread facts beside the waits they explain. */
+/** The failed checks, open findings and unread facts beside the waits they explain. */
 function blockerDetails(
   judgment: Pull["pull"]["pullJudgment"],
-): Pick<MergeControl, "failedChecks" | "unread"> {
-  const reasons = judgment?.reasons ?? [];
-  const failedChecks = reasons.includes("check-failed")
-    ? (judgment?.failedChecks ?? [])
-    : [];
-  const unread = reasons.includes("evidence") ? (judgment?.unread ?? []) : [];
+): Pick<MergeControl, "failedChecks" | "openFindings" | "unread"> {
+  const named = <T>(reason: MergeReason, names: readonly T[] | undefined) =>
+    judgment?.reasons.includes(reason) && names?.length ? [...names] : null;
+  const failedChecks = named("check-failed", judgment?.failedChecks);
+  const openFindings = named("findings", judgment?.openFindings);
+  const unread = named("evidence", judgment?.unread);
   return {
-    ...(failedChecks.length ? { failedChecks: [...failedChecks] } : {}),
-    ...(unread.length ? { unread: [...unread] } : {}),
+    ...(failedChecks && { failedChecks }),
+    ...(openFindings && { openFindings }),
+    ...(unread && { unread }),
   };
 }
 

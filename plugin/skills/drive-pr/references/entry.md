@@ -294,7 +294,9 @@ background command, a remote test box above all; run every step the round
 depends on to completion **within the turn**, and do not stop until
 `finish-round.ts` returns.
 
-The driver sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` for spawned passes.
+The driver sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` for spawned passes,
+and `CLAUDE_CODE_PROMPT_CACHE_TTL=1h` unless the environment already chooses a
+prompt-cache lifetime or names another endpoint with `ANTHROPIC_BASE_URL`.
 Claude Code removes background tool parameters and auto-backgrounding under
 this setting; other runtimes follow the foreground rule below. A process a
 pass leaves running when it exits (a shell `&`, a background terminal) is
@@ -302,10 +304,23 @@ found by the `$JIG_DRIVE_PASS_TOKEN` it inherits and stopped, and the pass is
 restarted, with or without work in the tree, with a notice that starts
 `RESTARTED AFTER A PASS LEFT A BACKGROUND TASK`, within
 `drive.pass_deadline_retries`. Only Linux's `/proc` shows the token: on
-another POSIX host only a process still in the pass's process group is
-found, and on Windows none is, so never rely on that cleanup there. On
-Linux, the driver retries unreadable environments only for possible pass
-descendants. A live, older ancestor outside the driver's pre-pass parent
+another POSIX host nothing shows that a process still in the pass's process
+group is the pass's, so the driver ends none there and keeps the locks until
+the group is empty. On Linux that group counts as the pass's only while its
+own leader, or a member with the token, is in it: a stranger that got the
+pass's number is never signalled, and one that cannot be told apart keeps the
+locks. On Windows the driver follows the process
+tree while the pass runs, and ends nothing it finds there: it names the
+processes, stays alive and keeps the locks until they are gone, so end them
+yourself. If that driver is ended first, its locks stay until the host has
+restarted: no later driver can tell whose those processes are. A process that may be the pass's, because its creator came and went
+between two readings or its creation date cannot be read, counts as one. A
+failed review pass and every repair pass, held push or not, get the same scan
+before any post-pass mailbox checkpoint; their tasks are
+stopped before any pause wait, retry or lock release, and a task that cannot
+be witnessed gone keeps the locks rather than letting a re-run or a timeout
+release them beside it. On Linux, the driver retries unreadable environments
+only for possible pass descendants. A live, older ancestor outside the driver's pre-pass parent
 chain can rule out a candidate, and so can a younger ancestor reached
 before any of the driver's ancestors whose readable, well-formed
 environment lacks the pass token and which is outside the pass's process group and cgroup, both known. The original
@@ -356,7 +371,10 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
 Wait — its own call, repeated until it prints a final status. It blocks up to
 540 s by default (`--max-sec N` to shorten), so set the Bash tool's `timeout`
 above that and below its 600000 ms max. Supply a positive integer for `N`.
-An invalid or missing value after `--max-sec` exits `2`.
+An invalid or missing value after `--max-sec` exits `2`. A Claude Code
+subagent passes `--max-sec 240`: its prompt cache lasts five minutes by
+default, where the pass's own lasts an hour, and a longer wait has it write its
+context again.
 
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 

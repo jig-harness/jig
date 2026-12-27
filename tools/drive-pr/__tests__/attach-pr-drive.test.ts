@@ -13,8 +13,10 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
+import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import {
   branchOf,
   type Clone,
@@ -247,6 +249,40 @@ describe("base sync on a clean conflict-resolve round", () => {
     expectSpawnExit(repair, 0, "conflict-resolve base-sync");
     expect(repair.stdout).toContain("base-sync: merged");
     expect(repair.stdout).not.toContain("nothing to merge in");
+  });
+
+  test("preserves a tracked edit when the read-only merge preflight fails", () => {
+    const { c, tree, sync } = advancedBase();
+    const git = unshimmedGit(c.env.PATH);
+    expect(git).not.toBeNull();
+    const bin = join(c.root, "preflight-bin");
+    mkdirSync(bin);
+    writeFakeProgram(
+      join(bin, "git"),
+      `#!/usr/bin/env bun
+import { writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+if (args.includes("refs/remotes/origin/main^{commit}")) {
+  writeFileSync(${JSON.stringify(join(tree, "feature.txt"))}, "local edit\\n");
+  process.exit(1);
+}
+const result = Bun.spawnSync([${JSON.stringify(git)}, ...args], {
+  stdin: "inherit", stdout: "inherit", stderr: "inherit",
+});
+process.exit(result.exitCode ?? 1);
+`,
+    );
+    c.env.PATH = `${bin}${delimiter}${c.env.PATH}`;
+    c.env.DRIVE_PR_ROUND_TASK = "conflict-resolve";
+
+    const reply = sync();
+    expectSpawnExit(reply, 3, "base-sync read-only preflight");
+    expect(reply.stderr).toContain("origin/main does not name a commit");
+    expect(readFileSync(join(tree, "feature.txt"), "utf8")).toBe(
+      "local edit\n",
+    );
+    expect(c.git(tree, "rev-parse", "HEAD")).toBe(c.head);
+    expect(mergeOpenIn(c, tree)).toBe(false);
   });
 
   test("refuses to merge a stale base after a failed fetch", () => {

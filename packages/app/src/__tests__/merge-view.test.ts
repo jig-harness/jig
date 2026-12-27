@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { h } from "../dom.ts";
 import type { LiveState } from "../live-viewer.ts";
-import { mergeImpact } from "../merge-detail.ts";
+import { mergeImpact, mergeStanding } from "../merge-detail.ts";
 import { candidate, othersReady, Suggestions } from "../merge-order.ts";
 import { mergeStatus } from "../merge-evidence.ts";
 import { WorkActions } from "../work-actions.ts";
@@ -557,4 +557,53 @@ test("a source that misses facts leaves no overlap unproven, not absent", () => 
   const [counts, text] = impact([pull(2)], true);
   expect(counts).toEqual(["?", "1", "?"]);
   expect(text).toContain("Source coverage is partial, so there may be more.");
+});
+
+test("Merge marks outside work and says how long each has been ready", async () => {
+  const hours = (count: number) => NOW - count * 3_600_000;
+  const { list } = await openMerge(
+    pull(1, { openedOutside: true, readySinceMs: hours(3), ...size(9) }),
+    pull(2, { readySinceMs: hours(5), ...size(4) }),
+    pull(3, { ...waiting, openedOutside: true, readySinceMs: hours(9) }),
+  );
+  const said = (selector: string) =>
+    [...list.root.querySelectorAll(selector)].map((node) => {
+      const copy = node.cloneNode(true) as HTMLElement;
+      for (const spoken of copy.querySelectorAll(".sr-only")) spoken.remove();
+      return copy.textContent;
+    });
+  expect(said(".merge-state")).toEqual([
+    "Readyfor 3h 0m",
+    "Readyfor 5h 0m",
+    "Waiting",
+  ]);
+  expect(
+    [...list.root.querySelectorAll(".merge-table > li")].map(
+      (line) => line.querySelector(".merge-outside")?.textContent,
+    ),
+  ).toEqual(["Outside Jig", undefined, "Outside Jig"]);
+  // The longest wait of those that are ready, not of one that stopped.
+  expect(said(".merge-section > span")[0]).toBe(
+    "Heavier work first · longest ready for 5h 0m",
+  );
+  list.dispose();
+});
+
+test("the pane says whose work it is, and the wait only while it is ready", () => {
+  const row = pull(1, {
+    openedOutside: true,
+    readySinceMs: NOW - 90 * 60_000,
+  });
+  const text = (node?: HTMLElement) => {
+    for (const spoken of node?.querySelectorAll(".sr-only") ?? [])
+      spoken.remove();
+    return node?.textContent;
+  };
+  expect(text(mergeStanding(row, true, NOW))).toBe(
+    "This work was done outside Jig. Ready to merge for 1h 30m.",
+  );
+  expect(text(mergeStanding(row, false, NOW))).toBe(
+    "This work was done outside Jig.",
+  );
+  expect(mergeStanding(pull(2), true, NOW)).toBeUndefined();
 });

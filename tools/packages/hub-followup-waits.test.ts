@@ -33,13 +33,15 @@ import {
 } from "./hub-enrollment-fixture.ts";
 import { openPullWorld, ROUND } from "./hub-hold-rounds-fixture.ts";
 import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
+import { issueAnswer, list } from "./hub-read-fixture.ts";
 import { merged, openTakeover, PULL_WORK } from "./hub-takeover-fixture.ts";
 
 const MINUTE = 60_000;
 
-async function mergedPull() {
+async function mergedPull(behind: { issue?: string } = {}) {
   const on = await openTakeover();
-  await on.takeOver();
+  if (behind.issue) await on.seedIssue();
+  await on.takeOver(behind);
   await on.read({ more: merged });
   const claimed = async () => {
     expect(await on.offer("offerFollowup")).toMatchObject({ ok: true });
@@ -357,3 +359,67 @@ test("a Hub that knows no wait still gets the lease back", async () => {
   expect(tried).toHaveLength(2);
   expect(tried[1]).toContain("tracker-rate-limited");
 });
+
+/** Three hosts in a row find the issue held or closed, which the Hub's last
+ * read of it does not show. */
+async function refusedThrice(issue: Record<string, unknown> = {}) {
+  const on = await mergedPull({ issue: "12" });
+  const readIssue = async (fields: Record<string, unknown>) => {
+    on.scratch.advance(1_000);
+    on.reads.answer("JigIssue", () =>
+      issueAnswer({
+        updatedAt: Temporal.Instant.fromEpochMilliseconds(on.now()).toString(),
+        ...fields,
+      }),
+    );
+    await on.seedIssue();
+  };
+  await readIssue(issue);
+  const refuse = async () => {
+    const lease = await on.claimed();
+    on.scratch.advance(1_000);
+    await on.release(lease, undefined, lease.leaseId, "source-ineligible");
+    on.scratch.advance(6 * MINUTE);
+  };
+  for (let ends = 0; ends < 3; ends += 1) {
+    expect(on.state()).toMatchObject({ kind: "due" });
+    await refuse();
+  }
+  return { ...on, readIssue, refuse };
+}
+
+const HELD = { labels: list([{ name: "jig:hold" }]) };
+const CLOSED = {
+  state: "CLOSED",
+  stateReason: "COMPLETED",
+  closedAt: "2026-12-16T11:00:00Z",
+};
+
+test.each([
+  ["the hold", HELD],
+  ["the close", CLOSED],
+] as const)(
+  "a follow-up refused three times reaches a person, and starts over once a read shows %s",
+  async (_, stopped) => {
+    await using on = await refusedThrice();
+    expect(on.state()).toEqual({ kind: "person", refused: true });
+    expect(on.followups()).toEqual([]);
+    // A read that finds nothing new changes nothing.
+    await on.readIssue({});
+    expect(on.state()).toEqual({ kind: "person", refused: true });
+    await on.readIssue(stopped);
+    await on.readIssue({});
+    for (let ends = 0; ends < 3; ends += 1) {
+      expect(on.state()).toMatchObject({ kind: "due" });
+      await on.refuse();
+    }
+    expect(on.state()).toEqual({ kind: "person", refused: true });
+  },
+  60_000,
+);
+
+test("reads of an issue that the merge had closed keep the follow-up with a person", async () => {
+  await using on = await refusedThrice(CLOSED);
+  await on.readIssue(CLOSED);
+  expect(on.state()).toEqual({ kind: "person", refused: true });
+}, 60_000);

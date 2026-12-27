@@ -267,13 +267,14 @@ test("the package runner clears a failed unit its suite left behind", async () =
 }, 15_000);
 
 test("the package runner awaits both halves and rejects failure, omission and timeout", async () => {
+  // A shard of one file, so each half runs only its own cases of it.
   await withFixture(async (root) => {
     const shard = PACKAGE_SHARDS.find(
-      (candidate) => candidate.name === "first-run",
+      (candidate) => candidate.name === "repair-rounds",
     );
     const named =
       planPackageHalves(shard?.phases ?? [])[0][0]?.selection?.names[0] ?? "";
-    const passed = runFixture(root, "first-run");
+    const passed = runFixture(root, "repair-rounds");
     expectSpawnExit(passed, 0);
     const cases = readFileSync(join(root, "cases.ndjson"), "utf8")
       .trim()
@@ -284,21 +285,21 @@ test("the package runner awaits both halves and rejects failure, omission and ti
       [1, named],
       [2, NEW_CASE],
     ] as const) {
-      const failed = runFixture(root, "first-run", { PROBE_FAIL: name });
+      const failed = runFixture(root, "repair-rounds", { PROBE_FAIL: name });
       expectSpawnExit(failed, 1);
-      expect(failed.stderr).toContain(`first-run half ${half}`);
+      expect(failed.stderr).toContain(`repair-rounds half ${half}`);
       expect(failed.stderr).toContain(`case '${name}' failed`);
       expect(readFileSync(join(root, "cases.ndjson"), "utf8")).toContain(
         half === 1 ? NEW_CASE : named,
       );
     }
-    const omitted = runFixture(root, "first-run", { PROBE_OMIT: "1" });
+    const omitted = runFixture(root, "repair-rounds", { PROBE_OMIT: "1" });
     expectSpawnExit(omitted, 1);
     expect(omitted.stderr).toContain("different test case inventories");
-    const hung = runFixture(root, "first-run", { PROBE_HANG: NEW_CASE });
+    const hung = runFixture(root, "repair-rounds", { PROBE_HANG: NEW_CASE });
     expectSpawnExit(hung, 1);
     expect(hung.stderr).toMatch(
-      /first-run half 2 .*exceeded its deadline and was terminated/,
+      /repair-rounds half 2 .*exceeded its deadline and was terminated/,
     );
     if (process.platform === "linux") {
       await checkStopped(root, "child.pid");

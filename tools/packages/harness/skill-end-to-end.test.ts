@@ -19,7 +19,7 @@ import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts"
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { git } from "../../plugin/artifact.ts";
 import { seed } from "../source-bindings/github-registry.ts";
-import { Estate, PERSON, records, UNMANAGED } from "./github-estate.ts";
+import { Estate, PERSON, records, UNMANAGED, NAMED } from "./github-estate.ts";
 import { type PublicGitHub, startPublicGitHub } from "./public-github.ts";
 import {
   type Home,
@@ -90,7 +90,7 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
       installed = made;
       writeFileSync(
         join(dirname(installed.recordFile), "registries.json"),
-        JSON.stringify({ registries: [] }),
+        JSON.stringify(NAMED()),
         { mode: 0o600 },
       );
     }, 120_000);

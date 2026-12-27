@@ -44,7 +44,9 @@ import {
 
 // Preserved versioned steps: an upgrade adds a new file and never edits an
 // earlier one, so each predecessor keeps the baseline it was released with. The
-// PostgreSQL schema is made from the same steps.
+// PostgreSQL schema is made from the same steps. The change note of a new step
+// says whether a way back exists after the release has served
+// (changes/README.md, "Writing one").
 export const migrations: readonly string[] = [
   authority,
   inventory,
