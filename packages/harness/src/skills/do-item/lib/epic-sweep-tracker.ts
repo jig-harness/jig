@@ -1,5 +1,7 @@
 /** Governed tracker reads and writes for the on-demand epic closure sweep. */
+import { createHash } from "node:crypto";
 import {
+  EPIC_CLOSING_MARKER,
   EPIC_WAIVER_MARKER,
   hasEpicWaiver,
   newestEpicVerdict,
@@ -329,8 +331,10 @@ interface SweepTrackerInput extends MovedOut {
    * closes the epic under a waiver.
    */
   close?: boolean;
-  /** A further check of the epic's comments before each write phase; throws to refuse. */
+  /** A further check of the epic's comments before each write; throws to refuse. */
   authorize?: (comments: CommentFact[]) => void;
+  /** Each child's state type as confirmed; a child in another state is not moved. */
+  confirmedStates?: ReadonlyMap<string, string>;
 }
 
 type SweepTracker = RemainderTracker &
@@ -339,12 +343,19 @@ type SweepTracker = RemainderTracker &
     "issueComments" | "postComment" | "relate" | "updateIssue" | "transition"
   >;
 
-async function postOnce(tracker: SweepTracker, key: string, body: string) {
+/** Post a comment unless the issue has it or `check`, run directly before the write, answers null. */
+async function postOnce(
+  tracker: SweepTracker,
+  key: string,
+  body: string,
+  check: () => Promise<unknown>,
+) {
   const { comments } = await tracker.issueComments(key);
   if (
-    !comments.some((comment) => comment.trusted && comment.body.trim() === body)
+    comments.some((comment) => comment.trusted && comment.body.trim() === body)
   )
-    await tracker.postComment(key, body);
+    return;
+  if ((await check()) !== null) await tracker.postComment(key, body);
 }
 
 function epicRef(epic: Issue): string {
@@ -423,6 +434,28 @@ function owesBacklog(
   return !isInBacklog(tracker, issue);
 }
 
+/**
+ * A settlement moves a child only in the state the person confirmed. One
+ * already outside the epic may also be in the backlog, where the settlement
+ * puts work nobody started. The comment on a moved child says which state was
+ * confirmed; only the child itself shows that it stands where it should.
+ */
+function assertConfirmedState(plan: SweepPlan, issue: Issue, kind: TailKind) {
+  const { tracker, input, key } = plan;
+  const confirmed = input.confirmedStates?.get(issue.identifier);
+  if (confirmed === undefined || issue.state.type === confirmed) return;
+  if (
+    issue.parent?.identifier !== key &&
+    kind !== "person" &&
+    confirmed !== "started" &&
+    isInBacklog(tracker, issue)
+  )
+    return;
+  throw refuse(
+    `approved tail ${issue.identifier} changed state since the confirmation: run /jig:accept-epic again`,
+  );
+}
+
 /** The scope and already settled children still match the preflight read. */
 export function sameEpicScope(before: Issue, current: Issue): boolean {
   if (
@@ -461,7 +494,6 @@ interface SweepPlan {
   key: string;
   tails: Map<string, TailKind>;
   destination: Issue | null;
-  moves: Move[];
 }
 
 function refuse(message: string): TrackerRequestError {
@@ -529,19 +561,15 @@ async function assertTailPlace(
 }
 
 /** Check each approved tail and list the ones that still have to move. */
-async function planMoves(
-  tracker: SweepTracker,
-  input: SweepTrackerInput,
-  tails: Map<string, TailKind>,
-  destination: Issue | null,
-): Promise<Move[]> {
-  const key = input.epic.identifier;
+async function planMoves(plan: SweepPlan): Promise<Move[]> {
+  const { tracker, input, key, tails, destination } = plan;
   const moves: Move[] = [];
   for (const [child, kind] of tails) {
     const issue = await tracker.getIssue(child);
     if (issue === null) throw refuse(`approved tail ${child} is unreadable`);
     const parent = kind === "person" ? (destination?.identifier ?? null) : null;
     await assertTailPlace(tracker, issue, key, parent);
+    assertConfirmedState(plan, issue, kind);
     if (isClosed(issue.state)) continue;
     assertTailKind(input, issue, kind);
     if (
@@ -597,13 +625,14 @@ async function postOperatorSteps(plan: SweepPlan) {
     [`Operator checks from epic ${epicRef(input.epic)}.`, "", ...steps].join(
       "\n",
     ),
+    () => authorized(plan),
   );
 }
 
 /**
  * The comment a moved child carries. On an accepting verdict it also names the
- * confirmation and the state the child had, from which an interrupted
- * settlement recognizes its own moves (`epic-settle-resume.ts`).
+ * confirmation and the state the child had, which a repeat of an interrupted
+ * settlement reads (`epic-settle-resume.ts`).
  */
 export function moveNote(input: {
   epic: Issue;
@@ -621,17 +650,33 @@ export function moveNote(input: {
     : `${note} Confirmed in <${settled.replyUrl}>; its state was ${settled.stateType}.`;
 }
 
+/**
+ * Move one child out, reading the authorization and the child again directly
+ * before each write: a rejection or a withdrawn confirmation may say the epic
+ * still needs it.
+ */
 async function applyMove(plan: SweepPlan, { child, kind, parent }: Move) {
   const { tracker, input, key, destination } = plan;
-  const issue = await tracker.getIssue(child);
-  if (issue === null)
-    throw refuse(`approved tail ${child} changed parent during the sweep`);
-  if (isClosed(issue.state)) return;
-  assertTailKind(input, issue, kind);
-  const underEpic = issue.parent?.identifier === key;
-  if (underEpic && !(await isRelated(tracker, child, key)))
-    await tracker.relate(child, "related", key);
-  if (underEpic) {
+  /** The child, still approved and under `place`; null once it is closed. */
+  const ready = async (place?: string | null): Promise<Issue | null> => {
+    await authorized(plan);
+    const issue = await tracker.getIssue(child);
+    const under = issue?.parent?.identifier ?? null;
+    const places = place === undefined ? [key, parent] : [place];
+    if (issue === null || !places.includes(under))
+      throw refuse(`approved tail ${child} changed parent during the sweep`);
+    assertConfirmedState(plan, issue, kind);
+    if (isClosed(issue.state)) return null;
+    assertTailKind(input, issue, kind);
+    return issue;
+  };
+  const issue = await ready();
+  if (issue === null) return;
+  if (issue.parent?.identifier === key) {
+    if (!(await isRelated(tracker, child, key))) {
+      if ((await ready(key)) === null) return;
+      await tracker.relate(child, "related", key);
+    }
     const note = moveNote({
       epic: input.epic,
       destination: kind === "person" ? destination : null,
@@ -644,13 +689,18 @@ async function applyMove(plan: SweepPlan, { child, kind, parent }: Move) {
           }
         : {}),
     });
-    await postOnce(tracker, child, note);
+    await postOnce(tracker, child, note, () => ready(key));
+    if ((await ready(key)) === null) return;
     await tracker.updateIssue(child, { parent });
-  } else if ((issue.parent?.identifier ?? null) !== parent) {
-    throw refuse(`approved tail ${child} changed parent during the sweep`);
   }
-  if (owesBacklog(tracker, input, issue, kind))
+  const moved = await ready(parent);
+  if (moved !== null && owesBacklog(tracker, input, moved, kind))
     await tracker.transition(child, "backlog");
+}
+
+/** Check on fresh comments that the sweep is still authorized. */
+function authorized({ tracker, input, key }: SweepPlan) {
+  return assertAuthorized(tracker, key, input.close !== false, input.authorize);
 }
 
 async function closeEpic(plan: SweepPlan) {
@@ -663,20 +713,15 @@ async function closeEpic(plan: SweepPlan) {
     after.children.some((child) => !isClosed(child.state))
   )
     throw refuse(`${key} has changed or still has open children`);
-  const comments = await assertAuthorized(tracker, key, true, input.authorize);
+  const comments = await authorized(plan);
   if (!hasEpicWaiver(comments, input.replyUrl)) {
     await tracker.postComment(
       key,
       `Epic closure accepted in <${input.replyUrl}>.\n\n${EPIC_WAIVER_MARKER}`,
     );
-    await assertAuthorized(tracker, key, true, input.authorize);
+    await authorized(plan);
   }
-  await tracker.transition(key, "done");
-  if ((await tracker.getIssue(key))?.state.type !== "completed")
-    throw new TrackerRequestError(
-      "unresolved",
-      `${key} did not reach its done state`,
-    );
+  await moveToDone(tracker, key);
 }
 
 /** Verify all tracker-side prerequisites before returning the write phase. */
@@ -695,64 +740,68 @@ export async function prepareSweepTracker(
   await assertAuthorized(tracker, key, closing, input.authorize);
   const tails = approvedTails(input);
   const destination = await readDestination(tracker, input);
-  const moves = await planMoves(tracker, input, tails, destination);
-  const plan: SweepPlan = { tracker, input, key, tails, destination, moves };
+  const plan: SweepPlan = { tracker, input, key, tails, destination };
+  const moves = await planMoves(plan);
 
   return async () => {
     if ((await assertEpicUnchanged(plan)) === "done") {
       if (closing) return;
       throw refuse(`${key} closed before its follow-ups were settled`);
     }
-    await assertAuthorized(tracker, key, closing, input.authorize);
+    await authorized(plan);
     await assertDestinationOpen(plan);
     await postOperatorSteps(plan);
-    for (const move of moves) {
-      // A rejection that lands while the children move stops the rest: it may
-      // say the epic still needs them.
-      await assertAuthorized(tracker, key, closing, input.authorize);
-      await applyMove(plan, move);
-    }
+    for (const move of moves) await applyMove(plan, move);
     if (closing) await closeEpic(plan);
   };
 }
 
+/** Move an epic to done and read the state back. */
+export async function moveToDone(
+  tracker: Pick<Tracker, "transition" | "getIssue">,
+  key: string,
+): Promise<void> {
+  await tracker.transition(key, "done");
+  if ((await tracker.getIssue(key))?.state.type !== "completed")
+    throw new TrackerRequestError(
+      "unresolved",
+      `${key} did not reach its done state`,
+    );
+}
+
 /**
- * Close an epic on a confirmed accepting verdict: record where it was
- * confirmed and what the caller has to say about the status pages, move it to
- * done and read the state back. The caller re-reads every closure
- * prerequisite immediately before; `authorize` checks the verdict and the
- * confirmation again on the last comments read before the move.
+ * Record on the epic which verdict and confirmation close it, and what the
+ * caller has to say about the children and the status pages. The marker names
+ * the confirmation, so a repeat finds the comment whatever its text says by
+ * then. `comments` are the caller's fresh read, already authorized.
  */
-export async function closeAcceptedEpic(
-  tracker: Pick<
-    Tracker,
-    "issueComments" | "postComment" | "transition" | "getIssue"
-  >,
+export async function recordClosing(
+  tracker: Pick<Tracker, "postComment">,
+  comments: readonly CommentFact[],
   input: {
     key: string;
     verdictUrl: string;
     replyUrl: string;
     /** Further paragraphs of the closing comment. */
-    notes?: readonly string[];
-    authorize: (comments: CommentFact[]) => void;
+    notes: readonly string[];
   },
 ): Promise<void> {
-  const note = [
-    `Epic closed on the accepted verdict <${input.verdictUrl}>, confirmed in <${input.replyUrl}>.`,
-    ...(input.notes ?? []),
-  ].join("\n\n");
-  const { comments } = await tracker.issueComments(input.key);
-  input.authorize(comments);
+  const digest = createHash("sha256").update(input.replyUrl).digest("hex");
+  const marker = `<!-- ${EPIC_CLOSING_MARKER} ${digest} -->`;
   if (
-    !comments.some((comment) => comment.trusted && comment.body.trim() === note)
-  ) {
-    await tracker.postComment(input.key, note);
-    input.authorize((await tracker.issueComments(input.key)).comments);
-  }
-  await tracker.transition(input.key, "done");
-  if ((await tracker.getIssue(input.key))?.state.type !== "completed")
-    throw new TrackerRequestError(
-      "unresolved",
-      `${input.key} did not reach its done state`,
-    );
+    comments.some(
+      (comment) =>
+        comment.trusted &&
+        comment.body.split("\n").some((line) => line.trim() === marker),
+    )
+  )
+    return;
+  await tracker.postComment(
+    input.key,
+    [
+      `Closing this epic on the accepted verdict <${input.verdictUrl}>, confirmed in <${input.replyUrl}>.`,
+      ...input.notes,
+      marker,
+    ].join("\n\n"),
+  );
 }

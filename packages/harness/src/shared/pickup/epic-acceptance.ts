@@ -399,6 +399,7 @@ const RESERVED_MARKERS = [
   "epic-acceptance-verdict",
   "jig-epic-acceptance",
   "jig:epic-waiver",
+  "jig:epic-closing",
   "jig:epic-sweep",
   "jig-epic-accept-claim",
   "jig-epic-accept-request",
@@ -533,6 +534,7 @@ export interface ClosureBinding {
   /** What the verdict's own metadata does not carry, as the person saw it. */
   epicTitle: string;
   epicLabels: string[];
+  epicState: string;
   scopeDigest: string;
   personTails: string[];
   ordinaryTails: string[];

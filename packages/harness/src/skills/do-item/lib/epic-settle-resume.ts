@@ -1,9 +1,11 @@
 /**
  * Resume an interrupted `--settle-followups`. Each child it moves out carries
  * a comment naming the confirmation and the state the child had, so a repeat
- * of the same command can tell its own moves from anyone else's and see the
- * epic as the verdict did. A child missing without that evidence stays
- * missing, and the verdict no longer matches.
+ * of the same command can see the epic as the verdict did. The comment is
+ * written before the move and so never proves it: the repeat goes on only
+ * when the child itself stands as the confirmation leaves it
+ * (`epic-sweep-tracker.ts`), whoever put it there. A child missing without
+ * the comment stays missing, and the verdict no longer matches.
  */
 import {
   type ChildDisposition,
@@ -34,7 +36,7 @@ const MOVED: readonly [
 
 const OPEN_STATE_TYPES = ["triage", "backlog", "unstarted", "started"];
 
-/** The child as it stood when this confirmation moved it out, or `null`. */
+/** A child gone from the epic, in the state its move comment recorded, or `null`. */
 async function movedChild(
   tracker: Pick<Tracker, "getIssue" | "issueComments">,
   epic: Issue,
@@ -69,7 +71,7 @@ async function movedChild(
 }
 
 /**
- * The snapshot with the children this confirmation already moved out put
+ * The snapshot with the children this confirmation was moving out put
  * back, so an interrupted settlement is checked against its verdict and
  * finished; the snapshot itself when nothing was moved.
  */

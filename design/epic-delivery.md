@@ -376,12 +376,13 @@ each re-checked from fresh reads:
 1. **File what the person approved.** The proposed bugs and bundled
    follow-ups are filed outside the epic, `related` to it, and named in the
    scope input's `remainder`; the ones turned down are named in `declined`,
-   and the sweep refuses a proposal in neither.
+   and the sweep refuses a proposal in neither. `--close-accepted` refuses the
+   same on an older clean `ACCEPT` whose report proposes work.
 2. **Settle.** `epic-sweep.ts --settle-followups --epic "<KEY>"
    --input "<scope.json>" --reply "<comment-url>"` requires the newest verdict
    to be a valid `ACCEPT-WITH-FOLLOWUPS` matching the current `epicDescHash`
    and `childWatermark`, and `<comment-url>` to be an operator confirmation
-   bound to the scope-input digest, epic, its title and labels, verdict comment URL, the lists of
+   bound to the scope-input digest, epic, its title, labels and open state, verdict comment URL, the lists of
    tails and open children to move, operator-step list and the standing list
    that receives them. It then moves
    those children (person checks to the standing
@@ -389,13 +390,16 @@ each re-checked from fresh reads:
    children out of the epic, linked to it by a `related` relation, with work
    already started keeping its state) and records the bound operator steps
    idempotently, the way the existing `--accept` sweep does. The verdict and
-   the confirmation are checked again before each move, and the same
-   `--reply` finishes an interrupted run.
+   the confirmation are checked again before each write to a child, and the
+   same `--reply` finishes an interrupted run when every child already outside
+   the epic stands as the confirmation leaves it.
 3. **Close.** The same run reads the epic again and closes it when the verdict
    and the confirmation still stand, the epic itself is unchanged and the
    children left are exactly the reviewed ones that did not move. Any other change leaves the epic open for a fresh acceptance
    pass. A plan/roadmap entry still present does not block: the closing
-   comment names it for a pull request to remove.
+   comment names it for a pull request to remove. The epic is read once more
+   after that comment. The tracker has no lock, so a change between that read
+   and the close is not seen, and two runs at once can write twice.
 
 #### Rejection flow and explicit re-run requests
 

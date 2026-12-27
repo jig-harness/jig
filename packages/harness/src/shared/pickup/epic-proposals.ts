@@ -12,6 +12,7 @@ import {
   type MarkdownLine,
   markdownLines,
 } from "../../../../../plugin/shared/spec/markdown.ts";
+import type { EpicVerdict } from "../epic-closure.ts";
 import type { ScopeAssessment } from "./epic-sweep-plan.ts";
 
 const SECTION = /^proposed (?:bugs|follow-ups)(?:\s|$)/;
@@ -92,14 +93,21 @@ export function proposalsDefect({
 const quoted = (titles: readonly string[]) =>
   titles.map((title) => `"${title}"`).join(", ");
 
-/** Why the scope input leaves a proposal of the verdict without an answer. */
+/**
+ * Why the scope input leaves a proposal of the verdict without an answer. A
+ * clean `ACCEPT` that proposes nothing need not say so; one recorded before
+ * the poster refused proposals under it answers for each like any other.
+ */
 export function unsettledProposals(
+  verdict: EpicVerdict,
   report: string,
   scope: Pick<ScopeAssessment, "remainder" | "declined">,
 ): string[] {
   const proposals = reportProposals(report);
-  const { titles } = proposals;
-  const defect = proposalsDefect(proposals);
+  const { titles, unnamed } = proposals;
+  const silent = titles.length + unnamed.length === 0;
+  const defect =
+    verdict === "ACCEPT" && silent ? null : proposalsDefect(proposals);
   const declined = scope.declined ?? [];
   const answered = new Set([
     ...scope.remainder.map(({ title }) => title),

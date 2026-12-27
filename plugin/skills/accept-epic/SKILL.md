@@ -235,7 +235,8 @@ Report the verdict, its link and the next step:
 
 - **`ACCEPT`**: a person closes the epic through the epic sweep, which prints
   the confirmation line to post and closes when run again with
-  `--reply "<the reply's URL>"`:
+  `--reply "<the reply's URL>"`. A clean `ACCEPT` an earlier version recorded
+  may name proposals; each then needs an answer in the scope input, as below:
 
   ```bash
   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item epic-sweep --close-accepted --epic "<KEY>" --input "<scope.json>"

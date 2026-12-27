@@ -5,7 +5,7 @@ status: amended
 description: "Work found while an epic is under way stays in it only when its designed scope needs it; the planner proposes moving the rest to a follow-up epic, a person approves, and each repository sets how strictly it applies this"
 lifecycle: permanent
 version: "1.1"
-last_updated: 2026-12-25
+last_updated: 2026-12-27
 owner: maintainers
 decision_date: 2026-12-09
 supersedes: ~
@@ -274,6 +274,22 @@ the delivered work against all of it. What changes is what blocks:
   person's confirmation that moves out what is left. No second review runs.
 - **An open ordinary child does not force a rejection** unless it is the main
   promise unbuilt. At closure it moves out of the epic, linked back.
+
+**A person decides each proposal.** An epic closes on an accepting verdict only
+when every bug and follow-up its report names is either filed or declined by
+that person. An older verdict may still be used under the same rule while it
+matches the epic, with a new confirmation. One that proposes work without
+naming it, or accepts with follow-ups without saying what they are, needs a
+new review.
+
+**The confirmation holds until each write.** The verdict and the confirmation
+are read again before each write to a child, and together with the epic, its
+children and, for a clean acceptance, its status pages before the epic is
+moved to done. After an interruption a child counts as moved only when it
+stands as the confirmation leaves it; a comment announcing the move proves
+nothing. The tracker offers no lock. A change between the last read and the
+write is not seen, and two runs at once can write twice; this record promises
+no more.
 
 Two rules above are narrowed for closure alone. "Only work not yet started is
 proposed for a move" holds while an epic is under way, where moving started

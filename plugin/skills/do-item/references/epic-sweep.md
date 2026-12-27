@@ -37,13 +37,25 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
 
 Without `--reply`, each prints what it would do and the confirmation line a
 person posts on the epic: `Confirm <mode> <KEY> sha256:<digest>`, where the
-digest binds the mode, the epic with its title and labels, the verdict comment's link, the scope
-input, the children and operator steps the mode moves, and the standing list
-that receives person checks and operator steps. A person with
-tracker write authority posts a reply on the epic whose last line is that
+digest binds the mode, the epic with its title, labels and open state, the
+verdict comment's link, the scope input, the children and operator steps the
+mode moves, and the standing list that receives person checks and operator
+steps. A person with tracker write authority posts a reply on the epic whose last line is that
 line, after the verdict. Run the command again with `--reply "<the reply's
 URL>"`; an edited reply, one on another issue, one posted before the verdict
 or one naming another digest is refused.
+
+Both modes need an answer for every proposal the verdict's report names, by
+the title the report gave it: `remainder` with its issue when it was filed,
+or `declined` when the person turned it down or filed it under another title
+(name that issue in `remainder` too). The command checks and prints the
+answers. A verdict an earlier version recorded can still close the epic, with
+a newly printed confirmation line, when it still matches the epic and each
+proposal it names has an answer: that includes a clean `ACCEPT` whose report
+proposes work, which the poster refuses today. A report that proposes work
+without a title needs a fresh `/jig:accept-epic`, and so does an
+`ACCEPT-WITH-FOLLOWUPS` whose report neither lists proposals nor says that
+nothing is proposed.
 
 - **`--close-accepted`** closes only a clean `ACCEPT`: the newest verdict must
   be a valid, write-verified, unedited `ACCEPT` whose metadata matches the
@@ -51,21 +63,17 @@ or one naming another digest is refused.
   child, no tail, no operator check and no status-page entry left. The
   command checks again that no child is open, the epic carries no
   `manual-ops` label or owed operator checklist, and the plan and roadmap
-  entries are gone from the integration branch, then records where the
-  closure was confirmed and moves the epic to done. A `REJECT`, an
+  entries are gone from the integration branch. It records on the epic where
+  the closure was confirmed, checks all of it once more and moves the epic to
+  done. A filed proposal must wait in the backlog here, as a waiver's
+  remainder does. A `REJECT`, an
   `ACCEPT-WITH-FOLLOWUPS` or an invalid newest verdict is refused, even when
   an older `ACCEPT` stands behind it.
 - **`--settle-followups`** closes only an `ACCEPT-WITH-FOLLOWUPS` that still
   matches the epic, on one confirmation and with no second review. File the
   bugs and follow-ups the person approved first, `related` to the epic and
-  outside it. Every proposal in the verdict's report needs an answer in the
-  scope input, by the title the report gave it: `remainder` with its issue
-  when it was filed, or `declined` when the person turned it down or filed it
-  under another title (name that issue in `remainder` too). The command
-  checks and prints both. A verdict whose report neither lists proposals nor
-  says that nothing is proposed, as one recorded by an earlier version may,
-  is refused and needs a fresh `/jig:accept-epic`. Unlike a waiver's remainder, a filed one may already
-  be started or done.
+  outside it. Unlike a waiver's remainder, a filed one may already be started
+  or done.
 
   ```json
   {
@@ -85,26 +93,43 @@ or one naming another digest is refused.
   1. moves each person check to the standing `issue_tracker.person_checks`
      list, and each ordinary tail and open ordinary child out of the epic,
      linked to it by a `related` relation. An ordinary child that has not
-     started goes to the backlog; one under way keeps its state. A new
-     verdict, or a confirmation edited or removed, stops the remaining moves;
+     started goes to the backlog; one under way keeps its state. The verdict,
+     the confirmation and the child are read again before each write (the
+     link, the comment, the move, the backlog state). A new verdict, a
+     confirmation edited or removed, or a child whose state, kind or parent
+     changed stops there, so a child may keep a link or a comment without
+     having moved;
   2. records the epic's operator steps on the standing list once, and refuses
      a checklist it cannot read;
-  3. reads the epic again and closes it when the verdict, the confirmation
-     and the filed follow-ups still stand, the epic's title, description,
-     labels and state are the confirmed ones, and no child was added,
-     reopened or finished meanwhile. The closing comment names each child
-     that moved out. Otherwise the epic stays open and the
-     message says what changed.
-
-  When a run is interrupted, repeat it with the same `--reply`: it recognizes
-  the children it already moved by the comment it left on each, and finishes
-  the rest without writing anything twice.
+  3. reads the epic again, records on it why it closes, reads it once more
+     and closes it when the verdict, the confirmation and the filed
+     follow-ups still stand, the epic's title, description, labels and state
+     are the confirmed ones, and no child was added, reopened or finished
+     meanwhile. The closing comment names each child that moved out.
+     Otherwise the epic stays open and the message says what changed.
 
   A status-page entry still on the integration branch does not block: the
   output (`statusLeftovers`) and the closing comment name it, for a pull
   request to remove. When the epic mentions a status page and neither its
   title nor the scope input names an entry (`statusSource` is `ambiguous`),
   nothing was checked, and the closing comment says so.
+
+When a run of either mode is interrupted, repeat it with the same `--reply`
+once it has ended. It does not write again what the first run finished: it
+finds its closing comment by a hidden marker, whatever the text says by then.
+A child already outside the epic counts as moved only when it stands as the
+confirmation leaves it: under the confirmed destination, linked to the epic,
+and in its confirmed state or, where the closure puts it there, the backlog.
+The comment on it proves no move, since it is written first; who moved it
+makes no difference. A child in any other state stops the repeat, and the
+epic needs a fresh `/jig:accept-epic`.
+
+A tracker has no lock, so two things stay open. A change made in the moment
+between the command's last read and the write that follows is not seen: look
+at the epic after it closed when others were working on it. And two runs
+started together can each write the same comment, link or state: run one at a
+time. The closing comment is written before the last read, so it can stand on
+an epic that then stayed open; the epic's state says whether it closed.
 
 On a host where an unattended pass shares the person's tracker login, the
 confirmation reply is process evidence, not proof that a person wrote it; a

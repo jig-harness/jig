@@ -417,6 +417,16 @@ export const TRACKER: RecordKind[] = [
       "Records a person's acceptance of an epic closure proposal. The sweep closes an epic with this waiver only when it has no write-verified acceptance verdict.",
   },
   {
+    name: "epic-closing",
+    medium: "tracker",
+    owner: "harness:shared/epic-closure.ts",
+    at: "a comment on an epic that the sweep closes on its verdict",
+    markers: ["jig:epic-closing"],
+    version: 0,
+    meaning:
+      "Names, by digest, the confirmation an epic is being closed on. Repeating an interrupted closure finds its own comment by it, whatever the text says by then. It is no evidence that the epic closed.",
+  },
+  {
     name: "epic-acceptance-meta",
     medium: "tracker",
     owner: "harness:shared/epic-closure.ts",
