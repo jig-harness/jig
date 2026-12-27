@@ -298,6 +298,52 @@ test("the host writes nothing while the permission cannot be read", async () => 
   );
 });
 
+test("a request limit after a proven author does not undo the proof", async () => {
+  const limited = () =>
+    new Response("{}", { status: 429, headers: { "retry-after": "60" } });
+  const both = [written(1, "NONE"), written(2, "OWNER"), written(3, "OWNER")];
+  await onHost(
+    both,
+    (login) =>
+      login === "login-1" ? Response.json(answer("write", 1)) : limited(),
+    async (forge, paths) => {
+      expect(await takenBy(forge, TAKEN)()).toBe(true);
+      expect(paths).toHaveLength(3);
+    },
+  );
+});
+
+test("the host reads every kind of author and permission as the Hub does", async () => {
+  for (const [permission, made] of [
+    ["maintain", true],
+    ["triage", false],
+  ] as const)
+    await onHost(
+      [written(1, "NONE")],
+      () => Response.json(answer(permission, 1)),
+      async (forge) => {
+        const line = await forge.earlierLine(7, true);
+        expect(line).toEqual(
+          made ? { followedUp: true } : { followupUnproven: true },
+        );
+      },
+    );
+  for (const [comment, line] of [
+    [written(1, "NONE", "Bot"), { followedUp: true }],
+    [written(1, "OWNER", "Organization"), { followupUnproven: true }],
+    [written(1, "OWNER", "Mannequin"), { followupUnproven: true }],
+    [{ ...written(1, "OWNER"), user: null }, { followupUnproven: true }],
+  ] as const)
+    await onHost(
+      [comment],
+      () => Response.json(answer("admin", 1)),
+      async (forge, paths) => {
+        expect(await forge.earlierLine(7, true)).toEqual(line);
+        expect(paths).toEqual(["/issues/7/comments"]);
+      },
+    );
+});
+
 test("a look for a running drive asks for nobody's permission", async () => {
   await onHost(
     [written(1, "OWNER")],

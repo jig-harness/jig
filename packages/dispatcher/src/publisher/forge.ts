@@ -197,20 +197,20 @@ export function githubForge(api: string, repo: string, token: () => string) {
     forFollowup: boolean,
     signal: AbortSignal,
   ): Promise<EarlierLine> {
-    let failure = new Unanswered("GitHub did not say who can write");
+    let failure: Unanswered = new Unanswered(
+      "GitHub did not say who can write",
+    );
     const judged = await vouchedComments(
       comments,
       (body) => forFollowup && claimsFollowup(body),
       async (login) => {
+        // Every further question would meet the same limit.
+        if (failure instanceof GitHubRateLimited) return undefined;
         const path = `/collaborators/${encodeURIComponent(login)}/permission`;
         try {
           return readable(await ask(path, undefined, "GET", signal));
         } catch (error) {
-          if (
-            !(error instanceof Unanswered) ||
-            error instanceof GitHubRateLimited
-          )
-            throw error;
+          if (!(error instanceof Unanswered)) throw error;
           failure = error;
           return undefined;
         }
