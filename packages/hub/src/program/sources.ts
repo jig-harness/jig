@@ -54,7 +54,6 @@ import {
   createIssueLister,
   createPullLister,
   createLinearReader,
-  createRepoIconStore,
   createSourceRefresher,
   createWebhookHandlers,
   createWebhookVerifier,
@@ -99,6 +98,7 @@ import {
 } from "./source-breakers.ts";
 import { createDeliveryTimes } from "./delivery-times.ts";
 import { type JiraStanding, jiraStanding } from "./jira-standing.ts";
+import { optionalRepoIconStore } from "./source-icons.ts";
 import { sourceHealth } from "./source-health.ts";
 import { createSourceReads } from "./source-reads.ts";
 import { buildJiraSource } from "./jira-source.ts";
@@ -432,20 +432,6 @@ function buildLinearSource(
     ...(labelIssue ? { labelIssue } : {}),
   };
   return { reader, issues };
-}
-
-function optionalRepoIconStore(
-  github: SourcesConfig["github"],
-  githubReader: Parameters<typeof createRepoIconStore>[0]["reader"] | undefined,
-  nowMs: () => number,
-): RepoIconStore | undefined {
-  return github && githubReader
-    ? createRepoIconStore({
-        repositories: github.repositories,
-        reader: githubReader,
-        nowMs,
-      })
-    : undefined;
 }
 
 function connectWorkDiff(
