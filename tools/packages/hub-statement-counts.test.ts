@@ -190,6 +190,8 @@ test("a look at the merges of listed authors judges each one once", async () => 
   expect(await look()).toBe(alone);
   // Any other merge costs a few reads of its own, once.
   addMerges(on.hub, 300, 40, false);
-  expect(await look()).toBeLessThanOrEqual(alone + 40 * 6);
+  const others = await look();
+  expect(others).toBeGreaterThanOrEqual(alone + 40);
+  expect(others).toBeLessThanOrEqual(alone + 40 * 6);
   expect(on.told).toEqual([`${PULL_WORK} issue-unread`]);
 });
