@@ -13,6 +13,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { parseSync } from "oxc-parser";
 import { renderHtml } from "../../../../packages/harness/src/skills/decide/decision-sheet/html.ts";
 import {
   HIGHLIGHT_ROW,
@@ -600,6 +601,54 @@ describe("document template: structure and states", () => {
     // Without scenarios there is no legend, and the options still render.
     expect(b).not.toContain('class="legend"');
     expect(b).toContain('class="opts"');
+  });
+
+  it("builds dynamic tray and pick nodes without HTML-parsing sinks (dot or bracket access)", () => {
+    const SINKS = new Set([
+      "innerHTML",
+      "outerHTML",
+      "insertAdjacentHTML",
+      "srcdoc",
+      "write",
+      "writeln",
+      "createContextualFragment",
+    ]);
+    const findSinks = (code: string): string[] => {
+      const parsed = parseSync("inline.js", code, { sourceType: "script" });
+      expect(parsed.errors).toEqual([]);
+      const hits: string[] = [];
+      const walk = (node: unknown) => {
+        if (!node || typeof node !== "object") return;
+        if (Array.isArray(node)) {
+          for (const item of node) walk(item);
+          return;
+        }
+        const rec = node as Record<string, unknown>;
+        if (rec.type === "MemberExpression") {
+          const prop = rec.property as Record<string, unknown> | undefined;
+          const name =
+            !rec.computed && prop?.type === "Identifier"
+              ? String(prop.name)
+              : rec.computed &&
+                  prop?.type === "Literal" &&
+                  typeof prop.value === "string"
+                ? prop.value
+                : null;
+          if (name && SINKS.has(name)) hits.push(name);
+        }
+        for (const v of Object.values(rec)) walk(v);
+      };
+      walk(parsed.program);
+      return hits;
+    };
+    // Prove the syntax-aware check catches both dot and computed bracket property forms.
+    expect(
+      findSinks('el["innerHTML"]=x;doc["write"](y);el.outerHTML=z;'),
+    ).toEqual(["innerHTML", "write", "outerHTML"]);
+    const html = renderHtml(parseSource(pilotJson()), "document");
+    const start = html.lastIndexOf("<script>") + "<script>".length;
+    const end = html.indexOf("</script>", start);
+    expect(findSinks(html.slice(start, end))).toEqual([]);
   });
 
   it("adds a Pick column to the matrix of an open call only", () => {

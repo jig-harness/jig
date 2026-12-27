@@ -1,6 +1,6 @@
 // The write-ahead log of the database, before a program folds it.
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   chmodSync,
   mkdtempSync,
@@ -15,6 +15,7 @@ import { connect } from "../connection.ts";
 import { databaseOf } from "../database.ts";
 import { provision } from "../program.ts";
 import { openSqliteStore } from "../recover.ts";
+import * as readers from "../sqlite-reader.ts";
 import { HUB_SCHEMA_VERSION } from "../version.ts";
 
 const configOf = (databasePath: string) => ({
@@ -101,6 +102,60 @@ test(
     expect(() => connect(config)).toThrow("locked");
     other.run("ROLLBACK");
     connect(config).sqlite.close();
+  }),
+);
+
+test(
+  "a store that cannot fold its log at the start leaves the log to the next one",
+  onDatabase((config) => {
+    const { databasePath } = config;
+    serveUntilCommit(config).close();
+    const main = readFileSync(databasePath);
+    const log = readFileSync(`${databasePath}-wal`);
+    // Another program's flush failed after this start wrote the log again.
+    // Linux tells this connection once, and its next flush succeeds.
+    const { query } = Database.prototype;
+    const asked = spyOn(Database.prototype, "query").mockImplementation(
+      function (this: Database, sql: string) {
+        if (!sql.startsWith("PRAGMA wal_checkpoint"))
+          return query.call(this, sql);
+        // No connection that waits to be collected may stay open by chance.
+        Bun.gc(true);
+        throw new Error("disk I/O error");
+      } as typeof query,
+    );
+    try {
+      expect(() => openSqliteStore(config)(2, "reconcile")).toThrow(
+        "disk I/O error",
+      );
+    } finally {
+      asked.mockRestore();
+    }
+    expect(readFileSync(databasePath).equals(main)).toBe(true);
+    expect(readFileSync(`${databasePath}-wal`).equals(log)).toBe(true);
+  }),
+);
+
+test(
+  "a store that cannot open closes its reading connection too",
+  onDatabase((config) => {
+    const opened = spyOn(readers, "openSqlite");
+    const added = spyOn(Database.prototype, "function").mockImplementation(
+      () => {
+        throw new Error("out of memory");
+      },
+    );
+    try {
+      expect(() => openSqliteStore(config)(1, "reconcile")).toThrow(
+        "out of memory",
+      );
+      expect(opened).toHaveBeenCalledTimes(1);
+      const reader = opened.mock.results[0]?.value as Database;
+      expect(() => reader.run("SELECT 1")).toThrow("closed");
+    } finally {
+      added.mockRestore();
+      opened.mockRestore();
+    }
   }),
 );
 

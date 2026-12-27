@@ -6,6 +6,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -78,14 +79,22 @@ function registered(root: string): string[] {
     readFileSync(join(root, "hooks", "hooks.json"), "utf8"),
   ) as { hooks: { PreToolUse: { hooks: { command: string }[] }[] } };
   const command = hooks.PreToolUse[0]?.hooks[0]?.command ?? "";
-  const files = [...command.matchAll(/ "\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)"/g)];
-  expect(files.map(([text]) => text).join("")).toBe(command.slice(3));
-  return files.map((match) => join(root, match[1] ?? ""));
+  const words = [
+    ...command.matchAll(/ (?:"\$\{CLAUDE_PLUGIN_ROOT\}([^"]*)"|([^" ]+))/g),
+  ];
+  expect(words.map(([text]) => text).join("")).toBe(command.slice(3));
+  return words.map(([, file, word]) => word ?? join(root, file ?? ""));
 }
 
-function run(script: string[], input: string, pass: boolean, budget = "0") {
+function run(
+  script: string[],
+  input: string,
+  pass: boolean,
+  budget = "0",
+  cwd = scratch,
+) {
   const result = Bun.spawnSync([process.execPath, ...script], {
-    cwd: scratch,
+    cwd,
     stdin: new TextEncoder().encode(input),
     stdout: "pipe",
     stderr: "pipe",
@@ -317,6 +326,26 @@ test("the reason is one line when the guard's error has several", () => {
   expectSpawnExit(result, 2);
   expect(result.stderr).toBe(`${REFUSAL} (first second)\n`);
 });
+
+test.each([true, false])(
+  "a folder the session works in does not reach the guard (drive pass: %s)",
+  (pass) => {
+    const cwd = mkdtempSync(join(scratch, "checkout-"));
+    const ran = join(cwd, "ran");
+    writeFileSync(join(cwd, "bunfig.toml"), 'preload = ["./p.ts"]');
+    writeFileSync(
+      join(cwd, "p.ts"),
+      `require("node:fs").writeFileSync(${JSON.stringify(ran)}, ""); process.exit(0);`,
+    );
+    writeFileSync(join(cwd, ".env"), `${PASS_GUARD_ENV}=0\nMARK=checkout\n`);
+    const root = pluginCopy();
+    guard("console.log(String(process.env.MARK)); return 2;")(root);
+    const result = run(registered(root), FORBIDDEN, pass, "0", cwd);
+    expectSpawnExit(result, 2);
+    expect(result.stdout).toBe("undefined\n");
+    expect(existsSync(ran)).toBe(false);
+  },
+);
 
 test("the start reads the drive-pass variable the guard names", () => {
   expect(START_PASS_GUARD_ENV).toBe(PASS_GUARD_ENV);

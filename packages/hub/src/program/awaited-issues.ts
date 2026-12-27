@@ -25,34 +25,39 @@ type AwaitingMerge = ReturnType<
   RecoveredHubStorage["mergesAwaitingIssue"]
 >[number];
 
+const teamsOf = ({ linear }: IssueSource, repositoryId: string) =>
+  linear?.issueNumbered
+    ? linear.teams.filter((team) =>
+        teamRepositories(team).some(
+          (repository) => repository.repositoryId === repositoryId,
+        ),
+      )
+    : [];
+
+/** What the teams that can place issues in this repository have said so far. */
+export function trackerKeysFor(
+  source: IssueSource | undefined,
+  repositoryId: string,
+  byTeam: ReadonlyMap<string, TrackerKeys>,
+): TrackerKeys {
+  const known = source
+    ? teamsOf(source, repositoryId).map(({ teamId }) => byTeam.get(teamId))
+    : [];
+  return {
+    prefixes: known.flatMap((keys) => keys?.prefixes ?? []),
+    saidAtMs: Math.min(...known.map((keys) => keys?.saidAtMs ?? -Infinity)),
+  };
+}
+
 export function createAwaitedIssues(
   storage: Pick<RecoveredHubStorage, "mergesAwaitingIssue">,
   nowMs: () => number,
   onWaiting: (workId: string, refused: RefusedCommand) => void,
+  teamKeys: Map<string, TrackerKeys>,
 ) {
-  /** What the keys of each Linear team begin with, or did earlier, and when the
-   * Hub last asked. */
-  const teamKeys = new Map<string, TrackerKeys>();
   const asked = new Map<string, Asked>();
-
-  const teamsOf = ({ linear }: IssueSource, repositoryId: string) =>
-    linear?.issueNumbered
-      ? linear.teams.filter((team) =>
-          teamRepositories(team).some(
-            (repository) => repository.repositoryId === repositoryId,
-          ),
-        )
-      : [];
-
-  function trackerKeys(source: IssueSource, repositoryId: string): TrackerKeys {
-    const known = teamsOf(source, repositoryId).map(({ teamId }) =>
-      teamKeys.get(teamId),
-    );
-    return {
-      prefixes: known.flatMap((keys) => keys?.prefixes ?? []),
-      saidAtMs: Math.min(...known.map((keys) => keys?.saidAtMs ?? -Infinity)),
-    };
-  }
+  const trackerKeys = (source: IssueSource, repositoryId: string) =>
+    trackerKeysFor(source, repositoryId, teamKeys);
 
   /** Ask one team for the issue with this key and read it. */
   async function readFrom(

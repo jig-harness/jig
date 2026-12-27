@@ -33,6 +33,7 @@ const PLUGIN = join(import.meta.dir, "..", "..", "..", "plugin");
 const PATH = `${dirname(process.execPath)}:/usr/bin:/bin`;
 const HOOKS_OFF = '{"disableAllHooks":true}';
 const UTF16 = "UTF-16LE:";
+const OWN = '{"model":"x","env":{"KEPT":"1","CLAUDE_CODE_SIMPLE":"no"}}';
 const scratch: string[] = [];
 
 afterEach(() => {
@@ -336,22 +337,44 @@ describe.skipIf(
     expect(runHook(h, hook, "git push origin main", env)).toBe(2);
   });
 
-  // Claude Code merges by key and `--settings` win, so a value there would
-  // decide over an off of the host's in a place no list here names.
-  it.each<[string, string[], string]>([
-    ["no settings", [], "{}"],
-    ["settings of its own", ["--settings", '{"model":"x"}'], "{}"],
-    ["a checkout with hooks", [], '{"hooks":{"PreToolUse":[]}}'],
-    ["a checkout that says hooks are on", [], '{"disableAllHooks":false}'],
+  // Claude Code merges by key and `--settings` win, so what stands there holds
+  // however a settings file changes while the pass runs.
+  it.each<[string, string[], object]>([
+    ["no settings", [], {}],
+    ["settings on the command line", ["--settings", OWN], { KEPT: "1" }],
+    ["settings in a file", ["--settings", "own.json"], { KEPT: "1" }],
+    ["an env that holds no variables", ["--settings", '{"env":"x"}'], {}],
+  ])("pins hooks on for the whole pass: %s", (_, words, kept) => {
+    const h = host();
+    put(h, "work/own.json", OWN);
+    const guarded = guardClaudePass([h.claude, ...words, "-p", "x"], {
+      env: h.env,
+      cwd: h.cwd,
+      directory: h.dir,
+    });
+    if (!guarded.ok) throw new Error(guarded.failure.reason);
+    const value = guarded.value[2] ?? "";
+    const settings = JSON.parse(
+      value.startsWith("{") ? value : readFileSync(value, "utf8"),
+    ) as Settings;
+    const pin = { CLAUDE_CODE_SIMPLE: "0", CLAUDE_CODE_SAFE_MODE: "0" };
+    expect(settings.disableAllHooks).toBe(false);
+    expect(settings.env as object).toEqual({ ...kept, ...pin });
+    expect(passHook(settings).onFailure).toBe("block");
+    expect("model" in settings).toBe("KEPT" in kept);
+  });
+
+  it.each<[string, string]>([
+    ["disableAllHooks", '{"disableAllHooks":true}'],
+    ["CLAUDE_CODE_SAFE_MODE", '{"env":{"CLAUDE_CODE_SAFE_MODE":"1"}}'],
   ])(
-    "leaves hooks off where the host turned them off in an unknown place: %s",
-    async (_, words, checkout) => {
+    "does not start the pass when its --settings file holds an off by %s",
+    async (name, text) => {
       const h = host();
-      put(h, "work/.claude/settings.json", checkout);
-      const settings = settingsOf((await startPass(h, words)).started);
-      expect(passHook(settings).onFailure).toBe("block");
-      const unknown = JSON.parse(HOOKS_OFF) as Settings;
-      expect({ ...unknown, ...settings }.disableAllHooks).toBe(true);
+      const file = put(h, "off.json", text);
+      const pass = await startPass(h, ["--settings", file]);
+      expect(pass.started).toBeNull();
+      expect(pass.said).toContain(`${name} in the pass's --settings`);
     },
   );
 

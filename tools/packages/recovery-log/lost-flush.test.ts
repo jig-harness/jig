@@ -1,136 +1,32 @@
-// A write error at a flush of the recovery log or the database, and then a power cut during the
-// next start. Either that Hub starts with every acknowledged change, or it
+// A write error at a flush of the recovery log, and then a power cut during
+// the next start. Either that Hub starts with every acknowledged change, or it
 // refuses and names a step that works.
-import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
-import {
-  linkSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  truncateSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+// Synchronous-copy and database-log flush failures live in
+// lost-flush-copy.test.ts and lost-flush-database.test.ts so shards run them
+// in parallel.
+import { expect } from "bun:test";
+import { linkSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { noteChanged } from "../../../packages/hub/src/recovery-log/sqlite-place.ts";
-import type { Cut, Cuts, Outcome } from "./lost-flush-hub.ts";
+import type { Outcome } from "./lost-flush-hub.ts";
+import {
+  expectAllCutsLoseNothing,
+  expectFilteredCutsLoseNothing,
+  forEachCut,
+  onLinux,
+  run,
+  summary,
+  useLostFlushRunner,
+} from "./lost-flush-runner.ts";
 
-const program = join(import.meta.dirname, "lost-flush-process.ts");
-
-// The broken disk of these tests finds the name of an open file in /proc.
-const onLinux = test.concurrent.skipIf(process.platform !== "linux");
-
-/** Which file's flush fails, and whether the log has a synchronous copy. */
-type Setup = readonly [copied: boolean, broken: "log" | "copy" | "hub"];
-type Command =
-  | "cuts"
-  | "killed"
-  | "cuts-after-kill"
-  | "cuts-of-restore"
-  | "start"
-  | "start-refused"
-  | "restore"
-  | "rebuild-and-restore";
-
-/** SQLite shares its state in a process, so every start has one of its own. */
-async function run<T>(
-  command: Command,
-  directory: string,
-  setup: Setup,
-): Promise<T> {
-  const [copied, broken] = setup;
-  const child = Bun.spawn(
-    [
-      process.execPath,
-      "--no-env-file",
-      program,
-      command,
-      directory,
-      copied ? "copy" : "alone",
-      broken,
-    ],
-    { stdout: "pipe", stderr: "pipe", timeout: 60_000 },
-  );
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (command === "killed") {
-    expect(child.signalCode, stderr).toBe("SIGKILL");
-    return undefined as T;
-  }
-  expectSpawnExit({ exitCode, stdout, stderr }, 0, command);
-  const file = command.startsWith("cuts") ? "cuts.json" : "outcome.json";
-  return JSON.parse(readFileSync(join(directory, file), "utf8"));
-}
-
-/** Put the files back as the cut left them. The main files stay the same files,
- * as they do on a disk that lost its power. */
-function putBack(directory: string, { files, noted }: Cut) {
-  for (const name of readdirSync(directory))
-    if (/^(hub|log|copy)\.sqlite-/.test(name))
-      rmSync(join(directory, name), { recursive: true });
-  for (const [name, bytes] of Object.entries(files)) {
-    const path = join(directory, name);
-    if (name.endsWith(".sqlite")) truncateSync(path);
-    writeFileSync(path, Buffer.from(bytes, "base64"), {
-      mode: 0o600,
-      flag: name.endsWith(".sqlite") ? "r+" : "w",
-    });
-  }
-  for (const name of noted) noteChanged(join(directory, name));
-}
-
-/** The refusal, or how many acknowledged changes the started Hub misses. */
-const summary = (outcome: Outcome, { acknowledged }: Cut) =>
-  "refused" in outcome
-    ? outcome.refused
-    : Object.entries(acknowledged).filter(
-        ([viewer, revision]) => (outcome.started[viewer] ?? 0) < revision,
-      ).length;
-
-/** The power cuts during the start after the write error, one after another. */
-async function forEachCut(
-  setup: Setup,
-  neverWrittenAgain: boolean,
-  check: (cut: Cut, outcome: Outcome, directory: string) => unknown,
-) {
-  const directory = mkdtempSync(join(tmpdir(), "jig-lost-flush-"));
-  try {
-    const all = await run<Cuts>("cuts", directory, setup);
-    const cuts = all.cuts.filter(
-      (cut) => cut.neverWrittenAgain === neverWrittenAgain,
-    );
-    expect(cuts.length).toBeGreaterThan(5);
-    for (const cut of cuts) {
-      putBack(directory, cut);
-      await check(cut, await run("start", directory, setup), directory);
-    }
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-}
+useLostFlushRunner();
 
 for (const [name, setup] of [
   ["the log without a copy", [false, "log"]],
   ["the log beside a synchronous copy", [true, "log"]],
-  ["the synchronous copy", [true, "copy"]],
 ] as const)
   onLinux(
     `a write error in ${name} and a power cut in the next start lose nothing`,
-    async () => {
-      const outcomes: (string | number)[] = [];
-      await forEachCut(setup, false, (cut, outcome) =>
-        outcomes.push(summary(outcome, cut)),
-      );
-      expect(outcomes).toEqual(outcomes.map(() => 0));
-    },
+    () => expectAllCutsLoseNothing(setup),
     120_000,
   );
 
@@ -177,86 +73,18 @@ onLinux(
   120_000,
 );
 
-const database = [false, "hub"] as const;
-
-/** What `integrity_check` says of the database that a cut left. */
-function integrity({ files }: Cut): unknown {
-  const directory = mkdtempSync(join(tmpdir(), "jig-lost-flush-check-"));
-  try {
-    for (const name of ["hub.sqlite", "hub.sqlite-wal"])
-      writeFileSync(
-        join(directory, name),
-        Buffer.from(files[name] ?? "", "base64"),
-      );
-    using db = new Database(join(directory, "hub.sqlite"));
-    using check = db.prepare("PRAGMA integrity_check(1)");
-    return check.values()[0]?.[0];
-  } catch (error) {
-    return `${error}`;
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-}
-
-for (const [name, command, next] of [
-  ["the stop of that Hub or its next start", "cuts", "start"],
-  ["the next start after a kill", "cuts-after-kill", "start"],
-  ["a restore after a kill", "cuts-of-restore", "restore"],
-] as const)
-  onLinux(
-    `a write error in the database's log and a power cut in ${name} leave a whole database`,
-    async () => {
-      const directory = mkdtempSync(join(tmpdir(), "jig-lost-flush-"));
-      try {
-        if (command !== "cuts") await run("killed", directory, database);
-        const { cuts, foldedLost } = await run<Cuts>(
-          command,
-          directory,
-          database,
-        );
-        const partly = cuts.filter((cut) => cut.folding);
-        expect(partly.length).toBeGreaterThan(5);
-        const damaged = cuts.map(integrity).filter((found) => found !== "ok");
-        expect({ damaged, foldedLost }).toEqual({
-          damaged: [],
-          foldedLost: false,
-        });
-        const outcomes: (string | number)[] = [];
-        // Each start takes a process. The cuts inside a fold differ by a page.
-        for (const cut of cuts) {
-          if (cut.folding && partly.indexOf(cut) % 6 !== 0) continue;
-          putBack(directory, cut);
-          outcomes.push(summary(await run(next, directory, database), cut));
-        }
-        expect(outcomes).toEqual(outcomes.map(() => 0));
-      } finally {
-        rmSync(directory, { recursive: true, force: true });
-      }
-    },
-    120_000,
-  );
-
 onLinux(
-  "a start whose disk still refuses the database's log changes nothing in the database",
-  async () => {
-    const directory = mkdtempSync(join(tmpdir(), "jig-lost-flush-"));
-    try {
-      await run("killed", directory, database);
-      const main = () => readFileSync(join(directory, "hub.sqlite"));
-      const before = main();
-      const refused = await run<Outcome>("start-refused", directory, database);
-      expect(refused).toMatchObject({ refused: "recovery-unavailable" });
-      expect("message" in refused && refused.message).toContain(
-        '"code":"storage-error"',
-      );
-      expect(main().equals(before)).toBe(true);
-      const after = await run<Outcome>("start", directory, database);
-      expect(after).toEqual({
-        started: { "front:first": 1, "front:second": 1 },
-      });
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  },
+  "a write error in the log, a new synchronous copy and a power cut before the next start lose nothing",
+  () =>
+    expectFilteredCutsLoseNothing(
+      [true, "log"],
+      "cuts-of-new-copy",
+      "start",
+      (cut) =>
+        !cut.neverWrittenAgain &&
+        "copy.sqlite" in cut.files &&
+        cut.noted.includes("copy.sqlite"),
+      0,
+    ),
   60_000,
 );

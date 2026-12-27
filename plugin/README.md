@@ -1231,7 +1231,8 @@ and the practice is [M1's rung](https://github.com/jig-harness/jig/blob/main/mod
 The same hook refuses direct push and merge commands (and non-object JSON
 hook payloads) that the harness receives during an unattended drive pass.
 That check uses the pass environment and runs independently of the turn
-budget. Claude Code starts the guard through `runtime/drive-pass-start.ts`:
+budget. Claude Code starts the guard in the plugin's folder, so Bun reads no
+`bunfig.toml` or `.env` of the repository for it, and through `runtime/drive-pass-start.ts`:
 inside a drive pass the guard runs in a child process, and when it does not
 load, crashes, is killed or gives no answer within 7 seconds, the call is
 refused, because nothing checked it. On POSIX hosts, the driver also wraps every spawned pass with a

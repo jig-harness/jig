@@ -88,6 +88,13 @@ export async function nextStart(
       const rebuilt = await rebuildSqliteRecoveryLog(logPath, copyPath, "hub");
       if (!rebuilt.ok) throw new FixtureRequestError(rebuilt.code);
     },
+    /** The steps that the refusal of a damaged copy names: move the copy away
+     * and make a new one, as `provision` does. */
+    remakeCopy() {
+      for (const suffix of ["", "-wal", "-shm", "-note"])
+        rmSync(copyPath + suffix, { force: true });
+      createSqliteRecoveryCopy(logPath, copyPath);
+    },
     async start(reason: "reconcile" | "restore" = "reconcile") {
       const started = await connectRecovery(
         { logPath, ...(copied ? { copyPath } : {}) },
@@ -119,4 +126,48 @@ export async function nextStart(
       };
     },
   };
+}
+
+/** Run one recovery start (`reconcile` or `restore`) and write `outcome.json`. */
+export async function reportOutcome(
+  hub: Awaited<ReturnType<typeof nextStart>>,
+  directory: string,
+  logged: readonly unknown[],
+  reason: "reconcile" | "restore",
+): Promise<void> {
+  const { writeFileSync } = await import("node:fs");
+  const outcome: Outcome = await hub.start(reason).then(
+    async (started) => {
+      await using _ = started;
+      return {
+        started: Object.fromEntries(
+          VIEWERS.map((viewer) => [viewer, started.revision(viewer)]),
+        ),
+      };
+    },
+    (error: { code?: string; message?: string }) => ({
+      refused: `${error.code}`,
+      message: `${error.message} ${JSON.stringify(logged)}`,
+    }),
+  );
+  writeFileSync(join(directory, "outcome.json"), JSON.stringify(outcome));
+}
+
+/** Run one of the non-cutting recovery commands (`start`, `remake-copy`,
+ * `restore`, `rebuild-and-restore`). */
+export async function runStartCommand(
+  hub: Awaited<ReturnType<typeof nextStart>>,
+  command: string | undefined,
+  directory: string,
+  logged: readonly unknown[],
+): Promise<void> {
+  if (command === "remake-copy") {
+    hub.remakeCopy();
+    await reportOutcome(hub, directory, logged, "reconcile");
+  } else if (command === "start") {
+    await reportOutcome(hub, directory, logged, "reconcile");
+  } else {
+    if (command === "rebuild-and-restore") await hub.rebuildLog();
+    await reportOutcome(hub, directory, logged, "restore");
+  }
 }
