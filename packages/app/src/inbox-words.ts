@@ -149,7 +149,7 @@ const texts: Readonly<
   },
   round: {
     label: "Repair handed off",
-    ask: (name) => `Take over ${name}?`,
+    ask: (name) => `Repairs stopped on ${name}`,
   },
   // standing-wait-card.ts names the check and the branch where it can.
   "base-red": {
@@ -241,8 +241,8 @@ export function titleOf(item: ViewerInboxItem): string {
   const wait = standingWaitOf(item);
   if (wait) return wait.title;
   const read = parts(item.summary);
-  if (read && isUnread(item))
-    return `Read ${read.title ? `“${read.title}”` : read.ref} again?`;
+  if (kind === "round" && read && isUnread(item))
+    return `Jig could not read ${read.title ? `“${read.title}”` : read.ref} in full`;
   return read
     ? texts[kind].ask(read.title ? `“${read.title}”` : read.ref, read.lead)
     : item.summary;
