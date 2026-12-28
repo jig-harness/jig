@@ -19,7 +19,7 @@ import {
   ViewerRefusal,
 } from "./protocol.ts";
 import { isRunning } from "./record-presentation.ts";
-import { ROUND_PRESSES } from "./round-card.ts";
+import { ROUND_PRESSES, ROUND_RETRY_REFUSALS } from "./round-card.ts";
 import { relayHref } from "./routes.ts";
 
 type Verb = "retry" | "hold" | "release" | "stop";
@@ -49,7 +49,7 @@ interface Intent {
   readonly verb: Verb;
   /** The one hold or stop that a release names. */
   readonly holdId?: string;
-  /** What the pressed button of a stopped pull request's card said. */
+  /** What the confirmed act of a stopped pull request's card is called. */
   readonly round?: string;
   readonly send: (signal: AbortSignal) => Promise<{
     requestId: string;
@@ -262,16 +262,23 @@ const retryRefusals: Readonly<Record<string, string>> = {
   "hub-busy": "Jig was busy and did not take this. Press again in a moment.",
 };
 
-function refusedText(error: unknown, verb: Verb | undefined): string {
+function refusedText(
+  error: unknown,
+  verb: Verb | undefined,
+  round = false,
+): string {
   const code = error instanceof ViewerError ? error.code : "";
   return (
-    (verb === "retry" ? retryRefusals[code] : undefined) ??
+    (verb === "retry"
+      ? ((round ? ROUND_RETRY_REFUSALS[code] : undefined) ??
+        retryRefusals[code])
+      : undefined) ??
     (verb !== "retry" && code === "work-stopped" ? named : refusals[code]) ??
     diagnostic(error, "Jig refused this.")
   );
 }
 
-/** `round` is what the button of a stopped pull request's card said. */
+/** `round` is what the confirmed act of a stopped pull request's card is called. */
 type Recorded = (workId: string, verb: Verb, round?: string) => void;
 
 const RETRY_PRESS = { open: "Retry", ask: "Ask Jig for another attempt?" };
@@ -314,7 +321,7 @@ export class HubActions {
     (error) =>
       this.#intent
         ? diagnostic(error, "Jig did not confirm this.")
-        : refusedText(error, this.#asked),
+        : refusedText(error, this.#asked, this.#settles?.verb === "round"),
   );
   #version = -1;
   #epoch = 0;
@@ -584,7 +591,7 @@ export class HubActions {
         ),
     }[verb];
     const key = settles?.inboxId ?? workId;
-    const round = this.#roundPress(verb)?.open;
+    const round = this.#roundPress(verb)?.status;
     const intent: Intent = {
       key,
       workId,
@@ -813,7 +820,7 @@ export class HubActions {
   }
 
   #describeIntent(intent: Intent, live: boolean): HTMLElement[] {
-    const name = words(intent.verb);
+    const name = intent.round ?? words(intent.verb);
     const act = (text: string, work: () => void) => {
       const control = button(text);
       control.dataset.focus = text;

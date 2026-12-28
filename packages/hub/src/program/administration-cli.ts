@@ -8,7 +8,7 @@ import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
 import { administrationSocket } from "./administration-channel.ts";
 import { type Answer, carryOver } from "./carry-over.ts";
-import { type ProvisionConfig, readConfig } from "./config.ts";
+import { type readAdministration, readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { type GiveBack, waitingLine } from "./give-back.ts";
 import type { CarryOver } from "./registry-moves.ts";
@@ -253,14 +253,14 @@ function commandMessage(command: Command, args: string[]) {
   };
 }
 
-async function ask(databasePath: string, message: object) {
+async function ask(databasePath: string, message: object, answerMs: number) {
   let answer: unknown;
   try {
     const response = await fetch("http://administration/", {
       unix: administrationSocket(databasePath),
       method: "POST",
       body: JSON.stringify(message),
-      signal: AbortSignal.timeout(ANSWER_MS),
+      signal: AbortSignal.timeout(answerMs),
     });
     answer = await response.json();
   } catch (cause) {
@@ -271,14 +271,19 @@ async function ask(databasePath: string, message: object) {
 
 /** Ask the Hub of this configuration. Only its own operator can. */
 export const askHub = (
-  { storage }: Pick<ProvisionConfig, "storage">,
+  { storage }: ReturnType<typeof readAdministration>,
   message: object,
+  answerMs = ANSWER_MS,
 ) =>
-  ask(storage.databasePath, {
-    ...message,
-    instanceId: storage.instance.instanceId,
-    actor: userInfo().username,
-  });
+  ask(
+    storage.databasePath,
+    {
+      ...message,
+      instanceId: storage.instance.instanceId,
+      actor: userInfo().username,
+    },
+    answerMs,
+  );
 
 /** Text for a terminal. Another machine chose some of the names in it, so every
  * character that could steer or disguise what the terminal shows is escaped. */

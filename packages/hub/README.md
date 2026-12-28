@@ -3168,9 +3168,10 @@ new grant has a higher revision.
 ### People of the company's identity provider
 
 People can sign in with one [OpenID Connect](../../GLOSSARY.md#oidc) provider,
-and the Hub decides what each of them may do. The settings need
-`"authMode": "both"` and a `dashboardOrigin` with HTTPS, and every one of them
-is required:
+and the Hub decides what each of them may do. For Okta, hand
+[Connect Okta](../../docs/runbooks/connect-okta.md) to the Okta administrator.
+The settings need `"authMode": "both"` and a `dashboardOrigin` with HTTPS, and
+every one of them is required:
 
 ```json
 "oidc": {
@@ -3275,10 +3276,39 @@ what it gives.
 - Somebody with neither gets a page that says so, and the Hub keeps nothing
   about them.
 - A changed mapping counts when the Hub starts with it. A changed `issuer` or
-  `groupClaim` also ends every session that was opened by signing in.
+  `groupClaim` also ends every session that was opened by signing in, and the
+  tokens made in them. Tokens that you made on the server go on, and so does
+  whoever comes in through the front.
 - `POST /auth/logout-all` ends all of a person's sessions and the tokens made
   from them. The provider's own session goes on, so signing in again may ask
   for no password.
+
+#### Turn company sign-in off
+
+On a machine that the installer set up, follow
+[its own steps](../../tools/hub-install/README.md#turn-company-sign-in-off).
+Anywhere else, change both files and then restart the Hub and the front:
+
+1. In `hub.json`, take out `oidc` and the `auth` listener, and set `authMode` to
+   `"front"`.
+2. In `front.json`, take out `hubAuthSocketPath`.
+3. Once both run again, delete the file that `clientSecretFile` named. A Hub that
+   still has `oidc` does not start without it.
+
+A Hub that starts without `oidc` ends every session that signing in opened and
+the tokens made in them, and forgets those people's devices for notices. Turning
+it on again brings none of them back: everybody signs in anew. Until the Hub has
+started again, the old settings count, whatever `hub.json` and `doctor` say.
+
+- **Who still gets in:** the front's own viewers, as before. A token that you
+  made on the server with `token` for one of the company's people also goes on,
+  and so does one that they renewed from it, for at most 24 hours.
+  `viewers hub.json` lists it, and `revoke hub.json token <token ID>` ends it.
+- **What stays:** each person's name, what `allow` gave them, and each
+  revocation. They count again when it is turned on with the same `issuer`. With
+  another one everybody has a new name, and neither counts.
+- **At the provider,** remove the application or its secret yourself. The Hub
+  tells the provider nothing.
 
 ### Follow the work
 
@@ -3786,7 +3816,8 @@ reads Jira: it writes no label, comment or status there. Jira stays off until
 
 - **The token file** has the form of the Hub's other token files: an OAuth
   access token on the first line and, when it ends by itself, its end on the
-  second. Only its owner may read it (mode `600`). The Hub sends it as `Bearer`
+  second. [Signing in to Jira](#signing-in-to-jira) keeps such a file. Only its
+  owner may read it (mode `600`). The Hub sends it as `Bearer`
   to `https://api.atlassian.com/ex/jira/<cloudId>` and nowhere else, and reads
   the file again for each request, so a new token needs no restart. The token
   needs the scopes `read:jira-work` and `read:jira-user`.
@@ -4404,11 +4435,267 @@ and owner) and once when it ends (`state: answered`). The refusal is kept in
 memory. After a restart an alarm raised before it neither clears nor repeats
 until GitHub answers again.
 
+The Jira sign-ins that this machine keeps have an alarm of their own
+([Signing in to Jira](#signing-in-to-jira)), logged with `source: jira-sign-in`
+and `action: read-sign-in-status`. A renewal that works does not end the alarm
+for a token that Jira refuses, nor the other way round.
+
 The key of a tracker beside GitHub, such as Linear, is told the same way: in the
 log, as `refused` under [Source reads](#source-reads) with what to do, and with
 one alarm and one all-clear through Web Push. They reach viewers with
 `health.read` for a repository that one of the tracker's teams goes to, or for
 any repository when a team goes to none.
+
+### Signing in to Jira
+
+The Hub is to read Jira Cloud through a [3LO app](../../GLOSSARY.md#3lo-app)
+([design](../../design/hub-jira.md#signing-in)). `sources.jira`
+([Reading issues from Jira Cloud](#reading-issues-from-jira-cloud)) reads the
+token that this sign-in keeps: its `tokenFile` is
+`/var/lib/jig-jira/<cloudId>-read/token`. Its `projects` and the `projects` of
+the sign-in below name the same ones; after a project's key was renamed, change
+both and consent again.
+
+An access token ends after about an hour. A new one costs the refresh token,
+which Atlassian replaces at every use. `renew-tokens` alone uses it. The Hub or
+dispatcher gets a file with the access token and its end, as
+[for GitHub](#renewing-the-github-tokens), and never sees the refresh token or
+the app's secret.
+
+Everything lies in one folder for each site and app,
+`/var/lib/jig-jira/<cloudId>-read` or `-write`. No setting changes that place.
+
+| File | Holds | Who reads it |
+| --- | --- | --- |
+| `client-secret` | the app's secret | root |
+| `sign-in.json` | the refresh token and what the consent was checked against | root |
+| `status.json` | how the sign-in stands, without a secret | root |
+| `token` | the access token and its end | the one account that `reader` names |
+
+Set it up as root on the machine that keeps the sign-in: the Hub's for the
+`read` app, the dispatcher's own for its `write` app. The program is the copy in
+`/usr/local/lib/jig-renew-tokens` from the section above.
+
+1. **The app.** Signed in to Atlassian as the account made for the Hub, create
+   an OAuth 2.0 (3LO) app with the resource-level grant and the scopes
+   `read:jira-work` and `read:jira-user`; a write app also needs
+   `write:jira-work`. Its callback is
+   `<dashboardOrigin>/sources/jira/callback`. That account gets a role on the
+   served projects only, and administers nothing. For a write app the role must
+   not allow deleting issues, or other people's comments, attachments or
+   worklogs: Jira cannot take that out of `write:jira-work`, which covers
+   creating, editing and deleting alike, so the account's role is what forbids
+   it. An account that may do one of these anywhere is refused.
+2. **The folder and the secret.** `cloudId` is the site's, which
+   `https://<site>.atlassian.net/_edge/tenant_info` names. The folder and every
+   directory above it belong to root, are no links, and nobody else may write
+   there, or nothing is read, sent or written:
+
+   ```sh
+   install -d -m 755 -o root -g root /var/lib/jig-jira
+   install -d -m 711 -o root -g root /var/lib/jig-jira/<cloudId>-read
+   install -m 600 -o root -g root <file with the secret> /var/lib/jig-jira/<cloudId>-read/client-secret
+   ```
+
+   Then delete the file it came from. Leave `/var/lib/jig-jira` out of copies and
+   backups: two machines that renew one sign-in end it for both, and a refresh
+   token from a copy that is older than ten minutes ends it too. After a restore
+   of the whole disk, run `consent-jira` again. The Hub's own backup does not
+   hold this folder.
+3. **The configuration**, in `/etc/jig/jira-read.json`. `projects` are the keys
+   of the served projects, and `reader` is the number of the account that the
+   Hub (for a write app, the dispatcher) runs as: `id -u <account>`:
+
+   ```json
+   {
+     "jira": {
+       "app": "read",
+       "cloudId": "<the site's cloud ID>",
+       "clientId": "<the app's client ID>",
+       "callback": "https://hub.example.com/sources/jira/callback",
+       "projects": ["ABC"],
+       "reader": 998,
+       "hub": "<the Hub's configuration>"
+     }
+   }
+   ```
+
+   `hub` is for the machine of a running Hub that has `sources`. The Hub then
+   shows when the sign-in needs you and, once it has `sources.jira`, each
+   renewal takes its requests from its hourly budget for Jira sign-ins, 240. Leave it out on another
+   machine: the status file and the journal say it there.
+4. **The consent:**
+   `bun --no-env-file --no-install /usr/local/lib/jig-renew-tokens/main.js consent-jira /etc/jig/jira-read.json`
+   prints Atlassian's address. Open it in a private window, sign in as the
+   account made for the Hub and accept. Copy the address the browser is then
+   sent to and paste it into the command within ten minutes; its page need not
+   load.
+
+   On the machine of a running Hub, add `--hub <the Hub's configuration>` and
+   `--person <your name at the front>`, such as `alice@example.com`. The
+   command then goes on by itself when the browser comes back through the
+   [front](../front/README.md): the Hub hands the code to the command that made
+   the `state` in that address, once and within ten minutes. It keeps the code
+   in memory only, and could not use it without the app's secret. Only the
+   browser of the person you named finishes or refuses this consent. That person
+   must be on the private network and one whom this Hub
+   [lets in](#let-a-viewer-in), and the Hub must trust a front (`authMode`
+   `front` or `both`). Wherever that does not work, pasting the address does.
+
+   Before it keeps anything, the command checks that the token reaches exactly
+   this site with exactly these scopes, that the account does not administer the
+   site, that a write app's account may neither delete nor administer in any
+   project, and that it reaches the named projects and no other. It asks you to
+   confirm the account. From then on only that account may consent on this
+   machine. A write app's first consent needs `--account <account ID>`, the one
+   that the read app's consent showed.
+5. **The unit and its timer,** one instance for each configuration, and one
+   configuration for each site and app. The unit of the GitHub tokens cannot
+   write to `/var/lib/jig-jira`, and `renew-tokens` refuses a GitHub token there:
+
+   ```ini
+   # /etc/systemd/system/jig-renew-jira@.service
+   [Unit]
+   Description=Keep the Jira sign-in of the %i app
+   Wants=network-online.target
+   After=network-online.target
+
+   [Service]
+   Type=oneshot
+   ExecStart=/usr/local/bin/bun --no-env-file --no-install /usr/local/lib/jig-renew-tokens/main.js renew-tokens /etc/jig/jira-%i.json
+   TimeoutStartSec=3min
+   CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE
+   NoNewPrivileges=yes
+   PrivateTmp=yes
+   ProtectSystem=strict
+   ReadWritePaths=/var/lib/jig-jira
+   ```
+
+   ```ini
+   # /etc/systemd/system/jig-renew-jira@.timer
+   [Unit]
+   Description=Look after the Jira sign-in of the %i app every minute
+
+   [Timer]
+   OnCalendar=minutely
+   AccuracySec=1s
+   Persistent=true
+
+   [Install]
+   WantedBy=timers.target
+   ```
+
+   `systemctl daemon-reload`, then
+   `systemctl enable --now jig-renew-jira@read.timer`.
+
+A run renews once half of the token's life is over, and otherwise sends nothing.
+Atlassian takes a used refresh token again for ten minutes, so keep the timer at
+one minute: a run that was cut short, or whose answer was lost, is repeated by
+the next one. During an outage the runs slow to one request in about three
+minutes after the first ten, and never stop.
+
+Every new token passes the checks of the consent before the reader gets it: the
+site, the scopes, the account, its rights and the served projects. When one does
+not pass, or Atlassian refuses the renewal, that is written into `sign-in.json`
+and the reader's token is removed. A run that is stopped between the two is
+finished by the next one, without asking Atlassian. The next try comes after one minute, then after two, four and so on up to
+an hour. Once the cause is gone, a try brings a token again. An answer that says
+nothing about the sign-in, such as a 503, leaves the token that passed. A
+changed `projects` list needs `consent-jira` again. A token that Atlassian gave
+out before still follows the account's rights in Jira until it ends, so take a
+right away in Jira first.
+
+A renewal takes five requests to Atlassian, or more with many projects. When the
+Hub's budget is spent, nothing is sent until the next hour. A Hub that does not
+answer or cannot count now holds no renewal back. When the Hub could not be
+asked, the journal says `jira-hub-not-asked` with a `code`
+(`invalid-configuration` for a `hub` that cannot be used, or `hub-unreachable`)
+and the `problem` behind it, such as `timeout` for an answer that took longer
+than three seconds.
+
+Of the Hub's configuration, the renewal and `consent-jira --hub` use only
+`instanceId` and `databasePath`, or `statePath` for a database in PostgreSQL.
+They open none of the files that it names, so `databaseUrlFile` stays readable
+by the Hub's own account alone.
+
+`status.json` holds the site, the account, the last renewal and a state:
+
+| State | Meaning | What to do |
+| --- | --- | --- |
+| `signed-in` | The token is good. | Nothing. |
+| `waiting` | No renewal comes through, since when and why. | Nothing: it passes by itself. |
+| `refused` | Atlassian or a check refuses, or a file is not as it must be. | Correct what the reason names. |
+| `ended` | Atlassian ended the consent. | Consent again. |
+
+With `hub` set, `refused` and `ended` also show under
+[Source reads](#source-reads) as "Needs a person" and send one alarm through Web
+Push, and one all-clear when it is over. They reach viewers with `health.read`
+for any repository, so they say only that a Jira sign-in needs a person; the
+reason is in `status.json` and the journal. Every run tells the Hub how all the sign-ins
+below `/var/lib/jig-jira` stand, so a Hub that has just started sends no
+all-clear for one that still needs somebody. A sign-in without its `token`, or
+whose status cannot be read or written, as on a full disk, needs somebody too:
+its `status.json` is then empty, and the journal has the reason. Remove the
+folder of a sign-in that you gave up, or its last state goes on counting.
+
+A folder that others may change and a lock that does not end leave the status as
+it was; the run then fails and its journal names the reason. A damaged
+`sign-in.json` cannot be mended: remove it and run `consent-jira` with
+`--account` and the ID of the account made for the Hub, so that no other account
+can take its place.
+Atlassian ends the consent when the password changes, somebody revokes it, or
+nothing renews for 90 days. The reader's token is then removed, the runs send
+nothing more, and the journal says `jira-sign-in-ended` once. Run `consent-jira`
+again with the same account.
+
+**When a file was stolen,** or may have been: signed in as the account made for
+the Hub, remove the app under *Connected apps* in the Atlassian account. That
+ends the refresh token and every copy of it; an access token that is already out
+may work for up to an hour more, so take the account's role in the projects away
+for that time if it matters. Then make a new client secret in the developer
+console and put it into `client-secret` as in step 2: assume that the old one
+is known, whichever file it was. Remove `sign-in.json` and `token`, and
+run `consent-jira` with `--account` and the ID of the account.
+
+**Going back to a release before this one.** Before the older Hub starts, take an
+entry with the key `jira-sign-in` out of `sources.breakers`: the older Hub refuses
+to start with a key that it does not know. If you also put the older program into
+`/usr/local/lib/jig-renew-tokens`, disable the timer first: that program refuses
+the configuration of a Jira sign-in, and the token ends within the hour.
+
+**What this does not protect against:**
+
+- **Root on this machine,** and whoever reads its disk: the files are not
+  encrypted. The token is also in the memory of the programs that use it.
+- **A token that is already out.** Removing the file does not end it at
+  Atlassian: a reader that kept a copy can use it until its end, within the
+  account's rights in Jira.
+- **A stop between Atlassian's refusal and the note of it,** or, on a full disk
+  that takes no note, before the token is removed. The next run finds the
+  refusal only by asking again; until Atlassian can be asked, the reader keeps
+  the token that passed before, at most until its end in about an hour.
+- **The person at the browser.** The callback proves whose browser came back, not
+  that they wanted to: a link made with this consent's `state` can end it, and
+  it is started again. A pasted address proves nobody. At the first consent the
+  operator's `yes`, and for a write app `--account`, say which account is right.
+  The address with the used code stays in the browser's history; a private window
+  forgets it. Refusing a new consent leaves an earlier one as it is.
+- **Accounts that may use the Hub's administration socket.** They can spend the
+  hour's requests, or say that a sign-in is well until the next run.
+- **A wrong `hub`,** or a Hub that is not there. The renewals then go on without
+  its budget and without an alarm.
+- **An answer lost just before the budget ends.** If the next hour begins more
+  than ten minutes later, Atlassian may refuse the used refresh token, and
+  somebody has to consent again.
+- **A clock that is set back.** It ends the waits after a refusal early, and the
+  Hub's budget may grant nothing until the clock has caught up.
+- **Two runs in the same moment.** While one sign-in is just being refused,
+  another one's run can tell the Hub that all is well. The next run corrects it,
+  with a second alarm.
+- **A timer that stopped.** Nothing tells the Hub: watch the unit as you watch
+  others on this machine. A Hub with no repository has nobody to alarm.
+- **A second machine with a copy of the files.** Both renew, and Atlassian ends
+  the sign-in for both. A copy of the Hub's database holds none of these files.
 
 ### Source reads
 
