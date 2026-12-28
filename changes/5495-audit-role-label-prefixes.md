@@ -5,15 +5,26 @@ release: patch
 ### Fixed
 
 - The offline `/jig:audit` configuration check (`config-fit`) now warns on
-  configured role labels (`issue_tracker.labels.{epic,hitl,manual_ops,followup,bug,extractable_tails}`,
+  configured role labels
+  (`issue_tracker.labels.{epic,hitl,manual_ops,followup,bug,extractable_tails}`,
   legacy `review.taxonomy.{epic_label,provenance_label}`, and
-  `issue_tracker.types.*`) carrying an undeclared prefix (such as `bogus:bug`),
-  a prefix from another family, surrounding whitespace, or an empty or
-  malformed flag facet (such as `hitl:`). Declared labels, full-prefix
-  `<flag>:<facet>` and `<group>:<label>` forms, and labels resolved by the
-  tracker's facet stores (`type:<type>`, configured type, size, and priority
-  label stores, GitHub `priority_labels`, and Jira `field_labels` stores,
-  matched case-insensitively and trimmed as the tracker resolves them, unless a
-  taxonomy category claims that prefix) stay accepted; `batch_sizes` continues
-  to check declared group labels directly. Duplicate taxonomy group IDs report
-  the taxonomy as unchecked, and the warning-only exit status remains `0`.
+  `issue_tracker.types.*`) that previously passed only by prefix/suffix
+  matching when either:
+  (a) nothing but whitespace follows the last colon (such as `hitl:`,
+  `hitl: `, or `hitl::`) and the label is not written as a whole elsewhere in
+  the settings, or
+  (b) the label passed only because the part after the first colon is a
+  defined taxonomy label and its trimmed, case-folded prefix is unknown (not
+  a declared flag, group, category, built-in facet name `type`/`priority`/`size`,
+  or prefix before a colon anywhere in the taxonomy or the rest of
+  `issue_tracker`).
+  Every warning previously emitted on `main` is preserved unchanged, and the
+  warning-only exit status remains `0`.
+  The unknown-prefix check (b) is intentionally silent whenever prefixes can
+  arise outside the literal text (Jira `field_labels`, any facet `store: field`,
+  Jira's native `type` fallback, or an unreadable `issue_tracker` section),
+  and the check does not report cross-family labels using a known prefix
+  (such as `type:epic` or `size:bug`), non-empty flag facets containing spaces
+  or extra colons (such as `hitl: legal` or `hitl:legal:eu`), or prefixes
+  that appear in `issue_tracker.types` itself; `batch_sizes` continues to
+  check declared group labels directly.

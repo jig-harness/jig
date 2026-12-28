@@ -244,23 +244,17 @@ categories:
     const grouped = `${taxonomy}groups:
   - id: size
     labels: [{id: small}, {id: medium}]
+  - id: priority
+    labels: [{id: high}, {id: low}]
 categories:
   - id: area
     prefix: "area:"
     labels: [{id: audit}]
+  - id: stakeholder
+    prefix: "sh:"
+    labels: [{id: legal}]
 `;
-    const colonIds = `${taxonomy}  - id: "workflow:hitl"
-    scope: shipping-item
-groups:
-  - id: "team:ops"
-    labels: [{id: small}, {id: "bare:member"}]
-`;
-    const dupGroups = `${taxonomy}groups:
-  - id: size
-    labels: [{id: small}]
-  - id: size
-    labels: [{id: large}]
-`;
+    const unknownTopKey = `${taxonomy}extra: true\n`;
     const warn = (field: string, names: string) => ({
       id: `taxonomy:${field}`,
       severity: "warning",
@@ -277,127 +271,136 @@ groups:
       ]
     > = [
       [
-        "issue #5495: undeclared prefix and empty flag facet without categories",
+        "issue #5495: unknown prefix and empty trailing facet warn",
         'issue_tracker:\n  labels:\n    bug: ["bogus:bug", "hitl:", "unknown"]\n',
         [warn("issue_tracker.labels.bug", "bogus:bug, hitl:, unknown")],
       ],
       [
-        "valid qualified labels stay accepted without categories",
+        "valid qualified labels stay accepted",
         'issue_tracker:\n  labels:\n    epic: epic\n    hitl: hitl\n    bug: [bug, "type:bug"]\n    extractable_tails: [hitl, "hitl:legal"]\n',
         [],
       ],
       [
-        "empty or malformed flag facets, double colons, and spaces warn",
-        'issue_tracker:\n  labels:\n    bug: ["hitl: ", "type:type:bug", "bogus:type:bug", "size:size:small", "bogus:area:audit", "type: bug", " type:bug", "bogus :bug"]\n    extractable_tails: ["hitl:", "hitl::", "hitl: legal", "hitl:legal ", "hitl:legal:eu"]\n',
+        "rule (a): blank trailing facets warn unless written as a whole elsewhere",
+        'issue_tracker:\n  labels:\n    bug: ["hitl: "]\n    extractable_tails: ["hitl:", "hitl::", "hitl:a:", "hitl: legal", "hitl:legal:eu"]\n',
         [
-          warn(
-            "issue_tracker.labels.bug",
-            "hitl: , type:type:bug, bogus:type:bug, size:size:small, bogus:area:audit, type: bug,  type:bug, bogus :bug",
-          ),
+          warn("issue_tracker.labels.bug", "hitl: "),
           warn(
             "issue_tracker.labels.extractable_tails",
-            "hitl:, hitl::, hitl: legal, hitl:legal , hitl:legal:eu",
+            "hitl:, hitl::, hitl:a:",
           ),
         ],
-        grouped,
       ],
       [
-        "cross-family prefixes warn across role labels, legacy fields, and issue_tracker.types",
-        'issue_tracker:\n  labels:\n    bug: ["type:bug", "size:small", "type:epic", "type:small", "size:bug", "bogus:small"]\n  types:\n    feature: ["type:feature", "bogus:feature", "hitl:"]\nreview:\n  taxonomy:\n    epic_label: "bogus:epic"\n    provenance_label: "hitl:"\n',
+        "rule (a): a trailing-colon label written as a whole elsewhere stays accepted",
+        'issue_tracker:\n  facets:\n    type: { store: label, labels: { bug: "hitl:" } }\n  labels:\n    bug: ["hitl:"]\n    extractable_tails: ["hitl: "]\n',
+        [warn("issue_tracker.labels.extractable_tails", "hitl: ")],
+      ],
+      [
+        "rule (b): unknown prefixes warn across legacy and role fields; known prefixes stay accepted",
+        'issue_tracker:\n  labels:\n    bug: ["bogus :bug", "bogus:area:audit", "type:epic", "size:bug", "HITL:bug", "stakeholder:bug"]\nreview:\n  taxonomy:\n    epic_label: "bogus:epic"\n    provenance_label: "hitl:"\n',
         [
           warn("review.taxonomy.epic_label", "bogus:epic"),
           warn("review.taxonomy.provenance_label", "hitl:"),
-          warn(
-            "issue_tracker.labels.bug",
-            "type:epic, type:small, size:bug, bogus:small",
-          ),
-          warn("issue_tracker.types.feature", "bogus:feature, hitl:"),
+          warn("issue_tracker.labels.bug", "bogus :bug, bogus:area:audit"),
         ],
         grouped,
       ],
       [
-        "colon-bearing flag and group ids and colon-bearing members match full prefixes",
-        'issue_tracker:\n  labels:\n    hitl: "workflow:hitl"\n    extractable_tails: ["workflow:hitl:legal", "team:ops:small", "team:ops:bare:member", "workflow:hitl:", "workflow:hitl:a:b", "team:ops:bug"]\n',
-        [
-          warn(
-            "issue_tracker.labels.extractable_tails",
-            "workflow:hitl:, workflow:hitl:a:b, team:ops:bug",
-          ),
-        ],
-        colonIds,
+        "check 1 false warning: Type:bug folds to built-in facet name type",
+        'issue_tracker:\n  types:\n    bug: ["Type:bug"]\n',
+        [],
       ],
       [
-        "Type:bug and type:Feature fold as types while flag and group prefixes stay exact",
-        'issue_tracker:\n  types:\n    bug: ["Type:bug"]\n    feature: ["type:Feature"]\n  labels:\n    bug: ["Type:bug"]\n    extractable_tails: ["HITL:legal", "size:Medium"]\n',
-        [
-          warn(
-            "issue_tracker.labels.extractable_tails",
-            "HITL:legal, size:Medium",
-          ),
-        ],
+        "check 1 false warning: case-folded type-store alias stays accepted",
+        'issue_tracker:\n  facets:\n    type: { store: label, prefix: "kind:" }\n  types:\n    bug: ["KIND:bug"]\n',
+        [],
+      ],
+      [
+        "check 1 false warning: padded type-store alias stays accepted",
+        'issue_tracker:\n  facets:\n    type: { store: label, labels: { bug: " kind:bug " } }\n  types:\n    bug: ["kind:bug"]\n',
+        [],
+      ],
+      [
+        "check 1 false warning: size-store prefix alias stays accepted",
+        'issue_tracker:\n  facets:\n    size: { store: label, prefix: "effort:" }\n  labels:\n    extractable_tails: ["effort:small"]\n',
+        [],
         grouped,
       ],
       [
-        "type label store prefix accepts case-folded aliases and warns on undeclared labels",
-        'issue_tracker:\n  facets:\n    type: { store: label, prefix: "kind:" }\n  types:\n    bug: ["KIND:bug", "kind:unknown", "bogus:bug"]\n    feature: ["kind:feature"]\n',
-        [warn("issue_tracker.types.bug", "kind:unknown, bogus:bug")],
+        "check 1 false warning: priority-store and GitHub priority_labels aliases stay accepted",
+        'issue_tracker:\n  github:\n    priority_labels: { high: "urgency:high" }\n  labels:\n    extractable_tails: ["urgency:high"]\n',
+        [],
+        grouped,
       ],
       [
-        "type label store map accepts upper-case keys, padded values, and alias lists",
-        'issue_tracker:\n  facets:\n    type: { store: label, labels: { BUG: [" kind:bug ", "alias:defect"] } }\n  types:\n    bug: ["kind:bug", "KIND:bug", "alias:defect", "bogus:bug"]\n    feature: ["feature"]\n',
-        [warn("issue_tracker.types.bug", "bogus:bug")],
+        "check 1 false warning: Jira field_labels type aliases stay accepted",
+        'issue_tracker:\n  adapter: jira\n  jira:\n    field_labels: { Kind: "kind:" }\n  types:\n    bug: ["kind:bug"]\n    feature: ["kind:feature"]\n',
+        [],
       ],
       [
-        "shadowed type map key is ignored as the tracker resolves only the first key",
-        'issue_tracker:\n  facets:\n    type: { store: label, labels: { bug: "kind:bug", BUG: "bogus:defect" } }\n  types:\n    bug: ["kind:bug", "bogus:defect"]\n',
-        [warn("issue_tracker.types.bug", "bogus:defect")],
-      ],
-      [
-        "invalid type store naming both prefix and labels declares no aliases",
+        "check 1 lost warning: invalid type store with both prefix and labels keeps main warning",
         'issue_tracker:\n  facets:\n    type: { store: label, prefix: "kind:", labels: { bug: "bogus:defect" } }\n  types:\n    bug: ["bogus:defect"]\n',
         [warn("issue_tracker.types.bug", "bogus:defect")],
         taxonomy,
         1,
       ],
       [
-        "native type store declares no label aliases",
-        'issue_tracker:\n  facets:\n    type: { store: native, values: { bug: "bogus:bug" } }\n  types:\n    bug: ["bogus:bug"]\n',
-        [warn("issue_tracker.types.bug", "bogus:bug")],
+        "check 1 lost warning: shadowed type map key keeps main warning",
+        'issue_tracker:\n  facets:\n    type: { store: label, labels: { bug: "kind:bug", BUG: "bogus:defect" } }\n  types:\n    bug: ["kind:bug", "bogus:defect"]\n',
+        [warn("issue_tracker.types.bug", "bogus:defect")],
       ],
       [
-        "declared size and priority label stores pass case-insensitively",
-        'issue_tracker:\n  facets:\n    size: { store: label, prefix: "effort:" }\n    priority: { store: label, labels: { high: " urgency:high ", low: "urgency:low" } }\n  labels:\n    extractable_tails: ["effort:small", "EFFORT:medium", "urgency:high", "URGENCY:low", "effort:huge", "urgency:none"]\n',
+        "check 2 false warning: legacy issue_tracker.types alias stays accepted",
+        'issue_tracker:\n  types:\n    bug: ["work-1nzhzix:bug"]\n  labels:\n    bug: ["work-1nzhzix:bug"]\n',
+        [],
+      ],
+      [
+        "check 2 false warning: Jira native fallback silences rule (b) while rule (a) still warns",
+        'issue_tracker:\n  adapter: jira\n  facets:\n    type: { store: native }\n  types:\n    feature: ["work-zinmb6:feature"]\n  labels:\n    extractable_tails: ["work-zinmb6:feature", "bogus:bug", "hitl:"]\n',
+        [warn("issue_tracker.labels.extractable_tails", "hitl:")],
+      ],
+      [
+        "check 2 false warning: Jira field_labels and field store silence rule (b) while rule (a) still warns",
+        'issue_tracker:\n  adapter: jira\n  jira:\n    field_labels: { "Delivery Classification": "jira-1wjny84:" }\n  facets:\n    type: { store: field, field: "customfield_10314" }\n  labels:\n    extractable_tails: ["jira-1wjny84:bug", "bogus:bug", "hitl:"]\n',
+        [warn("issue_tracker.labels.extractable_tails", "hitl:")],
+      ],
+      [
+        "check 2 false/lost warning: Jira number-field projection keeps main warnings on both forms",
+        'issue_tracker:\n  adapter: jira\n  jira:\n    field_labels: { "Effort Code": "jira-bf7cxa:" }\n  facets:\n    size: { store: field, field: "Effort Code", values: { small: "0496" } }\n  labels:\n    extractable_tails: ["jira-bf7cxa:496", "jira-bf7cxa:0496"]\n',
         [
           warn(
             "issue_tracker.labels.extractable_tails",
-            "effort:huge, urgency:none",
+            "jira-bf7cxa:496, jira-bf7cxa:0496",
           ),
         ],
         grouped,
       ],
       [
-        "GitHub priority_labels pass while undeclared priority prefixes warn",
-        'issue_tracker:\n  github:\n    priority_labels: { high: "urgency:high" }\n  labels:\n    extractable_tails: ["urgency:high", "URGENCY:missing"]\n',
-        [warn("issue_tracker.labels.extractable_tails", "URGENCY:missing")],
+        "check 2 false warning: unreadable tracker (legacy team without adapter) silences rule (b)",
+        'issue_tracker:\n  team: ENG\n  facets:\n    type: { store: label, prefix: "kind:" }\n  labels:\n    bug: ["kind:bug", "bogus:bug", "hitl:"]\n',
+        [warn("issue_tracker.labels.bug", "hitl:")],
+        taxonomy,
+        1,
+      ],
+      [
+        "check 2 false warning: unsupported Linear field store silences rule (b)",
+        'issue_tracker:\n  adapter: linear\n  facets:\n    size: { store: field, field: Effort }\n  labels:\n    bug: ["bogus:bug", "hitl:"]\n',
+        [warn("issue_tracker.labels.bug", "hitl:")],
         grouped,
+        1,
       ],
       [
-        "Jira field_labels type store accepts resolved aliases and rejects bogus prefixes",
-        'issue_tracker:\n  adapter: jira\n  jira:\n    field_labels: { Kind: "kind:" }\n  types:\n    bug: ["kind:bug", "bogus:bug"]\n    feature: ["KIND:feature"]\n',
-        [warn("issue_tracker.types.bug", "bogus:bug")],
+        "check 2 lost warning: unknown top-level taxonomy key keeps main warning",
+        'issue_tracker:\n  facets:\n    type: { store: label, labels: { bug: "work:1s640mi" } }\n  labels:\n    bug: ["work:1s640mi"]\n',
+        [warn("issue_tracker.labels.bug", "work:1s640mi")],
+        unknownTopKey,
       ],
       [
-        "duplicate group ids leave the taxonomy unchecked",
-        'issue_tracker:\n  labels:\n    bug: ["size:small", "size:large"]\n',
-        [
-          {
-            id: "unchecked:label-taxonomy",
-            severity: "warning",
-            message:
-              "label-taxonomy.yaml could not be read as a label taxonomy: duplicate group id 'size'",
-          },
-        ],
-        dupGroups,
+        "GitHub field store silences rule (b) while rule (a) still warns",
+        'issue_tracker:\n  adapter: github\n  facets:\n    size: { store: field, field: Effort }\n  labels:\n    bug: ["bogus:bug", "hitl:"]\n',
+        [warn("issue_tracker.labels.bug", "hitl:")],
+        grouped,
       ],
     ];
 
