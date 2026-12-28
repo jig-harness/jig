@@ -658,12 +658,11 @@ need not wait: `sign-in-jira` asks at once, unless a hold stands.
 calls to that system until the time it names. If it names none, root's programs
 hold for 15 minutes, as the Jira core and the shared library do. No renewal
 begins while either system is held, so none asks for a token that it cannot
-check. A 3LO app's renewal has one exception, and only where no time was named:
-when the answer to an earlier exchange was lost, it sends the same refresh token
-again at the pace of step 5 until the ten minutes are over, since the sign-in
-could be lost otherwise. Step 5 holds nothing yet: after a 429 its runs go on as
-in an outage. The two systems have a hold each, and root keeps both in its own
-record:
+check. This has a price for a 3LO app: when the answer to an exchange was lost and
+a 429 comes before the repetition, the hold can outlast the ten minutes, and the
+account has to consent again. Step 5 holds nothing yet: after a 429 its runs go
+on as in an outage. The two systems have a hold each, and root keeps both in its
+own record:
 
 - **Atlassian's sign-in** (`auth.atlassian.com`: the exchange and introspection)
   is asked with this credential by nobody else, so root's record is the only
