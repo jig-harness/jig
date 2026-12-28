@@ -3202,6 +3202,9 @@ challenges. The Hub reads the settings and the secret when it starts.
 
 A person signs in at `/auth/login` on the `auth` listener. `?return=/some/page`
 names the page of the dashboard to go back to; anything else goes back to `/`.
+`?other=1` asks the provider for a fresh sign-in (`prompt=login`), for a browser
+that is signed in there as somebody else. The Hub does not check that the
+provider did ask.
 The provider sends the browser to `/auth/callback`, which opens a session of 12
 hours and ends the one the browser had. A sign-in can be completed once, within
 10 minutes, in the browser that began it, and not across a restart of the Hub.
@@ -3220,7 +3223,10 @@ When sign-in fails for a reason that the person cannot repair, the log has
 
 | `code` | What to look at |
 | --- | --- |
-| `client-refused` | The client ID, or a secret that was replaced at the provider. |
+| `client-refused` | The client ID, a secret that was replaced at the provider, or a client that may not use the authorization code flow. |
+| `hub-quarantined` | Not the provider: a new Hub, or one after a restore, opens no session in its first six minutes. `/ready` names the end. |
+| `hub-paused` | Not the provider: the Hub could not record the session. Once, it was only busy; if it goes on, look at its storage. |
+| `provider-said-…` | The provider sent the person back with an error, such as `access-denied` or `invalid-scope`. Its own log says more. The browser brings this word, so its person can make it up. |
 | `redirect-refused` | The provider answered with a redirect, which the Hub does not follow. |
 | `provider-unavailable` | The provider does not answer. Sessions that are open go on. |
 | `discovery-issuer-mismatch` | `issuer` is not exactly what the provider calls itself. |

@@ -6,6 +6,7 @@ checkout. It needs the repository's Bun version at a root-owned path, Git, `cp -
 
 ```sh
 bun install --frozen-lockfile
+bun run generate
 mkdir -p -m 700 "$HOME/.jig-hub-install"
 bun --no-env-file tools/hub-install/main.ts --key "$HOME/.jig-hub-install/release.key"
 ```

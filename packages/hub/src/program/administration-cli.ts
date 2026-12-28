@@ -10,6 +10,7 @@ import { administrationSocket } from "./administration-channel.ts";
 import { type Answer, carryOver } from "./carry-over.ts";
 import { type readAdministration, readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
+import { printable } from "./finding.ts";
 import { type GiveBack, waitingLine } from "./give-back.ts";
 import type { CarryOver } from "./registry-moves.ts";
 import { ROLLOUT_OPTIONS, rolloutMessage } from "./rollout-cli.ts";
@@ -283,17 +284,6 @@ export const askHub = (
       actor: userInfo().username,
     },
     answerMs,
-  );
-
-/** Text for a terminal. Another machine chose some of the names in it, so every
- * character that could steer or disguise what the terminal shows is escaped. */
-export const printable = (value: string) =>
-  value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) =>
-    Array.from(
-      { length: character.length },
-      (_, index) =>
-        `\\u${character.charCodeAt(index).toString(16).padStart(4, "0")}`,
-    ).join(""),
   );
 
 /** How often a give-back that waits is asked for again. */

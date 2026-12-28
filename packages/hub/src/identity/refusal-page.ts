@@ -23,6 +23,11 @@ export const PAGE_HEADERS = {
   "X-Content-Type-Options": "nosniff",
 };
 
+/** The parameter of `/auth/login` that has the provider ask who it is. Without
+ * it, a provider with an open session gives the same answer again. */
+export const OTHER_PERSON = "other";
+const AS_SOMEBODY_ELSE = `<p><a href="/auth/login?${OTHER_PERSON}=1">Sign in as somebody else</a></p>`;
+
 const ENTITIES: Readonly<Record<string, string>> = {
   "&": "&amp;",
   "<": "&lt;",
@@ -62,6 +67,7 @@ export function refusalPage(
 <p>Your company's sign-in worked, but nobody has given you access here.</p>
 ${groups ? `<p>${GROUPS[groups]}</p>\n` : ""}<dl>${known.join("")}</dl>
 <p>Ask the administrator of this Hub for access.</p>
+${AS_SOMEBODY_ELSE}
 </body>
 </html>
 `;
@@ -89,7 +95,7 @@ export function signInPage(problem: SignInProblem): RefusalPage {
 <h1>You are not signed in</h1>
 <p>${PROBLEMS[problem]}</p>
 <p><a href="/auth/login">Sign in again</a></p>
-</body>
+${problem === "refused" ? `${AS_SOMEBODY_ELSE}\n` : ""}</body>
 </html>
 `;
   const status = problem === "unavailable" ? 503 : 403;
