@@ -2,7 +2,13 @@ import { observedQueries } from "./observed-queries.ts";
 import { countLoopRead, measureLoopWork } from "../adapters/loop-stalls.ts";
 import { setImmediate } from "node:timers/promises";
 import { type SQL, sql } from "drizzle-orm/sql";
-import { first, readQuery, storageFailure } from "./connection.ts";
+import {
+  first,
+  forLists,
+  isDamagedRecord,
+  readQuery,
+  storageFailure,
+} from "./connection.ts";
 import { feedOperations } from "./feed.ts";
 import type { RepairPresence } from "./host-load.ts";
 import { operatorOperations } from "./operator-resolution.ts";
@@ -146,11 +152,13 @@ export function viewerRead(
         sql`SELECT generation FROM instance_root WHERE singleton=1`,
       );
       opened.db.run(sql`SAVEPOINT reading`);
-      const db = observedQueries(
-        opened.db,
-        new Map([[KEPT_CHANGES, keptChanges]]),
-        () => opened.db.run(sql`ROLLBACK TO reading`),
-      );
+      const goOn = () => opened.db.run(sql`ROLLBACK TO reading`);
+      const pinned = () =>
+        observedQueries(opened.db, new Map([[KEPT_CHANGES, keptChanges]]));
+      // Totals, rounds and what a Hub keeps of them are read strictly. The
+      // lists have a connection and pins of their own.
+      const db = pinned();
+      const lists = forLists(pinned(), goOn);
       const readRows: WorkReadRows = function* <Row>(query: SQL) {
         for (const row of opened.rows<Row>(query)) {
           countLoopRead(1);
@@ -161,7 +169,15 @@ export function viewerRead(
       const rowRounds = (
         reader: MeasurementReader,
         workIds: readonly string[],
-      ) => readQuery(() => readRowRounds(db, reader, workIds, nowMs));
+      ) => {
+        try {
+          return readQuery(() => readRowRounds(db, reader, workIds, nowMs));
+        } catch (error) {
+          // The rows of the same page can still be read.
+          if (isDamagedRecord(error)) goOn();
+          throw error;
+        }
+      };
       const endedWork = (
         reader: MeasurementReader,
         hostId: string,
@@ -175,6 +191,7 @@ export function viewerRead(
         db,
         keep,
         presence.changedHosts,
+        lists,
       );
       const { resolveEffect: _resolve, ...operator } = operatorOperations(
         mutate,
@@ -185,7 +202,10 @@ export function viewerRead(
       await turn(true);
       return await run(
         {
-          ...workItemOperations(db, now, readRows, presence.serves, damaged),
+          ...workItemOperations(db, now, readRows, presence.serves, {
+            db: lists,
+            ...(damaged ? { damaged } : {}),
+          }),
           ...feed,
           ...operator,
           rowRounds,

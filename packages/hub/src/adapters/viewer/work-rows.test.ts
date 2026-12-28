@@ -7,7 +7,7 @@ import { workRows } from "./work-rows.ts";
 const PLACE = "Its due repair round holds one of the repair places.";
 const rows = workRows({
   storage: {
-    linkedItems: () => ({ links: [], unseenBlocker: false, published: [] }),
+    listedLinks: () => ({ links: [], unseenBlocker: false, published: [] }),
   } as never,
   repositories: [{ repositoryId: "1", repoId: "sample/widgets" }] as never,
 });

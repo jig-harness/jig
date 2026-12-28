@@ -51,7 +51,7 @@ function fixture(bindings: readonly BoundRepository[] = repositories) {
   const { storage } = local;
   const rows = workRows({
     storage: {
-      linkedItems: () => ({ links: [], unseenBlocker: false, published: [] }),
+      listedLinks: () => ({ links: [], unseenBlocker: false, published: [] }),
     },
     repositories: bindings,
   });

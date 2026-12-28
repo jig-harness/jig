@@ -58,7 +58,8 @@ function precedingRead(
 
 /** The viewer read queue pins one SQLite position at a time. Readers of the
  * same grant and query can use its membership and Inbox until a decision or
- * a clock deadline changes them. The cache holds no cursor-specific answer. */
+ * a clock deadline changes them. The cache holds no cursor-specific answer, and
+ * none that a damaged record was left out of. */
 export function dashboardState(
   repositories: readonly BoundRepository[],
   pickupLabels: readonly string[],
@@ -193,7 +194,12 @@ export function dashboardState(
       position,
       match,
     );
-    if (current.size <= maxRows) {
+    const damaged =
+      storage.dashboardIsDamaged() ||
+      [...(current.inbox.candidates?.values() ?? [])].some(
+        (work) => work?.unreadable,
+      );
+    if (!damaged && current.size <= maxRows) {
       saved.set(key, current);
       size += current.size;
       for (const eldest of saved.keys()) {

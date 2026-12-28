@@ -37,7 +37,9 @@ export function dashboardRows(
       await turn();
       const work = candidates?.get(id) ?? storage.listedItem(id, scoped);
       const row = work && rowOf(work, access, atMs);
-      if (projected && projected.size < 128) projected.set(id, row ?? null);
+      // A repair is no decision, so nothing would end a kept row of damage.
+      if (projected && projected.size < 128 && !work?.unreadable)
+        projected.set(id, row ?? null);
       if (row) rows.push(row);
     }
     return rows;

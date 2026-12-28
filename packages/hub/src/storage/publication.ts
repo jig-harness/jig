@@ -10,8 +10,8 @@ import {
 import { type SQL, sql } from "drizzle-orm/sql";
 import {
   first,
-  ifJson,
-  isShown,
+  isForLists,
+  jsonIn,
   type Queries,
   storedInteger,
 } from "./connection.ts";
@@ -90,15 +90,15 @@ const madeForgeWrite = sql`e.p='work' AND e.effect_kind='forge.write'
 export const openedPullEffect = sql`${madeForgeWrite}
   AND json_extract(e.target_body,'$.action')='pr-open' AND ${openedPullNumber} IS NOT NULL`;
 
-const shownNumber = pullNumberIn(ifJson(sql`e.evidence`));
-const shownEffect = sql`${madeForgeWrite}
-  AND json_extract(${ifJson(sql`e.target_body`)},'$.action')='pr-open' AND ${shownNumber} IS NOT NULL`;
+const listedNumber = pullNumberIn(jsonIn(true, sql`e.evidence`));
+const listedEffect = sql`${madeForgeWrite}
+  AND json_extract(${jsonIn(true, sql`e.target_body`)},'$.action')='pr-open' AND ${listedNumber} IS NOT NULL`;
 
-/** How a statement over many items finds what opened a pull request. One that
- * is only shown passes over a damaged write, which `unreadWrite` finds. */
-export const openingsFor = (shown: boolean) =>
-  shown
-    ? { number: shownNumber, effect: shownEffect }
+/** How a statement over many items finds what opened a pull request. One for
+ * the lists passes over a damaged write, which `unreadWrite` finds. */
+export const openingsFor = (lists: boolean) =>
+  lists
+    ? { number: listedNumber, effect: listedEffect }
     : { number: openedPullNumber, effect: openedPullEffect };
 
 /** A damaged write that may have opened a pull request, or may still turn out
@@ -210,7 +210,7 @@ function pinnedOpenings(
         : listed
           ? repoScopes
           : sql`${repoScopes} UNION ALL ${asked}`,
-      openingsFor(isShown(db)),
+      openingsFor(isForLists(db)),
     ),
   );
   for (const { forge: f, repo, effect, number } of rows) {
@@ -246,8 +246,9 @@ export function opensPull(db: Queries, workId: string) {
   const effects = openingRows(db, workId);
   if (effects)
     return sql`e.rowid IN (SELECT value FROM json_each(${JSON.stringify(effects)}))`;
+  const opened = openingsFor(isForLists(db));
   return kind === "pull"
-    ? sql`${openedPullEffect} AND ${openedPullNumber}=${number}
+    ? sql`${opened.effect} AND ${opened.number}=${number}
         AND ${opensPullInRepo(forge, repository)}`
     : sql`0`;
 }
@@ -473,7 +474,7 @@ export function managedPulls(
 const openingEffects = (db: Queries) =>
   once(db, ["opening-effects"], () => {
     const found = new Map<string, number[]>();
-    const { number: opened, effect: opening } = openingsFor(isShown(db));
+    const { number: opened, effect: opening } = openingsFor(isForLists(db));
     // An ID is compared with the number as text, so one stored as a number
     // is not found by it.
     for (const { effect, work_id, number } of db.all<{
@@ -498,8 +499,8 @@ const isWorkOf = (ids: readonly string[]) =>
   sql`e.work_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
 
 /** Alone, the work leads to its effects by an index. */
-const opensForWork = (db: Queries, ids: readonly string[]) =>
-  sql`${openingsFor(isShown(db)).effect} AND ${isWorkOf(ids)}`;
+const opensForWork = (ids: readonly string[], lists = false) =>
+  sql`${openingsFor(lists).effect} AND ${isWorkOf(ids)}`;
 
 /** Matches the effects that opened one of these pull requests, or any for this
  * work. */
@@ -512,7 +513,7 @@ function opensAmong(
     return numbers.length
       ? sql`${openedPullEffect} AND (${isWorkOf(ids)}
           OR ${openedPullNumber} IN (SELECT value FROM json_each(${JSON.stringify(numbers)})))`
-      : opensForWork(db, ids);
+      : opensForWork(ids);
   }
   const effects = openingEffects(db);
   const rows = [...ids, ...numbers].flatMap((key) => effects.get(key) ?? []);
@@ -654,11 +655,19 @@ export const openedByWork = (
 export const READ_PART = 500;
 
 /** The same pulls, found by the index of the work. A pinned reader walks the
- * effects once for `openedByWork`, which a few works are not worth. */
+ * effects once for `openedByWork`, which a few works are not worth. Health keeps
+ * what this answers, so it is strict on every connection. */
 export const openedByIndex = (
   db: Queries,
   workIds: readonly string[],
-): readonly OpenedPull[] => openedPullsBy(db, opensForWork(db, workIds));
+): readonly OpenedPull[] => openedPullsBy(db, opensForWork(workIds));
+
+/** The same for the roster of the active work, which may pass over damage. */
+export const listedOpenings = (
+  db: Queries,
+  workIds: readonly string[],
+): readonly OpenedPull[] =>
+  openedPullsBy(db, opensForWork(workIds, isForLists(db)));
 
 interface OpeningRow {
   readonly work_id: string;

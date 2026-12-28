@@ -69,6 +69,12 @@ export interface HealthSources {
     | undefined;
 }
 
+/** At most 64, as the contract says. What only the summary knows comes first. */
+const degradedIn = (
+  { degradedSources }: ViewerHealthSummary,
+  source: Partial<ViewerHealthSummary> | undefined,
+) => [...degradedSources, ...(source?.degradedSources ?? [])].slice(0, 64);
+
 /** Health as one viewer may know it. */
 export function healthReader({
   storage,
@@ -81,7 +87,7 @@ export function healthReader({
 }: HealthSources &
   Pick<ReturnType<typeof workRows>, "given" | "scope"> & {
     readonly storage: Parameters<typeof accountHealth>[0] &
-      Pick<RecoveredHubStorage, "quarantine" | "escalatedWork" | "listedItem">;
+      Pick<RecoveredHubStorage, "quarantine" | "escalatedWork" | "isWorkIn">;
     readonly now: () => number;
     readonly fleet: Pick<ReturnType<typeof createHostCapacity>, "summary">;
   }) {
@@ -125,7 +131,7 @@ export function healthReader({
       return {
         ...summary,
         degradedSources: withInboxTruncation(
-          source?.degradedSources ?? [],
+          degradedIn(summary, source),
           truncated,
         ),
       };
@@ -141,14 +147,14 @@ export function healthReader({
       ...(sourceBudgetWaits?.length ? { sourceBudgetWaits } : {}),
       ...(source ?? {}),
       degradedSources: withInboxTruncation(
-        source?.degradedSources ?? summary.degradedSources,
+        degradedIn(summary, source),
         truncated,
       ),
       quarantineActive: storage.quarantine().active,
       ...fleet.summary(access),
       escalatedEffects: storage
         .escalatedWork()
-        .filter((workId) => storage.listedItem(workId, scope(access))).length,
+        .filter((workId) => storage.isWorkIn(workId, scope(access))).length,
     };
   };
 }

@@ -462,7 +462,7 @@ function runFactsOf(
 }
 
 export interface WorkRowOptions {
-  readonly storage: Pick<RecoveredHubStorage, "linkedItems">;
+  readonly storage: Pick<RecoveredHubStorage, "listedLinks">;
   readonly repositories: readonly BoundRepository[];
 }
 
@@ -618,11 +618,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     );
     // A request to the Hub about this work names the revision it was judged at.
     const evidenceRevision = order?.evidenceRevision ?? item.evidenceRevision;
-    const linked =
-      loadedLinks ??
-      storage.linkedItems(item, scope(access), {
-        leaveOutUnreadable: true,
-      });
+    const linked = loadedLinks ?? storage.listedLinks(item, scope(access));
     return {
       workId: work.workId,
       repoId,

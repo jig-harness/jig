@@ -12,7 +12,7 @@ import {
 import {
   first,
   HubStorageError,
-  isShown,
+  isForLists,
   type Queries,
   readQuery,
   storedInteger,
@@ -27,7 +27,7 @@ import { type AskedRetryView, askedRetryField } from "./asked-retries.ts";
 import { type SkippedRunner, hostWord } from "./host.ts";
 import { type RoundView, roundView } from "./drive-rounds.ts";
 import type { RepairServing } from "./host-load.ts";
-import { type LinkOptions, linkedItemsOf, linkedWork } from "./linked-work.ts";
+import { linkedItemsOf, linkedWork } from "./linked-work.ts";
 import {
   type PublicationLinks,
   publicationLinks,
@@ -43,7 +43,7 @@ import {
 import { pullJudgment } from "./pull-readiness.ts";
 import { everTaken } from "./pull-takeover.ts";
 import { type RepoHoldLabels, repoHoldLabels } from "./repo-hold-labels.ts";
-import { keptEvents } from "./source-history.ts";
+import { approvalEventsOf } from "./approval-events.ts";
 import { type DeclineReason, lastDecline } from "./offer-declines.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import {
@@ -195,7 +195,36 @@ export interface WorkItems {
   readonly revision: number;
 }
 
+/** What a Hub reads of its work. A damaged record ends each of these reads, as
+ * no command, offer or total may take it for none. Only the operations taken
+ * from `shown`, which the lists ask, may pass over it, and only when the caller
+ * gives a connection of the lists (`forLists`). */
 export function workItemOperations(
+  db: Queries,
+  now: () => number,
+  readRows?: WorkReadRows,
+  served?: RepairServing,
+  lists: { readonly db?: Queries; readonly damaged?: DamagedWork } = {},
+) {
+  const strict = workReads(db, now, readRows, served);
+  const shown = workReads(lists.db ?? db, now, readRows, served, lists.damaged);
+  return {
+    openedPullsIn: strict.openedPullsIn,
+    runningWork: strict.runningWork,
+    workItem: strict.workItem,
+    isWorkIn: strict.isWorkIn,
+    linkedItems: strict.linkedItems,
+    approvalEvents: strict.approvalEvents,
+    prepareWorkItems: shown.prepareWorkItems,
+    prepareItems: shown.prepareItems,
+    dashboardGroups: shown.dashboardGroups,
+    listedItem: shown.listedItem,
+    openWorkItems: shown.openWorkItems,
+    listedLinks: shown.linkedItems,
+  };
+}
+
+function workReads(
   db: Queries,
   now: () => number,
   readRows: WorkReadRows = (query) => db.all(query),
@@ -320,7 +349,7 @@ export function workItemOperations(
           .map(({ id }) => id),
       );
     // One pass over what the lookup of a single pull request reads as well.
-    const { number, effect } = openingsFor(isShown(db));
+    const { number, effect } = openingsFor(isForLists(db));
     const opened = includePublications
       ? db.all<{ work_id: string; number: string | null }>(
           sql`SELECT e.work_id,${number} AS number FROM effect AS e WHERE ${effect}`,
@@ -520,10 +549,10 @@ export function workItemOperations(
     };
   }
 
-  /** `load` for a reader that only shows the item. The statements over many
-   * items pass over a damaged write of it, so it is told of here. */
+  /** `load` for a list. Its statements over many items pass over a damaged
+   * write of this one, so it is told of here. */
   function shownItem(...args: Parameters<typeof load>) {
-    if (isShown(db) && hasUnreadWrite(db, args[0]))
+    if (isForLists(db) && hasUnreadWrite(db, args[0]))
       throw new HubStorageError("invalid-database", "invalid stored write");
     return load(...args);
   }
@@ -651,7 +680,7 @@ export function workItemOperations(
     const matching = [];
     for (const { p, item, changed, ...found } of listed) {
       const at = changeOf ? changeOf(p, item) : changed;
-      const isUnread = isUnreadChange(at);
+      const isUnread = isForLists(db) && isUnreadChange(at);
       const sourceChangedMs = storedInteger(
         (isUnread ? yield* lastHeard(db, { p, item }) : at) ?? 0,
         "item change",
@@ -769,7 +798,7 @@ export function workItemOperations(
         shown.length ? recordedWork(workIds, !options) : undefined,
       publications: () =>
         shown.length && options
-          ? publicationLinks(readRows, workIds)
+          ? publicationLinks(readRows, workIds, isForLists(db))
           : undefined,
       links: (managed: PublicationLinks | undefined) =>
         managed && options
@@ -778,6 +807,7 @@ export function workItemOperations(
               shown.map(({ ref, workId }) => ({ ...ref, workId })),
               managed,
               options.linkedRepositories,
+              isForLists(db),
             )
           : undefined,
       items(
@@ -888,6 +918,15 @@ export function workItemOperations(
       );
     },
 
+    /** Whether an item belongs to one of these repositories. Its plain columns
+     * tell, so a count of such items is right beside any damage. */
+    isWorkIn(workId: string, repositoryIds: readonly WorkRepository[]) {
+      const ref = sourceItemOf(workId);
+      return ref
+        ? readQuery(() => findItem(ref, repositoryIds) !== undefined)
+        : false;
+    },
+
     /** The same for one row among others: a damaged item is `unreadable`. */
     listedItem: (
       workId: string,
@@ -933,32 +972,9 @@ export function workItemOperations(
     linkedItems: (
       item: SourceItemRef,
       repositoryIds: readonly WorkRepository[],
-      options?: LinkOptions,
-    ): LinkedItems =>
-      readQuery(() => linkedItemsOf(db, item, repositoryIds, options)),
+    ): LinkedItems => readQuery(() => linkedItemsOf(db, item, repositoryIds)),
 
-    /** The approval events kept for a pull request, oldest first. They are not
-     * `whole` once one that its current report names has been trimmed. */
-    approvalEvents({ partition, item }: SourceItemRef) {
-      return readQuery(() => {
-        const kept = keptEvents(
-          db,
-          { partition, target: item },
-          "forge-history",
-        );
-        const reported = db.all<{ event_id: string }>(
-          sql`SELECT json_extract(e.value,'$.eventId') AS event_id
-            FROM (SELECT details FROM observation WHERE p=${partition} AND source='forge'
-              AND event_id=${`trusted:${item}`} ORDER BY revision DESC LIMIT 1) AS o,
-            json_each(o.details,'$.observation.approvalEvidence.events') AS e`,
-        );
-        return {
-          events: [...kept.values()]
-            .filter((event) => !("eventKind" in event))
-            .sort((a, b) => a.occurredAtMs - b.occurredAtMs),
-          whole: reported.every(({ event_id }) => kept.has(event_id)),
-        };
-      });
-    },
+    approvalEvents: (ref: SourceItemRef) =>
+      readQuery(() => approvalEventsOf(db, ref)),
   };
 }

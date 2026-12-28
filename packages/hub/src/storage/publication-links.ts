@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm/sql";
-import { ifJson } from "./connection.ts";
+import { jsonIn } from "./connection.ts";
 import {
   type AgentRun,
   agentRunFields,
@@ -58,14 +58,17 @@ export type PublicationLinks = ReadonlyMap<string, readonly Link[]>;
 
 /** The takeovers of the requested issues are sought by binding in each
  * repository. Without statistics SQLite may instead build a temporary index
- * over all records, reading every one of them, so the index is named. A damaged
+ * over all records, reading every one of them, so the index is named. In a list, a damaged
  * launch gives no times, and a damaged opening or takeover no link: the row of
  * its own item says that it is damaged. */
 export function* publicationLinks(
   readRows: WorkReadRows,
   workIds: readonly string[],
+  lists: boolean,
 ): Generator<void, PublicationLinks> {
-  const { number, effect } = openingsFor(true);
+  const { number, effect } = openingsFor(lists);
+  const body = jsonIn(lists, sql`e.body`);
+  const launchEvidence = jsonIn(lists, sql`evidence`);
   const requested = workIds.map((id) => [id, ...id.split(":")]);
   const rows = readRows<LinkRow>(sql`WITH requested AS MATERIALIZED (
       SELECT json_extract(value,'$[0]') AS id,json_extract(value,'$[1]') AS kind,
@@ -86,8 +89,8 @@ export function* publicationLinks(
           ON e.p=h.p AND e.family='pull-takeover' AND e.binding=r.id
       WHERE r.kind='issue' AND h.p>='repo:' AND h.p<'repo;'
     ), taken AS (
-      SELECT e.requested_id,e.p,e.entity,json_extract(${ifJson(sql`e.body`)},'$.issue') AS issue,
-        json_extract(${ifJson(sql`e.body`)},'$.repo') AS repo
+      SELECT e.requested_id,e.p,e.entity,json_extract(${body},'$.issue') AS issue,
+        json_extract(${body},'$.repo') AS repo
       FROM taken_rows AS e
       WHERE e.revision=(SELECT MAX(n.revision) FROM event_record AS n
         WHERE n.p=e.p AND n.family=e.family AND n.entity=e.entity)
@@ -107,8 +110,8 @@ export function* publicationLinks(
         json_extract(e.target_body,'$.repo') AS repo,a.host_id,
         CASE WHEN r.kind<>'pull' THEN ${publicationBranch} END AS branch_target,
         (SELECT rowid FROM effect WHERE p=e.p AND work_id=e.work_id AND attempt_no=e.attempt_no
-          AND effect_kind='launch' AND json_valid(target_body)
-          AND CASE WHEN json_valid(evidence) THEN json_extract(evidence,'$.startedAtMs') END IS NOT NULL
+          AND effect_kind='launch' ${lists ? sql`AND json_valid(target_body)` : sql``}
+          AND json_extract(${launchEvidence},'$.startedAtMs') IS NOT NULL
           ORDER BY json_extract(evidence,'$.startedAtMs') DESC,consumed_ms DESC,reservation DESC LIMIT 1) AS launch
       FROM matching AS r JOIN effect AS e ON e.rowid=r.effect_row JOIN attempt AS a
         ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no

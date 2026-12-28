@@ -273,7 +273,7 @@ test("the Hub refuses to judge a part of the work as if it were all", () => {
   const list = createRecoveredWorkList({
     storage: {
       openWorkItems: () => ({ items: [], total: 10_001, revision: 1 }),
-      linkedItems: () => ({ links: [], unseenBlocker: false, published: [] }),
+      listedLinks: () => ({ links: [], unseenBlocker: false, published: [] }),
     },
     repositories: [],
     cursorKey: new Uint8Array(32),

@@ -41,7 +41,11 @@ export function createRecoveredWorkProjection({
   repositories,
   now,
 }: RecoveredWorkProjectionOptions) {
-  const { nameOf, scope, rowOf } = workRows({ storage, repositories });
+  // The page of one item leaves nothing out: its links are read strictly.
+  const { nameOf, scope, rowOf } = workRows({
+    storage: { listedLinks: storage.linkedItems },
+    repositories,
+  });
 
   function approvalHistory(item: SourceItemView): ApprovalHistory {
     const { approval } = item;
@@ -92,7 +96,6 @@ export function createRecoveredWorkProjection({
           atMs,
           // The contract has no field for the coverage of an issue's history.
           history ? "" : `History coverage: ${work.item.historyCoverage}.`,
-          storage.linkedItems(work.item, scope(access)),
         );
       if (!row)
         return refuse("not-found", "No such work is visible to the viewer.");

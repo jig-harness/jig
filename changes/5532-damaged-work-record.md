@@ -9,5 +9,5 @@ release: patch
   Jig can't read it, and every other item is shown as before. The Hub's log
   names the item and its attempt once (`hub.work-unreadable`), and once more
   when it can be read again. Retry, hold, stop and merge still refuse to act on
-  a damaged record, and a failure of the disk or the database still ends the
-  read with an error.
+  a damaged record, totals such as Health's still end with an error until it is
+  repaired, and so does every read while the disk or the database fails.

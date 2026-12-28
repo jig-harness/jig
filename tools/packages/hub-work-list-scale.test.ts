@@ -237,9 +237,9 @@ for (const viewer of viewers) {
       const singleRowList = createRecoveredWorkList({
         ...settings,
         storage: {
-          linkedItems: (ref, ids) => {
+          listedLinks: (ref, ids) => {
             const key = JSON.stringify([ref.partition, ref.item, ids]);
-            const found = links.get(key) ?? hub.hub.linkedItems(ref, ids);
+            const found = links.get(key) ?? hub.hub.listedLinks(ref, ids);
             links.set(key, found);
             return found;
           },

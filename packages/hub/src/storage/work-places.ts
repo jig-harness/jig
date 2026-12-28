@@ -1,7 +1,7 @@
 // Scope: which work runs and where work stands in the queue, read for the whole
 // list at once, so that a page can be chosen before any item is loaded.
 import { sql } from "drizzle-orm/sql";
-import { ifJson, type Queries } from "./connection.ts";
+import { isForLists, jsonIn, type Queries } from "./connection.ts";
 
 /** The work IDs with an open attempt whose lease is live. */
 export const runningWork = (db: Queries, nowMs: number): readonly string[] =>
@@ -18,9 +18,9 @@ export const pickupPositions = (db: Queries): ReadonlyMap<string, number> =>
   new Map(
     db
       .all<{ work_id: string; position: bigint }>(
-        sql`SELECT work_id,json_extract(${ifJson(sql`eligibility`)},'$.pickupPosition') AS position
+        sql`SELECT work_id,json_extract(${jsonIn(isForLists(db), sql`eligibility`)},'$.pickupPosition') AS position
           FROM work_order WHERE p='work'
-            AND json_type(${ifJson(sql`eligibility`)},'$.pickupPosition')='integer'`,
+            AND json_type(${jsonIn(isForLists(db), sql`eligibility`)},'$.pickupPosition')='integer'`,
       )
       .map(({ work_id, position }) => [work_id, Number(position)]),
   );

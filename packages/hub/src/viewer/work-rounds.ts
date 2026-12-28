@@ -18,6 +18,7 @@ import type {
   MeasurementReader,
   RecoveredHubStorage,
 } from "../storage/index.ts";
+import { isDamagedRecord } from "../storage/connection.ts";
 import { repoPartition } from "../storage/records.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 
@@ -51,6 +52,21 @@ function readable(
   return repositories.filter(({ repoId }) => allowed.has(repoId.toLowerCase()));
 }
 
+/** The rounds of these rows. While a damaged record keeps the Hub from counting
+ * them, no row names a number, and the rows themselves stay. */
+function readableRounds(
+  hub: Pick<RecoveredHubStorage, "rowRounds">,
+  reader: MeasurementReader,
+  workIds: readonly string[],
+): ReturnType<RecoveredHubStorage["rowRounds"]> {
+  try {
+    return hub.rowRounds(reader, workIds);
+  } catch (error) {
+    if (isDamagedRecord(error)) return new Map();
+    throw error;
+  }
+}
+
 /** The same rows with the review rounds of their pull requests, read once for
  * all of them. An issue tells of a pull request only where its row names it:
  * who may not see the host that opened one does not learn of it here. */
@@ -75,7 +91,8 @@ export function withReviewRounds(
           repo.workPartition === repoPartition(forge, id)),
     );
   };
-  const found = hub.rowRounds(
+  const found = readableRounds(
+    hub,
     readerOf(access, repositories),
     rows
       .filter(({ workId, repoId, linkedPulls }) =>

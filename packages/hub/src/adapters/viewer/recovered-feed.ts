@@ -106,8 +106,10 @@ export interface RecoveredFeedOptions extends HealthSources {
   readonly storage: Pick<
     RecoveredHubStorage,
     | "listedItem"
+    | "workItem"
+    | "isWorkIn"
     | "openWorkItems"
-    | "linkedItems"
+    | "listedLinks"
     | "readViewer"
     | "feedPosition"
     | "feedPurgeChanged"

@@ -3,7 +3,12 @@
 // a viewer's read keeps the answer for the next read while those records stay
 // as they were. Whether they did is seen in the primary key alone.
 import { type SQL, sql } from "drizzle-orm/sql";
-import { first, isUnreadableRecord, type Queries } from "./connection.ts";
+import {
+  first,
+  isForLists,
+  isUnreadableRecord,
+  type Queries,
+} from "./connection.ts";
 
 const FAMILY_NAMES = ["trusted-confirmation", "connector-hint"] as const;
 const FAMILIES = sql.raw(`('${FAMILY_NAMES.join("','")}')`);
@@ -257,7 +262,7 @@ const readChanges = (db: Queries, rows: readonly ItemKey[]) =>
   );
 
 /** The change times of the given items. A record that does not parse fails the
- * statement for all of them, so each half is read again by itself, with a pause
+ * statement for all of them, so in a list each half is read again by itself, with a pause
  * before it, until only the item with that record is without a time. */
 function* readApart(
   db: Queries,
@@ -267,8 +272,8 @@ function* readApart(
   try {
     return readChanges(db, rows);
   } catch (error) {
-    if (!isUnreadableRecord(error)) throw error;
-    db.resume?.();
+    if (!isForLists(db) || !isUnreadableRecord(error)) throw error;
+    db.passOver?.();
   }
   if (rows.length < 2)
     return rows.map(({ p, item }) => ({ p, item, changed: UNREAD }));
@@ -308,8 +313,8 @@ function* readLongChange(
   try {
     return { p, item, changed: yield* latestOf(db, { p, item }, recordMs) };
   } catch (error) {
-    if (!isUnreadableRecord(error)) throw error;
-    db.resume?.();
+    if (!isForLists(db) || !isUnreadableRecord(error)) throw error;
+    db.passOver?.();
     return { p, item, changed: UNREAD };
   }
 }

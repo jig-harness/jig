@@ -36,7 +36,7 @@ export interface FleetOptions {
     | "hostMetrics24h"
     | "hostReportedAt"
     | "quarantine"
-    | "listedItem"
+    | "isWorkIn"
   >;
   readonly repositories: readonly BoundRepository[];
   readonly cursorKey: Uint8Array;
@@ -193,7 +193,7 @@ export function createHostCapacity({
       .filter(({ repoId }) => access.repositories.includes(repoId))
       .map(({ repositoryId }) => repositoryId);
     const includesWork = ({ work_id }: { work_id: string }) =>
-      all || storage.listedItem(work_id, repoIds) !== undefined;
+      all || storage.isWorkIn(work_id, repoIds);
 
     function row(host: (typeof visible)[number]): HostCapacityEntry {
       const { hostId, hostKind, boot } = host;

@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm/sql";
-import type { Queries } from "./connection.ts";
+import { isForLists, isUnreadableRecord, type Queries } from "./connection.ts";
 import { readable } from "./damaged-work.ts";
 import { agentRunOf, managedPulls } from "./publication.ts";
 import type { PublicationLinks } from "./publication-links.ts";
@@ -61,6 +61,17 @@ function linksForWork(
   return { links, unseenBlocker, published };
 }
 
+/** The peer of a link. In a list, a damaged one is a peer that nobody sees, and
+ * its own row says so. No statement has failed, so there is nothing to undo. */
+function peerIn(row: FacetedRow, lists: boolean): SourceItemView | undefined {
+  try {
+    return decodeItem(row);
+  } catch (error) {
+    if (lists && isUnreadableRecord(error)) return undefined;
+    throw error;
+  }
+}
+
 /** Read both ends of each asserted edge and the authorized facts of all peers.
  * A missing or unreadable blocker still suppresses the complete blocker list. */
 export function* linkedWork(
@@ -68,6 +79,7 @@ export function* linkedWork(
   refs: readonly Ref[],
   managed: PublicationLinks,
   repositoryIds: readonly WorkRepository[],
+  lists: boolean,
   includeBlockers = true,
 ): Generator<void, ReadonlyMap<string, LinkedItems>> {
   const relation = includeBlockers ? sql`1` : sql`e.relation<>'blocked-by'`;
@@ -99,12 +111,7 @@ export function* linkedWork(
     const ref = { partition: row.partition, item: peer_item };
     const peerKey = key(ref);
     if (row.p !== null && !peers.has(peerKey)) {
-      // A damaged peer is one that nobody sees. Its own row says so.
-      const peer = readable(
-        {},
-        () => decodeItem(row),
-        () => undefined,
-      );
+      const peer = peerIn(row, lists);
       if (peer) peers.set(peerKey, peer);
     }
     if (work_id !== null) {
@@ -124,22 +131,16 @@ export function* linkedWork(
   return byWork;
 }
 
-export interface LinkOptions {
-  /** Only a reader that shows the links and decides nothing on them may leave a
-   * damaged peer out. */
-  readonly leaveOutUnreadable?: boolean;
-}
-
-/** The links of one item to peers in these repositories. */
+/** The links of one item to peers in these repositories. In a list a damaged
+ * peer is left out. */
 export function linkedItemsOf(
   db: Queries,
   { partition, item }: SourceItemRef,
   repositoryIds: readonly WorkRepository[],
-  { leaveOutUnreadable = false }: LinkOptions = {},
 ): LinkedItems {
   const { sourceItem } = sourceItemOperations(db);
   const unlessDamaged = <T>(read: () => T) =>
-    leaveOutUnreadable ? readable(db, read, () => undefined) : read();
+    isForLists(db) ? readable(db, read, () => undefined) : read();
   const peerOf = (peer: SourceItemRef) =>
     unlessDamaged(() => sourceItem(peer.partition, peer.item));
   const links: LinkedItem[] = [];

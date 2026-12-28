@@ -1,6 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import { type AccountUse, accountUseOperations } from "./account-use.ts";
-import type { Queries } from "./connection.ts";
+import { forLists, type Queries } from "./connection.ts";
 import type { DamagedWork } from "./damaged-work.ts";
 import { feedOperations } from "./feed.ts";
 import { type RepairContact, repairPresence } from "./host-load.ts";
@@ -111,9 +111,17 @@ export function recoveredReaders(
     stopReaders.abort();
     closeActive();
   };
+  // Each statement stands alone here, so there is no position to go back to.
+  const lists = forLists(read, () => undefined);
   return {
     readViewer,
-    feed: feedOperations(read, writer.keepDerived, presence.changedHosts),
+    lists: { db: lists, ...(damaged ? { damaged } : {}) },
+    feed: feedOperations(
+      read,
+      writer.keepDerived,
+      presence.changedHosts,
+      lists,
+    ),
     serves: presence.serves,
     accountUse: { accountUse: use.accountUse, readAccountUse },
     abort,

@@ -187,9 +187,10 @@ export type Queries = Pick<ReturnType<typeof drizzle>, "all" | "run"> & {
    * a reader that is pinned to a position has it. They are stored facts and
    * carry no viewer's rights. */
   readonly pinned?: Map<string, unknown>;
-  /** Go on at the same position after a statement that failed. PostgreSQL
-   * refuses every later one of the transaction until then. */
-  readonly resume?: () => void;
+  /** Only `forLists` sets it: this connection passes over a damaged record that
+   * the row of its own item tells of. It goes on at the same position after the
+   * statement that failed, which PostgreSQL needs. */
+  readonly passOver?: () => void;
 };
 
 export const changed = { ok: true, changed: true } as const satisfies Decision;
@@ -471,14 +472,38 @@ export function sharedRecord<T>(read: () => T): T {
   }
 }
 
-/** Whether the answers of this connection are only shown. Such a read may pass
- * over a damaged record that the row of its own item tells of. A read that
- * decides something must fail on it. */
-export const isShown = ({ resume }: Queries): boolean => resume !== undefined;
+/** Whether a total can't be told because a record is damaged, one of an item or
+ * one that many share. */
+export function isDamagedRecord(error: unknown): boolean {
+  let current = error;
+  for (let depth = 0; depth < 8 && current instanceof Error; depth++) {
+    if (current instanceof DamagedSharedRecord) return true;
+    current = current.cause;
+  }
+  return isUnreadableRecord(error);
+}
 
-/** A stored document, or NULL where its text does not parse. */
-export const ifJson = (column: SQL): SQL =>
-  sql`CASE WHEN json_valid(${column}) THEN ${column} END`;
+/** The connection of the lists: Work, its snapshot, the active work and the
+ * Inbox. Every other connection is strict, so a total, a kept index, a command
+ * or an offer fails on a damaged record. It has pins of its own, because an
+ * answer that left something out must never reach a strict read. */
+export const forLists = (db: Queries, goOn: () => void): Queries => ({
+  ...db,
+  passOver: goOn,
+});
+
+/** Whether this is a connection of the lists. */
+export const isForLists = ({ passOver }: Queries): boolean =>
+  passOver !== undefined;
+
+/** A stored document. In a list, NULL where its text does not parse. */
+export const jsonIn = (lists: boolean, column: SQL): SQL =>
+  lists ? sql`CASE WHEN json_valid(${column}) THEN ${column} END` : column;
+
+/** Matches a document that does not parse, in a list. A strict statement goes
+ * on to read it and fails. */
+export const damagedJson = (lists: boolean, column: SQL): SQL =>
+  lists ? sql`NOT json_valid(${column})` : sql`1=0`;
 
 function databaseFailure(error: unknown): HubStorageError {
   if (error instanceof HubStorageError) {

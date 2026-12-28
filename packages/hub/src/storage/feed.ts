@@ -7,6 +7,7 @@ import { REPAIR_READ_BOUND_MS } from "../drives/round.ts";
 import { followupWaitDeadlinesAfter } from "./followup-waits.ts";
 import { askedRoundDeadlinesAfter } from "./one-more-round.ts";
 import {
+  isForLists,
   type Decision,
   first,
   HubStorageError,
@@ -17,6 +18,7 @@ import {
 import {
   dashboardUnfinishedWork,
   dashboardDeadline,
+  rosterIsDamaged,
 } from "./dashboard-attention.ts";
 import { FEED_DECISIONS, type FeedChange, ordersOn } from "./feed-changes.ts";
 import type { RepairHostsChanged } from "./host-load.ts";
@@ -180,7 +182,7 @@ function lapsed(
   );
   const targets = db.all<{ id: string }>(
     sql`SELECT DISTINCT target AS id FROM control_request WHERE p='work'
-      AND ${controlInForce(fromMs, true)} AND NOT (${controlInForce(toMs, true)})`,
+      AND ${controlInForce(fromMs, isForLists(db))} AND NOT (${controlInForce(toMs, isForLists(db))})`,
   );
   return {
     work: [
@@ -281,6 +283,8 @@ export function feedOperations(
   db: Queries,
   keepDerived: KeepDerived,
   repairHostsChanged?: RepairHostsChanged,
+  /** Only what the lists ask uses it. */
+  lists: Queries = db,
 ) {
   const serialNow = () =>
     storedInteger(readPosition(db)?.serial ?? 0, "recovery serial");
@@ -396,7 +400,7 @@ export function feedOperations(
     includeRounds: boolean,
   ) {
     const entries = entriesSince(since.serial);
-    const ended = lapsed(db, since.atMs, nowMs, repositoryIds);
+    const ended = lapsed(lists, since.atMs, nowMs, repositoryIds);
     const repairPlaces = changedRepairPlaces(
       db,
       since.atMs,
@@ -442,8 +446,11 @@ export function feedOperations(
     const linked: string[] = [];
     for (const workId of items) {
       yield;
-      if (shows(db, workId, left.get(workId) ?? [], repositoryIds))
-        linked.push(...linkedIds(db, workId), ...(unlinked.get(workId) ?? []));
+      if (shows(lists, workId, left.get(workId) ?? [], repositoryIds))
+        linked.push(
+          ...linkedIds(lists, workId),
+          ...(unlinked.get(workId) ?? []),
+        );
     }
     const work = new Map(
       [
@@ -736,7 +743,12 @@ export function feedOperations(
       previousManagedPulls?: ReturnType<typeof managedPullRoster>,
     ) =>
       readQuery(() =>
-        dashboardUnfinishedWork(db, repositoryIds, nowMs, previousManagedPulls),
+        dashboardUnfinishedWork(
+          lists,
+          repositoryIds,
+          nowMs,
+          previousManagedPulls,
+        ),
       ),
 
     /** Reuse stored decisions only across reads of existing issues. A missing
@@ -754,7 +766,9 @@ export function feedOperations(
       }),
 
     dashboardDeadline: (nowMs: number) =>
-      readQuery(() => dashboardDeadline(db, nowMs)),
+      readQuery(() => dashboardDeadline(lists, nowMs)),
+
+    dashboardIsDamaged: () => readQuery(() => rosterIsDamaged(lists)),
 
     /** Candidate work IDs within `repositoryIds` that may produce an Inbox
      * item, without scanning idle backlog issues or unrelated repositories. */

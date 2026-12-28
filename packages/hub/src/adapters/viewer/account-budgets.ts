@@ -10,6 +10,7 @@ import type {
   ViewerHealthSummary,
 } from "@jig/protocol/contract";
 import { grantedHosts } from "../../program/issue-offers.ts";
+import { isDamagedRecord } from "../../storage/connection.ts";
 import type { BoundRepository } from "./work-rows.ts";
 import type { RecoveredHubStorage } from "../../storage/index.ts";
 
@@ -17,7 +18,7 @@ const WAIT_FRESH_MS = 120_000;
 type Storage = Pick<
   RecoveredHubStorage,
   | "accountReports"
-  | "listedItem"
+  | "workItem"
   | "pendingOfferHosts"
   | "enrollments"
   | "evaluatedCapacityWaits"
@@ -172,13 +173,8 @@ function workWait(
     unoffered,
     nowMs,
   } = context;
-  const work = storage.listedItem(workId, repositoryIds);
-  if (
-    !work?.open ||
-    work.unreadable ||
-    work.controls.length ||
-    work.attempt?.terminal === null
-  )
+  const work = storage.workItem(workId, repositoryIds);
+  if (!work?.open || work.controls.length || work.attempt?.terminal === null)
     return undefined;
   const offers = storage.pendingOfferHosts(workId, nowMs);
   if (offers.length === 0 && !unoffered.has(workId)) return undefined;
@@ -270,27 +266,50 @@ function visibleWait(
   };
 }
 
+/** Stands in `degradedSources` while a damaged record of work keeps the Hub from
+ * counting what waits for an account. The Work page then says that its coverage
+ * is partial, and names no number. */
+const UNREADABLE_RECORD = "work:unreadable-record";
+
+/** A count is of all the work or there is none. */
+function readableWait<T>(count: () => T): T | typeof UNREADABLE_RECORD {
+  try {
+    return count();
+  } catch (error) {
+    if (isDamagedRecord(error)) return UNREADABLE_RECORD;
+    throw error;
+  }
+}
+
 export function accountHealth(
   storage: Storage,
   access: HeldAccess,
   repositories: readonly BoundRepository[],
   showHealth: boolean,
   nowMs: number,
-): Pick<
-  ViewerHealthSummary,
-  "accounts" | "capacityWaitUntilMs" | "capacityWait"
+): Partial<
+  Pick<
+    ViewerHealthSummary,
+    "accounts" | "capacityWaitUntilMs" | "capacityWait" | "degradedSources"
+  >
 > {
   const reports = storage.accountReports(nowMs);
   // A narrower scope may show a shared host, never whose accounts it uses.
   const fleet = showHealth ? wholeFleetAccess(access) : undefined;
-  const wait = visibleWait(
-    storage,
-    repositories,
-    reports,
-    (repoId) => !!fleet && fleetScopeOn(fleet, repoId) === "all",
-    nowMs,
+  const counted = readableWait(() =>
+    visibleWait(
+      storage,
+      repositories,
+      reports,
+      (repoId) => !!fleet && fleetScopeOn(fleet, repoId) === "all",
+      nowMs,
+    ),
   );
+  const wait = counted === UNREADABLE_RECORD ? undefined : counted;
   return {
+    ...(counted === UNREADABLE_RECORD
+      ? { degradedSources: [UNREADABLE_RECORD] }
+      : {}),
     ...(fleet
       ? { accounts: budgets(reports, fleet.visibleHostIds, nowMs) }
       : {}),

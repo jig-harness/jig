@@ -3,7 +3,7 @@
 // there. A list on a database server costs one round trip for each statement,
 // so the number of statements must not follow the number of items.
 import { sql } from "drizzle-orm/sql";
-import { isUnreadableRecord, type Queries } from "./connection.ts";
+import { isForLists, isUnreadableRecord, type Queries } from "./connection.ts";
 import {
   eventKey,
   type ItemFacts,
@@ -251,7 +251,7 @@ function related(
 }
 
 /** Read the facts of those of these items that this read has not prepared yet.
- * One damaged record fails a statement for all of them. Then each half is read
+ * One damaged record fails a statement for all of them. In a list each half is then read
  * by itself, until only the item that needs the record has no facts here. */
 export function* prepareItems(
   db: Queries,
@@ -260,8 +260,8 @@ export function* prepareItems(
   try {
     yield* prepareTogether(db, workIds);
   } catch (error) {
-    if (!isUnreadableRecord(error)) throw error;
-    db.resume?.();
+    if (!isForLists(db) || !isUnreadableRecord(error)) throw error;
+    db.passOver?.();
     if (workIds.length < 2) return;
     const half = workIds.length >> 1;
     yield* prepareItems(db, workIds.slice(0, half));

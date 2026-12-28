@@ -713,7 +713,7 @@ export async function recoverStorage(
       damaged,
     );
     activeReaders = readers;
-    const { feed, readViewer, serves: served } = readers;
+    const { feed, lists, readViewer, serves: served } = readers;
     const held = heldSources(fence.recoveryEpoch, config.registrySources);
     const mutate: Mutate<Promise<Decision>> = writer.mutate;
     // A recovered Hub claims by request key, so the unkeyed claim is left out.
@@ -825,7 +825,7 @@ export async function recoverStorage(
         namedViewerOperations(writer.mutate, read, now),
       ),
       Object.assign(
-        workItemOperations(read, now, undefined, served, damaged),
+        workItemOperations(read, now, undefined, served, lists),
         Object.assign(feed, pushReadOperations(read)),
         Object.assign(
           load,

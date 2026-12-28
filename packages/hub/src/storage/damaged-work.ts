@@ -1,7 +1,12 @@
 // Scope: work items with a damaged record: how a list shows one, and which ones
 // this Hub has told of, so that each is told of once and not at every read.
 import { sql } from "drizzle-orm/sql";
-import { first, isUnreadableRecord, type Queries } from "./connection.ts";
+import {
+  first,
+  isForLists,
+  isUnreadableRecord,
+  type Queries,
+} from "./connection.ts";
 import {
   decodeItem,
   type FacetedRow,
@@ -45,18 +50,18 @@ export function damagedWork(tell?: (found: UnreadableWork) => void) {
   };
 }
 
-/** Read records of one item. Only one that can't be decoded gives `instead`: a
- * failure of the store ends the whole read. */
+/** Read records of one item. Only a list, and only for a record that can't be
+ * decoded, gives `instead`: a failure of the store ends the whole read. */
 export function readable<T>(
-  { resume }: Pick<Queries, "resume">,
+  db: Queries,
   read: () => T,
   instead: (error: unknown) => T,
 ): T {
   try {
     return read();
   } catch (error) {
-    if (!isUnreadableRecord(error)) throw error;
-    resume?.();
+    if (!isForLists(db) || !isUnreadableRecord(error)) throw error;
+    db.passOver?.();
     return instead(error);
   }
 }

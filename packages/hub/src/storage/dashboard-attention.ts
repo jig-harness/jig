@@ -6,15 +6,22 @@ import { sql } from "drizzle-orm/sql";
 import { REPAIR_READ_BOUND_MS } from "../drives/round.ts";
 import { followupWaitDeadlinesAfter } from "./followup-waits.ts";
 import { askedRoundDeadlinesAfter } from "./one-more-round.ts";
-import { first, ifJson, type Queries, storedInteger } from "./connection.ts";
+import {
+  damagedJson,
+  first,
+  isForLists,
+  jsonIn,
+  type Queries,
+  storedInteger,
+} from "./connection.ts";
 import { controlInForce } from "./controls-in-force.ts";
 import { resultAwayDeadlinesAfter } from "./lapse.ts";
 import { waitingDispatch } from "./offers.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { managedPullRoster } from "./followup.ts";
-import { openedByIndex } from "./publication.ts";
+import { listedOpenings, unreadWrite } from "./publication.ts";
 import { storedSettlementBody } from "./pull-settlement.ts";
-import { newestTaken } from "./pull-takeover.ts";
+import { newestTaken, TAKEOVER_FAMILY } from "./pull-takeover.ts";
 import { readinessDeadlinesAfter } from "./readiness-attempt.ts";
 import { repairWaitDeadlinesAfter } from "./round-waits.ts";
 import { standingWaitDeadlinesAfter } from "./standing-waits.ts";
@@ -29,11 +36,11 @@ import { sourceItemOf, workIdOf } from "./work-id.ts";
 
 /** These are proofs of rest. Everything else, including a new stored value,
  * stays visible. Ended historical attempts and offers do not keep a row. */
-function unfinishedRecords(nowMs: number) {
+function unfinishedRecords(nowMs: number, lists: boolean) {
   return sql`
     SELECT work_id AS target FROM work_order AS o WHERE p='work' AND (
-      NOT json_valid(o.eligibility)
-      OR EXISTS (SELECT 1 FROM json_each(${ifJson(sql`o.eligibility`)})
+      ${damagedJson(lists, sql`o.eligibility`)}
+      OR EXISTS (SELECT 1 FROM json_each(${jsonIn(lists, sql`o.eligibility`)})
         WHERE key NOT IN ('pickupPosition','offerId')
           AND NOT (key IN ('baseRefusal','dispatchBaseRefusal') AND value IS ''))
       OR coalesce((SELECT a.terminal NOT IN
@@ -58,7 +65,7 @@ function unfinishedRecords(nowMs: number) {
       AND NOT (json_extract(body,'$.wish.stage') IS 'needs-person'
         AND json_extract(body,'$.send.acknowledged') IS NOT NULL)
     UNION SELECT target FROM control_request WHERE p='work' AND (
-      ${controlInForce(nowMs, true)}
+      ${controlInForce(nowMs, lists)}
       OR disposition NOT IN ('applied','superseded','rejected','expired')
       OR (action NOT IN ('hold','stop','release','retry') AND disposition IS NULL)
     )
@@ -71,7 +78,7 @@ function recordSubjects(
   nowMs: number,
 ) {
   const subjects = db.all<{ target: string }>(sql`
-    WITH targets AS (${unfinishedRecords(nowMs)})
+    WITH targets AS (${unfinishedRecords(nowMs, isForLists(db))})
     SELECT target FROM targets
     UNION SELECT o.work_id FROM targets AS t
       CROSS JOIN work_order AS o ON o.p='work' AND o.target=t.target
@@ -176,7 +183,7 @@ function restSubjects(db: Queries, repositoryIds: readonly WorkRepository[]) {
     .flatMap((ref) => workIdOf(ref) ?? []);
   if (open.length === 0) return [];
   const opened = new Map(
-    openedByIndex(db, open).map(({ workId, pullId }) => [workId, pullId]),
+    listedOpenings(db, open).map(({ workId, pullId }) => [workId, pullId]),
   );
   const newest = open.flatMap((issue) => {
     const pullId = taken.get(issue) ?? opened.get(issue);
@@ -217,10 +224,24 @@ export function dashboardUnfinishedWork(
   return { members, managedPulls };
 }
 
+/** Whether a damaged record may have changed who is in the roster. Such an
+ * answer must not be kept: a repair of the record is no decision, so nothing
+ * would say that the kept one is out of date. */
+export const rosterIsDamaged = (db: Queries): boolean =>
+  first(
+    db,
+    sql`SELECT 1 AS damaged WHERE EXISTS (SELECT 1 FROM effect WHERE p='work' AND ${unreadWrite})
+      OR EXISTS (SELECT 1 FROM work_order WHERE p='work' AND NOT json_valid(eligibility))
+      OR EXISTS (SELECT 1 FROM control_request WHERE p='work' AND NOT json_valid(arguments))
+      OR EXISTS (SELECT 1 FROM partition_head AS h CROSS JOIN event_record AS e
+        ON e.p=h.p AND e.family=${TAKEOVER_FAMILY}
+        WHERE h.p>='repo:' AND h.p<'repo;' AND NOT json_valid(e.body))`,
+  ) !== undefined;
+
 /** At these boundaries, the same committed position can have another roster.
  * Use strictly later deadlines so the first read at a deadline sees its end. */
 export function dashboardDeadline(db: Queries, nowMs: number): number {
-  const holdUntil = sql`CAST(json_extract(${ifJson(sql`arguments`)},'$.args.holdUntilAtMs') AS INTEGER)`;
+  const holdUntil = sql`CAST(json_extract(${jsonIn(isForLists(db), sql`arguments`)},'$.args.holdUntilAtMs') AS INTEGER)`;
   const wishUntil = sql`CAST(json_extract(body,'$.wish.endsAtMs') AS INTEGER)`;
   const row = first<{ at: bigint | null }>(
     db,

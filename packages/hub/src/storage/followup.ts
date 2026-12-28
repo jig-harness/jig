@@ -13,7 +13,12 @@ import {
   matchedHoldLabel,
 } from "@jig/protocol/hold-labels";
 import { sql } from "drizzle-orm/sql";
-import { first, isShown, type Queries, storedInteger } from "./connection.ts";
+import {
+  first,
+  isForLists,
+  type Queries,
+  storedInteger,
+} from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { FOLLOWUP_WAIT, followupWaitUntil } from "./followup-waits.ts";
 import { holdsWork, LAPSED } from "./lapse.ts";
@@ -570,7 +575,7 @@ export function managedProofs(
     WITH scopes AS MATERIALIZED (${scopes}),
     managed AS MATERIALIZED (
       SELECT p,forge,repo,number,MAX(opener) AS opener FROM (
-        SELECT p,forge,repo,number,effect AS opener FROM (${openingsIn(sql`SELECT * FROM scopes`, openingsFor(isShown(tx)))})
+        SELECT p,forge,repo,number,effect AS opener FROM (${openingsIn(sql`SELECT * FROM scopes`, openingsFor(isForLists(tx)))})
         UNION ALL
         SELECT s.p,s.forge,s.repo,CAST(json_extract(t.entity,'$[1]') AS TEXT),NULL
           FROM scopes AS s CROSS JOIN event_record AS t ON t.p=s.p AND t.family=${TAKEOVER}

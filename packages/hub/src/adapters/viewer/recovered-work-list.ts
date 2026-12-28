@@ -45,7 +45,7 @@ export type WorkPage = Pick<
 >;
 
 export interface RecoveredWorkListOptions {
-  readonly storage: Pick<RecoveredHubStorage, "openWorkItems" | "linkedItems"> &
+  readonly storage: Pick<RecoveredHubStorage, "openWorkItems" | "listedLinks"> &
     Partial<Pick<RecoveredHubStorage, "endedWork24h">>;
   readonly repositories: readonly BoundRepository[];
   /** The bindings a machine's day is read against: the native ones, whose
