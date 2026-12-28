@@ -2,7 +2,7 @@
 // reads Jira without a sign-in, no secret is left where it must not be, and the
 // same command, run again, ends as if it had not been stopped.
 import { expect, test } from "bun:test";
-import { readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tokenDigestOf } from "@jig/protocol/token-file";
 import {
@@ -14,7 +14,7 @@ import {
   NEW_ACCOUNT,
   withJiraMachines,
 } from "./jira-install-fixture.ts";
-import { HUB_ACCOUNT } from "./jira-sign-in-fixture.ts";
+import { HUB_ACCOUNT, LIFE_MS } from "./jira-sign-in-fixture.ts";
 
 const AT_ONCE = 6;
 
@@ -284,3 +284,95 @@ test("a disk that is full from any write on leaves no secret that off does not e
     expect(comparable(one)).toEqual(empty);
   });
 }, 240_000);
+
+const secretOf = (one: Machine) =>
+  readFileSync(join(one.folder, "client-secret"), "utf8").trim();
+
+/** The settings of an app with a secret that Atlassian does not know. */
+function mistyped(one: Machine, client: "read" | "next"): string {
+  const file = one.settings(client);
+  writeFileSync(join(one.root, `${client}-secret`), "planted-no-secret\n");
+  return file;
+}
+
+/** The sign-in renews with the secret that is here, also once its token ends. */
+async function expectRenews(one: Machine) {
+  one.jira.offsetMs += LIFE_MS;
+  expectSpawnExit(await one.run(["renew"]), 0);
+  expect(one.jira.isLive(one.token() ?? "")).toBe(true);
+}
+
+for (const killed of ["installer", "consent"] as const)
+  test(`a mistyped secret never replaces the one of a new account that is kept, after a stop of the ${killed}`, async () => {
+    await withJiraMachines(async (machine) => {
+      const asNew = { as: NEW_ACCOUNT, client: "next" } as const;
+      await killAtEachStep(
+        machine,
+        on,
+        (one) => [
+          ["change-account", one.settings("next"), HUB_ACCOUNT],
+          { ...asNew },
+        ],
+        () => undefined,
+        killed,
+        async (one) => {
+          const isKept = one.signIn().accountId === NEW_ACCOUNT;
+          const wrong = await one.run(
+            ["change-account", mistyped(one, "next"), HUB_ACCOUNT],
+            asNew,
+          );
+          expectSpawnExit(wrong, 2);
+          expect(wrong.stderr).toContain(
+            isKept ? "that one stays" : "The Hub goes on as before",
+          );
+          expect(secretOf(one)).toBe(
+            one.jira.clients[isKept ? "next" : "read"].secret,
+          );
+          await expectRenews(one);
+          const right = await one.run(
+            ["change-account", one.settings("next"), HUB_ACCOUNT],
+            asNew,
+          );
+          expectSpawnExit(right, 0);
+          expect(secretOf(one)).toBe(one.jira.clients.next.secret);
+          await expectRenews(one);
+        },
+      );
+    });
+  }, 240_000);
+
+test("the app's secret changes only for one that Atlassian takes", async () => {
+  await withJiraMachines(async (machine) => {
+    const one = machine();
+    await on(one);
+    const before = one.installed();
+    const wrong = await one.run(["on", mistyped(one, "read")]);
+    expectSpawnExit(wrong, 2);
+    expect(wrong.stderr).toContain("The app's secret stays the one before");
+    expect(one.installed()).toEqual(before);
+    await expectRenews(one);
+  });
+}, 60_000);
+
+for (const killed of ["installer", "consent"] as const)
+  test(`a change of the app's secret goes on after a stop of the ${killed} at any step`, async () => {
+    await withJiraMachines(async (machine) => {
+      await killAtEachStep(
+        machine,
+        async (one) => {
+          await on(one);
+          one.jira.clients.read.secret = `planted-${crypto.randomUUID()}`;
+        },
+        (one) => [["on", one.settings()]],
+        () => undefined,
+        killed,
+        async (one) => {
+          const again = await one.run(["on", one.settings()]);
+          expectSpawnExit(again, 0);
+          expect(secretOf(one)).toBe(one.jira.clients.read.secret);
+          expect(existsSync(join(one.folder, "new-client-secret"))).toBe(false);
+          await expectRenews(one);
+        },
+      );
+    });
+  }, 240_000);

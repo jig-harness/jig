@@ -4663,6 +4663,10 @@ nothing renews for 90 days. The reader's token is then removed, the runs send
 nothing more, and the journal says `jira-sign-in-ended` once. Run `consent-jira`
 again with the same account.
 
+**A new secret of the app** goes beside the old one as `new-client-secret`. Then
+`consent-jira --new-secret`, as the same account, puts it in the old one's place
+once Atlassian has taken it. When it is refused, the old one stays.
+
 **Another account** replaces the one of the sign-in with a command of its own.
 Put the new account's app into a new configuration, and its secret beside the old
 one as `new-client-secret`. Then

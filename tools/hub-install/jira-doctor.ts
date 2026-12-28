@@ -95,7 +95,7 @@ function filesFinding(signIn: JiraSignInConfig): Finding {
     );
   return existsSync(join(folderOf(signIn), NEW_CLIENT_SECRET))
     ? fail(
-        "A change of the account was cut short. Run tools/hub-install/jira.ts change-account again.",
+        "A change of the account or of the app's secret was cut short. Run the same command of tools/hub-install/jira.ts again.",
       )
     : finding(
         "ok",

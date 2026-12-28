@@ -180,6 +180,11 @@ ended. It refuses settings that differ from those that stand: to change them,
 run `off`, then `on`. Run `off` first as well when a file of the sign-in may have
 been stolen.
 
+A new secret of the same app goes in with `on --jira-file` too. When it differs
+from the one that is here, `on` asks for the consent again, as the same account,
+and puts the new secret in place only once Atlassian has taken it. Until then,
+and when it is refused, the one before stays.
+
 **Another account** takes over with a command of its own. Make an app of that
 account, write its client ID and secret into the settings, and name the account
 that the hub has now:
@@ -191,7 +196,9 @@ sudo "$(bun -p process.execPath)" --no-env-file tools/hub-install/jira.ts \
 
 The hub reads on as the old account until the new one is taken, and after a
 change that was refused. After a stop, run the same command again: once the new
-account's sign-in is kept, it takes no other before that change is finished. Nothing claims a Jira issue yet, so
+account's sign-in is kept, it takes no other before that change is finished, and
+it keeps the secret that the account signed in with. It succeeds only when the
+sign-in renews. Nothing claims a Jira issue yet, so
 nothing checks here that no claim is open. A sign-in of a write app is not
 changed by this.
 

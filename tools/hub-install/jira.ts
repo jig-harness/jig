@@ -274,17 +274,54 @@ function standsAlready(hub: Installed, signIn: JiraSignInConfig): boolean {
   );
 }
 
+const secretIn = (signIn: JiraSignInConfig, name: string) => {
+  const file = join(folderOf(signIn), name);
+  return existsSync(file) ? readFileSync(file, "utf8").trim() : undefined;
+};
+
+/** Put the app's secret in place. One that differs from the secret of a sign-in
+ * that stands waits beside it until Atlassian has taken it: true then. */
+function placeSecret({ signIn, secret }: Settings): boolean {
+  const waiting = join(folderOf(signIn), NEW_CLIENT_SECRET);
+  if (secret === undefined) {
+    if (existsSync(waiting))
+      throw new HubInstallError(
+        "A change of the app's secret was cut short. Run on again with --jira-file",
+      );
+    return false;
+  }
+  const isNew =
+    existsSync(signInFile(signIn)) &&
+    secretIn(signIn, CLIENT_SECRET) !== secret.trim();
+  if (!isNew) rmSync(waiting, { force: true });
+  writeWhole(
+    isNew ? waiting : join(folderOf(signIn), CLIENT_SECRET),
+    secret,
+    asRoot(0o600),
+  );
+  return isNew;
+}
+
 async function signInOnce(
   hub: Installed,
   { signIn, source }: Settings,
   person: string | undefined,
+  hasNewSecret: boolean,
 ): Promise<void> {
-  if (!standsAlready(hub, signIn)) {
-    const consent = ["consent-jira", hub.signInConfig, ...atHub(hub, person)];
-    if ((await hub.converse(hubCommand(hub, consent))) !== 0)
+  if (hasNewSecret || !standsAlready(hub, signIn)) {
+    const consent = [
+      "consent-jira",
+      hub.signInConfig,
+      ...(hasNewSecret ? ["--new-secret"] : []),
+      ...atHub(hub, person),
+    ];
+    if ((await hub.converse(hubCommand(hub, consent))) !== 0) {
+      if (hasNewSecret)
+        rmSync(join(folderOf(signIn), NEW_CLIENT_SECRET), { force: true });
       throw new HubInstallError(
-        "No account was taken, for the reason above. Run this again",
+        `No account was taken, for the reason above. ${hasNewSecret ? "The app's secret stays the one before. " : ""}Run this again`,
       );
+    }
   }
   const site = recordedStatus(signIn)?.site;
   if (site !== source.site)
@@ -323,15 +360,14 @@ export async function turnOn(
     const settings =
       file === undefined ? settingsHere(hub) : readJiraFile(hub, file);
     requireSame(hub, settings);
-    const { signIn, source, secret } = settings;
+    const { signIn, source } = settings;
     // Before the secret: `off` finds the folder by these settings alone.
     writeConfigFile(hub.signInConfig, { jira: signIn });
     prepareFolder(signIn);
-    if (secret !== undefined)
-      writeWhole(join(folderOf(signIn), CLIENT_SECRET), secret, asRoot(0o600));
+    const hasNewSecret = placeSecret(settings);
     writeRenewal(hub);
     systemctl(hub, "daemon-reload");
-    await signInOnce(hub, settings, person);
+    await signInOnce(hub, settings, person, hasNewSecret);
     systemctl(hub, "enable", "--now", RENEWAL_TIMER);
     const document = hubDocument(hub);
     const sources = { ...sourcesOf(document), jira: source };
@@ -458,6 +494,62 @@ function isKept(signIn: JiraSignInConfig, from: string): boolean {
   );
 }
 
+/** Refuse settings that differ in more than the app, and any change but the one
+ * that was begun: its secret is here. */
+function requireThisChange(
+  hub: Installed,
+  { signIn, source }: Settings,
+  file: string,
+  from: string,
+): void {
+  const here = settingsHere(hub);
+  const other = { ...signIn, clientId: here.signIn.clientId };
+  if (
+    !isDeepStrictEqual(here.signIn, other) ||
+    !isDeepStrictEqual(here.source, source)
+  )
+    throw new HubInstallError(
+      `${file} may differ from what is set up here in the clientId and its secret alone`,
+    );
+  assertFixed(folderOf(signIn));
+  const held = readSignIn(signIn, { anyClient: true });
+  const before = held?.earlierAccounts?.at(-1);
+  if (
+    before !== undefined &&
+    held?.clientId !== here.signIn.clientId &&
+    !isKept(signIn, from)
+  )
+    throw new HubInstallError(
+      `The change from ${before} to the app ${held?.clientId} is not finished, and no renewal comes through before it is. Run it again with that app's settings and --from ${before}`,
+    );
+}
+
+/** Ask for the new account's consent, or finish with the one that is kept. The
+ * secret that a kept sign-in came with stays, whatever the settings name. */
+async function takeAccount(
+  hub: Installed,
+  { signIn, secret = "" }: Settings,
+  from: string,
+  person: string | undefined,
+): Promise<void> {
+  const newSecret = join(folderOf(signIn), NEW_CLIENT_SECRET);
+  if (!isKept(signIn, from)) writeWhole(newSecret, secret, asRoot(0o600));
+  else if (!existsSync(newSecret)) return;
+  const change = ["change-jira-account", hub.nextConfig, "--from", from];
+  const code = await hub.converse(
+    hubCommand(hub, [...change, ...atHub(hub, person)]),
+  );
+  if (code === 0) return;
+  if (isKept(signIn, from))
+    throw new HubInstallError(
+      "The new account is taken, and the change is not finished. Run this again",
+    );
+  for (const left of [newSecret, hub.nextConfig]) rmSync(left, { force: true });
+  throw new HubInstallError(
+    "The account was not changed, for the reason above. The Hub goes on as before",
+  );
+}
+
 /** Give the sign-in to another account. The Hub goes on reading as the old one
  * until the new one's sign-in is kept, and after a change that was refused. */
 export async function changeAccount(
@@ -468,55 +560,21 @@ export async function changeAccount(
 ): Promise<void> {
   const hub = installedHub(options);
   await lockedFile(hub.lockFile, async () => {
-    const here = settingsHere(hub);
-    const { signIn, source, secret = "" } = readJiraFile(hub, file);
-    const other = { ...signIn, clientId: here.signIn.clientId };
-    if (
-      !isDeepStrictEqual(here.signIn, other) ||
-      !isDeepStrictEqual(here.source, source)
-    )
-      throw new HubInstallError(
-        `${file} may differ from what is set up here in the clientId and its secret alone`,
-      );
-    const newSecret = join(folderOf(signIn), NEW_CLIENT_SECRET);
-    assertFixed(folderOf(signIn));
-    // After a stop only the change that was begun goes on: its secret is here.
-    const held = readSignIn(signIn, { anyClient: true });
-    const before = held?.earlierAccounts?.at(-1);
-    if (
-      before !== undefined &&
-      held?.clientId !== here.signIn.clientId &&
-      !isKept(signIn, from)
-    )
-      throw new HubInstallError(
-        `The change from ${before} to the app ${held?.clientId} is not finished, and no renewal comes through before it is. Run it again with that app's settings and --from ${before}`,
-      );
-    writeWhole(newSecret, secret, asRoot(0o600));
+    const settings = readJiraFile(hub, file);
+    const { signIn, secret } = settings;
+    requireThisChange(hub, settings, file, from);
     writeConfigFile(hub.nextConfig, { jira: signIn });
-    const change = ["change-jira-account", hub.nextConfig, "--from", from];
-    const code = await hub.converse(
-      hubCommand(hub, [...change, ...atHub(hub, person)]),
-    );
-    if (code !== 0) {
-      if (isKept(signIn, from))
-        throw new HubInstallError(
-          "The new account is taken, and the change is not finished. Run this again",
-        );
-      for (const left of [newSecret, hub.nextConfig])
-        rmSync(left, { force: true });
-      throw new HubInstallError(
-        "The account was not changed, for the reason above. The Hub goes on as before",
-      );
-    }
+    await takeAccount(hub, settings, from, person);
     renameSync(hub.nextConfig, hub.signInConfig);
     syncDirectory(dirname(hub.signInConfig));
     // A stop may have kept the new sign-in and left the old account's token.
-    const renewed = hub.runner(
-      hubCommand(hub, ["renew-tokens", hub.signInConfig]),
-    );
-    if (renewed.exitCode !== 0)
+    if (!standsAlready(hub, signIn))
       throw new HubInstallError(
-        "The new account is taken, and its token could not be renewed now. The renewal tries again every minute, and doctor.ts says how the sign-in stands",
+        `The new account is taken, and its sign-in does not renew: ${String(recordedStatus(signIn)?.reason)}. doctor.ts says what to do`,
+      );
+    if (secretIn(signIn, CLIENT_SECRET) !== secret?.trim())
+      throw new HubInstallError(
+        `The new account was taken already, with another secret than the one that ${file} names, and that one stays. To change the app's secret, run on with --jira-file`,
       );
   });
 }

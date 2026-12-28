@@ -1,6 +1,8 @@
 // Scope: `consent-jira <configuration> [--account <account ID>] [--hub <the
 // Hub's configuration> --person <your name at the front>]`, which an operator
-// runs on the machine that keeps the sign-in. It prints Atlassian's address,
+// runs on the machine that keeps the sign-in. With `--new-secret` it signs in
+// with the app's secret in `new-client-secret`, which takes the other one's
+// place once Atlassian has taken it. It prints Atlassian's address,
 // takes the address the browser was sent back to, from the Hub or pasted,
 // checks what the new token reaches, and only then replaces the sign-in.
 // `change-jira-account <new configuration> --from <account ID>` does the same
@@ -184,20 +186,24 @@ function expectedAccount(
   return account;
 }
 
+/** The secret that Atlassian has just taken goes over the one before. */
+function promoteSecret(config: JiraSignInConfig): void {
+  const folder = folderOf(config);
+  renameSync(join(folder, NEW_CLIENT_SECRET), join(folder, CLIENT_SECRET));
+  syncDirectory(folder);
+}
+
 /** The new app's secret takes its place after the new sign-in is on disk. A stop
  * in between leaves both, and the same command then only does this. */
 function finishChange(config: JiraSignInConfig, from: string): boolean {
-  const folder = folderOf(config);
-  const secret = join(folder, NEW_CLIENT_SECRET);
   const held = readSignIn(config, { anyClient: true });
   if (
     held?.clientId !== config.clientId ||
     held.earlierAccounts?.at(-1) !== from ||
-    !existsSync(secret)
+    !existsSync(join(folderOf(config), NEW_CLIENT_SECRET))
   )
     return false;
-  renameSync(secret, join(folder, CLIENT_SECRET));
-  syncDirectory(folder);
+  promoteSecret(config);
   return true;
 }
 
@@ -261,6 +267,7 @@ async function consent(
   named: string | undefined,
   atHub: AtHub | undefined,
   from: string | undefined,
+  hasNewSecret: boolean,
 ): Promise<void> {
   assertFixed(folderOf(config));
   const isChange = from !== undefined;
@@ -270,7 +277,7 @@ async function consent(
   }
   const secret = readClientSecret(
     config,
-    isChange ? NEW_CLIENT_SECRET : CLIENT_SECRET,
+    isChange || hasNewSecret ? NEW_CLIENT_SECRET : CLIENT_SECRET,
   );
   expectedAccount(config, named, from);
   using lines = typedLines();
@@ -293,6 +300,7 @@ async function consent(
   const held = keep(config, { ...who, earlierAccounts, consentedAt }, tokens);
   recordStanding(config, held, { state: "signed-in" });
   if (isChange) finishChange(config, from);
+  else if (hasNewSecret) promoteSecret(config);
   console.log("Signed in. The renewal timer keeps it from now on.");
 }
 
@@ -304,21 +312,23 @@ function readArguments(args: readonly string[], changes: boolean) {
       from: { type: "string" },
       hub: { type: "string" },
       person: { type: "string" },
+      "new-secret": { type: "boolean", default: false },
     },
     allowPositionals: true,
   });
   const [file, ...more] = positionals;
-  const { account, from, hub, person } = values;
+  const { account, from, hub, person, "new-secret": hasNewSecret } = values;
   if (
     file === undefined ||
     more.length > 0 ||
     (from !== undefined) !== changes ||
+    (hasNewSecret && changes) ||
     (hub === undefined) !== (person === undefined)
   )
     throw new Refusal(
       "invalid-configuration",
       undefined,
-      `expected ${changes ? "change-jira-account <new configuration> --from <account ID>" : "consent-jira <configuration>"} [--account <account ID>] [--hub <the Hub's configuration> --person <your name at the front>]`,
+      `expected ${changes ? "change-jira-account <new configuration> --from <account ID>" : "consent-jira <configuration> [--new-secret]"} [--account <account ID>] [--hub <the Hub's configuration> --person <your name at the front>]`,
     );
   const value: unknown = JSON.parse(readFileSync(file, "utf8"));
   exact(value, ["jira"]);
@@ -327,6 +337,7 @@ function readArguments(args: readonly string[], changes: boolean) {
   return {
     account,
     from,
+    hasNewSecret,
     atHub:
       hub !== undefined && person !== undefined ? { hub, person } : undefined,
     config: jiraConfig(value.jira),
@@ -345,8 +356,8 @@ async function run(args: readonly string[], changes: boolean): Promise<void> {
     return;
   }
   try {
-    const { config, account, from, atHub } = given;
-    await consent(config, account, atHub, from);
+    const { config, account, from, atHub, hasNewSecret } = given;
+    await consent(config, account, atHub, from, hasNewSecret);
   } catch (error) {
     const reason =
       error instanceof ConsentEnded

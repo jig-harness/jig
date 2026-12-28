@@ -678,7 +678,7 @@ test("doctor names each fault and what to do, and never a secret", async () => {
       says(
         (one) =>
           writeFileSync(join(one.folder, "new-client-secret"), "x".repeat(20)),
-        "A change of the account was cut short",
+        "A change of the account or of the app's secret was cut short",
       ),
     ]);
   });
