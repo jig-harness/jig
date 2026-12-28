@@ -166,7 +166,15 @@ export function landings(
     "--",
     ...folders,
   ]);
-  if (!out) return landed;
+  if (out) recordLandings(out, wanted, landed);
+  return landed;
+}
+
+function recordLandings(
+  out: string,
+  wanted: Set<string>,
+  landed: Map<string, string | null>,
+): void {
   for (const record of out.replace(/^\0|\0$/g, "").split("\0\0")) {
     const [commit, first, ...rest] = record.split("\0");
     if (!commit || first === undefined) continue;
@@ -177,7 +185,6 @@ export function landings(
     }
     if (wanted.size === 0) break;
   }
-  return landed;
 }
 
 /** Each commit on the branch's first-parent line, by its position from the root. */
