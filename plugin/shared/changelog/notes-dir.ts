@@ -121,9 +121,11 @@ const isPlain = (path: string) =>
  * which commit timestamps are not: two merges can share a second, and a
  * commit's date can be anything its author set.
  *
- * One git process answers for every plain path (`A-Z a-z 0-9 . _ - /`), since
- * a repository can hold hundreds of notes. Any other path asks git alone so
- * encoding, quoting, globbing and macOS Unicode rules stay exact.
+ * One git process answers for every plain path (`A-Z a-z 0-9 . _ - /`) it
+ * finds, since a repository can hold hundreds of notes. Every other path, and
+ * any plain path missing from that output or left unanswered when it fails,
+ * asks git alone so encoding, quoting, globbing, former folders and output
+ * limits stay exact.
  */
 export function landings(
   root: string,
@@ -167,6 +169,7 @@ export function landings(
     ...folders,
   ]);
   if (out) recordLandings(out, wanted, landed);
+  for (const missing of wanted) landed.set(missing, landingOf(missing));
   return landed;
 }
 

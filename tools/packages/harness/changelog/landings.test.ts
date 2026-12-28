@@ -169,16 +169,28 @@ function gitSubcommand(argv: string[]): string | undefined {
 describe.skipIf(
   skipsOnWindows("git-bash", "the git-counting shim is a POSIX shell script"),
 )("the git processes", () => {
-  function gitCallsOf(args: string[], precompose = false) {
+  function gitCallsOf(
+    args: string[],
+    options: { precompose?: boolean; failBulk?: "exit" | "signal" } = {},
+  ) {
     const bin = temporary("git-shim-");
     const callsFile = join(bin, "calls");
     const realGit = unshimmedGit();
-    const runGit = precompose
+    const bulkFail =
+      options.failBulk === "exit"
+        ? "exit 128"
+        : options.failBulk === "signal"
+          ? "kill -TERM $$"
+          : "";
+    const onBulk = bulkFail
+      ? `bulk=0\nfor a in "$@"; do [ "$a" = "--name-only" ] && bulk=$((bulk + 1)); [ "$a" = "--diff-filter=A" ] && bulk=$((bulk + 1)); done\n[ "$bulk" -eq 2 ] && ${bulkFail}\n`
+      : "";
+    const runGit = options.precompose
       ? `exec '${process.execPath}' -e 'process.exit(Bun.spawnSync([${JSON.stringify(realGit)}, ...process.argv.slice(1).map((a) => a.normalize("NFC"))], { stdio: ["inherit", "inherit", "inherit"] }).exitCode);' -- "$@"`
       : `exec '${realGit}' "$@"`;
     writeFileSync(
       join(bin, "git"),
-      `#!/bin/sh\nprintf 'CALL\\0' >> '${callsFile}'\nfor a in "$@"; do printf 'A%s\\0' "$a" >> '${callsFile}'; done\n${runGit}\n`,
+      `#!/bin/sh\nprintf 'CALL\\0' >> '${callsFile}'\nfor a in "$@"; do printf 'A%s\\0' "$a" >> '${callsFile}'; done\n${onBulk}${runGit}\n`,
     );
     chmodSync(join(bin, "git"), 0o755);
     const result = Bun.spawnSync([process.execPath, ...args], {
@@ -208,7 +220,10 @@ describe.skipIf(
     git(root, "remote", "add", "origin", "https://github.com/o/r.git");
     return root;
   };
-  const runRelease = (root: string, precompose = false) =>
+  const runRelease = (
+    root: string,
+    options: { precompose?: boolean; failBulk?: "exit" | "signal" } = {},
+  ) =>
     gitCallsOf(
       [
         repoFile("packages/harness/src/skills/changelog/release.ts"),
@@ -217,7 +232,7 @@ describe.skipIf(
         "--date",
         "2026-02-03",
       ],
-      precompose,
+      options,
     );
 
   type OddCase = {
@@ -307,7 +322,7 @@ describe.skipIf(
         commitAll(root, "plain two (#11)");
       }
       row.afterPlain?.(root);
-      const { calls } = runRelease(root, row.precompose);
+      const { calls } = runRelease(root, { precompose: row.precompose });
       const written = readFileSync(join(root, "CHANGELOG.md"), "utf8");
       expect(written).toContain(credit("Odd note.", 41));
       if (row.notesDir)
@@ -369,5 +384,95 @@ describe.skipIf(
     };
     expect(releaseLogs(2)).toBe(5);
     expect(releaseLogs(5)).toBe(11);
+  });
+
+  test("falls back per path for a plain note whose path once named a folder", () => {
+    const root = creditedRepo();
+    write(root, "changes/alpha.md", noteWith("Alpha note."));
+    commitAll(root, "alpha (#10)");
+    write(root, "changes/beta.md/odd\nname.md", noteWith("Historical odd."));
+    commitAll(root, "folder (#50)");
+    rmSync(join(root, "changes/beta.md"), { recursive: true });
+    commitAll(root, "drop folder");
+    write(root, "changes/beta.md", noteWith("Beta note."));
+
+    const { calls } = runRelease(root);
+    const written = readFileSync(join(root, "CHANGELOG.md"), "utf8");
+    expect(written).toContain(credit("Alpha note.", 10));
+    expect(written).toContain(credit("Beta note.", 50));
+
+    const lookups = logCalls(calls).filter((a) =>
+      a.includes("--diff-filter=A"),
+    );
+    const perPath = lookups.filter(
+      (a) => a.includes("-1") && !a.includes("--name-only"),
+    );
+    const bulk = lookups.filter((a) => a.includes("--name-only"));
+    expect(bulk).toHaveLength(1);
+    expect(perPath.map((a) => a.at(-1))).toEqual(["changes/beta.md"]);
+  });
+
+  test.each(["exit", "signal"] as const)(
+    "falls back per path for every plain note when the batched git log fails (%s)",
+    (failBulk) => {
+      const root = creditedRepo();
+      write(root, "changes/first.md", noteWith("First note."));
+      commitAll(root, "first (#70)");
+      write(root, "changes/second.md", noteWith("Second note."));
+      commitAll(root, "second (#71)");
+
+      const { calls } = runRelease(root, { failBulk });
+      const written = readFileSync(join(root, "CHANGELOG.md"), "utf8");
+      expect(written).toContain(credit("First note.", 70));
+      expect(written).toContain(credit("Second note.", 71));
+
+      const lookups = logCalls(calls).filter((a) =>
+        a.includes("--diff-filter=A"),
+      );
+      const perPath = lookups.filter(
+        (a) => a.includes("-1") && !a.includes("--name-only"),
+      );
+      const bulk = lookups.filter((a) => a.includes("--name-only"));
+      expect(bulk).toHaveLength(1);
+      expect(perPath.map((a) => a.at(-1)).sort()).toEqual([
+        "changes/first.md",
+        "changes/second.md",
+      ]);
+    },
+  );
+
+  test("adds only one per-path git log for an uncommitted note among many", () => {
+    const root = repository({
+      "CHANGELOG.md": KEEP_CHANGELOG,
+      "package.json": `{"version": "1.2.0"}\n`,
+      ".config/jig.yaml": jigYaml("  file: CHANGELOG.md"),
+      ...Object.fromEntries(notesOf(12).map((name) => [name, NOTE])),
+    });
+    git(root, "switch", "-q", "-c", "topic");
+    write(root, "README.md", "branch change\n");
+    commitAll(root, "branch change");
+    const checkArgs = [
+      repoFile("packages/harness/src/skills/changelog/check.ts"),
+      "--root",
+      root,
+      "--base",
+      "main",
+    ];
+    const committedOnly = gitCallsOf(checkArgs);
+    expect(logCalls(committedOnly.calls)).toHaveLength(1);
+
+    write(root, "changes/uncommitted.md", NOTE);
+    const withUncommitted = gitCallsOf(checkArgs);
+    expect(withUncommitted.out).toContain("change notes: OK");
+    expect(withUncommitted.out).not.toContain("skipped");
+    const logs = logCalls(withUncommitted.calls);
+    expect(logs).toHaveLength(2);
+    expect(logs.filter((a) => a.includes("--name-only"))).toHaveLength(1);
+    expect(
+      logs
+        .filter((a) => a.includes("-1") && !a.includes("--name-only"))
+        .map((a) => a.at(-1)),
+    ).toEqual(["changes/uncommitted.md"]);
+    expect(logs.length - logCalls(committedOnly.calls).length).toBe(1);
   });
 });
