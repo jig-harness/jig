@@ -90,7 +90,7 @@ export const ROUND_PRESSES = {
 /** Refusal words when asking for one more round on this card. */
 export const ROUND_RETRY_REFUSALS: Readonly<Record<string, string>> = {
   "work-stopped":
-    "A hold or stop blocks another round. In Work, use Release a hold or stop, or release a related or wider control at its source (or ask whoever runs the hub). If a label holds the issue, remove it in the tracker, or ask the repository administrator to fix an invalid hold-label policy. Only a person can release a stop. Then choose Evaluate again or ask for one more round from Inbox.",
+    "A hold or stop blocks another round. In Work, use Release a hold or stop, or release a related or wider control at its source (or ask whoever runs Jig). If a label holds the issue, remove it in the tracker, or ask the repository administrator to fix an invalid hold-label policy. Only a person can release a stop. Then choose Evaluate again or ask for one more round from Inbox.",
   "budget-exhausted":
     "Jig gives no further round now: one is open or running already, or the pull request has moved on. Look at it again in Work.",
 };
