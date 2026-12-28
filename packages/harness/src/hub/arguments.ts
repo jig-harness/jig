@@ -7,6 +7,10 @@ import {
   writeRequest,
 } from "@jig/protocol/bindings/cli";
 import type { ErrorEnvelope } from "@jig/protocol/contract";
+import type {
+  ExportCollection,
+  ExportStartRequest,
+} from "@jig/protocol/hub-export";
 
 export const HUB_USAGE = `Usage: jig hub <command> [options]
 
@@ -28,11 +32,17 @@ export const HUB_USAGE = `Usage: jig hub <command> [options]
   token list | token revoke <tokenId> --key <key>
   teams list | teams history
   teams create | teams replace | teams remove --payload '<object>'
+  export [--collections work,attempts,results,usage,health,settings,teams]
   api
   call <operation> [--payload '<object>']
 
 api prints the Hub's description of every call that a token can make, as OpenAPI 3.1. Each
 operationId in it is an <operation> for call.
+
+export writes JSON Lines: a header that names what is left out, one row a line, and a closing
+line with "complete":true. Without the closing line the copy is incomplete, and the command
+fails. It also fails with "complete":false if a damaged record was left out, which a line
+names. It needs a token made with hub.export by name, and holds only what that token may read.
 
 A hold or stop blocks new work. A stop also ends an agent that is already running, within
 about a minute. A hold lets it finish, and nothing is published until the hold is released.
@@ -57,6 +67,7 @@ const options = {
   payload: { type: "string" },
   repo: { type: "string" },
   views: { type: "string" },
+  collections: { type: "string" },
   limit: { type: "string" },
   "page-cursor": { type: "string" },
   cursor: { type: "string" },
@@ -170,6 +181,7 @@ export type Invocation =
   | { kind: "help" }
   | { kind: "invalid"; error: ErrorEnvelope }
   | { kind: "watch"; options: WatchOptions }
+  | { kind: "export"; collections?: readonly ExportCollection[] | undefined }
   | { kind: "call"; route: Route; request: unknown };
 
 const NUMBER_FLAGS = new Set([
@@ -218,7 +230,7 @@ export function requestProblem(
 
 function fieldValue(flag: string, value: string): unknown {
   if (NUMBER_FLAGS.has(flag)) return /^\d+$/.test(value) ? Number(value) : null;
-  if (flag === "views") return value.split(",");
+  if (flag === "views" || flag === "collections") return value.split(",");
   return value;
 }
 
@@ -257,6 +269,30 @@ function parseWatch(
   });
   const error = requestProblem("viewer.snapshot", snapshot);
   return error ? { kind: "invalid", error } : { kind: "watch", options: watch };
+}
+
+function parseExport(
+  flags: Record<string, unknown>,
+  words: string[],
+): Invocation {
+  const { collections: listed, ...others } = flags;
+  if (
+    words.length ||
+    Object.keys(others).some((flag) => flag !== "jsonl" && flag !== "json")
+  )
+    return invalid("Use jig hub export with optional --collections.");
+  const payload =
+    typeof listed === "string"
+      ? { collections: fieldValue("collections", listed) }
+      : {};
+  const request = cliRequest("export.start", payload);
+  const error = requestProblem("export.start", request);
+  return error
+    ? { kind: "invalid", error }
+    : {
+        kind: "export",
+        collections: (request as ExportStartRequest).payload.collections,
+      };
 }
 
 function checkedCall(route: Route, payload: Payload): Invocation {
@@ -362,7 +398,7 @@ export function parseHubArgs(argv: readonly string[]): Invocation {
     return invalid(
       "Provide each option once and choose a single output format.",
     );
-  return words[0] === "watch"
-    ? parseWatch(flags, words.slice(1))
-    : parseCall(words, flags);
+  if (words[0] === "watch") return parseWatch(flags, words.slice(1));
+  if (words[0] === "export") return parseExport(flags, words.slice(1));
+  return parseCall(words, flags);
 }

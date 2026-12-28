@@ -38,6 +38,33 @@ the [teams](../hub/README.md#teams) of the Hub, for a token that names
 `teams.configure`. The [steps](../../docs/runbooks/teams-with-an-agent.md) show each
 of them with its answer.
 
+`jig hub export` copies what the Hub has and your token may read: work, attempts,
+results, usage, health, settings and teams, or those that you name with
+`--collections`. The token has to be made for it, with
+[`hub.export`](../hub/README.md#an-export).
+
+```sh
+jig hub export --collections work,usage > hub.jsonl
+```
+
+It writes [JSON Lines](../../GLOSSARY.md). The first line has `"kind":"export"`
+and names what is left out, then comes a line for each row, and the last one has
+`"kind":"end"` and `"complete":true`. A copy without that last line is
+incomplete, and the command has failed. Run it again then: it does not go on
+from where it ended.
+
+If the Hub cannot read a damaged record, the copy goes on without it. A line with
+`"kind":"left-out"` names the work item, and the attempt if only one is damaged.
+The last line then has `"complete":false` with the number in `leftOut`, and the
+command fails. Running it again does not help: the
+[Hub's log](../hub/README.md#an-export) names the same record for its
+administrator. If the item itself or its newest attempt is damaged, the Hub
+answers with an error, as it does for the Work page, and the copy ends there.
+
+Titles and labels are copied as people wrote them. If you turn the copy into a
+spreadsheet, import those columns as text: a cell that begins with `=` would run
+as a formula.
+
 `jig hub --help` lists the commands and flags. Use `--payload` with a
 JSON object for typed list filters, sorting or other advanced arguments.
 `--json` emits one compact, versioned result. `--jsonl` emits the same

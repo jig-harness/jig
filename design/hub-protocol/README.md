@@ -390,7 +390,8 @@ can be added post-cutover without breaking clients:
 
 1. **Closed read-versus-mutate viewer `capabilities[]`.** `viewer.hello`
    (`OP-VIEW-01`) returns a closed list of granted capability tokens
-   (`work.read`, `health.read`, `fleet.read`, `work.operate`, `fleet.admin`, `work.merge`).
+   (`work.read`, `health.read`, `fleet.read`, `work.operate`, `fleet.admin`, `work.merge`,
+   `hub.export`, `teams.configure`).
    Only a human with a recorded forge login may hold `work.merge`, and the
    Hub exposes it to their dashboard session.
    Operator mutation endpoints (`OP-VIEW-09`–`OP-VIEW-12`) enforce
@@ -418,7 +419,7 @@ can be added post-cutover without breaking clients:
 
 ### The API for agents
 
-`api.describe` and the calls about teams are built. The export is planned. [Two people on one repository](../hub-two-people.md#the-api-for-agents)
+`api.describe`, the calls about teams and the export are built. [Two people on one repository](../hub-two-people.md#the-api-for-agents)
 says what it is for, which rules are defaults and which scenarios prove it. This
 section says how it goes over the wire.
 
@@ -430,7 +431,7 @@ and the [common rules](#common-schema-and-wire-rules).
 | Call | Route | Capability | Idempotency |
 | --- | --- | --- | --- |
 | `api.describe` | `POST /feed/api` | Any valid token | `read-idempotent` |
-| `export.start` | `POST /feed/export/start` | `hub.export`, and what [each collection](../hub-two-people.md#the-export) asks for | `keyed-replay` |
+| `export.start` | `POST /feed/export/start` | `hub.export`, and what [each collection](../hub-two-people.md#the-export) asks for | `read-idempotent` |
 | `export.page` | `POST /feed/export/page` | The same | `read-idempotent` |
 | `teams.list` | `POST /feed/teams/list` | `fleet.read` or `health.read` | `read-idempotent` |
 | `teams.history` | `POST /feed/teams/history` | `teams.configure` | `read-idempotent` |
@@ -452,16 +453,18 @@ and the [common rules](#common-schema-and-wire-rules).
   [`token-calls.ts`](../../packages/protocol/src/token-calls.ts), and a call that is
   not decided there is refused to every token. That version
   uses the JSON Schema draft that the contract already uses.
-- **`export.start`** takes the collections and returns the header: schema
-  version, time, instance, the classes left out, a cursor for `viewer.changes`
-  and the first page cursor. It writes one history record.
-  **`export.page`** returns a `PagedCollection<T>` with at most 200 rows and 1 MiB,
-  within 5 seconds. Rows are ordered by their stable ID, and the cursor is bound as
-  [rule 6](#common-schema-and-wire-rules) says. A cursor ends one hour after
-  `export.start`. It pins no revision set: that is `OP-EXT-14`.
-- **The lane for exports** has two slots for the Hub and one for a viewer, apart
-  from the other viewer slots. A full lane answers `hub-busy` or `rate-limited`
-  with `retryMs`.
+- **`export.start`** takes the collections and returns the header: the export's
+  ID, the time, the grant, the classes left out and the first page cursor. It
+  writes one history record, and a repeated start is another export. A viewer has
+  12 starts an hour.
+  **`export.page`** returns at most 200 rows and 1 MiB, within 15 seconds, and no
+  count of what is left. Rows are ordered by their stable ID, and the cursor is
+  bound as [rule 6](#common-schema-and-wire-rules) says, and to its token. A
+  cursor ends one hour after `export.start`. It pins no revision set: that is
+  `OP-EXT-14`.
+- **The turns for exports** are two for the Hub and one for a viewer. Whoever
+  finds none is answered `hub-busy` or `rate-limited`, with `retryMs`. The read of
+  a page gives way to any other reader, and is then answered `hub-busy`.
 - **A team** is `{ teamId, groups[], hostIds[], teamRevision }`, and its `teamId` is
   its name: at most 200 teams, and 20 group values and 200 hosts in each. The team writes take a body
   of up to 64 KiB, because 200 of the longest host IDs do not fit the 16 KiB of

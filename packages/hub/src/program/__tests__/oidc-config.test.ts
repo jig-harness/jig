@@ -56,9 +56,10 @@ const mapped = (change: object) => ({
 test.each([
   ["work.merge", mapped({ capabilities: ["work.read", "work.merge"] })],
   ["fleet.admin", mapped({ capabilities: ["fleet.admin"] })],
+  ["hub.export is given per person", mapped({ capabilities: ["hub.export"] })],
   [
-    "teams.configure",
-    mapped({ capabilities: ["fleet.read", "teams.configure"] }),
+    "teams.configure is given per person",
+    mapped({ capabilities: ["teams.configure"] }),
   ],
   ["capabilities", mapped({ capabilities: ["work.write"] })],
   ["capabilities", mapped({ capabilities: [] })],

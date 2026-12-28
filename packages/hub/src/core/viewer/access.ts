@@ -3,6 +3,7 @@
 // Two parts never add up to a pair that neither gives, so whatever serves a
 // viewer asks here and never combines the lists of an access itself.
 import type { ViewerCapability } from "@jig/protocol/contract";
+import type { ExportCollection } from "@jig/protocol/hub-export";
 import { uniqueSorted } from "./sorted.ts";
 import type { AccessPart, ViewerAccess } from "./ports.ts";
 
@@ -153,6 +154,40 @@ function machinesOf<A extends HeldAccess>(
     return readsFleet(access) && shows(access) ? access : undefined;
   const parts = access.parts.filter((part) => readsFleet(part) && shows(part));
   return parts.length ? { ...access, ...joined(parts), parts } : undefined;
+}
+
+/** The access as far as the viewer may export this collection with it, or
+ * undefined for nothing of it. Decided here for every step of an export.
+ * A repository needs both the right to export it and the right to read it. A
+ * token can outlive the grant that named its repositories. The machines of a
+ * part come only if that part exports, or gives such a repository. Settings and
+ * teams are the whole Hub's, so one part has to give all their rights. */
+export function exportAccess<A extends HeldAccess>(
+  access: A,
+  collection: ExportCollection,
+): A | undefined {
+  if (collection === "settings" || collection === "teams")
+    return (access.parts ?? [access]).some(
+      (part) =>
+        holds(part, "hub.export") &&
+        holds(part, "teams.configure") &&
+        wholeFleetAccess(part),
+    )
+      ? access
+      : undefined;
+  const given = repositoriesWith(access, "hub.export");
+  const parts = access.parts?.flatMap((part) => {
+    const repositories = part.repositories.filter((one) => given.includes(one));
+    return repositories.length || holds(part, "hub.export")
+      ? [{ ...part, repositories }]
+      : [];
+  });
+  const cut = parts ? { ...access, ...joined(parts), parts } : access;
+  const mayRead =
+    collection === "health"
+      ? holds(cut, "health.read")
+      : holds(cut, "work.read") && repositoriesWith(cut, "work.read").length;
+  return holds(cut, "hub.export") && mayRead ? cut : undefined;
 }
 
 /** Whether every pair and host of `current` was already in `previous`. */

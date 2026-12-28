@@ -25,6 +25,7 @@ const COMMANDS = [
   "rename-host",
   "revoke",
   "viewers",
+  "exports",
   "allow",
   "token",
   "team",
@@ -155,6 +156,7 @@ const messages: Record<
     }),
   },
   viewers: { takes: 0, message: () => ({ command: "viewers" }) },
+  exports: { takes: 0, message: () => ({ command: "exports" }) },
   allow: {
     takes: 1,
     message: (values, [viewer]) => ({

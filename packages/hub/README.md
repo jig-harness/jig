@@ -3264,11 +3264,40 @@ revoke it: it can live for up to 24 hours, though nobody was shown its secret.
 `POST /feed/api` describes every call that a token can make, as OpenAPI 3.1,
 and answers any valid token. `jig hub api` prints it.
 
+#### An export
+
+A token made with `--capability hub.export` can copy what its viewer may read,
+with [`jig hub export`](../harness/README.md). Neither the viewer's grant nor a
+token gets that right unless you name it. `settings` and `teams` also need
+`teams.configure` and `fleet.read`, on a token of a viewer with the whole fleet:
+
+```sh
+token hub.json front:carol@example.com --class human-cli \
+  --capability work.read --capability fleet.read --capability hub.export
+```
+
+[What an export holds and leaves out](../../design/hub-two-people.md#the-export)
+is decided field by field. A repository is in it only while its viewer may both
+read and export it, also with a token from before the grant was cut. Every start
+stays in the Hub's history. The Hub needs no new schema for this.
+
+If an earlier attempt of an item is damaged, the export goes on. The copy names
+it as left out, and the log has `hub.export-left-out` with the work item and the
+attempt. Damage of an item itself or of its newest attempt still ends the export
+with an error, as it does the Work page.
+
+**Before you go back to an earlier release,** take `hub.export` and
+`teams.configure` out of every grant with `allow`, and revoke the tokens that have
+them, while this release still runs. That release does not know the two rights: a
+person who still has one gets an error at every sign-in, and everybody else can
+work. It leaves the history of exports where it is.
+
 | On the server | What it does |
 | --- | --- |
 | `viewers hub.json` | Lists the viewers, their grants and their live tokens, each with what was stored with it. A `fleet.admin` in an earlier token still shows there and no longer counts. |
 | `allow hub.json <viewer> --scope <file>` | Grants exactly this scope for `--days` (90) in place of the prior one. For a [person of the company's provider](#people-of-the-companys-identity-provider), without `--scope` it only lifts a revocation and clears the person's own scope. |
 | `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. `--capability` and `--repository` [narrow it](#a-token-for-an-agent). |
+| `exports hub.json` | Lists the newest 200 exports: who began each, when, with which token and of which collections. |
 | `revoke hub.json viewer <viewer>` | Ends the grant with every session and token under it. |
 | `revoke hub.json token <token ID>` | Ends one token and every token it replaced. |
 

@@ -10,6 +10,7 @@ import {
   storedInteger,
 } from "./connection.ts";
 import { storedBody } from "./enrollment-records.ts";
+import { exportOperations } from "./exports.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
   hasTerms,
@@ -70,12 +71,15 @@ function issuerNames(db: Queries, nowMs: number): readonly IssuerName[] {
   });
 }
 
-/** What the directory does with viewers, and who made their names. */
+/** What the directory does with viewers and their exports, and who made their
+ * names. */
 export const namedViewerOperations = (
   mutate: RecoveryMutation,
   read: Queries,
   now: () => number,
 ) =>
-  Object.assign(viewerOperations(mutate, read, now), {
-    issuerNames: () => readQuery(() => issuerNames(read, now())),
-  });
+  Object.assign(
+    viewerOperations(mutate, read, now),
+    exportOperations(mutate, read, now),
+    { issuerNames: () => readQuery(() => issuerNames(read, now())) },
+  );

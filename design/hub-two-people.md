@@ -334,32 +334,45 @@ and a closing line. Without the closing line, the copy is incomplete.
 | Collection | One row is | Who gets it, beside `hub.export` |
 | --- | --- | --- |
 | `work` | A work item: the fields the export lists, from those that `work.show` states. Never its threads or the text of its reviews | `work.read` on the repository |
-| `attempts` | One attempt: stage, times, machine, runner, state | The same |
-| `results` | How an attempt ended, its receipt and what was published | The same |
-| `usage` | The use of an attempt: tokens, model, time and confirmed cost | The same |
+| `attempts` | One attempt whose agent started, and whether it is open. Its stage, times, machine and model are for whoever sees that machine, and the name of its runner only for whoever sees every machine | The same |
+| `results` | How an attempt ended, the pull request it opened and the commit of a merge | The same, and sight of the machine it ran on |
+| `usage` | The use of an attempt: tokens and confirmed cost. The provider and the model are for whoever sees the machine | The same |
 | `health` | The Hub's health as the caller's own page shows it | `health.read` |
-| `settings` | One setting of the Hub: its name, its value and where it came from | `teams.configure` or `fleet.admin`, with the whole fleet |
-| `teams` | A team, its machines and its revision | As `teams.list` [below](#setting-up-teams) |
+| `settings` | One setting of the Hub: its name, its value and whether the file or a default gives it | `teams.configure`, with the whole fleet |
+| `teams` | A team, its groups, its machines and its revision | As `settings` |
 
+- **Two rights for the same repository.** A repository is in an export only if the
+  person may both read and export it. Their own grant and a group's never add up:
+  a machine comes only with a grant that exports, or that gives such a
+  repository, and settings and teams need all their rights in one grant.
 - **Nothing beyond the page.** A row says no more than the person's own page
-  does. The account that ran an attempt, for example, is for viewers of the
-  whole fleet.
+  does. The account that ran an attempt is in no export.
 - **Only listed fields.** Each collection names the fields it may hold. A field
-  that the Hub stores later stays out until somebody adds it to that list.
+  that the Hub stores later stays out until somebody adds it to that list
+  ([`hub-export.ts`](../packages/protocol/src/hub-export.ts)).
+- **The work of the page.** Work is in an export as long as it is on the page:
+  while it is open, and for 14 days after it ended.
 - **Left out, and named in the header:** secrets and the settings that hold
   one (their names appear, their values do not), tokens, sessions and sign-ins,
-  prompts, diffs, comment and conversation text, and paths on a machine. What
-  the caller may not see is not mentioned.
+  prompts, diffs, comment and conversation text, receipts and paths on a
+  machine. A setting shows its value only if it is on a list of harmless ones.
+  What the caller may not see is not mentioned.
+- **Damage is named.** An earlier attempt that cannot be read is left out, and the
+  copy says which. Its last line has the number, and says that the copy is not
+  complete. Damage of an item itself or of its newest attempt ends the export with
+  an error, as it does the Work page.
 - **Not one moment.** Each page is one short read, and nothing stays open in the
-  database between two pages. A row is right for the revision it carries. The
-  header holds a cursor for the live changes, taken before the first page. A
-  reader who follows it afterwards has the work as it is now. The live changes
-  don't carry attempts, results, usage, settings or teams: export those again.
+  database between two pages. A row is right for the revision it carries. A
+  reader who also wants what changed meanwhile takes a snapshot before the export
+  and follows its cursor afterwards. The live changes don't carry attempts,
+  results, usage, settings or teams: export those again.
 - **Bounds.** At most 200 rows and 1 MiB a page. One export page at a time for a
   viewer and two for the whole Hub. A further one is told when to try again.
+  One viewer starts at most 12 exports an hour, and each ends within an hour.
+  A page that is being read stops for any other reader, and is asked for again.
   Renewals, claims, webhooks and the pages of people never wait for an export.
 - **A trace.** The history says who began an export, with which token and which
-  collections.
+  collections. `jig-hub exports` lists it on the server.
 
 A comparison over a fixed set of measurements is a different thing
 ([#3589](https://github.com/jig-harness/jig/issues/3589)), and so is a [backup](../packages/hub/README.md#back-up-and-restore):
@@ -411,12 +424,12 @@ adds a person by name.
 | # | Scenario | Expected | State | Built by |
 | --- | --- | --- | --- | --- |
 | E1 | Bob's agent lists and shows work with a token of his. | It gets what Bob gets, and nothing of `acme/site`. | Holds (`hub-viewer-disclosure.test.ts`). | — |
-| E2 | Bob makes a token for an agent and does not say that it may export. Bob himself may. | The agent's export is refused. | Open. | [#5124](https://github.com/jig-harness/jig/issues/5124) |
+| E2 | Bob makes a token for an agent and does not say that it may export. Bob himself may. | The agent's export is refused. | Holds (`hub-export.test.ts`). | — |
 | E3 | Another program reads the Hub's description of its calls. | Every call a token can make is in it, and no other. | Holds (`hub-agent-token.test.ts`). | — |
-| E4 | Bob's agent exports everything. | Rows of `acme/app` only. No total or refusal tells of `acme/site`. The header names what is left out. | Open. | [#5124](https://github.com/jig-harness/jig/issues/5124) |
-| E5 | Carol exports the settings. | The client secret's setting is named, without its value. | Open. | [#5124](https://github.com/jig-harness/jig/issues/5124) |
-| E6 | Carol takes `acme/app` from Bob between two pages. | The next page is refused. The copy has no closing line. | Open. | [#5124](https://github.com/jig-harness/jig/issues/5124) |
-| E7 | Ten agents export while both machines work. | Two pages at a time are read. No claim, renewal or webhook waits longer than its limit. | Open. | [#5124](https://github.com/jig-harness/jig/issues/5124) |
+| E4 | Bob's agent exports everything. | Rows of `acme/app` only. No total or refusal tells of `acme/site`. The header names what is left out. | Holds (`hub-export.test.ts`). | — |
+| E5 | Carol exports the settings. | The client secret's setting is named, without its value. | Holds (`hub-export.test.ts`). | — |
+| E6 | Carol takes `acme/app` from Bob between two pages. | The next page is refused. The copy has no closing line. | Holds (`hub-export.test.ts`). | — |
+| E7 | Ten agents export while both machines work. | Two pages at a time are read. No claim, renewal or webhook waits longer than its limit. | Holds (`hub-export.test.ts`). | — |
 | E8 | Carol's agent tries a team with North for Alice's group, and then writes it. | The trial names North as gained and changes nothing. After the write Alice sees North, and the history names Carol and the token. | Holds (`hub-teams-api.test.ts`). | — |
 | E9 | Two agents of Carol's replace the same revision. | One succeeds. The other is refused as stale. | Holds (`hub-teams-api.test.ts`). | — |
 | E10 | Bob's agent sends a team write, or asks for a team that is not his. | The write is refused. The team is answered like one that does not exist. | Holds (`hub-teams-api.test.ts`). | — |
@@ -571,7 +584,6 @@ addition to choice 7.
 | The Hub signs people in through the provider, but the front passes neither the sign-in nor its session on | People come in as the private network names them | [#5037](https://github.com/jig-harness/jig/issues/5037) |
 | Tracker and GitHub accounts are typed by the administrator, without proof, and two people may be given the same one | My work can be wrong, and a merge can be asked for under a login that is not the person's. Reading and dispatch cannot widen | [#3585](https://github.com/jig-harness/jig/issues/3585) |
 | The sources state who a pull request is assigned to, but no route runs work for its assignee | All work runs on shared accounts | [#3811](https://github.com/jig-harness/jig/issues/3811) for the first seat, [#5105](https://github.com/jig-harness/jig/issues/5105) for several people |
-| No export, and no token scope for it | An agent reads one call at a time | [#5124](https://github.com/jig-harness/jig/issues/5124) |
 | No default working set for a team | A person who has chosen nothing sees every repository they may read | [#3849](https://github.com/jig-harness/jig/issues/3849) |
 | A Hub whose administrator names no payer lets the host go on to the next eligible runner, by weight or in list order | The operator must list only runners whose bills may stand in for each other | [#3849](https://github.com/jig-harness/jig/issues/3849) |
 | No consent of a person, no end of it and no withdrawal | No personal account may be used | [#5105](https://github.com/jig-harness/jig/issues/5105) |

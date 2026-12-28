@@ -22,6 +22,7 @@ import { readConnectors } from "./connectors-config.ts";
 import { clientSecret, readOidc } from "./oidc-config.ts";
 import { readSecretFile } from "./secret-file.ts";
 import { loadOptionalVapidKey, type VapidKeyPair } from "../push/vapid.ts";
+import { settingRows } from "./setting-rows.ts";
 import type { RolloutTrust } from "../storage/rollout-files.ts";
 import {
   configuredSubjects,
@@ -357,6 +358,8 @@ function readBase(value: unknown) {
     rollout,
     oidc,
     connectors,
+    /** What an export of the settings may tell. */
+    settings: settingRows(value as Readonly<Record<string, unknown>>),
     server: {
       instanceId,
       authMode,

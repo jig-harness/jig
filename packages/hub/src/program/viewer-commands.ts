@@ -21,6 +21,7 @@ const CAPABILITIES: readonly string[] = [
   "work.operate",
   "fleet.admin",
   "work.merge",
+  "hub.export",
   "teams.configure",
 ] satisfies ViewerCapability[];
 const TOKEN_CLASSES = ["human-cli", "human-mcp", "service-read"] as const;
@@ -152,6 +153,7 @@ export const viewerCommands: Readonly<
   Record<string, (operations: Administration, input: Input) => unknown>
 > = {
   viewers: (operations) => operations.viewers(),
+  exports: (operations) => operations.exports(),
   "sign-in": (operations) => operations.signIn(),
   allow: (operations, input) =>
     operations.allowViewer({

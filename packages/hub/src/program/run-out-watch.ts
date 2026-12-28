@@ -24,14 +24,14 @@ const PASS_MS = 600_000;
 /** Readings are kept and compared by time, so a pass waits until the clock has
  * moved evenly for a while, as the first one does. */
 const TIME_TRUST = { acceptedSkewMs: 5_000, settleMs: 60_000 };
-const DEFAULT_HOURS = { diskHours: 24, accountHours: 6 };
+export const DEFAULT_RUN_OUT_HOURS = { diskHours: 24, accountHours: 6 };
 const MOST_HOURS = 168;
 
 /** How many hours before the earliest time the Hub warns. */
 export function readRunOutLeads(value: unknown = {}): RunOutLeads {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new ConfigurationError("Invalid runOutWarning");
-  const hours: Record<string, unknown> = { ...DEFAULT_HOURS, ...value };
+  const hours: Record<string, unknown> = { ...DEFAULT_RUN_OUT_HOURS, ...value };
   const { diskHours, accountHours, ...unknown } = hours;
   const lead = (written: unknown) => {
     if (

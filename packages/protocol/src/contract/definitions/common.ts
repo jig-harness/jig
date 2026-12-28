@@ -546,6 +546,7 @@ export const common: ContractDocument = {
         "work.operate",
         "fleet.admin",
         "work.merge",
+        "hub.export",
         "teams.configure",
       ],
       { type: "string" },
