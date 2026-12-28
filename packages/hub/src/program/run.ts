@@ -20,6 +20,7 @@ import {
   serveOnceAnswered,
 } from "./installed.ts";
 import { readConfig, type Config } from "./config.ts";
+import { configFile, startupConfig } from "./config-argument.ts";
 import { connectConnectors } from "./connectors.ts";
 import {
   nativeViewerRepositories,
@@ -49,6 +50,7 @@ import { logUnknownWrites, startUnknownWrites } from "./unknown-writes.ts";
 import { unknownWrites } from "../effects/unknown-writes.ts";
 import { writeActions } from "../viewer/write-actions.ts";
 import { startInboxUpkeep } from "./inbox-upkeep.ts";
+import { jiraConsents } from "./jira-callback.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
 import { RUN_OUT_LOG_EVENTS, startRunOutWatch } from "./run-out-watch.ts";
 import { startPickups } from "./pickups.ts";
@@ -386,6 +388,7 @@ async function serve(
   } = intake ?? {};
   const trackers = adoptionTrackers(issueSource);
   const rollout = rolloutOptions(config, hubDigest);
+  const consents = jiraConsents(server.dashboardOrigin);
   let pushDelivery: PushDeliveryHandle | undefined;
   const getPushDelivery = () => pushDelivery;
   const provider = await startup.step("startup.sign-in", () =>
@@ -553,7 +556,11 @@ async function serve(
           ...hostOffers.handlers,
           ...connectors.handlers,
         },
-        feed: { ...identity.handlers.feed, ...viewReads },
+        feed: {
+          ...identity.handlers.feed,
+          ...viewReads,
+          ...consents.handlers,
+        },
         auth: { ...identity.handlers.auth, ...viewReads },
         ...(intake ? { webhooks: intake.handlers } : {}),
       },
@@ -604,6 +611,8 @@ async function serve(
           modelPerformance: authority.modelPerformance,
           reviewerHealth: () => reviewerHealth(),
           releases,
+          jiraConsents: consents,
+          jiraStanding: intake?.jiraStanding,
           bindings: intake?.bindings,
           rollout: createRolloutCommands(authority, rollout, hubDigest),
           hasJira: issueSource?.jira !== undefined,
@@ -837,27 +846,6 @@ async function serve(
   shutdown.step("serving");
   const ended = await stop.requested;
   if (ended) throw ended;
-}
-
-function configFile(args: string[]): string {
-  const [file] = args;
-  if (!file || args.length !== 1) throw new Refusal("invalid-configuration");
-  return file;
-}
-
-function startupConfig(
-  args: string[],
-): { ok: true; config: Config } | { ok: false; error: unknown } {
-  try {
-    return {
-      ok: true,
-      config: checked("invalid-configuration", () =>
-        readConfig(configFile(args), "start"),
-      ),
-    };
-  } catch (error) {
-    return { ok: false, error };
-  }
 }
 
 export async function run(command: "start" | "provision", args: string[]) {
