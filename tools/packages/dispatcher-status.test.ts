@@ -189,6 +189,46 @@ test("an unchanged branch push does not send a status between heartbeats", async
   }
 });
 
+const CLAUDE = {
+  name: "claude",
+  kind: "claude",
+  model: "claude-sonnet-5-5",
+  procedure: "pickup",
+  minutes: 30,
+  slots: 1,
+} as const;
+
+test("a seat leaves the host's limit to others once the Hub has the result of an ended agent", () => {
+  const seats = openSeats(
+    { runners: [CLAUDE], limit: 1 },
+    () => true,
+    () => undefined,
+  );
+  const one = seats.take();
+  // Nothing but the end of the agent makes room for another one.
+  one?.proposed();
+  expect(seats.take()).toBeUndefined();
+  one?.agentEnded();
+  expect(seats.take()).toBeUndefined();
+  one?.proposed();
+  one?.proposed();
+  const two = seats.take();
+  expect(two?.runner().name).toBe("claude");
+  // The Hub still hears of both attempts.
+  expect(seats.counts()).toMatchObject({
+    availableSlots: 0,
+    activeAttempts: 2,
+  });
+  one?.leave();
+  one?.leave();
+  expect(seats.take()).toBeUndefined();
+  two?.leave();
+  expect(seats.counts()).toMatchObject({
+    availableSlots: 1,
+    activeAttempts: 0,
+  });
+});
+
 test("saved results of an earlier process leave the host's limit once the Hub has them", async () => {
   using scratch = enrollmentScratch();
   let nowMs = 1_766_340_000_000;
@@ -198,16 +238,7 @@ test("saved results of an earlier process leave the host's limit once the Hub ha
         scratch.directory,
         "host",
         writeLimitsHarness(scratch.directory, "saved-results", "exit 2"),
-        [
-          {
-            name: "claude",
-            kind: "claude",
-            model: "claude-sonnet-5-5",
-            procedure: "pickup",
-            minutes: 30,
-            slots: 1,
-          },
-        ],
+        [CLAUDE],
       ),
       limit: 1,
     },

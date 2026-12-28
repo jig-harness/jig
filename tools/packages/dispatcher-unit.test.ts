@@ -418,33 +418,6 @@ describe("the host's slots", () => {
     expect(seats.open()).toBe("");
   });
 
-  test("leave the limit to others once the Hub has the result of an ended agent", () => {
-    const seats = openSeats({ runners: [first], limit: 1 }, always, ignore);
-    const one = seats.take();
-    // Nothing but the end of the agent makes room for another one.
-    one?.proposed();
-    expect(seats.take()).toBeUndefined();
-    one?.agentEnded();
-    expect(seats.take()).toBeUndefined();
-    one?.proposed();
-    one?.proposed();
-    const two = seats.take();
-    expect(two?.runner().name).toBe("a");
-    // The Hub still hears of both attempts.
-    expect(seats.counts()).toMatchObject({
-      availableSlots: 0,
-      activeAttempts: 2,
-    });
-    one?.leave();
-    one?.leave();
-    expect(seats.take()).toBeUndefined();
-    two?.leave();
-    expect(seats.counts()).toMatchObject({
-      availableSlots: 1,
-      activeAttempts: 0,
-    });
-  });
-
   test("pass over a runner that cannot work, and keep to the one an issue names", () => {
     const passed = new Set<Runner>();
     const seats = openSeats(

@@ -6,6 +6,7 @@
   after the dispatcher started again. With `limit` 1, one held result stopped
   the host. The place is now free as soon as the agent has ended and the Hub has
   its result. The result is published once when the hold ends, and `limit` still
-  bounds the agents that run. **Consumer action:** none. Waiting results still
-  count toward the slots approved at a host's enrollment, so a host enrolled
-  with no more slots than `limit` should join again with more.
+  bounds the agents that run. **Consumer action:** advised at machine.
+  Waiting results still count toward the slots approved at a host's enrollment.
+  If a host is enrolled with no more slots than its `limit`, join it again with
+  more, so that it gets new work while results wait.
