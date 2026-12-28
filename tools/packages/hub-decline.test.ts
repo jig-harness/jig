@@ -672,7 +672,7 @@ test("a declined dispatch whose issue stays open is offered again", async () => 
   ).toMatchObject({
     ok: true,
     value: {
-      row: { reason: expect.not.stringContaining("only when a person") },
+      row: { reason: expect.not.stringContaining("Choose Dispatch") },
     },
   });
   // The first offer was stored while its key named the source instance.

@@ -459,7 +459,8 @@ export function notForPickupText({ reasons }: WaitingItem): string | undefined {
 }
 
 /** What to keep of an issue that is not offered now. An offer or an attempt
- * has its own row, so only the evaluator's mark on its own offer is kept. */
+ * has its own row, so only the evaluator's mark on its own offer is kept. An
+ * empty record would say that the issue is not up for pickup. */
 export function keptPickup(
   issue: PickupIssue,
   item: WaitingItem,
@@ -486,7 +487,7 @@ export function keptPickup(
   return {
     ...kept,
     record: waitsFor(item, "active-lease")
-      ? waited
+      ? { ...waited, ...(record.offerId ? { offerId: record.offerId } : {}) }
       : {
           ...waited,
           waiting: { status, reasons, nextDeadlineMs },

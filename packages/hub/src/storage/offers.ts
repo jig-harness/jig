@@ -79,7 +79,8 @@ export interface PickupRecord {
   readonly wait?: OverlapWait;
   readonly baseRefusal?: string;
   readonly dispatchBaseRefusal?: string;
-  /** The open offer, if the evaluator made it and not a person's command. */
+  /** The open offer, if the evaluator made it and not a person's command. It
+   * stays while the attempt that claimed it runs. */
   readonly offerId?: string;
   /** Work could be offered except that no serving host could take it. */
   readonly waitingForHost?: true;

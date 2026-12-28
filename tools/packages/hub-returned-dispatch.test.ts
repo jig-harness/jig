@@ -3,6 +3,7 @@
 // other work keep it back, and the Inbox names it once no try is left.
 import { expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
+import { keptPickup } from "../../packages/hub/src/program/pickup-input.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import { LAPSE_GRACE_MS } from "../../packages/hub/src/storage/lapse.ts";
 import { WORK_LEASE_MS } from "../../packages/hub/src/storage/lease.ts";
@@ -196,8 +197,7 @@ test("a returned try that asks a question goes on once a person answered", async
   ]);
 }, 20_000);
 
-const BY_HAND =
-  "It starts only when a person dispatches it or sets the pickup label.";
+const BY_HAND = "Jig does not start it by itself. Choose Dispatch to start it.";
 
 /** The Hub makes no offer, and Work says what would start the issue. */
 async function expectByHand(on: Pickups, remaining = 1) {
@@ -270,3 +270,40 @@ test.each(["hold", "stop", "closed", "label"] as const)(
     expect(await on.workReason(12)).not.toContain(BY_HAND);
   },
 );
+
+test.each(["label", "dispatch", "label and dispatch"] as const)(
+  "an issue whose try just came back goes on by its %s, and Work asks for nothing",
+  async (by) => {
+    await using on = await openPickups();
+    await on.change(12, by === "dispatch" ? UNMARKED : {});
+    if (by !== "label") await on.dispatch();
+    await on.evaluate();
+    await start(on, 1);
+    await on.evaluate();
+    await end(on, 1, "tracker-rate-limited");
+    // The next evaluation has not come yet.
+    expect(await on.workReason(12)).not.toContain(BY_HAND);
+    await on.evaluate();
+    expect(await on.offered()).toEqual([workId(12)]);
+  },
+);
+
+test("a listed issue whose attempt runs keeps a record, also without an overlap", async () => {
+  await using on = await openPickups();
+  await on.change(12);
+  await on.evaluate();
+  await start(on, 1);
+  const { record } = keptPickup(
+    on.stored(12),
+    {
+      workId: workId(12),
+      repo: REPO,
+      status: "active",
+      reasons: [{ code: "active-lease", attempt: 1, releaseAtMs: 1 }],
+      nextDeadlineMs: null,
+    },
+    undefined,
+  );
+  // An empty record would say that the issue is not up for pickup.
+  expect(record).not.toEqual({});
+});

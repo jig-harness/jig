@@ -83,7 +83,7 @@ test("an attempt released before its agent started says so and why, apart from o
   const history = "History coverage: unknown.";
   storeWork(hub, (db) => {
     db.run(
-      "INSERT INTO work_order VALUES ('work',?,'refs/heads/main',41,1,NULL,1,'{}')",
+      "INSERT INTO work_order VALUES ('work',?,'refs/heads/main',41,1,NULL,1,'{\"offerId\":\"offer-1\"}')",
       [ISSUE],
     );
     db.run(

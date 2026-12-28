@@ -35,6 +35,7 @@ import { readPosition } from "./recovery-position.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { sourceIneligibleUntil } from "./repo-hold-labels.ts";
 import {
+  dispatchReturned,
   ownClaimStands,
   returnedDispatch,
   returnedIssues,
@@ -298,21 +299,22 @@ function evaluationOf(
 /** What Work knows of idle work without an open offer. */
 export interface Unoffered {
   readonly lastDecline?: DeclineReason;
-  /** The Hub starts this issue only for a dispatch or a pickup label. */
+  /** The Hub would not offer this issue as it stands. */
   readonly startsByHand?: true;
 }
 
 /** Whether nothing but a person starts this issue. An evaluation leaves no
  * record of one that is not up for pickup. A dispatch that waits for its next
- * offer has none either, and an issue behind a pull request that was taken over
- * would not start by its label. */
+ * offer, or whose try just came back, has none either. One behind a pull request
+ * that was taken over waits for that. */
 function startsByHand(db: Queries, workId: string): boolean {
   const unlisted = first(
     db,
     sql`SELECT 1 FROM work_order AS w WHERE w.p='work' AND w.work_id=${workId}
       AND w.work_id LIKE 'issue:%' AND w.eligibility='{}' AND w.remaining>=1
       AND NOT EXISTS (SELECT 1 FROM offer AS o WHERE o.p=w.p AND o.work_id=w.work_id
-        AND ((${waitingDispatch}) OR (${askedDispatch})))`,
+        AND ((${waitingDispatch}) OR (${askedDispatch})))
+      AND NOT ${dispatchReturned(sql`w.work_id`)}`,
   );
   return unlisted !== undefined && !coveredByTakeover(db, workId);
 }

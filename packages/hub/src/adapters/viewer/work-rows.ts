@@ -134,7 +134,7 @@ function byHandText(work: WorkItem): string[] {
     work.holdLabel ||
     work.holdPolicyInvalid;
   return startsByHand && work.open && !told
-    ? ["It starts only when a person dispatches it or sets the pickup label."]
+    ? ["Jig does not start it by itself. Choose Dispatch to start it."]
     : [];
 }
 

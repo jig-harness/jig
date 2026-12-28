@@ -1114,10 +1114,12 @@ issue has to be unassigned and in the queue or backlog before the Hub
 offers it again, unless it still shows what the claim of that dispatch wrote, as
 after a host went away.
 
-An open issue that has a try left, but neither the pickup label nor a dispatch
-that goes on, gets no offer. That is so after its label was taken off, or after
-the offer of its dispatch ran out and no host had declined it. Work then says that
-it starts only when a person dispatches it or sets the pickup label.
+An issue can lose its place among the pickups with a try left: its pickup label
+was taken off, or the offer of its dispatch ran out and no host had declined it.
+It then gets no offer. While it is open and nothing else holds it, such as a hold,
+a stop or a retry somebody asked for, Work says that Jig does not start it by
+itself. Dispatch starts it, and so does the pickup label where one is configured.
+Work does not say this of an issue that was never up for pickup.
 
 After an explicit release, an unsettled launch still holds its targets until
 the host settles it.
