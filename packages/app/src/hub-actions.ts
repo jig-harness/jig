@@ -40,6 +40,8 @@ interface Settles {
   readonly inboxId: string;
   /** The hold a refused item stands for: a release lifts this one alone. */
   readonly holdId?: string;
+  /** What releasing a merged pull request's hold lets Jig do next. */
+  readonly releaseEffect?: "publish-result" | "start-followup";
   /** What a request for one more round names, while one could start. */
   readonly oneMore?: string;
 }
@@ -130,7 +132,11 @@ const noAttemptsLeft = ({ reason = "" }: ViewerRowUpdate): boolean =>
   /\bNo attempts remain\./.test(reason);
 
 /** What a release leads to once no hold or stop is left. */
-function afterRelease(row: ViewerRowUpdate): string {
+function afterRelease(row: ViewerRowUpdate, settles?: Settles): string {
+  if (settles?.releaseEffect === "publish-result")
+    return "If none is left, its machine can publish the finished follow-up result.";
+  if (settles?.releaseEffect === "start-followup")
+    return "If none is left, Jig may let a machine begin the follow-up.";
   const { state, prNumber, reason = "" } = row;
   if (noAttemptsLeft(row))
     return "No attempts remain, so this starts no new attempt. Ask for a retry afterwards if you want one.";
@@ -155,9 +161,10 @@ const openText = ({ verb, hold }: Choice, several: boolean): string =>
 function askText(
   { verb, hold, attempt }: Choice,
   row: ViewerRowUpdate,
+  settles?: Settles,
 ): string {
   if (hold)
-    return `Release ${hold.name}? Any other hold or stop stays. ${afterRelease(row)}`;
+    return `Release ${hold.name}? Any other hold or stop stays. ${afterRelease(row, settles)}`;
   return verb === "stop"
     ? `Stop attempt ${attempt}? ${quick.stop.ask}`
     : quick[verb].ask;
@@ -722,7 +729,7 @@ export class HubActions {
     const press = (verb: Verb) =>
       this.#roundPress(verb) ?? (verb === "retry" ? retry : undefined);
     const question = (choice: Choice): string =>
-      press(choice.verb)?.ask ?? (row ? askText(choice, row) : "");
+      press(choice.verb)?.ask ?? (row ? askText(choice, row, settles) : "");
     // A question about a hold or a commit that is gone is not asked about
     // another.
     this.#asking = choices.find((one) => same(one, this.#asking));
