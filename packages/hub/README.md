@@ -5882,6 +5882,7 @@ can show it a little late.
 | A single fact | 28 days from the end of its UTC day |
 | A daily total | 400 days |
 | A monthly total | 24 months |
+| What was in force at a claim, and what its runs used | Nothing removes it by age yet |
 
 A fact goes only after the totals of its day are stored. Some stay longer,
 because they are still needed: the current report of an item, the checks on the
@@ -6012,6 +6013,28 @@ platform as `other`. The host is served as before. This holds for what claims
 name; during a rolling upgrade the Hub also stores each host's newest report as
 it was sent.
 
+Each attempt also keeps one row of what its reports said of their runs, because
+the reports go after 28 days. It is written in the decision that stores the
+report: the end, outcome, stage and billing, how long the run took, its model
+calls and its tokens by model. Input, output, cache reads, cache writes and
+reasoning stay apart. Reasoning is a part of the output. The part of the cache
+writes that is kept for longer is one sum for the report, as the host states it.
+The model that was chosen, the purpose of the run and its start are not copied:
+its launch and its offer hold them under the same attempt.
+
+- What nobody stated is left out or null, never zero. A sum too large to be
+  stored is not known, and the row says why.
+- The first statement of a run stands. Another one only marks it, also when
+  upkeep takes the reports up later. After a start, upkeep takes up stored
+  reports that no row holds, such as those of a time under an older release.
+- A host chooses the names of its models and stages. A model keeps its name if
+  Jig's own catalog of models has it, and a stage if it is an order of the
+  harness. All others stand
+  together as `other`. The name that a host gives a run is not kept, only a
+  number inside the attempt.
+- No state of the row refuses a report. One that can't be read is begun again
+  and says so. A database that can't write still refuses the report whole.
+
 No fault in these facts refuses a claim. Facts that can't be written are left
 out. If the newest word of a host's process on its packages can't be kept, its
 later claims name no packages, not the older ones. If the database refuses even
@@ -6028,6 +6051,13 @@ that can't be read or that nothing gives a repository. An earlier claim whose
 item moves into the purged repository after the purge goes at the next start of
 the Hub at the latest. So does a field that a newer release added, once that
 release starts.
+
+It removes the reports of runs that ended, or that the Hub heard of, until the
+purge, by the same repositories. A row about two repositories goes with a purge
+of either one. A repository that nobody could name when the run was reported is
+found only if the Hub knows it by the time of the purge. A row that can't be read
+goes with any purge, and so do the reports of one that nothing gives a
+repository. A report from before the purge that arrives later leaves nothing.
 
 A purge does not reach these copies:
 
