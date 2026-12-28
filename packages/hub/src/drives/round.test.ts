@@ -342,6 +342,90 @@ const cases: [string, Partial<RoundFacts>, object][] = [
     { kind: "wait", reason: "checks" },
   ],
   [
+    "findings of a finished reviewer do not wait for the checks",
+    {
+      readiness: reviewed([check("pending"), reviewer("passed")], { points }),
+    },
+    {
+      kind: "round",
+      round: { task: "review.respond", headSha: head, points, checks: [] },
+    },
+  ],
+  [
+    "nor for a required check that has not started",
+    { readiness: reviewed([reviewer("passed")], { points }) },
+    { kind: "round", round: { task: "review.respond", checks: [] } },
+  ],
+  [
+    "and take along the check that failed already",
+    {
+      readiness: reviewed(
+        [
+          check("failed"),
+          check("pending", { id: "14", name: "types" }),
+          reviewer("failed"),
+        ],
+        { points },
+      ),
+    },
+    {
+      kind: "round",
+      round: { task: "review.respond", points, checks: gatesRun },
+    },
+  ],
+  [
+    "findings wait while the reviewer is still at work",
+    {
+      readiness: reviewed([check("pending"), reviewer("pending")], { points }),
+    },
+    { kind: "wait", reason: "reviewer" },
+  ],
+  [
+    "a red check alone waits for the other checks",
+    {
+      readiness: reviewed([
+        check("failed"),
+        check("pending", { id: "14", name: "types" }),
+        reviewer("passed"),
+      ]),
+    },
+    { kind: "wait", reason: "checks" },
+  ],
+  [
+    "answered findings leave a wait for the checks",
+    {
+      readiness: reviewed([check("pending"), reviewer("passed")], { points }),
+      answered: new Map([["thread-1", 2]]),
+    },
+    { kind: "wait", reason: "checks" },
+  ],
+  [
+    "a reviewer that skipped the head starts nothing early",
+    {
+      readiness: reviewed(
+        [check("pending"), { ...reviewer("passed"), reviewSkipped: true }],
+        { points },
+      ),
+    },
+    { kind: "wait", reason: "checks" },
+  ],
+  [
+    "nor does one whose summary is not of this head, on a draft too",
+    {
+      isDraft: true,
+      readiness: reviewed([check("pending"), reviewer("passed")], {
+        points,
+        reviewedHead: false,
+      }),
+    },
+    { kind: "wait", reason: "checks" },
+  ],
+  [
+    "nor does one that has not looked at the draft",
+    { readiness: reviewed([check("pending")], { points }) },
+    { kind: "wait", reason: "checks" },
+  ],
+  [
     "a red check waits for the reviewer",
     { readiness: reviewed([check("failed"), reviewer("pending")]) },
     { kind: "wait", reason: "reviewer" },

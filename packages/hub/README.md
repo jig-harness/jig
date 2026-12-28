@@ -2567,6 +2567,14 @@ Hub offers a round for comments and checks as soon as both are true:
 - Every required check and the reviewer of that head have finished, so that one
   round answers both.
 
+A review doesn't wait for the checks. Once the reviewer that the repository's
+settings name has finished with the head, its open comments get their round
+while required checks still run. The round takes along the checks that have
+failed by the time a host claims it. A check that fails later gets its own
+round, unless a push of this one has replaced the head. Failed checks without
+open comments wait until all have finished. In a repository that names no
+reviewer comments wait too, since a person may still be writing the next one.
+
 When a managed pull request waits an hour for checks, its reviewer or evidence
 about the head commit, Work shows what has timed out and Inbox asks a person
 once. Jig keeps reading the pull request while it waits. A new head or a

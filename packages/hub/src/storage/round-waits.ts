@@ -126,11 +126,14 @@ function reasonOfRead(
   if (read.kind === "wait") return read.reason;
   if (read.kind === "conflict")
     return read.comparedBaseSha ? "older-conflict" : undefined;
-  if (!workId || !awaitsReviewWitness(readiness, isDraft)) return undefined;
+  const isReviewed = read.kind === "reviewed";
+  if (!isReviewed && (!workId || !awaitsReviewWitness(readiness, isDraft)))
+    return undefined;
   const { points, failed } = outstandingRoundWork(
     read,
     answeredPoints(db, workId),
   );
+  if (isReviewed) return points.length ? undefined : "checks";
   return points.length + failed.length ? undefined : "reviewer";
 }
 
