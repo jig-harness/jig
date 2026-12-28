@@ -293,15 +293,15 @@ from independent contributors, including ones that disagree.
 
 As of 2026-12-28 the directory does not use it. A reviewed index in a
 repository needs no atproto accounts, host servers, record schemas or
-indexing service, and nobody has asked for a directory yet. Its
-[standardization](https://atproto.com/blog/atproto-roadmap-2027) has only
-a first draft proposed for adoption.
+indexing service. Its [standardization](https://atproto.com/blog/atproto-roadmap-2027)
+has only a first draft proposed for adoption.
 
-**When to revisit:** when outside contributors publish evaluations and the
-reviewed index becomes the bottleneck. Publishing there would stay
-optional: the curator still decides what is listed, and the plugin never
-needs it at runtime. Private evidence stays out: repository contents are
-public, and withdrawal cannot recall copies others hold.
+Under [the plan](plan.md#later), public discovery depends on demonstrated
+demand, a curator and separate approval. Revisiting atproto would be its
+own decision. Publishing there would stay optional: the curator reviews
+listings, the maintainer decides inclusion, and the plugin never needs it
+at runtime. Private evidence stays out: repository contents are public,
+and withdrawal cannot recall copies others hold.
 
 ## Review
 
