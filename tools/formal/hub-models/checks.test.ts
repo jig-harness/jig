@@ -4,7 +4,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
-  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -22,7 +21,11 @@ import {
 } from "./checks.ts";
 import { loadIndex } from "./index-file.ts";
 import { REPO } from "./fixture.test-helper.ts";
-import { RULE_SHARDS, shardSelection } from "./run-rules-shards.test-helper.ts";
+import {
+  RULE_SHARDS,
+  shardForFile,
+  shardSelection,
+} from "./run-rules-shards.test-helper.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -327,26 +330,30 @@ describe("the plan of the committed index", () => {
     const files = readdirSync(dir)
       .filter((name) => /^run-rules-.*\.test\.ts$/.test(name))
       .sort((a, b) => a.localeCompare(b));
-    expect(files).toEqual(
-      RULE_SHARDS.map((s) => s.file).sort((a, b) => a.localeCompare(b)),
+    const declaredFiles = RULE_SHARDS.map((s) => s.file).sort((a, b) =>
+      a.localeCompare(b),
     );
+    expect(new Set(declaredFiles).size).toBe(RULE_SHARDS.length);
+    expect(files).toEqual(declaredFiles);
 
     const byKey = new Map<string, CheckSpec>();
-    for (const shard of RULE_SHARDS) {
-      const source = readFileSync(join(dir, shard.file), "utf8");
-      if (shard.kind === "range") {
-        expect(source, shard.file).toContain(
-          `expectRulesPass(${shard.from}, ${shard.to})`,
-        );
-      } else {
-        expect(source, shard.file).toContain(
-          `expectRulePartPass(${shard.ruleIndex}, ${shard.part}, ${shard.parts}, ${shard.includeTail})`,
-        );
-      }
+    for (const file of files) {
+      const shard = shardForFile(file);
       const { index: shardIndex, ids } = shardSelection(index, shard);
       const checks = planIndex(shardIndex, new Set(ids));
       expect(checks.length, shard.file).toBeGreaterThan(ids.length * 3);
-      for (const check of checks) byKey.set(`${check.rule}/${check.id}`, check);
+      for (const check of checks) {
+        const key = `${check.rule}/${check.id}`;
+        if (check.kind !== "witness") {
+          expect(
+            byKey.has(key),
+            `duplicate check ${key} in ${shard.file}`,
+          ).toBe(false);
+        } else if (byKey.has(key)) {
+          expect(byKey.get(key)).toEqual(check);
+        }
+        byKey.set(key, check);
+      }
     }
 
     const full = planIndex(index);
@@ -355,16 +362,34 @@ describe("the plan of the committed index", () => {
       expect(byKey.get(`${expected.rule}/${expected.id}`)).toEqual(expected);
     }
 
-    // A future rule appended to the index is automatically picked up by the tail shard.
+    // A future rule appended to the index is picked up by exactly one open-tail shard.
     const firstRule = index.rules[0];
     if (firstRule === undefined) throw new Error("expected at least one rule");
     const extended = {
       ...index,
       rules: [...index.rules, { ...firstRule, id: "synthetic-future-rule" }],
     };
-    const coveredRules = new Set(
-      RULE_SHARDS.flatMap((shard) => shardSelection(extended, shard).ids),
+    const tailShards = RULE_SHARDS.filter((shard) =>
+      shardSelection(extended, shard).ids.includes("synthetic-future-rule"),
     );
-    expect(coveredRules.has("synthetic-future-rule")).toBe(true);
+    expect(tailShards).toHaveLength(1);
+    const tailShard = tailShards[0];
+    if (tailShard === undefined)
+      throw new Error("expected one open-tail shard");
+    const tailSelection = shardSelection(extended, tailShard);
+    expect(
+      planIndex(tailSelection.index, new Set(["synthetic-future-rule"])),
+    ).toEqual(planIndex(extended, new Set(["synthetic-future-rule"])));
+  });
+
+  test("shardForFile rejects an undeclared file and a duplicated row", () => {
+    expect(() => shardForFile("run-rules-renamed.test.ts")).toThrow(
+      /no RULE_SHARDS entry/,
+    );
+    const first = RULE_SHARDS[0];
+    if (first === undefined) throw new Error("expected at least one shard");
+    expect(() => shardForFile(first.file, [...RULE_SHARDS, first])).toThrow(
+      /duplicate RULE_SHARDS entry/,
+    );
   });
 });

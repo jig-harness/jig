@@ -8,7 +8,7 @@ import { loadIndex, refreshIndex, writeIndex } from "./index-file.ts";
 import type { HubModelIndex } from "./index-types.ts";
 import { runModels } from "./run.ts";
 import {
-  type RuleShardSpec,
+  shardForFile,
   shardSelection,
 } from "./run-rules-shards.test-helper.ts";
 import { javaMajor } from "./server.ts";
@@ -72,7 +72,13 @@ if (!haveJava && required)
     );
   });
 
-async function expectShardPass(spec: RuleShardSpec): Promise<void> {
+/** Run the shard of bounded Hub model rules declared for `file` in
+    `RULE_SHARDS`: each planned check gives its expected answer, and the run is
+    recorded. Rules appended to the index are covered by the single
+    `includeTail: true` part shard (`run-rules-6.test.ts`), not by an open
+    range. */
+export async function expectRuleShard(file: string): Promise<void> {
+  const spec = shardForFile(file);
   const root = fresh();
   const index = loadIndex(root).index;
   if (index === undefined) throw new Defect("index");
@@ -102,30 +108,4 @@ async function expectShardPass(spec: RuleShardSpec): Promise<void> {
       expect(check.trace).toBeDefined();
       expect(existsSync(join(root, check.trace ?? ""))).toBe(true);
     }
-}
-
-/** The rules at positions `from` up to `to` of the index run for real: each
-    gives its expected answer, and the run is recorded. The last slice is
-    open-ended (`to` is infinite), so a rule added to the index is run too. */
-export async function expectRulesPass(from: number, to: number): Promise<void> {
-  await expectShardPass({ file: "", kind: "range", from, to });
-}
-
-/** One partition of a large rule (and optionally all rules after it) runs for
-    real: every planned check in the partition gives its expected answer and
-    the run is recorded. */
-export async function expectRulePartPass(
-  ruleIndex: number,
-  part: number,
-  parts: number,
-  includeTail = false,
-): Promise<void> {
-  await expectShardPass({
-    file: "",
-    kind: "part",
-    ruleIndex,
-    part,
-    parts,
-    includeTail,
-  });
 }
