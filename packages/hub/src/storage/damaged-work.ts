@@ -1,5 +1,14 @@
-// Scope: which work items the lists of this Hub can't read, so that each is told
-// of once and not at every read of a page.
+// Scope: work items with a damaged record: how a list shows one, and which ones
+// this Hub has told of, so that each is told of once and not at every read.
+import { sql } from "drizzle-orm/sql";
+import { first, isUnreadableRecord, type Queries } from "./connection.ts";
+import {
+  decodeItem,
+  type FacetedRow,
+  sourceItemFields,
+} from "./source-items.ts";
+import type { SourceItemRef } from "./source-model.ts";
+import type { WorkItem } from "./work-items.ts";
 
 export interface UnreadableWork {
   readonly workId: string;
@@ -35,3 +44,87 @@ export function damagedWork(tell?: (found: UnreadableWork) => void) {
     },
   };
 }
+
+/** Read records of one item. Only one that can't be decoded gives `instead`: a
+ * failure of the store ends the whole read. */
+export function readable<T>(
+  { resume }: Pick<Queries, "resume">,
+  read: () => T,
+  instead: () => T,
+): T {
+  try {
+    return read();
+  } catch (error) {
+    if (!isUnreadableRecord(error)) throw error;
+    resume?.();
+    return instead();
+  }
+}
+
+/** What is known of an item before any of its records is decoded. */
+export interface ListedRef {
+  readonly workId: string;
+  readonly ref: SourceItemRef;
+  readonly changedAtMs: number;
+  readonly sourceOpen: boolean;
+}
+
+/** What the plain columns say of an item with a damaged record. */
+function unreadableItem(
+  db: Queries,
+  { workId, ref, changedAtMs, sourceOpen }: ListedRef,
+): { readonly work: WorkItem; readonly attempt?: number } | undefined {
+  const row = first<FacetedRow>(
+    db,
+    sql`SELECT ${sourceItemFields} FROM source_item AS i
+      WHERE i.p=${ref.partition} AND i.item=${ref.item}`,
+  );
+  if (!row) return undefined;
+  const newest = first<{
+    attempt_no: bigint;
+    granted_ms: bigint;
+    terminal: string | null;
+  }>(
+    db,
+    sql`SELECT attempt_no,granted_ms,terminal FROM attempt
+      WHERE p='work' AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
+  );
+  return {
+    ...(newest ? { attempt: Number(newest.attempt_no) } : {}),
+    work: {
+      workId,
+      item: decodeItem({
+        ...row,
+        family_revision: "{}",
+        presence: "{}",
+        facets: "[]",
+      }),
+      unreadable: true,
+      open: sourceOpen || newest?.terminal === null,
+      changedAtMs: Math.max(changedAtMs, Number(newest?.granted_ms ?? 0)),
+      controls: [],
+    },
+  };
+}
+
+/** Reads an item as a list shows it, also when one of its records is damaged. */
+export const listedReads =
+  (db: Queries, damaged: DamagedWork) =>
+  (
+    by: "list" | "item",
+    listed: ListedRef,
+    read: () => WorkItem | undefined,
+  ): WorkItem | undefined =>
+    readable(
+      db,
+      () => {
+        const work = read();
+        damaged.read(by, listed.workId);
+        return work;
+      },
+      () => {
+        const found = unreadableItem(db, listed);
+        if (found) damaged.found(by, listed.workId, found.attempt);
+        return found?.work;
+      },
+    );

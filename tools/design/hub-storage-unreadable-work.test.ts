@@ -16,7 +16,7 @@ import {
 } from "../../packages/hub/src/core/viewer/ports.ts";
 import { createWorkRequests } from "../../packages/hub/src/core/viewer/work-requests.ts";
 import {
-  UNREADABLE_WORK_EVENT,
+  RECOVERY_LOG_EVENTS,
   unreadableWork,
 } from "../../packages/hub/src/program/recovery.ts";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
@@ -281,6 +281,35 @@ test("a pull request whose opening attempt is damaged takes no other item away",
   expect(kept((await list(everyone)).items)).toEqual(kept(before));
 });
 
+test("a record that parses and says what no record can say is damaged too", async () => {
+  using f = recoveryFixture();
+  seed(f, [1, 2, 3]);
+  using hub = await open(f, { now: () => NOW });
+  const { list, page } = reads(hub);
+  damage(f, idOf(2), presence, '"marked-content"');
+  for (const { items } of [await list(everyone), await page()])
+    expect(
+      items.map(({ reason }) => reason?.includes(UNREADABLE)).sort(),
+    ).toEqual([false, false, true]);
+});
+
+test("the page of one item leaves no damaged link out", async () => {
+  using f = recoveryFixture();
+  seed(f, [1]);
+  seedPull(f, 71, idOf(1));
+  using hub = await open(f, { now: () => NOW });
+  const { "work.show": show } = createRecoveredWorkProjection({
+    storage: hub,
+    repositories: [SEEN],
+    now: () => NOW,
+  });
+  const shown = () => show({ workId: pullOf(71) }, { access } as never);
+  expect(shown()).toMatchObject({ ok: true });
+  damage(f, idOf(1), presence);
+  expect((await reads(hub).list(everyone)).items).toHaveLength(2);
+  expect(shown).toThrow();
+});
+
 test("a page with damaged items first, last and side by side neither skips nor repeats one", async () => {
   using f = recoveryFixture();
   const numbers = Array.from({ length: 11 }, (_, n) => n + 1);
@@ -364,7 +393,7 @@ test("the log names a damaged item and its attempt once for each change", async 
   const logger = createBoundedLogger({
     clock: createSystemClock(),
     writer: { write: async (batch) => void lines.push(...batch) },
-    events: { "hub.work-unreadable": UNREADABLE_WORK_EVENT },
+    events: RECOVERY_LOG_EVENTS,
   });
   const written = async () => {
     await logger.idle();
@@ -410,7 +439,7 @@ test("a failure of the store in the place of a damaged record still ends the rea
   await expect(list(everyone)).rejects.toMatchObject({ code: "storage-error" });
 });
 
-test("only text that can't be parsed counts as a damaged record", async () => {
+test("only a record that can't be decoded counts as damaged", async () => {
   const { DamagedDatabase, HubStorageError, isUnreadableRecord } = await import(
     "../../packages/hub/src/storage/connection.ts"
   );

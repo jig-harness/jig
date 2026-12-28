@@ -27,7 +27,6 @@ import {
 } from "./connectors-config.ts";
 import { createDispatch } from "./dispatch.ts";
 import { atStep, checked, diagnostic, Refusal } from "./failure.ts";
-import { FAILURE_EVENT } from "./failure-fields.ts";
 import { PAUSE_EVENT, reportPause, watchPause } from "./pause-watch.ts";
 import {
   githubCloseLabelsFor,
@@ -62,7 +61,7 @@ import {
 } from "./startup-log.ts";
 import { reserveListeners } from "./ports.ts";
 import { provisionHub } from "./provision.ts";
-import { UNREADABLE_WORK_EVENT, connectRecovery } from "./recovery.ts";
+import { connectRecovery, RECOVERY_LOG_EVENTS } from "./recovery.ts";
 import {
   armShutdownDeadline,
   listenerDrainMs,
@@ -935,7 +934,7 @@ export async function run(command: "start" | "provision", args: string[]) {
           attempt: "finite",
           sinceMs: "finite",
         },
-        "hub.work-unreadable": UNREADABLE_WORK_EVENT,
+        ...RECOVERY_LOG_EVENTS,
         ...SOURCE_LOG_EVENTS,
         "hub.source-budget-exhausted": {
           source: "identifier",
@@ -952,7 +951,6 @@ export async function run(command: "start" | "provision", args: string[]) {
         "hub.recovery-copy": {
           state: { codes: ["same-filesystem"] },
         },
-        "hub.recovery-failure": FAILURE_EVENT,
         "hub.recovery-pause": PAUSE_EVENT,
       },
     });

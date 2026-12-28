@@ -92,6 +92,7 @@ export function createRecoveredWorkProjection({
           atMs,
           // The contract has no field for the coverage of an issue's history.
           history ? "" : `History coverage: ${work.item.historyCoverage}.`,
+          storage.linkedItems(work.item, scope(access)),
         );
       if (!row)
         return refuse("not-found", "No such work is visible to the viewer.");

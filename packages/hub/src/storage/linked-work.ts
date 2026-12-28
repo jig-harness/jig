@@ -1,15 +1,27 @@
 import { sql } from "drizzle-orm/sql";
-import { isUnreadableRecord } from "./connection.ts";
+import type { Queries } from "./connection.ts";
+import { readable } from "./damaged-work.ts";
+import { agentRunOf, managedPulls } from "./publication.ts";
 import type { PublicationLinks } from "./publication-links.ts";
 import {
   decodeItem,
   type FacetedRow,
   sourceItemFields,
+  sourceItemOperations,
 } from "./source-items.ts";
-import { type AssertedEdge, collapseItemLinks } from "./source-links.ts";
+import {
+  type AssertedEdge,
+  collapseItemLinks,
+  itemLinks,
+} from "./source-links.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
-import type { LinkedItems, PublishedLink } from "./work-items.ts";
-import { type WorkRepository, within } from "./work-repositories.ts";
+import { sourceItemOf, workIdOf } from "./work-id.ts";
+import type { LinkedItem, LinkedItems, PublishedLink } from "./work-items.ts";
+import {
+  type WorkRepository,
+  within,
+  workRepositoryContains,
+} from "./work-repositories.ts";
 import type { WorkReadRows } from "./work-read-rows.ts";
 
 type Ref = SourceItemRef & { readonly workId: string };
@@ -24,16 +36,6 @@ interface PeerRow {
   readonly peer_item: string;
   readonly assertion_source: string;
   readonly source_rev: string;
-}
-
-/** A damaged peer is one that nobody sees. Its own row says so. */
-function readablePeer(row: FacetedRow): SourceItemView | undefined {
-  try {
-    return decodeItem(row);
-  } catch (error) {
-    if (isUnreadableRecord(error)) return undefined;
-    throw error;
-  }
 }
 
 function linksForWork(
@@ -97,7 +99,12 @@ export function* linkedWork(
     const ref = { partition: row.partition, item: peer_item };
     const peerKey = key(ref);
     if (row.p !== null && !peers.has(peerKey)) {
-      const peer = readablePeer(row);
+      // A damaged peer is one that nobody sees. Its own row says so.
+      const peer = readable(
+        {},
+        () => decodeItem(row),
+        () => undefined,
+      );
       if (peer) peers.set(peerKey, peer);
     }
     if (work_id !== null) {
@@ -115,4 +122,60 @@ export function* linkedWork(
     );
   }
   return byWork;
+}
+
+export interface LinkOptions {
+  /** Only a reader that shows the links and decides nothing on them may leave a
+   * damaged peer out. */
+  readonly leaveOutUnreadable?: boolean;
+}
+
+/** The links of one item to peers in these repositories. */
+export function linkedItemsOf(
+  db: Queries,
+  { partition, item }: SourceItemRef,
+  repositoryIds: readonly WorkRepository[],
+  { leaveOutUnreadable = false }: LinkOptions = {},
+): LinkedItems {
+  const { sourceItem } = sourceItemOperations(db);
+  const unlessDamaged = <T>(read: () => T) =>
+    leaveOutUnreadable ? readable(db, read, () => undefined) : read();
+  const peerOf = (peer: SourceItemRef) =>
+    unlessDamaged(() => sourceItem(peer.partition, peer.item));
+  const links: LinkedItem[] = [];
+  let unseenBlocker = false;
+  for (const link of itemLinks(db, partition, item)) {
+    const peer = peerOf(link.peer);
+    if (
+      peer &&
+      workRepositoryContains(repositoryIds, peer.partition, peer.repositoryId)
+    )
+      links.push({ ...link, peer });
+    else if (link.relation === "blocked-by" && link.direction !== "incoming")
+      unseenBlocker = true;
+  }
+  const ref = { partition, item };
+  const id = workIdOf(ref);
+  const published = managedPulls(db, ref).flatMap(
+    ({ workId, attempt, pullId, hostId, repoId }): PublishedLink[] => {
+      const agentRun =
+        attempt === undefined
+          ? undefined
+          : unlessDamaged(() => agentRunOf(db, workId, attempt));
+      const other = sourceItemOf(id === pullId ? workId : pullId);
+      const peer = other && peerOf(other);
+      return peer &&
+        workRepositoryContains(repositoryIds, peer.partition, peer.repositoryId)
+        ? [
+            {
+              peer,
+              repoId,
+              ...(hostId === undefined ? {} : { hostId }),
+              ...(agentRun ? { agentRun } : {}),
+            },
+          ]
+        : [];
+    },
+  );
+  return { links, unseenBlocker, published };
 }

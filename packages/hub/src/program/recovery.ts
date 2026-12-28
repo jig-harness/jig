@@ -18,7 +18,7 @@ import type {
 } from "../storage/index.ts";
 import { diagnose, type FailureContext } from "../storage/recover.ts";
 import type { RecoverySource } from "./config.ts";
-import { failureFields } from "./failure-fields.ts";
+import { FAILURE_EVENT, failureFields } from "./failure-fields.ts";
 import { Refusal, checked, checkedAsync, primary } from "./failure.ts";
 import {
   connect,
@@ -328,10 +328,13 @@ export const failures =
       fields: failureFields(error, context),
     });
 
-export const UNREADABLE_WORK_EVENT = {
-  workId: "work-id",
-  attempt: "finite",
-  readable: "flag",
+export const RECOVERY_LOG_EVENTS = {
+  "hub.recovery-failure": FAILURE_EVENT,
+  "hub.work-unreadable": {
+    workId: "work-id",
+    attempt: "finite",
+    readable: "flag",
+  },
 } as const;
 
 /** Names a work item with a damaged record, and never what the record has. */

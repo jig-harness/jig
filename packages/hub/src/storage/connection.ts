@@ -427,8 +427,9 @@ export function readQuery<T>(read: () => T): T {
 /** PostgreSQL's codes for a stored text that is no JSON. */
 const UNPARSED: readonly string[] = ["22P02", "22P05"];
 
-/** Whether a stored record can't be decoded, and the store itself answered. A
- * full disk, a lost connection, a damaged file or a wrong statement is none. */
+/** Whether a stored record can't be decoded: its text doesn't parse, or the
+ * Hub's own decoder refuses what it says. The store itself has answered. A full
+ * disk, a lost connection, a damaged file or a wrong statement is none. */
 export function isUnreadableRecord(error: unknown): boolean {
   let current = error;
   for (let depth = 0; depth < 8 && current instanceof Error; depth++) {
