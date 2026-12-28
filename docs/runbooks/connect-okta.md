@@ -262,11 +262,12 @@ secret** must be selected:
    without Okta, and keeps doing so after they lose their Okta account. Only the
    owner should have one, and `doctor` does not know who that is. Revoke the
    others with `revoke /etc/jig/hub.json viewer front:<identity>`. On a Hub that
-   was just installed nobody has one, so give the owner theirs with
-   `allow /etc/jig/hub.json front:<identity> --scope <file>`.
+   was just installed nobody has one: after the wait in step 7, give the owner
+   theirs with `allow /etc/jig/hub.json front:<identity> --scope <file>`.
 7. On a Hub that was just installed, wait six minutes after its first start. Until
-   then nobody can sign in and `allow` is refused, although every line of `doctor`
-   is `ok`.
+   then nobody can sign in and `allow` is refused, and no line of `doctor` says
+   so. A Hub that was restored can wait longer, for work that was under way:
+   `/ready` says until when, or what it waits for.
 
 > **Rotating the secret vs. changing groups later:** Re-running the installer
 > with `--oidc-file` rotates the client secret when all other fields of `oidc`
@@ -460,7 +461,7 @@ Sign-in failed before the Hub could open a session:
 | `This sign-in was used already, took longer than 10 minutes, or began in another browser.` | Reloaded `/auth/callback`, took longer than 10 minutes, switched browsers/windows, started two first sign-in tabs at once, or the Hub restarted mid-flow. | Select **Sign in again** in one tab and finish within 10 minutes. |
 | `Your company's sign-in did not let you in.` | Okta returned an error or no authorization code (for example, the person is not assigned to the app, cancelled sign-in, or matches too many groups). | In Okta, check the app's **Assignments** tab, the groups filter and Okta's System Log. |
 | `This Hub could not check the answer of your company's sign-in. If it happens again, tell the administrator of this Hub.` | Code exchange, discovery, or ID-token verification failed. | Hub operator runs `doctor` and checks the Hub log for `hub.sign-in-failed` (codes below). |
-| `Nobody can sign in at the moment. Whoever is signed in already can go on. Try again in a few minutes.` | HTTP 503: Okta is unreachable or rate-limited (`provider-unavailable`), 1,000 sign-ins are open (`too-many-sign-ins`), the Hub is in its first six minutes (`hub-quarantined`), or it could not record the session, being busy or paused (`hub-paused`). | Look for the code in the Hub log. On a new Hub, wait six minutes. Otherwise check Okta reachability and Hub status; open sessions continue uninterrupted. |
+| `Nobody can sign in at the moment. Whoever is signed in already can go on. Try again in a few minutes.` | HTTP 503: Okta is unreachable or rate-limited (`provider-unavailable`), 1,000 sign-ins are open (`too-many-sign-ins`), the Hub waits after its first start or a restore (`hub-quarantined`), or it could not record the session, being busy or paused (`hub-paused`). | Look for the code in the Hub log. On a new Hub, wait six minutes; after a restore, `/ready` says what it waits for. Otherwise check Okta reachability and Hub status; open sessions continue uninterrupted. |
 
 ### Errors on Okta's page or in the dashboard
 
@@ -497,7 +498,7 @@ logging secrets or raw answers):
 | `token-expired`, `token-not-yet-valid` | Check clock synchronization on the Hub host (the Hub allows 60 seconds of skew). |
 | `signature-invalid`, `key-unknown`, `algorithm-refused`, `audience-mismatch`, `nonce-mismatch` | Confirm Okta signs ID tokens with `RS256` (>=2,048-bit key) or `ES256` (`P-256`), `clientId` matches `aud`/`azp`, and no proxy alters callbacks. |
 | `token-malformed`, `subject-invalid`, `answer-invalid` | Okta's answer or ID token has a form the Hub does not read, for example a token over 64 KiB. Narrow the groups filter first. |
-| `hub-quarantined`, `hub-paused` | The Hub itself lets nobody in: it is in the first six minutes after it was installed or restored, or it could not record the session, being busy or paused. Okta has no part in it. |
+| `hub-quarantined`, `hub-paused` | The Hub itself lets nobody in: it waits six minutes after it was installed, or after a restore as long as `/ready` says, or it could not record the session, being busy or paused. Okta has no part in it. |
 | `provider-unavailable`, `too-many-sign-ins` | Outbound call to Okta timed out (8 s answer / 10 s call limit), hit the circuit breaker or hourly budget (600 requests/hour), or 1,000 sign-ins are open. |
 
 ## Switch Okta sign-in off

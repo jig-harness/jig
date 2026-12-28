@@ -3224,7 +3224,7 @@ When sign-in fails for a reason that the person cannot repair, the log has
 | `code` | What to look at |
 | --- | --- |
 | `client-refused` | The client ID, a secret that was replaced at the provider, or a client that may not use the authorization code flow. |
-| `hub-quarantined` | Not the provider: a new Hub, or one after a restore, opens no session in its first six minutes. `/ready` names the end. |
+| `hub-quarantined` | Not the provider: a new Hub, or one after a restore, opens no session in its first six minutes. After a restore it can take longer, until the restored effects are settled. `/ready` names the end, or what the Hub waits for. |
 | `hub-paused` | Not the provider: the Hub could not record the session. Once, it was only busy; if it goes on, look at its storage. |
 | `provider-said-…` | The provider sent the person back with an error, such as `access-denied` or `invalid-scope`. Its own log says more. The browser brings this word, so its person can make it up. |
 | `redirect-refused` | The provider answered with a redirect, which the Hub does not follow. |
