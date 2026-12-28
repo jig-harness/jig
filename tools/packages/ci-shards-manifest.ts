@@ -5,17 +5,19 @@
  * each PostgreSQL job, which runs its two halves at once, takes about 5
  * minutes including setup:
  * - `boundary`: package boundary checks with Turborepo cache (no PostgreSQL)
- * - `first-run`: `tools/packages/first-run.test.ts`
+ * - `first-run`: `tools/packages/first-run.test.ts` and the walkthroughs of a
+ *   full disk (~804s of tests)
  * - `repair-rounds`: `tools/packages/repair-rounds.test.ts`
- * - `repair-base`: `tools/packages/repair-base.test.ts` and the owners' first run
+ * - `repair-base`: `tools/packages/repair-base.test.ts`, the owners' first run and
+ *   the walkthroughs of a host's refusal and of a pause (~649s of tests)
  * - `after-merge`: `tools/packages/after-merge.test.ts` and the PostgreSQL
  *   store's cases (~640s of tests)
- * - `program`: the remaining walkthroughs and retry cases (~558s of tests),
+ * - `program`: the remaining walkthroughs and retry cases (~633s of tests),
  *   and every other PostgreSQL test file that no shard names
  * - `hub-postgres`: the Hub's database in PostgreSQL. It holds every
  *   `hub-postgres-*` and `postgres-*` file that no shard names, the recovery
- *   checkpoint tests, and the host outage, host refusal, full disk and pause
- *   walkthroughs (~753s)
+ *   checkpoint tests, and the walkthroughs of an outage of one of two hosts and
+ *   of a follow-up that keeps its result (~773s)
  *
  * The storage tests' second run (`hub-postgres-storage-<number>`) keeps three
  * cores busy, so no shard has two parts of it, and `repair-rounds`, the longest
@@ -52,9 +54,14 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
         kind: "walkthrough",
         files: [
           "tools/packages/first-run.test.ts",
+          "tools/packages/first-run-full-disk.test.ts",
           "tools/packages/hub-postgres-storage-1.test.ts",
         ],
         requiredCases: {
+          "tools/packages/first-run-full-disk.test.ts": [
+            "a finished result waits out a full disk, whichever write it refuses, and is published once",
+            "a stop, a hold and a restart count while and after a result waits for the disk",
+          ],
           "tools/packages/first-run.test.ts": [
             "take an issue from dispatch to one draft pull request, and then the next issue",
             "do nothing twice when the Hub, the dispatcher or the harness is killed",
@@ -104,6 +111,8 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
         files: [
           "tools/packages/first-run-owners.test.ts",
           "tools/packages/repair-base.test.ts",
+          "tools/packages/dispatcher-host-refusal.test.ts",
+          "tools/packages/hub-pause-program.test.ts",
           "tools/packages/hub-postgres-storage-2.test.ts",
         ],
         requiredCases: {
@@ -131,6 +140,16 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "a round killed at every step after its agent pushes, replies and resolves once (consume)",
             "a round whose branch moved during a restart pushes nothing and says why: before the Hub had the result",
             "a round whose branch moved during a restart pushes nothing and says why: while it waited for approval",
+          ],
+          "tools/packages/dispatcher-host-refusal.test.ts": [
+            "of one attempt's evidence does so with the recovery log on PostgreSQL",
+          ],
+          "tools/packages/hub-pause-program.test.ts": [
+            "another Hub that starts during the proof keeps the Hub: database in PostgreSQL",
+            "another Hub that starts during the proof keeps the Hub: log in PostgreSQL",
+            "the same with the database in PostgreSQL: flush recovery-log.sqlite-wal",
+            "the same with the database in PostgreSQL: commit recovery-log.sqlite",
+            "the same with the database in PostgreSQL: a commit whose answer is lost",
           ],
           "tools/packages/hub-postgres-storage-2.test.ts": [
             "every storage test of part 2 passes on PostgreSQL",
@@ -244,33 +263,30 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
         kind: "walkthrough",
         files: [
           "tools/packages/host-outage.test.ts",
+          "tools/packages/followup-kept.test.ts",
           "tools/packages/hub-postgres-storage-5.test.ts",
-          "tools/packages/dispatcher-host-refusal.test.ts",
-          "tools/packages/hub-pause-program.test.ts",
-          "tools/packages/first-run-full-disk.test.ts",
         ],
         requiredCases: {
-          "tools/packages/first-run-full-disk.test.ts": [
-            "a finished result waits out a full disk, whichever write it refuses, and is published once",
-            "a stop, a hold and a restart count while and after a result waits for the disk",
-          ],
           "tools/packages/host-outage.test.ts": [
             "an issue whose host is away past its lease gets one draft, from the host that took it over",
             "a result that the Hub knows stays with its host while that host is away",
             "a result that ended while the Hub was killed is published by its own host, also when that one is back last",
           ],
+          "tools/packages/followup-kept.test.ts": [
+            "a result whose evidence cannot be read waits for the request budget and lands once, also when the Hub dies meanwhile (SQLite)",
+            "a result whose evidence cannot be read waits for the request budget and lands once, also when the Hub dies meanwhile (PostgreSQL)",
+            "a result lands once when gh takes one second a call, and when the Hub is silent for twelve seconds (SQLite)",
+            "a result lands once when gh takes one second a call, and when the Hub is silent for twelve seconds (PostgreSQL)",
+            "two results that wait on one host at the same time land once each (SQLite)",
+            "two results that wait on one host at the same time land once each (PostgreSQL)",
+            "a result whose evidence changed while unread, during the look, or while the Hub is silent is refused (SQLite)",
+            "a result whose evidence changed while unread, during the look, or while the Hub is silent is refused (PostgreSQL)",
+            "a follow-up whose host is killed on the last try gets it once more, and not for ever (SQLite)",
+            "a follow-up whose host is killed on the last try gets it once more, and not for ever (PostgreSQL)",
+            "a stop of the host before the launch, and a budget that comes back after the run's own deadline, cost no try",
+          ],
           "tools/packages/hub-postgres-storage-5.test.ts": [
             "every storage test of part 5 passes on PostgreSQL",
-          ],
-          "tools/packages/dispatcher-host-refusal.test.ts": [
-            "of one attempt's evidence does so with the recovery log on PostgreSQL",
-          ],
-          "tools/packages/hub-pause-program.test.ts": [
-            "another Hub that starts during the proof keeps the Hub: database in PostgreSQL",
-            "another Hub that starts during the proof keeps the Hub: log in PostgreSQL",
-            "the same with the database in PostgreSQL: flush recovery-log.sqlite-wal",
-            "the same with the database in PostgreSQL: commit recovery-log.sqlite",
-            "the same with the database in PostgreSQL: a commit whose answer is lost",
           ],
         },
       },

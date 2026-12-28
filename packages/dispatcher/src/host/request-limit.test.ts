@@ -5,12 +5,17 @@ import { afterAll, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { ghCall } from "../gh-calls.ts";
-import { ToolFailed } from "./process.ts";
+import { Unanswered } from "../publisher/problem.ts";
+import { ProgramFailed, ToolFailed } from "./process.ts";
 import {
   GitHubLimited,
   GitHubUnanswered,
+  linearReadFailure,
   readGitHub,
+  RequestLimited,
+  untilReadable,
 } from "./request-limit.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "jig-request-limit-"));
@@ -112,4 +117,45 @@ test("a read that the host stopped is not a read without an answer", async () =>
   const error = await stopped;
   expect(error).toBeInstanceOf(ToolFailed);
   expect(error).not.toBeInstanceOf(GitHubUnanswered);
+});
+
+test.each([
+  [
+    "no answer of Linear's leaves the evidence unread",
+    new Unanswered("?"),
+    true,
+  ],
+  ["another failure is one", new Error("Linear token file"), false],
+  ["and a refusal stays", new ProgramFailed("No such team"), false],
+])("%s", (_, error, isLimited) => {
+  const read = untilReadable(() => Promise.reject(linearReadFailure(error)));
+  const failure = expect(read).rejects;
+  return isLimited
+    ? failure.toBeInstanceOf(RequestLimited)
+    : failure.not.toBeInstanceOf(RequestLimited);
+});
+
+test.each(["rate-limited", "hub-busy"] as const)(
+  "untilReadable preserves the waiting time of a %s Hub refusal",
+  async (code) => {
+    const withWait = await untilReadable(() =>
+      Promise.reject(new HubRefusal(code, `Hub ${code}`, 90_000)),
+    ).catch((error: unknown) => error);
+    expect(withWait).toBeInstanceOf(RequestLimited);
+    expect((withWait as RequestLimited).waitMs).toBe(90_000);
+
+    const withoutWait = await untilReadable(() =>
+      Promise.reject(new HubRefusal(code, `Hub ${code}`)),
+    ).catch((error: unknown) => error);
+    expect(withoutWait).toBeInstanceOf(RequestLimited);
+    expect((withoutWait as RequestLimited).waitMs).toBeUndefined();
+  },
+);
+
+test("untilReadable leaves stale-revision as a Hub refusal", async () => {
+  const stale = await untilReadable(() =>
+    Promise.reject(new HubRefusal("stale-revision", "changed")),
+  ).catch((error: unknown) => error);
+  expect(stale).toBeInstanceOf(HubRefusal);
+  expect(stale).not.toBeInstanceOf(RequestLimited);
 });

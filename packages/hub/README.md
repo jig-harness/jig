@@ -1876,8 +1876,9 @@ turn, with its lease kept, and its agent starts that much later. A repair round
 goes before other work that waits. An attempt asks GitHub what it needs, such as
 a missing commit, before it waits for its turn, so a slow answer there holds up
 only other fetches of the same clone. A pickup that waits when the dispatcher is
-stopped gets its try back, once across stops and lapsed leases; a follow-up
-spends one of its three. On a host whose disk keeps up, allow more at once with
+stopped gets its try back, once across stops and lapsed leases; for a follow-up,
+the first such end in a row is free, and each later one spends one of its three
+tries. On a host whose disk keeps up, allow more at once with
 `"preparations": 2` in the host's configuration (at most 200).
 
 When a command fails, the agent is not started and the attempt is spent. The
@@ -2484,7 +2485,8 @@ pull request that this Hub did not write also keeps it from being offered.
 Right before the offer, and again before the host starts its agent, the Hub
 reads the pull request and its issue once more. If it cannot read them, or
 cannot see all their labels, it offers and starts nothing until a later read
-succeeds.
+succeeds. After a read that failed, such as for a spent request budget, it asks
+again by itself once the wait is over, also when an attempt has failed by then.
 
 The title or the branch of such a merge can name a Linear issue, such as
 `ENG-42`, that the Hub has not read as an issue of the repository. This counts
@@ -2875,9 +2877,31 @@ and the comment says why. The publisher looks again just before it closes. A
 revert that comes after the comment shows in the result of the attempt.
 
 A hold or a stop on the pull request or on its issue, or the issue's label
-`jig:hold`, keeps the follow-up from starting or writing. When an attempt fails or its host ends, the Hub offers
+`jig:hold`, keeps the follow-up from starting or writing. When an attempt fails, the Hub offers
 another one, three in all. Then a person takes over, or asks for one more with
 `jig hub work retry pull:<forge>:<repository ID>:<number> --expected-revision <revision> --key <key>`.
+
+An attempt that something outside cut off costs no try: its host stopped or
+died, its lease lapsed, or its evidence could not be read before its deadline.
+Only the first of such ends in a row is free, and each later one costs a try, so
+the last try is offered once more and not for ever. Six attempts are the most
+that one merge gets by itself with an agent. Twelve attempts in a row that end
+before an agent starts also bring a person.
+
+A finished follow-up waits while its evidence cannot be read, for example
+because the request budget is spent. Each single look stays unchanged: the same
+reads in the same order, four seconds for each call and five seconds for the
+worker's wait. When a look ends unread—a call over four seconds, a spent
+budget, an unreachable Hub, unreadable threads, or no answer within five
+seconds—the worker keeps its finished result, drops any late answer by its
+question's ID, and asks again up to ten times across the time left before the
+attempt's deadline, keeping its place on the host meanwhile. The Hub then
+writes the result once. Evidence that did change (stale revision, hold, or
+close) is still refused and never asked again. When the evidence stays unread
+until the deadline or after ten looks—including a source that stays slower than
+five seconds in all for the rest of the run—the result is lost and the
+follow-up is offered again after the wait. Update the Hub and its hosts for all
+of this: with an older one on either side a finished result can still be lost.
 
 When a request limit of Linear or GitHub keeps the agent from starting, the
 host gives the attempt back at once and names the time when the limit ends. The
@@ -2911,7 +2935,10 @@ has one of these recoveries:
   Then the Inbox tells a person. Other endings can count toward the same N: on
   an issue, a lapse and a shutdown share one returned try, and on a repair
   round any two rounds whose agents started on one head reach a person,
-  however each ended.
+  however each ended. On a follow-up, the first of the endings in a row that
+  something outside caused is free: a lapse, a shutdown, or evidence that could
+  not be read. A follow-up that goes on also reaches a person after twelve
+  attempts in a row that started no agent.
 - **a person**: the Inbox tells a person at once.
 - **Work only**: Work says why it waits, and nobody is told.
 
@@ -2926,8 +2953,8 @@ These endings came before an agent started:
 | Ending | What happened | An issue | A repair round | A follow-up |
 | --- | --- | --- | --- | --- |
 | `released:refused-before-launch` | Its machine refused to start it | a person | 3 tries, then a person | 3 tries, then a person |
-| `released:host-shutdown` | Its machine shut down | 2 tries, then a person | 3 tries, then a person | 3 tries, then a person |
-| `released:lease-lapsed` | Its machine went away | 2 tries, then a person | 3 tries, then a person | 3 tries, then a person |
+| `released:host-shutdown` | Its machine shut down | 2 tries, then a person | 3 tries, then a person | 4 tries, then a person |
+| `released:lease-lapsed` | Its machine went away | 2 tries, then a person | 3 tries, then a person | 4 tries, then a person |
 | `released:tracker-rate-limited` | A request limit kept it from starting | goes on | 3 tries, then a person | goes on |
 | `released:source-ineligible` | Its machine found the item held or closed | 3 tries, then a person | 3 tries, then a person | 3 tries, then a person |
 | `released:runner-budget-exhausted` | The agent's account had no budget left | goes on | goes on | goes on |
@@ -2942,8 +2969,9 @@ These came after its launch was recorded:
 | `aborted` | The attempt was broken off | a person | 2 tries, then a person | 3 tries, then a person |
 | `refused` | The machine refused to publish the result | a person | a person | a person |
 | `asked` | The agent asked a question; one on a repair round cannot | a person | 2 tries, then a person | a person |
-| `released:host-shutdown` | Its machine shut down | 2 tries, then a person | 2 tries, then a person | 3 tries, then a person |
-| `released:lease-lapsed` | Its machine went away | 2 tries, then a person | 2 tries, then a person | 3 tries, then a person |
+| `released:host-shutdown` | Its machine shut down | 2 tries, then a person | 2 tries, then a person | 4 tries, then a person |
+| `released:lease-lapsed` | Its machine went away | 2 tries, then a person | 2 tries, then a person | 4 tries, then a person |
+| `released:tracker-rate-limited` | Its evidence could not be read before its deadline | a person | 2 tries, then a person | 4 tries, then a person |
 | `released:runner-budget-exhausted` | The runner found no budget on its account | goes on | 2 tries, then a person | 3 tries, then a person |
 | `released:runner-tool-unavailable` | The runner missed a tool | goes on | 2 tries, then a person | 3 tries, then a person |
 | `released:stopped` | Its machine was told to stop | a person | 2 tries, then a person | 3 tries, then a person |

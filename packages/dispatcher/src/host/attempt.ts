@@ -60,7 +60,7 @@ import {
 } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed } from "./process.ts";
 import { LinearRateLimited } from "../publisher/problem.ts";
-import { PROCEDURES, readRoundEvidence, roundOf } from "./round.ts";
+import { PROCEDURES, readRoundEvidence, roundOf, workflowOf } from "./round.ts";
 import { offerRoutes, routedLaunch, spendWait } from "./attempt-route.ts";
 import { launchGuidance } from "./guidance.ts";
 import { type Decline, offerRefusals } from "./attempt-refusal.ts";
@@ -74,6 +74,7 @@ import {
   type Slots,
   type WorkspacePreparation,
 } from "./slot.ts";
+import { lastLook, readFor, stoppedEnd } from "./unread.ts";
 import type { Measured } from "./usage.ts";
 import { usageRequest } from "./usage.ts";
 import {
@@ -94,14 +95,6 @@ const RETRY_MS = 5_000;
 const READ_TRIES = 3;
 
 class RunnerLimited extends Error {}
-
-const WORKFLOWS: Readonly<
-  Record<Offer["target"]["targetKind"], Workflow | undefined>
-> = {
-  pickup: "pickup",
-  followup: "followup.execute",
-  "pr-branch": undefined,
-};
 
 type Launch = Extract<Effect, { effectKind: "launch" }>;
 
@@ -272,9 +265,6 @@ export function hostAttempts(
     workspaceOf,
     shutdown,
   );
-
-  const workflowOf = (offer: Offer): Workflow | undefined =>
-    WORKFLOWS[offer.target.targetKind] ?? roundOf(offer)?.kind;
 
   /** The sign-in of the seat's runner, after a move to another one if it
    * cannot work now. Undefined when none can. */
@@ -761,10 +751,16 @@ export function hostAttempts(
       refusal = await staleConflict(true);
       if (refusal || signal.aborted) throw prevented;
     };
-    const started = await launchWhenReady(claimed, ledger, assignment, read, {
-      signal,
-      beforeHandOver,
-    }).catch(async (error: unknown) => {
+    const started = await launchWhenReady(
+      claimed,
+      ledger,
+      assignment,
+      readFor(offer, read),
+      {
+        signal,
+        beforeHandOver,
+      },
+    ).catch(async (error: unknown) => {
       if (error !== prevented) {
         // The launch cutoff keeps time to take back a claim whose reservation
         // never settled. The lease must still cover every tracker write.
@@ -808,12 +804,15 @@ export function hostAttempts(
         assignment.undoClaim,
         signal,
       );
-    const refresh = async () => (await read(REFRESH_MS, true)).delivery;
+    const look = lastLook(
+      offer,
+      async () => (await read(REFRESH_MS, true)).delivery,
+    );
     const answer: Answer =
       signal.aborted || (mismatch && !mismatch.toolUnavailable)
         ? { kind: "ended" }
         : (mismatch ??
-          (await answerOrHalt(session, order, refresh, halt, clock.now)));
+          (await answerOrHalt(session, order, look.refresh, halt, clock.now)));
     const exitCode = await end(claimed, session, answer, assignment.claim);
     const endedAtMs = clock.now();
     const elapsedMs = endedAtMs - beganAtMs;
@@ -836,6 +835,7 @@ export function hostAttempts(
         await reportWorkerExit(ledger, grant, runId, exitCode, endedAtMs);
         if (mismatch && !mismatch.toolUnavailable)
           throw new ProgramFailed(mismatch.reason);
+        look.throwIfUnread(answer);
       },
     );
   }
@@ -881,6 +881,7 @@ export function hostAttempts(
           shutdown.removeEventListener("abort", onShutdown);
         }
       }
+      reason = stoppedEnd(offer, reason, signal);
       if (claimed.finishLapse) await claimed.finishLapse();
       else if (reason)
         await release(slot, offer, grant, reason, true, retryAtMs);

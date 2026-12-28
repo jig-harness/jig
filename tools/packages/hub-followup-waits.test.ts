@@ -169,6 +169,44 @@ test("a wait that is named for an attempt that ended otherwise gives back no try
   expect(on.state()).toEqual({ kind: "person" });
 }, 60_000);
 
+const CUT = "host-shutdown";
+const REFUSED = "refused-before-launch";
+const UNFUNDED = "runner-budget-exhausted";
+
+test.each([
+  ["is cut off on its last try", [REFUSED, REFUSED, CUT, CUT]],
+  ["is cut off on every try", [CUT, CUT, CUT, CUT]],
+  ["is cut off on every other try", [CUT, REFUSED, CUT, REFUSED, CUT, REFUSED]],
+  ["finds no budget twelve times in a row", Array<string>(12).fill(UNFUNDED)],
+])(
+  "a follow-up that %s reaches a person after its last end, and not before",
+  async (_, reasons) => {
+    await using on = await mergedPull();
+    for (const reason of reasons) {
+      expect(on.followups()).toEqual([PULL_WORK]);
+      const lease = await on.claimed();
+      expect(
+        await on.release(lease, undefined, lease.leaseId, reason),
+      ).toMatchObject({ ok: true });
+    }
+    expect(on.state()).toEqual({ kind: "person" });
+    await on.hub.restart();
+    expect(on.followups()).toEqual([]);
+  },
+  60_000,
+);
+
+test("a follow-up whose lease lapses on the last try gets it once more", async () => {
+  await using on = await mergedPull();
+  for (const _ of [1, 2]) await on.end(await on.claimed(), REFUSED);
+  for (const next of [{ kind: "due" }, { kind: "person" }]) {
+    await on.claimed();
+    on.scratch.advance(2 * WORK_LEASE_MS + MINUTE);
+    await on.store().lapseAttempts();
+    expect(on.state()).toMatchObject(next);
+  }
+}, 60_000);
+
 /** What GitHub says of its limits when it refuses, five minutes ahead of this
  * machine's clock. */
 const refusals = (nowMs: number) => {

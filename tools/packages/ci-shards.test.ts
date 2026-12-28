@@ -632,6 +632,26 @@ const DYNAMIC_CASE_PATTERNS: ReadonlyArray<[RegExp, string]> = [
     '"a follow-up killed at every step after its agent files, comments and closes once (%s)"',
   ],
   [
+    /^a result whose evidence cannot be read waits for the request budget and lands once, also when the Hub dies meanwhile \((?:SQLite|PostgreSQL)\)$/,
+    '"a result whose evidence cannot be read waits for the request budget and lands once, also when the Hub dies meanwhile (%s)"',
+  ],
+  [
+    /^a result lands once when gh takes one second a call, and when the Hub is silent for twelve seconds \((?:SQLite|PostgreSQL)\)$/,
+    '"a result lands once when gh takes one second a call, and when the Hub is silent for twelve seconds (%s)"',
+  ],
+  [
+    /^two results that wait on one host at the same time land once each \((?:SQLite|PostgreSQL)\)$/,
+    '"two results that wait on one host at the same time land once each (%s)"',
+  ],
+  [
+    /^a result whose evidence changed while unread, during the look, or while the Hub is silent is refused \((?:SQLite|PostgreSQL)\)$/,
+    '"a result whose evidence changed while unread, during the look, or while the Hub is silent is refused (%s)"',
+  ],
+  [
+    /^a follow-up whose host is killed on the last try gets it once more, and not for ever \((?:SQLite|PostgreSQL)\)$/,
+    '"a follow-up whose host is killed on the last try gets it once more, and not for ever (%s)"',
+  ],
+  [
     /^another Hub that starts during the proof keeps the Hub: (?:database|log) in PostgreSQL$/,
     "`$" + "{TAKEN}: %s in PostgreSQL`",
   ],

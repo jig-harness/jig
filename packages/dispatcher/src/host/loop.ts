@@ -96,6 +96,13 @@ const reasonOf = (held: EndingAttempt) => {
   );
 };
 
+/** How the lease of an attempt ends that an earlier process left. A follow-up
+ * that no agent started on was cut off as well, and no refusal of the work. */
+const leftEnd = (held: EndingAttempt) =>
+  held.phase === "granted" && held.offer.target.targetKind === "followup"
+    ? "host-shutdown"
+    : reasonOf(held);
+
 const releaseRefusal = (offer: Offer, refusal: Refused) =>
   offer.target.targetKind === "pickup"
     ? pickupRefusalRelease(refusal)
@@ -275,7 +282,7 @@ export async function runHost(
       if (ending.aborted) return undefined;
       if (undone === "worker-exit-pending") return undone;
     }
-    if (!refused) return reasonOf(held);
+    if (!refused) return leftEnd(held);
     const isTold =
       !releaseRefusal(held.offer, refused) &&
       (await ports.refused?.(held, refused, ending));

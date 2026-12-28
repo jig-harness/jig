@@ -1,12 +1,13 @@
 // Scope: tracked/non-ignored Markdown, excluding consumer templates, test
 // fixtures (`fixtures/` and `fixture/` directories) and the frozen seeds. Ignored local workspaces are not content.
 // A relative link must name a file or folder that exists; URLs, `mailto:`
-// and anchors are not followed. Exit 1 on a broken link, 2 when there is no
-// Markdown file to check.
-import { existsSync, readFileSync } from "node:fs";
+// and anchors are not followed. Reading all files shares a 60-second limit;
+// exit 1 on a broken link, 2 when no Markdown file exists or reading fails.
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { type BoundOptions, boundedMarkdown } from "../lib/bounded-markdown.ts";
 import { cli } from "../lib/cli.ts";
-import { markdownFiles } from "../lib/files.ts";
+import { markdownFiles, readRegularFile } from "../lib/files.ts";
 import { decode, markdownLinks } from "../lib/markdown-links.ts";
 import {
   couldNotCheck,
@@ -17,7 +18,34 @@ import {
 
 const RULE = "md-links";
 
-export function checkLinks(root = "."): number {
+const scanLinks = boundedMarkdown(
+  import.meta.url,
+  (d: { root: string; files: string[] }, onFile) => {
+    const findings: Finding[] = [];
+    for (const [i, file] of d.files.entries()) {
+      onFile(i);
+      for (const { target, line } of markdownLinks(readRegularFile(file))) {
+        if (/^([a-z][a-z0-9+.-]*:|#)/i.test(target)) continue;
+        const path = target.split(/[?#]/)[0] ?? "";
+        if (path && !existsSync(join(dirname(file), decode(path))))
+          findings.push({
+            rule: RULE,
+            file: repoPath(d.root, file),
+            line,
+            problem: `broken link to ${target}`,
+            remedy:
+              "point the link at an existing file, relative to this document's folder, or remove it",
+          });
+      }
+    }
+    return findings;
+  },
+);
+
+export async function checkLinks(
+  root = ".",
+  options?: BoundOptions,
+): Promise<number> {
   const files = markdownFiles(root, [
     "templates",
     "fixtures",
@@ -26,25 +54,11 @@ export function checkLinks(root = "."): number {
   ]);
   if (!files.length)
     return couldNotCheck(RULE, `no Markdown file under ${root}`);
-  const findings: Finding[] = [];
-  for (const file of files) {
-    const content = readFileSync(file, "utf8");
-    for (const { target, line } of markdownLinks(content)) {
-      if (/^([a-z][a-z0-9+.-]*:|#)/i.test(target)) continue;
-      const path = target.split(/[?#]/)[0] ?? "";
-      if (path && !existsSync(join(dirname(file), decode(path))))
-        findings.push({
-          rule: RULE,
-          file: repoPath(root, file),
-          line,
-          problem: `broken link to ${target}`,
-          remedy:
-            "point the link at an existing file, relative to this document's folder, or remove it",
-        });
-    }
-  }
-  if (findings.length) {
-    reportFindings(findings);
+  const names = files.map((file) => repoPath(root, file));
+  const outcome = await scanLinks({ root, files }, names, options);
+  if (!outcome.ok) return couldNotCheck(RULE, outcome.reason);
+  if (outcome.value.length) {
+    reportFindings(outcome.value);
     return 1;
   }
   console.log(
