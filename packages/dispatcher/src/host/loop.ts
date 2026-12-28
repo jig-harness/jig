@@ -10,6 +10,7 @@ import { SettingsProblem } from "../publisher/settings.ts";
 import type { Decline } from "./attempt-refusal.ts";
 import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
+import { cutOffEnd } from "./cut-off.ts";
 import { pickupRefusalRelease } from "./finished.ts";
 import {
   type CancelReason,
@@ -83,14 +84,11 @@ type EndingAttempt = Exclude<Held, { phase: "claiming" | "cleanup" }>;
 
 const reasonOf = (held: EndingAttempt) => {
   if (held.phase === "ending") return held.reason;
-  if (held.phase === "launched")
-    return (
-      (held.refused && releaseRefusal(held.offer, held.refused)) ??
-      "host-shutdown"
-    );
-  return held.grant.workId.startsWith("issue:")
-    ? "source-ineligible"
-    : "refused-before-launch";
+  const refused = held.phase === "launched" ? held.refused : undefined;
+  return (
+    (refused && releaseRefusal(held.offer, refused)) ??
+    cutOffEnd(held, held.grant)
+  );
 };
 
 const releaseRefusal = (offer: Offer, refusal: Refused) =>

@@ -26,7 +26,7 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
 });
 
-const tools = { quint: "0.35.0", apalache: "0.62.4", java: "21" };
+const tools = { quint: "0.35.0", apalache: "0.63.0", java: "21" };
 
 function tempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));

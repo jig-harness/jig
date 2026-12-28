@@ -204,8 +204,7 @@ export interface AdoptionOptions {
     | "quarantine"
     | "configureMergeAuthors"
     | "mergeAuthors"
-    | "mergedPullsToAdopt"
-    | "mergesAwaitingIssue"
+    | "mergesToSettle"
     | "adoptMergedPull"
     | "listedMergeNeedsRead"
   >;
@@ -280,12 +279,7 @@ export function createAdoptions({
 }: Omit<AdoptionOptions, "onDefect">) {
   const refusals = new Map<string, { code: string; againAtMs: number }>();
   const scans = new Map<string, { cursor: string | null; dueAtMs: number }>();
-  const awaited = createAwaitedIssues(
-    storage,
-    clock.wallMs,
-    onAnswer,
-    teamKeys,
-  );
+  const awaited = createAwaitedIssues(clock.wallMs, onAnswer, teamKeys);
   let configured = false;
 
   async function configure() {
@@ -405,17 +399,22 @@ export function createAdoptions({
     const baseBranch = await managedBase(source, repository, signal);
     if (baseBranch === undefined) return;
     await discoverMerges(source, repository, baseBranch, enabled, signal);
-    await awaited.settle(source, repositoryId, baseBranch, signal);
-    const trackerKeys = awaited.trackerKeys(source, repositoryId);
-    const candidates = storage.mergedPullsToAdopt(
-      forgeId,
+    const { toAdopt } = await awaited.settle(
+      source,
       repositoryId,
-      baseBranch,
-      trackerKeys,
+      () =>
+        storage.mergesToSettle(
+          forgeId,
+          repositoryId,
+          baseBranch,
+          awaited.trackerKeys(source, repositoryId),
+        ),
+      signal,
     );
-    if (!candidates.length || signal.aborted) return;
+    if (!toAdopt.length || signal.aborted) return;
+    const trackerKeys = awaited.trackerKeys(source, repositoryId);
     const repo = repoName(repository);
-    for (const { number, issue } of candidates) {
+    for (const { number, issue } of toAdopt) {
       if (signal.aborted) return;
       if (!(await readLinkedIssue(source, repositoryId, number, issue, signal)))
         continue;

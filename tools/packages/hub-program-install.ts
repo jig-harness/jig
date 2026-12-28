@@ -25,11 +25,15 @@ import {
 import { installEnv } from "./artifact-check.ts";
 import { buildPackage } from "./build-package.ts";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
-import { readProgramLine, waitForProgramOutput } from "./hub-program-output.ts";
+import {
+  collectProgramStderr,
+  killProgram,
+  readProgramLine,
+  waitForProgramExit,
+  waitForProgramOutput,
+} from "./hub-program-output.ts";
 import { signInInside } from "./hub-program-sign-in.ts";
-import { HubFixtureError } from "./hub-server-data.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
-import { within } from "./hub-server-inbox.ts";
 import { disposableDatabase } from "./postgres-test-database.ts";
 import { documentedGrants } from "./recovery-log/documented-grants.ts";
 
@@ -480,7 +484,7 @@ Object.defineProperty(performance, "now", { value: () => {
       stdout: "pipe",
       stderr: "pipe",
     });
-    const errors = child.stderr.text();
+    const errors = collectProgramStderr(child.stderr);
     try {
       const stdout = await waitForProgramOutput(
         child,
@@ -500,23 +504,25 @@ Object.defineProperty(performance, "now", { value: () => {
       using _listeners = primary ? exposeListeners(listeners) : undefined;
       await walk(listeners);
       if (options.fault) {
-        await options.fault(child, errors);
+        await options.fault(child, errors.text);
         return [];
       }
       if (options.crash) {
         child.kill("SIGKILL");
         await child.exited;
-        return logRows(await errors);
+        return logRows(await errors.text);
       }
       child.kill("SIGTERM");
-      // The child enforces its shutdown budget after receiving SIGTERM.
-      // A 2.2 s scheduling stall reproduced a false timeout. Allow the
-      // parent another 3 s to observe delivery and exit on a busy runner.
+      // The child enforces its own shutdown budget after receiving SIGTERM.
+      // The parent waits for its exit; this guard only bounds a hang.
       const { shutdownMs } = { ...config, ...overrides };
-      const exitCode = await within(child.exited, shutdownMs + 3_000);
-      if (exitCode === undefined)
-        throw new HubFixtureError("Hub shutdown exceeded its deadline");
-      const stderr = await errors;
+      const exitCode = await waitForProgramExit(
+        child,
+        errors,
+        "Hub shutdown exceeded its deadline",
+        shutdownMs + 15_000,
+      );
+      const stderr = await errors.text;
       expectSpawnExit({ exitCode, stdout, stderr }, 0, "stop");
       expect(stderr + stdout).not.toMatch(/PRIVATE KEY|postgres:\/\//);
       const logs = logRows(stderr);
@@ -532,10 +538,7 @@ Object.defineProperty(performance, "now", { value: () => {
       }
       return logs;
     } finally {
-      if (child.exitCode === null && child.signalCode === null)
-        child.kill("SIGKILL");
-      await child.exited;
-      await errors;
+      await killProgram(child, errors);
     }
   }
   /** The installed programs of one host that trusts this Hub's key. */

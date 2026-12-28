@@ -28,6 +28,7 @@ import {
   FACETS,
   type Facet,
 } from "../../../../../../plugin/shared/tracker/port.ts";
+import { fold } from "../../../../../../plugin/shared/tracker/facets/values.ts";
 import { load } from "../../../../../../plugin/shared/yaml.ts";
 import {
   taxonomyAt,
@@ -179,6 +180,19 @@ const known = (label: string, taxonomy: Taxonomy) =>
   taxonomy.labels.has(label);
 
 /**
+ * Whether `taxonomy` declares `label`, by the filing validator's rule
+ * (`declaresLabel`): a type, flag, group label, closed category label, or an
+ * open category's label whose non-empty slug matches its pattern.
+ */
+function declared(label: string, taxonomy: Taxonomy): boolean {
+  if (known(label, taxonomy)) return true;
+  const category = taxonomy.categories.find((c) => label.startsWith(c.prefix));
+  if (!category) return false;
+  const slug = label.slice(category.prefix.length);
+  return slug !== "" && (category.open?.test(slug) ?? false);
+}
+
+/**
  * A label passes when the taxonomy defines it (a type, flag, group label or
  * closed category label), or when it is a prefixed form of a defined label:
  * a facet `<flag>:<facet>` of a defined flag, or a group-prefixed
@@ -187,12 +201,8 @@ const known = (label: string, taxonomy: Taxonomy) =>
  * for an open category, as a slug its pattern matches.
  */
 function defined(label: string, taxonomy: Taxonomy): boolean {
-  if (known(label, taxonomy)) return true;
-  const category = taxonomy.categories.find((c) => label.startsWith(c.prefix));
-  if (category) {
-    const slug = label.slice(category.prefix.length);
-    return slug !== "" && (category.open?.test(slug) ?? false);
-  }
+  if (declared(label, taxonomy)) return true;
+  if (taxonomy.categories.some((c) => label.startsWith(c.prefix))) return false;
   const colon = label.indexOf(":");
   if (colon <= 0) return false;
   return (
@@ -376,6 +386,86 @@ function typeCopyFindings(
       id: "taxonomy:review.taxonomy.types",
       severity: "warning",
       message: `review.taxonomy.types differs from the types in ${path} (${sides.join("; ")})`,
+    },
+  ];
+}
+
+/** The taxonomy with every label folded, to compare as the rule matchers compare labels. */
+function foldedTaxonomy(taxonomy: Taxonomy): Taxonomy {
+  const folded = (labels: Set<string>) => new Set([...labels].map(fold));
+  return {
+    ...taxonomy,
+    types: folded(taxonomy.types),
+    flags: folded(taxonomy.flags),
+    labels: folded(taxonomy.labels),
+    groupLabels: folded(taxonomy.groupLabels),
+    categories: taxonomy.categories.map((c) => ({
+      ...c,
+      prefix: c.prefix.toLowerCase(),
+      open: c.open && new RegExp(c.open.source, "i"),
+    })),
+  };
+}
+
+/**
+ * The labels `do_item.agents.labels` routes to agents, against the taxonomy.
+ *
+ * A key may be any tracker label, so it passes when the taxonomy declares it
+ * anywhere. The reverse is asked only of a repository that routes by the
+ * taxonomy's agent family (the category whose prefix is `agent:`, else the
+ * one whose id is `agent`), which a key carrying the family's prefix shows:
+ * each closed label of the family must then be routed, here or to an area by
+ * `do_item.agents.codearea_areas`. Labels compare as routing compares them,
+ * ignoring case and surrounding white space.
+ *
+ * `do_item.agents.catalog` is not checked: its keys are the change-area
+ * catalog's `agent` values, not labels. A field of the wrong shape is the
+ * schema check's to report.
+ */
+function agentLabelFindings(
+  config: Record<string, unknown>,
+  taxonomy: Taxonomy,
+  path: string,
+): Finding[] {
+  const keys = (field: string) => {
+    const value = at(config, field);
+    return isMapping(value) ? Object.keys(value) : [];
+  };
+  const configured = keys("do_item.agents.labels");
+  const vocabulary = foldedTaxonomy(taxonomy);
+  const undeclared = configured.filter(
+    (label) =>
+      !declared(label.trim(), taxonomy) && !declared(fold(label), vocabulary),
+  );
+  const family =
+    taxonomy.categories.find((c) => fold(c.prefix) === "agent:") ??
+    taxonomy.categories.find((c) => fold(c.id) === "agent");
+  const routesByFamily =
+    family !== undefined &&
+    configured.some((label) => fold(label).startsWith(fold(family.prefix)));
+  const routed = new Set(
+    [...configured, ...keys("do_item.agents.codearea_areas")].map(fold),
+  );
+  const unrouted = routesByFamily
+    ? [...taxonomy.labels].filter(
+        (label) =>
+          !taxonomy.groupLabels.has(label) &&
+          label.startsWith(family.prefix) &&
+          !routed.has(fold(label)),
+      )
+    : [];
+  if (!undeclared.length && !unrouted.length) return [];
+  const sides = [
+    undeclared.length ? `not in ${path}: ${undeclared.join(", ")}` : "",
+    unrouted.length
+      ? `agent labels missing from do_item.agents.labels: ${unrouted.join(", ")}`
+      : "",
+  ].filter(Boolean);
+  return [
+    {
+      id: "taxonomy:do_item.agents.labels",
+      severity: "warning",
+      message: `do_item.agents.labels differs from the labels in ${path} (${sides.join("; ")})`,
     },
   ];
 }
@@ -633,5 +723,6 @@ function checkAgainst(
   return [
     ...labelFindings(config, taxonomy, path),
     ...typeCopyFindings(config, taxonomy, path),
+    ...agentLabelFindings(config, taxonomy, path),
   ];
 }

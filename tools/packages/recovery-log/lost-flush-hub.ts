@@ -127,3 +127,47 @@ export async function nextStart(
     },
   };
 }
+
+/** Run one recovery start (`reconcile` or `restore`) and write `outcome.json`. */
+export async function reportOutcome(
+  hub: Awaited<ReturnType<typeof nextStart>>,
+  directory: string,
+  logged: readonly unknown[],
+  reason: "reconcile" | "restore",
+): Promise<void> {
+  const { writeFileSync } = await import("node:fs");
+  const outcome: Outcome = await hub.start(reason).then(
+    async (started) => {
+      await using _ = started;
+      return {
+        started: Object.fromEntries(
+          VIEWERS.map((viewer) => [viewer, started.revision(viewer)]),
+        ),
+      };
+    },
+    (error: { code?: string; message?: string }) => ({
+      refused: `${error.code}`,
+      message: `${error.message} ${JSON.stringify(logged)}`,
+    }),
+  );
+  writeFileSync(join(directory, "outcome.json"), JSON.stringify(outcome));
+}
+
+/** Run one of the non-cutting recovery commands (`start`, `remake-copy`,
+ * `restore`, `rebuild-and-restore`). */
+export async function runStartCommand(
+  hub: Awaited<ReturnType<typeof nextStart>>,
+  command: string | undefined,
+  directory: string,
+  logged: readonly unknown[],
+): Promise<void> {
+  if (command === "remake-copy") {
+    hub.remakeCopy();
+    await reportOutcome(hub, directory, logged, "reconcile");
+  } else if (command === "start") {
+    await reportOutcome(hub, directory, logged, "reconcile");
+  } else {
+    if (command === "rebuild-and-restore") await hub.rebuildLog();
+    await reportOutcome(hub, directory, logged, "restore");
+  }
+}

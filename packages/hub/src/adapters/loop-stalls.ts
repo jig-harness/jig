@@ -211,7 +211,8 @@ function monitor(
     // A named step can run inside another pass. Suspend the caller's clock
     // until the step returns, so the two accounts do not include the same work.
     const caller = measuringTurn;
-    const before = caller && readsOf(turn);
+    const parent = caller ?? turn.outermost;
+    const before = parent && readsOf(turn);
     if (caller) {
       caller.milliseconds += started - caller.startedAt;
       turn.outermost ??= caller.outermost ?? caller;
@@ -223,10 +224,11 @@ function monitor(
       const ended = now();
       turn.milliseconds += ended - turn.startedAt;
       turn.endedAt = ended;
-      if (caller && before) {
-        caller.startedAt = ended;
+      if (parent && before) {
+        if (caller) caller.startedAt = ended;
+        else parent.endedAt = Math.max(parent.endedAt, ended);
         const after = readsOf(turn);
-        addNested(caller, {
+        addNested(parent, {
           milliseconds: ended - started,
           rows: after.rows - before.rows,
           bytes: after.bytes - before.bytes,
