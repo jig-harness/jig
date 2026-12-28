@@ -173,62 +173,76 @@ SARIF's words for one review and one finding.
 
 | Part of the review | Place in the SARIF report | Required |
 | --- | --- | --- |
-| Commit that was read | `versionControlProvenance[].revisionId` | Yes |
+| Repository and commit that were read | `repositoryUri` and `revisionId` in `versionControlProvenance[]` | Yes |
 | Reviewer and its version | `tool.driver` | The name |
 | Profile version | `profile`, a whole number, in the run's `properties.jig` | Yes |
 | Whether the review finished | `invocations[].executionSuccessful` | Yes |
-| Whether it covered the whole change | `coverage`, either `complete` or `partial`, in the run's `properties.jig` | Yes |
+| Whether it read the whole change at that commit | `coverage`, either `complete` or `partial`, in the run's `properties.jig` | Yes |
 | Round and model | `round`, a whole number, and `model` in the run's `properties.jig` | No |
 | Findings | `results`, an empty list when there are none | Yes |
 | Identity of the finding | The result's `partialFingerprints["jigFinding/v1"]` | Yes |
 | Claim and rationale | Plain text in `message.text`, with formatting in `message.markdown` | The text |
 | Category | `ruleId` | Yes |
-| File, and the line or range when known | `locations[].physicalLocation` | The file |
+| File, and the line or range | `locations[].physicalLocation` | When the finding has one |
 | Severity | `severity` in the result's `properties.jig`: `blocker`, `high`, `medium` or `low` | Yes |
 | Severity for other tools | `level`: `error` for blocker and high, `warning` for medium, `note` for low | Yes |
-| Whether the reviewer kept it from the author | `held`, true or false, in the result's `properties.jig` | Yes |
+| Whether the reviewer advises against showing it to the author | `held`, true or false, in the result's `properties.jig` | Yes |
 | Confidence, dimension, effort and scope | A word each in the result's `properties.jig` | No |
 | Evidence references | `relatedLocations[]` for code, a link in the message for anything else | No |
 
-SARIF reads single braces in a message as placeholders, so write a literal
-`{` or `}` twice.
+A review that read only what changed since an earlier one is `partial`, and
+so is one that cannot tell. An attempt that never began to read hands over no
+report.
 
-Derive a fingerprint from the claim and the file, never from the line, so
-it survives an edit above the finding. When the same claim stands at several
-places in one file, add a number to the second and later ones, in file
-order. A renamed file starts a new finding.
+SARIF reads single braces in a message as placeholders, so write a literal
+`{` or `}` twice. It allows no HTML in a message, so escape text such as
+`<branch>` in the Markdown. The hub renders no HTML from a report.
+
+Derive a fingerprint from the claim and the file, if there is one, and never
+from the line. It then survives an edit above the finding. A renamed file
+starts a new finding. When the same claim stands at several places in one
+file, report each place and add the text of the flagged code to each
+fingerprint. When that text is the same too, number those findings `#1`, `#2`
+and so on. A number can move to another place with the next edit, so a decision
+about a numbered finding ends with its commit.
 
 Treat the report as a claim. The hub keeps in its own record of the attempt
 what this profile leaves out: the base commit, the version of the review
 policy, the coverage it asked for, and each finding's visibility and
-revision. SARIF's own `policies` describe the settings of analysis rules, not
-a review policy. The profile has no list of the checks a review completed
-yet, so it cannot prove coverage by check.
+revision. `held` is only the reviewer's advice on visibility. SARIF's own
+`policies` describe the settings of analysis rules, not a review policy. The
+profile has no list of the checks a review completed yet, so a report alone
+cannot satisfy a requirement that names checks.
 
 The published schema makes most of this profile optional, so the hub checks
 it separately. Refuse a report unless:
 
 - it holds one run, with a profile version the hub knows
-- that run names one commit, and it is the pinned one
+- that run names one repository and commit, and they are the pinned ones
 - it says in one invocation whether the review finished, and states its
   coverage
 - it has a list of results, even an empty one
-- each result has text, a category, a file, a severity with the matching
-  `level`, `held` and a fingerprint
+- each result has text, a category, a severity with the matching `level`,
+  `held` and a fingerprint
 - no fingerprint repeats
 
-An empty list of results counts as a clean review only when the review
-finished, its coverage is `complete`, and that is the coverage the hub asked
-for.
+An empty list of results counts as a clean review of the change only when the
+review finished and its coverage is `complete`.
 
 On 2026-12-28 a throwaway converter wrote 11,365 stored results of Jig's own
 reviewer, with 27,816 findings, in this profile. Every report passed the
 published schema and these rules, and every finding came back unchanged. Of
-the reviews, 2,254 were partial or did not finish. Of the findings, 7,983 had
-been held. A second test broke one rule at a time in 17 made-up reports: the
-schema accepted all 17 and the rules refused them all. The stored results had
-no ranges, no evidence references and no claim repeated within a file, and
-they came from one reviewer. Test those before fixing the profile.
+the reviews, 3,393 had read the whole change. The others came out as
+`partial`: 2,254 were cut short or did not finish, 2,241 had read only what
+changed since the last round, and 3,477 had no recorded scope. Of the
+findings, 7,983 were `held`. A second test broke one rule at a time in 17
+made-up reports: the schema accepted all 17 and the rules refused them all.
+
+The stored results come from one reviewer and cannot test everything. None had
+a range, an evidence reference, an effort, a finding without a file or a claim
+repeated within a file. The converter put the reviewer's Markdown in both
+message fields and did not escape the 103 findings with text that reads as
+HTML. Test those before fixing the profile.
 
 ### How a correction happens
 
