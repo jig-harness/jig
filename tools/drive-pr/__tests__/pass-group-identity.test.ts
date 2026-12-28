@@ -138,7 +138,7 @@ describe.skipIf(!linux)("a pass's process group once it was seen empty", () => {
     parent = 1,
   ): void => {
     const dir = join(root, String(pid));
-    mkdirSync(dir);
+    mkdirSync(dir, { recursive: true });
     const rest = [...Array<string>(16).fill("0"), String(start)];
     writeFileSync(
       join(dir, "stat"),
@@ -185,14 +185,13 @@ describe.skipIf(!linux)("a pass's process group once it was seen empty", () => {
 
   it("is not the pass's when a stranger gets the leader's pid during the look", async () => {
     // The process listed first holds the look up at a pipe until the pass's
-    // pid, which nobody held when the look began, belongs to a stranger.
+    // pid, which nobody held when the look began, belongs to a stranger. Both
+    // folders are filled in where they stand: a file system may list a folder
+    // that is made again in another place.
     for (const pid of [77, 78]) mkdirSync(join(root, String(pid)));
     const [first, leader] = readdirSync(root).map(Number);
     if (first === undefined || leader === undefined) throw new Error("no list");
-    rmSync(join(root, String(first)), { recursive: true });
-    rmSync(join(root, String(leader)), { recursive: true });
     list(first, first, 6);
-    mkdirSync(join(root, String(leader)));
     const stat = join(root, "stranger-stat");
     symlinkSync(stat, join(root, String(leader), "stat"));
     writeFileSync(join(root, String(leader), "environ"), "OTHER=value\0");
