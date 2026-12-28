@@ -573,6 +573,20 @@ function inOrder<T>(
 export const allOpenedPulls = (db: Queries): readonly OpenedPull[] =>
   readOpenedPulls(db);
 
+/** Pulls opened by effects in one bounded `rowid` slice. */
+export const openedPullsInRange = (db: Queries, after: number, until: number) =>
+  openedPullsOf(
+    db.all<OpeningRow>(
+      sql`SELECT e.work_id,e.attempt_no,e.reservation,${openedPullNumber} AS number,
+          json_extract(e.target_body,'$.repo') AS repo,a.host_id,
+          ${publicationBranch} AS branch_target,NULL AS base_branch,NULL AS head_branch
+        FROM effect AS e NOT INDEXED CROSS JOIN attempt AS a
+          ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
+        WHERE ${openedPullEffect} AND e.rowid>${after} AND e.rowid<=${until}
+        ORDER BY e.rowid`,
+    ),
+  );
+
 /** `allOpenedPulls`, with a pause after each part of the effects. Only a reader
  * that is pinned to one position may let others in there. */
 export function* openedPullsInParts(

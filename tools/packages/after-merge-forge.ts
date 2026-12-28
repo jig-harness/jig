@@ -8,6 +8,7 @@ interface Written {
   readonly body: string;
   readonly html_url?: string;
   readonly author_association?: string;
+  readonly user?: object;
   readonly created_at: string;
   updated_at: string;
 }
@@ -22,6 +23,15 @@ interface Issue extends Written {
 type Ended =
   | { readonly state: "MERGED"; readonly sha: string; readonly at: string }
   | { readonly state: "CLOSED" };
+
+/** Who writes the comments: an account that can write to the repository. */
+const WRITER = { type: "User", login: "maintainer", id: 42 };
+
+/** GitHub's answer about what an account may do. */
+export const permissionAnswer = (login: string | undefined) =>
+  login === WRITER.login
+    ? Response.json({ permission: "write", role_name: "write", user: WRITER })
+    : Response.json({ message: "Not Found" }, { status: 404 });
 
 const now = () => Temporal.Now.instant().toString();
 /** What a person reads of a text, without its hidden mark. */
@@ -57,9 +67,10 @@ export function openTracker(forge: Forge, repo: string) {
   const state = {
     /** What happens after a comment is there and before the forge says so. */
     afterComment: (() => undefined) as () => Promise<void> | void,
-    /** What happens after an issue is filed, and after one is closed. */
+    /** What happens after an issue is filed, after one is closed, or after a pull is read. */
     afterFiling: (() => undefined) as () => Promise<void> | void,
     afterClose: (() => undefined) as () => Promise<void> | void,
+    afterPullRead: undefined as (() => Promise<void> | void) | undefined,
     /** How many requests wrote something. */
     writes: 0,
     /** What the description of every pull request says. */
@@ -67,12 +78,12 @@ export function openTracker(forge: Forge, repo: string) {
     followupThreads: undefined as object | undefined,
   };
 
-  function shownPull(number: number) {
+  async function shownPull(number: number) {
     const pull = pullOf(number);
     if (!pull) return Response.json({}, { status: 404 });
     const end = ends.get(number);
     const isMerged = end?.state === "MERGED";
-    return Response.json({
+    const response = Response.json({
       number,
       title: pull.title,
       body: state.pullText,
@@ -88,6 +99,8 @@ export function openTracker(forge: Forge, repo: string) {
       },
       base: { ref: pull.base, sha: forge.baseSha },
     });
+    await state.afterPullRead?.();
+    return response;
   }
 
   async function write(request: Request, issue: Issue | undefined) {
@@ -108,6 +121,7 @@ export function openTracker(forge: Forge, repo: string) {
     }
     const comment = {
       body: String(body),
+      user: WRITER,
       created_at: at,
       updated_at: at,
       html_url: `${issue.html_url}#issuecomment-${state.writes}`,
@@ -120,6 +134,7 @@ export function openTracker(forge: Forge, repo: string) {
   forge.tracker = async (request, path) => {
     const [, kind, number, part] = path.split("/");
     if (kind === "pulls" && number) return shownPull(Number(number));
+    if (kind === "collaborators") return permissionAnswer(number);
     if (kind !== "issues") return undefined;
     const issue = issues.find((one) => one.number === Number(number));
     if (number && !issue) return Response.json({}, { status: 404 });
@@ -163,9 +178,13 @@ export function openTracker(forge: Forge, repo: string) {
     },
     comment(number: number, body: string, author_association = "MEMBER") {
       const at = now();
-      comments
-        .get(number)
-        ?.push({ body, author_association, created_at: at, updated_at: at });
+      comments.get(number)?.push({
+        body,
+        author_association,
+        user: WRITER,
+        created_at: at,
+        updated_at: at,
+      });
     },
 
     /** Its author writes a comment anew. */
@@ -186,7 +205,19 @@ export function openTracker(forge: Forge, repo: string) {
         baseRefOid: forge.baseSha,
         baseRefName: pull.base,
         mergeable: "UNKNOWN",
-        mergeCommit: end?.state === "MERGED" ? { oid: end.sha } : null,
+        mergedAt: end?.state === "MERGED" ? end.at : null,
+        mergeCommit:
+          end?.state === "MERGED"
+            ? {
+                oid: end.sha,
+                parents: {
+                  nodes: forge
+                    .show("-s", "--format=%P", end.sha)
+                    .split(" ")
+                    .map((oid) => ({ oid })),
+                },
+              }
+            : null,
         followupThreads: state.followupThreads,
       };
     },
@@ -196,6 +227,11 @@ export function openTracker(forge: Forge, repo: string) {
         ({ body, author_association, created_at }) => ({
           body,
           authorAssociation: author_association,
+          author: {
+            __typename: WRITER.type,
+            login: WRITER.login,
+            databaseId: WRITER.id,
+          },
           createdAt: created_at,
         }),
       ),

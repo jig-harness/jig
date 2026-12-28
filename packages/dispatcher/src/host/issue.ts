@@ -7,7 +7,12 @@ import {
 } from "@jig/protocol/hold-labels";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
 import { ghCall, type GhArgs } from "../gh-calls.ts";
-import { ProgramFailed, runGh, ToolFailed } from "./process.ts";
+import {
+  AnswerUnreadable,
+  ProgramFailed,
+  runGh,
+  ToolFailed,
+} from "./process.ts";
 
 /** How one issue read runs its `gh` call: plain, or with the answer's headers
  * (`--include`) for a reader of rate-limit headers. */
@@ -103,7 +108,7 @@ function parsed(printed: string): unknown {
   try {
     return JSON.parse(printed);
   } catch {
-    throw new ToolFailed("The forge's answer cannot be read");
+    throw new AnswerUnreadable("The forge's answer cannot be read");
   }
 }
 
@@ -164,7 +169,7 @@ export async function readIssue(
   );
   const shown = parsed(await reader.run(args));
   if (!isForgeIssue(shown))
-    throw new ToolFailed("The forge's answer cannot be read as an issue");
+    throw new AnswerUnreadable("The forge's answer cannot be read as an issue");
   if (shown.pull_request && !mayBePull)
     throw new ProgramFailed("The forge did not answer with an issue");
   // A forge answers for a moved issue from its new repository.
