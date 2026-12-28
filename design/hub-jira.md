@@ -378,7 +378,7 @@ refuses a file below `/var/lib/jig-jira`, and its unit cannot write there.
 | The answer holds a new refresh token, but no access token that can be used | The new refresh token is kept, since the old one is used up. The reader keeps the access token that passed, and the next runs try again. |
 | The new token has other scopes or names none, or does not pass a check | The new refresh token is kept, and the reader's token is taken away. The next try comes after one minute, then two, four and so on up to an hour. The Hub shows what to correct. |
 | A page of the project list contradicts itself, as a last page that names a next one | The list counts as unreadable, which a check refuses. |
-| Atlassian or Jira answers a check with 429 or 5xx, or not at all | Nothing is known against the account: the reader keeps the token that passed, and the runs go on as in an outage. |
+| Atlassian or Jira answers a check with 429 or 5xx, or not at all | Nothing is known against the account: the reader keeps the token that passed, and the runs go on as in an outage. From step 8 on a 429 [holds](#the-calls-and-what-they-cost) them. |
 | The Hub's budget is spent | Nothing is sent and no attempt is noted. The next hour's first run goes on. |
 | The sign-in file is damaged | Nothing is sent. The operator removes it and consents again, naming the same account, so that no other can take its place. |
 | Somebody copies the files to a second machine | Both would renew, and Atlassian would end the sign-in for both. Moving is allowed, copying is not, and a rehearsal of a restore leaves these files out. |
@@ -621,19 +621,22 @@ it is sent. It is counted twice, and both must grant it:
 
 - **Root's own record** decides on every machine, also while the Hub is stopped
   or reads no Jira site. It is one database for the machine, `calls.sqlite` in
-  `/var/lib/jig-jira` itself, root's with mode 600. It is the Hub's own hourly
-  budget (`window-budget.ts`) with this file as its store, and not the shared
-  library's budget, which follows the limits that a system reports, knows no
-  number of its own and lets a request go when its store fails. It grants one
-  request at a time: the Hub takes a twentieth of the hour at once, which a
-  program that starts every minute would waste. All sign-ins draw on one key, so
-  two that run at once cannot spend more together.
+  `/var/lib/jig-jira` itself, root's with mode 600. The module that sends is
+  built from the shared library (`plugin/shared/outbound/`), as ADR-0021 asks:
+  its failure classes, its budget, which keeps the holds below, and its cost
+  ledger, all in this file. Two things are added. The library's own store lets a
+  request go when it cannot be read; the one for this file refuses it. And the
+  library follows the limits that a system reports and has no number of its own,
+  so the Hub's hourly budget (`window-budget.ts`) counts the 240 before it, in
+  the same file. It grants one request at a time: the Hub takes a twentieth of
+  the hour at once, which a program that starts every minute would waste. All
+  sign-ins draw on one key, so two that run at once cannot spend more together.
 - **The Hub's outbound budget** on the same machine is asked over the
   administration socket, as step 5 does. A Hub that does not answer holds
   nothing back, since root's record has counted the request already.
 
-The record also keeps a line for each call for seven days, with its time, what
-was asked and the result, under a hash of the client ID. When root's record
+The ledger keeps for seven days how often each kind of request was sent in each
+hour and how it ended, under a hash of the client ID. When root's record
 cannot be read or written, nothing is sent: the status says `refused` and names
 the file, and the operator removes it. When the allowance is spent, nothing is
 sent until the next hour, and the status says `waiting`.
@@ -651,12 +654,16 @@ A time that Atlassian names in a 429 or a 503 is kept when it is longer. The
 waits are in `sign-in.json`, so a restart does not shorten them. The operator
 need not wait: `sign-in-jira` asks at once, unless a hold stands.
 
-**Holds.** A 429 ends the run of `sign-in-jira` or of a service account's renewal
-and holds the later calls to that system until the time it names. If it names
-none, root's programs hold for 15 minutes, as the Jira core and the shared
-library do. A 3LO app's renewal keeps the pace of step 5 instead, because a lost
-answer must be asked for again within ten minutes. The two systems have a hold
-each, and root keeps both in its own record:
+**Holds.** A 429 ends the run, for both kinds of sign-in, and holds the later
+calls to that system until the time it names. If it names none, root's programs
+hold for 15 minutes, as the Jira core and the shared library do. No renewal
+begins while either system is held, so none asks for a token that it cannot
+check. A 3LO app's renewal has one exception, and only where no time was named:
+when the answer to an earlier exchange was lost, it sends the same refresh token
+again at the pace of step 5 until the ten minutes are over, since the sign-in
+could be lost otherwise. Step 5 holds nothing yet: after a 429 its runs go on as
+in an outage. The two systems have a hold each, and root keeps both in its own
+record:
 
 - **Atlassian's sign-in** (`auth.atlassian.com`: the exchange and introspection)
   is asked with this credential by nobody else, so root's record is the only
@@ -981,8 +988,8 @@ working Hub. Slices 1, 2, 3, 6 and 7 also change a 3LO app's sign-in.
 | Slice | Builds | Needs |
 | --- | --- | --- |
 | 1. Files | The look at the folder at every write, removal and lock; `refused` written down before the token goes when the projects have changed | Step 5's built part |
-| 2. Calls | `calls.sqlite`: the allowance of 240, one request at a time, closed when it cannot be read, and the line for each call; `consent-jira` counted too | 1 |
-| 3. Holds | The named time read by one function; root's holds in its record; the two files, on root's side and in the Hub's reader | 2 |
+| 2. Calls | `calls.sqlite`: the allowance of 240, one request at a time, closed when it cannot be read; the shared library's classes and ledger on the same file; `consent-jira` counted too | 1 |
+| 3. Holds | The named time read by one function; root's holds in its record, for a 3LO app's renewal too; the two files, on root's side and in the Hub's reader | 2 |
 | 4. Checks | The exchange of a client credential and [every check of a new token](#what-every-new-token-must-pass), with the projects' IDs. Nothing calls it yet | 1 |
 | 5. Renewal | `"signIn": "service-account"` in the configuration and in `sign-in.json`; the renewal, its waits, the known end | 2, 3, 4 |
 | 6. Page | The three cards with their alarms, the Hub's own look at its token's end, and `doctor` for both kinds | 5 |
