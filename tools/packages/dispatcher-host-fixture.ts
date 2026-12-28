@@ -251,7 +251,9 @@ async function installedHome(suite: Suite, name: string): Promise<Home> {
   writeFileSync(
     home.recordFile,
     record.replaceAll(inJson(from.home), () => inJson(home.home)),
+    { mode: 0o600 },
   );
+  chmodSync(home.recordFile, 0o600);
   return home;
 }
 
