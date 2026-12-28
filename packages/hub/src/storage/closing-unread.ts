@@ -247,14 +247,18 @@ interface OwnList {
   readonly atMs: number;
   /** Null when the list was not whole. */
   readonly pulls: readonly ClosingPull[] | null;
+  /** What a list that was not whole did show. */
+  readonly shown?: readonly ClosingPull[];
 }
 
 /** The issue's own list, as the change that its read confirms keeps it. */
 export const closedByDelta = (
-  { closedBy: pulls }: TrustedReadCommit,
+  { closedBy: pulls, closedByShown: shown }: TrustedReadCommit,
   atMs: number,
 ): { closedBy?: OwnList } =>
-  pulls === undefined ? {} : { closedBy: { atMs, pulls } };
+  pulls === undefined
+    ? {}
+    : { closedBy: { atMs, pulls, ...(shown?.length ? { shown } : {}) } };
 
 /** The open pulls that close the issue, as its own last read listed them. */
 function ownList(db: Queries, { partition, target }: SourceTarget) {
@@ -303,7 +307,7 @@ export function doubtedPulls(
   const own = ownList(db, issue);
   const listedAtMs = own?.atMs ?? 0;
   const named = new Set(
-    own?.pulls?.map(([repositoryId, number]) => `${repositoryId}:${number}`),
+    (own?.pulls ?? own?.shown)?.map(([id, number]) => `${id}:${number}`),
   );
   const doubtOf = (sinceAtMs: number, name: string) => {
     if (named.has(name)) return "named";

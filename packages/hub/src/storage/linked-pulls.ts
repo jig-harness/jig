@@ -7,6 +7,7 @@ import {
   doubtedPulls,
 } from "./closing-unread.ts";
 import type { Queries } from "./connection.ts";
+import { newestConfirmation } from "./source-events.ts";
 import { confirmedAt, latestGap, readUpToDate } from "./source-reads.ts";
 import type { SourceTarget } from "./source-model.ts";
 import { sourceItemOf } from "./work-id.ts";
@@ -31,19 +32,29 @@ export interface LinkedPull {
 const samePull = (one: SourceTarget, other: SourceTarget) =>
   one.partition === other.partition && one.target === other.target;
 
+/** Whether only a list that nobody could read whole speaks for this pull
+ * request. One that the issue itself names is known to close it. */
+export const onlyUnread = ({ doubt }: LinkedPull): boolean =>
+  doubt !== undefined && doubt !== "named";
+
 /** A pull request that a read showed to close the issue, unless its list is
- * not known whole, its last read failed and the issue's own list, newer than
- * the doubt and than the read that showed the link, leaves it out. It may be
- * closed, and never be readable again. */
+ * not known whole and the issue's own list, newer than the doubt and than the
+ * read that showed the link, leaves it out. That list counts once the last read
+ * failed, since the pull request may be closed and never be readable again, or
+ * once a later read no longer showed the link. */
 function unlessLeftOut(
   tx: Queries,
-  pull: LinkedPull,
+  { shownBy, ...pull }: LinkedPull & { readonly shownBy: number },
   unread: readonly DoubtedPull[],
 ): readonly LinkedPull[] {
   const own = unread.find((other) => samePull(pull, other));
-  if (!own || !latestGap(tx, pull)?.open) return [pull];
+  if (!own) return [pull];
+  const isShown =
+    own.isDormant ||
+    newestConfirmation(tx, pull)?.body.sourceRevision === shownBy;
+  if (isShown && !latestGap(tx, pull)?.open) return [pull];
   const { doubt, listedAtMs, issueDueAtMs } = own;
-  return doubt || listedAtMs <= confirmedAt(tx, pull)
+  return doubt || listedAtMs <= confirmedAt(tx, pull, shownBy)
     ? [{ ...pull, issueDueAtMs }]
     : [];
 }
@@ -55,7 +66,7 @@ function unlessLeftOut(
  * person or a title states does not. A pull request whose list of them the Hub
  * could not read whole is in the way too, until the issue's own newer list
  * leaves it out. That list also outweighs a link once the pull request itself
- * can no longer be read. */
+ * can no longer be read, or its last read no longer showed the link. */
 export function linkedPullsInTheWay(
   tx: Queries,
   workId: string,
@@ -69,21 +80,22 @@ export function linkedPullsInTheWay(
       state: string | null;
       repo: string;
       number: number | bigint;
+      revision: string;
     }>(
       sql`SELECT e.p AS partition,e.item AS target,b.source_state AS state,
-          b.repo AS repo,b.pr_number AS number
+          b.repo AS repo,b.pr_number AS number,e.source_rev AS revision
         FROM item_edge AS e
         JOIN source_item AS b ON b.p=e.p AND b.item=e.item AND b.source_kind='pull'
         WHERE e.peer_p=${ref.partition} AND e.peer=${ref.item} AND e.relation='closes'
           AND json_extract(e.assertion_source,'$[2]')='closing-references'
         ORDER BY b.repo,b.pr_number`,
     )
-    .flatMap(({ partition, target, state, repo, number }) => {
+    .flatMap(({ partition, target, state, repo, number, revision }) => {
       if (state === "merged") return [];
       const current = readUpToDate(tx, { partition, target });
       if (state === "closed" && current) return [];
       const pull = { partition, target, repositoryId: repo, current };
-      return [{ ...pull, number: Number(number) }];
+      return [{ ...pull, number: Number(number), shownBy: Number(revision) }];
     });
   const issue = { partition: ref.partition, target: ref.item };
   const unread = doubtedPulls(tx, issue);
@@ -110,6 +122,13 @@ export const closersDue = (
     ({ issueDueAtMs }) => issueDueAtMs !== undefined && issueDueAtMs <= nowMs,
   );
 
-/** Whether a pull request keeps new work on this issue from starting. */
-export const linkedPullOpen = (tx: Queries, workId: string): boolean =>
-  linkedPullsInTheWay(tx, workId).length > 0;
+/** Whether a pull request keeps new work on this issue from starting. A
+ * person's own dispatch goes past those that only may close it. */
+export function linkedPullOpen(
+  tx: Queries,
+  workId: string,
+  goesPast: () => boolean = () => false,
+): boolean {
+  const pulls = linkedPullsInTheWay(tx, workId);
+  return pulls.length > 0 && !(pulls.every(onlyUnread) && goesPast());
+}

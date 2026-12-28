@@ -191,8 +191,12 @@ for (const [how, hide] of Object.entries(HIDDEN))
     await expect(on.dispatch()).rejects.toEqual(refusal("pull-open"));
     expect(await on.dispatch(other)).toMatchObject({ workId: OTHER_WORK });
     // The issue's own list may be cut as well. That concerns this issue alone.
+    // A person's dispatch goes past that, and says so.
     issueSays(on, UNREADABLE);
-    await expect(on.dispatch()).rejects.toEqual(refusal("pull-open"));
+    expect(await on.dispatch()).toMatchObject({
+      workId: ISSUE_WORK,
+      unreadPulls: expect.stringContaining(`${REPO}#${NUMBER}`),
+    });
     issueSays(on, closedBy("CLOSED"));
     await on.seedIssue();
     // The first offer still stands, and now the host may take it.

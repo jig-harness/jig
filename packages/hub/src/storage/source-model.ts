@@ -123,6 +123,8 @@ export interface TrustedReadCommit {
   /** The open pulls that the issue itself says close it, null when that list
    * is not whole. */
   readonly closedBy?: readonly ClosingPull[] | null;
+  /** Those that a list which is not whole does show. */
+  readonly closedByShown?: readonly ClosingPull[];
 }
 
 /** A pull by the forge's id of its repository and its number. */

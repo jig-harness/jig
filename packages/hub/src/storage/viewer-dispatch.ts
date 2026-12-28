@@ -64,6 +64,8 @@ interface DispatchReplay {
 
 export interface ViewerDispatchCaller {
   readonly message: WorkDispatchRequest;
+  /** In place of the message's own, which the dispatch's reads may outdate. */
+  readonly expectedEvidenceRevision?: number;
   readonly access: ViewerAccess;
   readonly signal: AbortSignal;
   readonly verify: () => ViewerResult<undefined>;
@@ -356,7 +358,8 @@ export function viewerDispatchOperations(
 
     /** Atomically validate viewer grant, replay, quarantine, obstacles,
      * revision, labels and blockers, then record one offer and replay receipt. */
-    dispatchViewerWork(terms: OfferTerms, caller: ViewerDispatchCaller) {
+    dispatchViewerWork(asked: OfferTerms, caller: ViewerDispatchCaller) {
+      const terms = { ...asked, byPerson: true as const };
       const { offerId } = terms;
       const sources = helpers.offerSources(terms);
       const { message, access } = caller;
@@ -391,7 +394,8 @@ export function viewerDispatchOperations(
           const issueProblem = checkIssueReady(
             tx,
             terms,
-            message.payload.expectedEvidenceRevision,
+            caller.expectedEvidenceRevision ??
+              message.payload.expectedEvidenceRevision,
           );
           if (issueProblem) return issueProblem;
           const stored = helpers.recordOffer(tx, terms, targets, nowMs);

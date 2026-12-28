@@ -543,6 +543,15 @@ export function offeredScopeRefusal(
   return undefined;
 }
 
+/** Whether this is the work's newest offer, and a person made it although some
+ * pull requests may close the issue. */
+const goesPastUnread = (tx: Queries, workId: string, offerId = "") =>
+  !!first(
+    tx,
+    sql`SELECT 1 FROM event_record WHERE p='work' AND family='issue-offer-clock'
+      AND entity=${workId} AND binding=${offerId} AND json_extract(body,'$.pastUnread')=1`,
+  );
+
 /** Whether an offer still says what its source does. One of a round is decided
  * again, so a newer read that changes nothing does not end it. One of a
  * follow-up rests on a merge, which no later read changes. */
@@ -560,6 +569,7 @@ export function offerStands(
   nowMs: number,
   feedOffer = true,
   offerId?: string,
+  dispatchId = offerId,
 ): boolean {
   if (round) return roundStands(tx, workId, round, nowMs);
   if (followup) return followupStands(tx, workId, followup, nowMs);
@@ -587,7 +597,7 @@ export function offerStands(
   }
   return (
     !takeoverInTheWay(tx, workId, nowMs, automatic === true) &&
-    !linkedPullOpen(tx, workId) &&
+    !linkedPullOpen(tx, workId, () => goesPastUnread(tx, workId, dispatchId)) &&
     !pickupTypeMoved(tx, inputs, automatic) &&
     inputs.every((position) =>
       offerEvidenceMatches(tx, position, feedOffer, addedLabel),

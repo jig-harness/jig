@@ -66,10 +66,13 @@ import {
 } from "../viewer/work-dispatch.ts";
 import {
   type Obstacle,
+  type RefusalReader,
   forOperator,
   obstacleOf,
   offerObstacleAfterReading,
+  passedPulls,
   pullReaderOf,
+  readDoubted,
 } from "../viewer/linked-pulls.ts";
 
 export interface DispatchOptions {
@@ -284,6 +287,11 @@ const severalIssuesReason = (source: IssueSource | undefined) =>
 
 export function createDispatch(options: DispatchOptions) {
   const { storage, clock, random, inTurn } = options;
+  /** The pull requests that the offer went past, for the printed answer. */
+  const unreadIn = (reader: RefusalReader, workId: string) => {
+    const unreadPulls = passedPulls(storage, reader, workId);
+    return unreadPulls === undefined ? {} : { unreadPulls };
+  };
 
   async function offer({ repo, number }: IssueName) {
     const { source, repository } = await boundRepository(options.source, repo);
@@ -324,6 +332,7 @@ export function createDispatch(options: DispatchOptions) {
         await source.refresher.refresh({ partition, target }, signal, "pickup"),
       );
       const { title, watermark } = startable(storage, issue.source, holdLabels);
+      await readDoubted(storage, source, workId, signal);
       if (!base.ok) {
         const reason =
           base.failure.cause ??
@@ -355,8 +364,8 @@ export function createDispatch(options: DispatchOptions) {
         ),
       );
       const offerId = random(16).toString("hex");
-      const offered = await storage.offerWork(
-        pickupTerms(issue, host, {
+      const offered = await storage.offerWork({
+        ...pickupTerms(issue, host, {
           offerId,
           watermark,
           repo,
@@ -366,7 +375,8 @@ export function createDispatch(options: DispatchOptions) {
           allowedProviders,
           testPostgres,
         }),
-      );
+        byPerson: true,
+      });
       if (offered.ok)
         return {
           workId,
@@ -375,6 +385,7 @@ export function createDispatch(options: DispatchOptions) {
           title,
           baseBranch,
           baseSha,
+          ...unreadIn(reader, workId),
         };
       if (offered.code !== "stale-evidence" || tries === MAX_TRIES)
         throw refusedFor(obstacleOf(offered.code, storage, reader, workId));
@@ -475,6 +486,7 @@ export function createDispatch(options: DispatchOptions) {
         testPostgres,
       }),
       checkTrackerQueue: true as const,
+      byPerson: true as const,
       ...(label ? { addedLabel: label } : {}),
     };
     if (!isWorkReadable(source, issue.work.workId))
@@ -498,6 +510,7 @@ export function createDispatch(options: DispatchOptions) {
       baseBranch,
       baseSha,
       linearPickupLabel: await labelLinear(target, true, signal),
+      ...unreadIn(reader, issue.work.workId),
     };
   }
 

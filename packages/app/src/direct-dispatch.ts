@@ -368,7 +368,11 @@ export function refusalProvesUncommitted(code: string): boolean {
 }
 
 type HubDispatchStep =
-  | { readonly ok: true; readonly linearLabelConfirmed?: true }
+  | {
+      readonly ok: true;
+      readonly linearLabelConfirmed?: true;
+      readonly unreadPulls?: string;
+    }
   | {
       readonly ok: false;
       readonly refused: true;
@@ -405,6 +409,7 @@ export async function runHubDispatch(
 ): Promise<HubDispatchStep> {
   try {
     let linearLabelConfirmed = false;
+    let unreadPulls: string | null = null;
     const plain = {
       workId: row.workId,
       expectedEvidenceRevision: row.evidenceRevision,
@@ -414,15 +419,18 @@ export async function runHubDispatch(
       viewer.change("work.dispatch", payload, signal, (headers) => {
         linearLabelConfirmed =
           headers.get("x-jig-linear-pickup-label") === "confirmed";
+        unreadPulls = headers.get("x-jig-unread-pulls");
       });
     const named = { ...plain, ...shownAttempt(row) };
     await send(named).catch(async (error: unknown) => {
       if (!("attempt" in named) || !attemptRefused(error)) throw error;
       return await send(plain);
     });
-    return linearLabelConfirmed
-      ? { ok: true, linearLabelConfirmed: true }
-      : { ok: true };
+    return {
+      ok: true,
+      ...(linearLabelConfirmed ? { linearLabelConfirmed: true } : {}),
+      ...(unreadPulls ? { unreadPulls } : {}),
+    };
   } catch (error) {
     return error instanceof ViewerRefusal
       ? {

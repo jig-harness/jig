@@ -442,3 +442,38 @@ for (const isWhole of [false, true])
     await readPull(hub, 260, [1], isWhole, "merged");
     await isNews(270, false);
   });
+
+test("a link that a later read no longer showed is left to the issue's own newer list", async () => {
+  using f = recoveryFixture();
+  let nowMs = 10;
+  using hub = await opened(f, () => nowMs);
+  await readPull(hub, 10, [2, 3], false);
+  // The text dropped issue 2, and the list stays cut.
+  nowMs = 20;
+  await heard(hub, 20);
+  await readPull(hub, 30, [3], false);
+  await readIssue(hub, 2, 20, []);
+  await readIssue(hub, 3, 40, []);
+  expect([why(hub, 2), why(hub, 3)]).toEqual([["closes it"], ["closes it"]]);
+  expect(hub.closersDue(workId(2), 60_019)).toBe(false);
+  expect(hub.closersDue(workId(2), 60_020)).toBe(true);
+  expect(hub.closersDue(workId(3), Number.MAX_SAFE_INTEGER)).toBe(false);
+  // A list that is cut, or that names the pull request, frees nothing.
+  await readIssue(hub, 2, 50, null);
+  expect(why(hub, 2)).toEqual(["closes it"]);
+  await readIssue(hub, 2, 51, [[REPOSITORY, 7]]);
+  expect(why(hub, 2)).toEqual(["closes it"]);
+  await readIssue(hub, 2, 52, []);
+  expect(why(hub, 2)).toEqual([]);
+  // The next reads of the cut list don't bring the wait back.
+  nowMs = 60_030;
+  await readPull(hub, nowMs, [3], false);
+  expect(why(hub, 2)).toEqual([]);
+  // One that shows the issue again does, whatever its older list says.
+  await readPull(hub, ++nowMs, [2, 3], false);
+  expect(why(hub, 2)).toEqual(["closes it"]);
+  await readPull(hub, ++nowMs, [3], false);
+  expect(why(hub, 2)).toEqual(["closes it"]);
+  await readIssue(hub, 2, ++nowMs, []);
+  expect(why(hub, 2)).toEqual([]);
+});

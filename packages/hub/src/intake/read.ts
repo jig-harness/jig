@@ -168,6 +168,7 @@ export type TargetAnswer =
       readonly issueTypeUnread?: true;
       readonly closingUnread?: true;
       readonly closedBy?: readonly ClosingPull[] | null;
+      readonly closedByShown?: readonly ClosingPull[];
       readonly repoHoldLabels?: {
         readonly repositoryId: string;
         readonly holdLabels: readonly string[] | null;

@@ -116,6 +116,8 @@ export interface PreparedDispatch extends Prepared {
   readonly place: Place;
   readonly hosted?: true;
   readonly idempotencyKey?: string;
+  /** The pull requests that Jig could not rule out, in its words. */
+  readonly unreadPulls?: string;
 }
 export type PreparedWrite = PreparedAnswer | PreparedDispatch;
 
@@ -911,15 +913,17 @@ export class PersonalWrites {
       );
       refuse(step.reason);
     }
+    const { unreadPulls } = step;
+    const attempt = unreadPulls ? { ...pending, unreadPulls } : pending;
     if (pending.place.linear && !step.linearLabelConfirmed) {
       this.#record(subject, {
         state: "unlabelled",
-        attempt: pending,
+        attempt,
         reason: LINEAR_LABEL_UNCONFIRMED,
       });
       return;
     }
-    await this.#labelAfterHubDispatch(pending);
+    await this.#labelAfterHubDispatch(attempt);
   }
 
   async #labelAfterHubDispatch(prepared: PreparedDispatch): Promise<void> {

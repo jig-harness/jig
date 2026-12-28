@@ -16,6 +16,7 @@ import type {
   ClosingPull,
   LinkAssertion,
   TrustedRead,
+  TrustedReadCommit,
 } from "../storage/source-model.ts";
 import { approvalEvidence } from "./github-approval.ts";
 import { reviewThreadsOf } from "./github-review-threads.ts";
@@ -138,27 +139,29 @@ function closingLinks(
   };
 }
 
-/** The open pulls that the issue itself says close it, or null when the answer
- * does not hold them all. */
-function closedBy(issue: Json): readonly ClosingPull[] | null {
-  const pulls = wholeList(
-    members(
-      issue.closedByPullRequestsReferences,
-      (pull) => {
-        const repositoryId = stableId(object(pull.repository)?.databaseId);
-        const number = itemNumber(pull.number);
-        const state = named(PULL_STATE, pull.state);
-        return repositoryId !== undefined && number !== undefined && state
-          ? { state, pull: [repositoryId, number] as const }
-          : undefined;
-      },
-      MAX_MEMBERS,
-    ),
+/** The open pulls that the issue itself says close it. When the answer does not
+ * hold them all, the list is null, and those it shows stand beside it. */
+function closedBy(
+  issue: Json,
+): Pick<TrustedReadCommit, "closedBy" | "closedByShown"> {
+  const { values = [], complete } = members(
+    issue.closedByPullRequestsReferences,
+    (pull) => {
+      const repositoryId = stableId(object(pull.repository)?.databaseId);
+      const number = itemNumber(pull.number);
+      const state = named(PULL_STATE, pull.state);
+      return repositoryId !== undefined && number !== undefined && state
+        ? { state, pull: [repositoryId, number] as const }
+        : undefined;
+    },
+    MAX_MEMBERS,
   );
-  return (
-    pulls?.flatMap(({ state, pull }) => (state === "open" ? [pull] : [])) ??
-    null
+  const open = values.flatMap(({ state, pull }): readonly ClosingPull[] =>
+    state === "open" ? [pull] : [],
   );
+  return complete
+    ? { closedBy: open }
+    : { closedBy: null, closedByShown: open };
 }
 
 /** The landed range and merge timestamp of a merged pull request. Left out
@@ -417,7 +420,7 @@ export function issueFacts(
       },
     ],
     links: [],
-    closedBy: closedBy(issue),
+    ...closedBy(issue),
   };
 }
 

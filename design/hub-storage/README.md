@@ -172,7 +172,7 @@ table leaves out.
 | `delivery-repair` | GitHub App and repository, in the work partition, with the reconciled delivery time as the revision | The work partition | Empty | `OP-SRC-01` | `OP-SRC-01` |
 | `delivery` | Authenticated payload identity, in the source's partition | The source target | The `bodyDigest` and authenticated `authenticatedIdentity` for deduplication, the `pendingRefresh` or `sealedBody`, and the unsigned `providerDeliveryId` retained only as a diagnostic hint | `OP-SRC-01`, `OP-SRC-02` | `OP-SRC-01`, `OP-SRC-02` and `OP-SRC-03`, authenticated redelivery deduplication and the refresh queue |
 | `delivery-refresh` | Authenticated payload identity, in the source's partition | The source target | The `capturedWatermark` of the trusted read or verified absence covering the receipt | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-08` | `OP-SRC-01`, `OP-SRC-02` |
-| `issue-offer-clock` | Issue work in the work partition | Latest offer ID | The row time is the time the Hub made that offer | The Hub when it offers an issue | The Hub when it orders issues to offer |
+| `issue-offer-clock` | Issue work in the work partition | Latest offer ID | The row time is the time the Hub made that offer. `pastUnread` is true when a person dispatched the issue although pulls whose list is not known whole may close it | The Hub when it offers an issue | The Hub when it orders issues to offer, and when it serves or claims that offer |
 | `offered-scope` | Acceptance work, in the work partition | The work's evidence revision | The `scope` event identity and `revision`, `criteriaDigest` and `requiredPulls` the offer carried | The hub, when it offers `OP-HOST-15` | `OP-HOST-07` and the scope an acceptance verdict covers |
 | `published-verdict` | Acceptance work, in the work partition | The work's evidence revision | The `disposition` and its `settledAtMs` | The hub, when it settles the `OP-HOST-15` result reported through `OP-HOST-07` | `OP-HOST-07`, `OP-HOST-15` and acceptance in delivery measurement |
 | `join` | Join attempt, in the directory partition | The join's hashed poll token | The `pollTokenHash`, `challenge`, `keyFingerprint`, `attempts`, `expiresAtMs` and `status` | `OP-ID-02`, `OP-ID-03` | `OP-ID-04`, `OP-ID-05` |
@@ -564,10 +564,17 @@ is not known. An issue then waits only while its own list of closing pulls,
 which comes with a read of that one issue but not with a listing, names that pull, is not newer than that
 time, or is not whole itself. A link that a read did show outweighs the issue's
 own list, unless the pull has a `closing-unread` record, open or closed, its
-last read failed, and the issue's list is whole, newer than that record and
-than the read that showed the link, and leaves the pull out. Both times are the Hub's own: when the read of
+last read failed or, while that record is open, no longer showed the link, and
+the issue's list is whole, newer than that record and than the last read that
+showed the link, and leaves the pull out. Both times are the Hub's own: when the read of
 the issue began, and when the Hub kept the news. A connector's clock and its
 `sourceRevision` compare with neither.
+
+A person's own dispatch goes past a pull that only may close the issue: neither
+a read of the pull nor the visible part of the issue's own list names the two
+together. `issue-offer-clock` then keeps `pastUnread` with that offer, so its
+claim does not refuse it for the same reason. An automatic offer, and one that
+the Hub makes again after a decline, waits.
 
 A direct read can prove an item absent of which no row is kept. Commit that
 absence too, as a trusted invalidation that closes the gap, or the change that
