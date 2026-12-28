@@ -352,21 +352,33 @@ test("a time that damage made a text counts the same in one part and in several"
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
   const p = "tracker:github.com";
-  const lengths = [499, 500, 501, 1001];
+  // The first record and the last one are damaged, in either order.
+  const texts = [
+    ["first", "later"],
+    ["later", "first"],
+  ];
+  const items = [499, 500, 501, 1001].flatMap((length) =>
+    texts.map(([first, last]) => ({
+      p,
+      item: `${length} ${first}`,
+      length,
+      first,
+      last,
+    })),
+  );
   storeWork(hub, (db) => {
-    for (const length of lengths)
+    for (const { item, length, first, last } of items)
       db.run(
         `WITH RECURSIVE reads(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM reads WHERE n<?1)
         INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
-        SELECT ?2,'trusted-confirmation',CAST(?1 AS TEXT),n,'b',n,
-          json_object('sourceUpdatedAtMs',CASE n WHEN ?1 THEN 'later' ELSE 1000+n END)
+        SELECT ?2,'trusted-confirmation',?3,n,'b',n,
+          json_object('sourceUpdatedAtMs',CASE n WHEN 1 THEN ?4 WHEN ?1 THEN ?5 ELSE 1000+n END)
         FROM reads`,
-        [length, p],
+        [length, p, item, first, last] as never,
       );
   });
   kept = keptChangeTimes();
   using db = readers(hub.config.databasePath);
-  const items = lengths.map((length) => ({ p, item: String(length) }));
   const changeOf = completeWorkRead(changeReader(db.pinned, undefined, items));
   for (const { item } of items) {
     expect(sourceChangedAt(db.plain, p, item)).toEqual("later" as never);

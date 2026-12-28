@@ -5,7 +5,8 @@
 import { type SQL, sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
 
-const FAMILIES = sql`('trusted-confirmation','connector-hint')`;
+const FAMILY_NAMES = ["trusted-confirmation", "connector-hint"] as const;
+const FAMILIES = sql.raw(`('${FAMILY_NAMES.join("','")}')`);
 
 /** When the source last changed the item, as one record `e` says, or when the
  * Hub heard of it if the source gave no time. */
@@ -264,8 +265,8 @@ function* readInParts(db: Queries, rows: readonly StampedRow[]) {
 /** The later of two parts' times. A time that damage made a text is above every
  * number, as in one statement, so that the caller refuses it. */
 const later = (a: bigint | null, b: bigint | null) => {
-  if (typeof (a as unknown) === "string") return a;
-  if (typeof (b as unknown) === "string") return b;
+  const [isText, isOther] = [a, b].map((at: unknown) => typeof at === "string");
+  if (isText !== isOther) return isText ? a : b;
   return a === null || (b !== null && b > a) ? b : a;
 };
 
@@ -276,7 +277,7 @@ function* readLongChange(
   { p, item }: ItemKey,
 ): Generator<void, ChangedRow> {
   let changed: bigint | null = null;
-  for (const family of ["trusted-confirmation", "connector-hint"]) {
+  for (const family of FAMILY_NAMES) {
     let after: bigint | null = -1n;
     while (after !== null) {
       yield;
