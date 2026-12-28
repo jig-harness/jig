@@ -234,9 +234,11 @@ function readFromRaw(
   };
 }
 
+const WITH_THREAD: RawPullOptions = { threads: [openThread()] };
+
 export async function setupPull(
   f: Fixture,
-  initial: RawPullOptions = { threads: [openThread()] },
+  initial: RawPullOptions = WITH_THREAD,
   policyText: string | null = CHECK_POLICY,
 ) {
   const START = Temporal.Instant.from("2026-12-27T08:10:00Z").epochMilliseconds;
