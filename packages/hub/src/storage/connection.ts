@@ -367,10 +367,10 @@ function verifyDatabase(
     );
 }
 
-function unwrapSqlite(error: unknown): SQLiteError | undefined {
+function unwrapSqlite(error: unknown): Error | undefined {
   let current: unknown = error;
   for (let depth = 0; depth < 8 && current instanceof Error; depth++) {
-    if (current instanceof SQLiteError) return current;
+    if (sqliteResult(current) !== undefined) return current;
     current = current.cause;
   }
   return undefined;

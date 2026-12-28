@@ -497,23 +497,45 @@ bun --no-env-file --no-install main.js backup hub.json /srv/backups/hub.sqlite
 ```
 
 A backup writes at most 100 MiB a second, so that the Hub's own writes on the
-same disk do not wait long behind it: about a minute for 5 GiB. Set another whole
-number, from 1 to 10,000, in the Hub's configuration:
+same disk do not wait long behind it. With its checks and the rehearsal, a backup
+of 5.4 GB took about 2.5 minutes in a trial, instead of 1 at full speed. Set
+another whole number, from 1 to 10,000, in the Hub's configuration:
 
 ```json
 "backupMiBPerSecond": 100
 ```
 
-A release from before this setting refuses a configuration that has it, so take
-it out before you return to one. The Hub cannot shorten the file that ends in
-`-wal` while the copy is made, so a slower backup lets that file grow for longer.
+Take this line out before you return to a release from before the setting. With
+the line still there, that release's `start` prints only `invalid-configuration`
+and does not name it, and its `doctor` says that the settings are ok.
+
+The Hub cannot shorten the file that ends in `-wal` while the copy is made, so a
+slower backup lets that file grow for longer.
 
 The disk of the backup needs room for the database twice, since the rehearsal
 works on a copy of its own, and 256 MiB that stay free. With less, `backup`
 refuses as `storage-unavailable`, names the folder and leaves nothing there. A
-backup that is killed never leaves a file under the name you gave. Its folder,
-whose name begins with `hub-backup-unfinished-`, stays until the next backup to
-the same place removes it.
+backup that is killed never leaves an unfinished file under the name you gave.
+Its folder, whose name begins with `hub-backup-unfinished-`, stays until the next
+backup to the same place removes it. One killed in its first or last moments can
+leave such a folder without a copy in it; delete that yourself.
+
+The copy is made page by page, so it is as large as the database file. Like that
+file, it can still hold the bytes of rows that were deleted, also by a
+[purge](#reading-measurements) or at the end of their retention, until the Hub
+uses their place again. No Hub shows them, but a program that reads the file can
+find them. For a small copy without them, let SQLite write one from the finished
+backup:
+
+```sh
+umask 077
+sqlite3 -readonly /srv/backups/hub.sqlite \
+  "VACUUM INTO '/mnt/other/hub-small.sqlite'"
+```
+
+`restore` takes the small file like the first one. Write it to another disk than
+the Hub's, because this command keeps to no rate. Then delete the first file: it
+still holds those bytes, and so does the Hub's own database.
 
 To restore it:
 
@@ -5152,7 +5174,8 @@ A fact goes only after the totals of its day are stored. Some stay longer,
 because they are still needed: the current report of an item, the checks on the
 current head of a pull request, the history of an open item, the newest scope of
 an issue, the charges of work that has not merged, and a run or claim that a
-younger one is counted in.
+younger one is counted in. As after a purge, the bytes of a row that went can stay
+in the database file and its [backups](#back-up-and-restore) for a while.
 
 `startMeasurementUpkeep` does this in the started Hub, a minute after the start
 and then every ten minutes. It skips a pass while the clock of the machine
@@ -5224,7 +5247,9 @@ the host.
 
 `purgeMeasurements` ends every measurement of one repository up to now. The
 purge stands in the recovery log, so a backup from before it denies the same
-facts once it is restored.
+facts once it is restored. The bytes of the removed rows can stay in the database
+file, and in [backups](#back-up-and-restore) made after the purge, until the Hub
+uses their place again.
 
 ### Limits of the measurements
 

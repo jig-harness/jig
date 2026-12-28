@@ -150,7 +150,10 @@ test("a database that another program locks is busy, and a damaged one is damage
     );
   sqlite.run("PRAGMA locking_mode=EXCLUSIVE");
   sqlite.run("BEGIN EXCLUSIVE");
-  expect(contention(await caught(config.databasePath, "busy"))).toBeDefined();
+  const busy = await caught(config.databasePath, "busy");
+  expect(contention(busy)).toBeDefined();
+  // A backup wraps what stopped its copy, and is tried again only when busy.
+  expect(contention(storageFailure(busy))).toBeDefined();
   sqlite.close();
   await Bun.write(target, "no database ".repeat(1000));
   expect(storageFailure(await caught(target, "damaged"))).toBeInstanceOf(

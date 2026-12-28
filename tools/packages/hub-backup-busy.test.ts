@@ -481,6 +481,62 @@ test("a persistently locked database refuses backup as hub-busy rather than stor
   await expectLockedBackupBusy("database");
 }, 60_000);
 
+test("a lock that arrives after the check and before the copy is tried again, and refuses as hub-busy when it stays", async () => {
+  await withProgram(async ({ cwd, config, run, runBeside }) => {
+    const overrides = logAt(
+      join(dirname(config.databasePath), "recovery-log.sqlite"),
+    );
+    run("provision", overrides);
+    /** Lock the database when a copy opens it, for this many copies. */
+    const lockedFor = async (copies: number) => {
+      const preload = join(cwd, `lock-${copies}-copies.js`);
+      writeFileSync(
+        preload,
+        `const { DatabaseSync } = require("node:sqlite");
+const { Database } = require("bun:sqlite");
+const exec = DatabaseSync.prototype.exec;
+let copies = 0;
+DatabaseSync.prototype.exec = function (sql) {
+  if (sql !== "BEGIN") return exec.call(this, sql);
+  copies += 1;
+  require("node:fs").writeSync(2, "copy " + copies + "\\n");
+  if (copies > ${copies}) return exec.call(this, sql);
+  this.close();
+  const blocker = new Database(${JSON.stringify(config.databasePath)});
+  blocker.run("PRAGMA locking_mode=EXCLUSIVE");
+  blocker.run("BEGIN EXCLUSIVE");
+  this.open();
+  exec.call(this, "PRAGMA busy_timeout=20");
+  const { prepare } = this;
+  this.prepare = (text) => {
+    try {
+      return prepare.call(this, text);
+    } finally {
+      blocker.run("ROLLBACK");
+      blocker.close();
+    }
+  };
+  return exec.call(this, sql);
+};`,
+      );
+      const target = join(cwd, `after-${copies}-locks.sqlite`);
+      const result = await runBeside("backup", { overrides, preload }, [
+        target,
+      ]);
+      return { result, target, tries: result.stderr.match(/^copy /gm)?.length };
+    };
+    const once = await lockedFor(1);
+    expectSpawnExit(once.result, 0, "backup after one lock");
+    expect(once.tries).toBe(2);
+    expect(existsSync(once.target)).toBe(true);
+    const always = await lockedFor(9);
+    expectSpawnExit(always.result, 1, "backup that is always locked");
+    expect(always.result.stderr).toContain("hub-busy");
+    expect(always.tries).toBe(4);
+    expect(existsSync(always.target)).toBe(false);
+  });
+}, 60_000);
+
 const BACKUPS = 50;
 // Provision, serve, 20 dispatches, 50 concurrent-load backup processes, and up
 // to 50 sequential restores (sized like hub-restore.test.ts: base + 5 s each).
