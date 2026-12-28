@@ -48,6 +48,12 @@ type Kind = keyof typeof KINDS;
 const isKind = (value: unknown): value is Kind =>
   typeof value === "string" && Object.hasOwn(KINDS, value);
 const MOST_SLOTS = 200;
+/** Git has five minutes for a checkout (workspace.ts), and these let all of a
+ * host's preparations together write about 3 GiB in them. So two checkouts of
+ * 2 GiB at once both run out of time. At 60 it is about 17 GiB. */
+const LEAST_MIB_PER_SECOND = 10;
+/** More than any disk takes. */
+const MOST_MIB_PER_SECOND = 100_000;
 export const DEFAULT_INPUT_DAYS = 90;
 const MOST_INPUT_DAYS = 3_650;
 const STAGES = ["pickup", "repair", "followup", "review"] as const;
@@ -117,8 +123,13 @@ export interface HostConfig {
   readonly limit: number;
   /** The most workspaces this host prepares at once: a preparation checks the
    * commit out and installs its dependencies, which writes much in a short
-   * time. The next attempt waits for its turn. One when the file says none. */
+   * time. The next attempt waits for its turn, a repair round before other
+   * work. One when the file says none. */
   readonly preparations?: number;
+  /** How fast all preparations of this host together may write, in MiB each
+   * second (write-pace.ts). As fast as the disk takes it when the file says
+   * none. */
+  readonly preparationMiBPerSecond?: number;
   /** For how many days the input of a failed run is kept beside its cause. */
   readonly failureInputDays?: number;
   /** Without it the host's memory limits nothing. */
@@ -271,11 +282,11 @@ function readRegistries(
   );
 }
 
-/** A whole number from 1 to `most`. */
-function count(from: Fields, name: string, most: number): number {
+/** A whole number from `least` to `most`. */
+function count(from: Fields, name: string, most: number, least = 1): number {
   const value = from[name];
-  if (!Number.isInteger(value) || Number(value) < 1 || Number(value) > most)
-    throw invalid(`"${name}" is a whole number from 1 to ${most}`);
+  if (!Number.isInteger(value) || Number(value) < least || Number(value) > most)
+    throw invalid(`"${name}" is a whole number from ${least} to ${most}`);
   return Number(value);
 }
 
@@ -673,6 +684,7 @@ export function parseHostConfig(value: unknown): HostConfig {
     "runners",
     "limit",
     "preparations",
+    "preparationMiBPerSecond",
     "failureInputDays",
     "memory",
     "agentLimits",
@@ -717,6 +729,16 @@ export function parseHostConfig(value: unknown): HostConfig {
       config.preparations === undefined
         ? 1
         : count(config, "preparations", MOST_SLOTS),
+    ...(config.preparationMiBPerSecond === undefined
+      ? {}
+      : {
+          preparationMiBPerSecond: count(
+            config,
+            "preparationMiBPerSecond",
+            MOST_MIB_PER_SECOND,
+            LEAST_MIB_PER_SECOND,
+          ),
+        }),
     failureInputDays:
       config.failureInputDays === undefined
         ? DEFAULT_INPUT_DAYS

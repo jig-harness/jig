@@ -5,11 +5,12 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { rewriteFlushed } from "../disk-flush.ts";
+import { rewriteFlushed, settleFlushed } from "../disk-flush.ts";
 
 function onFile(size: number, work: (path: string, bytes: Buffer) => void) {
   const folder = mkdtempSync(join(tmpdir(), "hub-rewrite-flushed-"));
@@ -33,12 +34,27 @@ test.each([0, 1, 4096, 4097, 1024 * 1024, 2 * 1024 * 1024 + 4152])(
     }),
 );
 
+test.each([0, 1, 4096, 4097, 65_536, 8 * 1024 * 1024 + 4152])(
+  "a file of %d bytes that the disk holds is not written again",
+  (size) =>
+    onFile(size, (path, bytes) => {
+      const stamp = () => {
+        const { ctimeNs, mtimeNs } = statSync(path, { bigint: true });
+        return [ctimeNs, mtimeNs];
+      };
+      const before = stamp();
+      settleFlushed(path);
+      expect(stamp()).toEqual(before);
+      expect(readFileSync(path).equals(bytes)).toBe(true);
+    }),
+);
+
 // The module binds the names of `node:fs` when it loads, so a disk that behaves
 // otherwise needs a process of its own.
 const program = `
 const fs = require("node:fs");
 const { readSync, writeSync, constants } = fs;
-const [module, path, disk] = process.argv.slice(1);
+const [module, path, disk, settle] = process.argv.slice(1);
 const isDirect = (file) =>
   (Number.parseInt(/flags:\\s*(\\d+)/.exec(fs.readFileSync("/proc/self/fdinfo/" + file, "utf8"))[1], 8) & constants.O_DIRECT) !== 0;
 let direct = 0;
@@ -47,10 +63,15 @@ const whole = (length, at) => {
   if (length % sector || at % sector)
     throw Object.assign(new Error("EINVAL: invalid argument"), { code: "EINVAL" });
 };
-fs.readSync = (file, bytes, offset, length, at) =>
-  isDirect(file) ? (whole(length, at), readSync(file, bytes, offset, length, at))
-  : disk === "ends early" && at >= 5000 ? 0
-  : readSync(file, bytes, offset, disk === "keeps other bytes" ? length : Math.min(length, 5000 - (at % 5000)), at);
+fs.readSync = (file, bytes, offset, length, at) => {
+  if (!isDirect(file))
+    return disk === "ends early" && at >= 5000 ? 0
+      : readSync(file, bytes, offset, disk === "keeps other bytes" ? length : Math.min(length, 5000 - (at % 5000)), at);
+  whole(length, at);
+  const read = readSync(file, bytes, offset, length, at);
+  if (disk === "never got it" && direct === 0) bytes.fill(0, offset, offset + read);
+  return read;
+};
 fs.writeSync = (file, bytes, ...rest) => {
   if (!isDirect(file)) return writeSync(file, bytes, ...rest);
   whole(rest[1], rest[2]);
@@ -61,16 +82,29 @@ fs.writeSync = (file, bytes, ...rest) => {
   bytes.fill(1, 0, 4096);
   return written;
 };
-const { rewriteFlushed } = await import(module);
+const { [settle]: run } = await import(module);
 let refused = "";
-try { rewriteFlushed(path); } catch (error) { refused = error.name; }
+try { run(path); } catch (error) { refused = error.name; }
 console.log(JSON.stringify({ direct, refused }));
 `;
 
-function rewriteOn(disk: string, path: string) {
+function rewriteOn(
+  disk: string,
+  path: string,
+  settle: "rewriteFlushed" | "settleFlushed" = "rewriteFlushed",
+) {
   const module = join(import.meta.dir, "../disk-flush.ts");
   const { stdout, stderr } = Bun.spawnSync(
-    [process.execPath, "--no-env-file", "-e", program, module, path, disk],
+    [
+      process.execPath,
+      "--no-env-file",
+      "-e",
+      program,
+      module,
+      path,
+      disk,
+      settle,
+    ],
     { timeout: 20_000 },
   );
   expect(stderr.toString()).toBe("");
@@ -103,6 +137,21 @@ onLinux("a disk with sectors of 16 KiB takes the last block too", () =>
     });
     expect(readFileSync(path).equals(bytes)).toBe(true);
   }),
+);
+
+onLinux.each([
+  ["has sectors of 16 KiB", 0],
+  ["never got it", 1],
+] as const)(
+  "a file is written again only when the disk answers otherwise (%s)",
+  (disk, direct) =>
+    onFile(20_000, (path, bytes) => {
+      expect(rewriteOn(disk, path, "settleFlushed")).toEqual({
+        direct,
+        refused: "",
+      });
+      expect(readFileSync(path).equals(bytes)).toBe(true);
+    }),
 );
 
 onLinux("a file that cannot be read to its end is refused as it is", () =>

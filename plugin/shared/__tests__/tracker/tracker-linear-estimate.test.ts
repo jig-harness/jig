@@ -6,7 +6,11 @@ import {
   type LinearTransport,
   linearTracker,
 } from "../../../../packages/harness/src/shared/tracker/linear.ts";
-import { checkLinearFacets } from "../../../../packages/harness/src/shared/tracker/linear-facets.ts";
+import { TrackerRequestError } from "../../tracker/port.ts";
+import {
+  checkLinearFacets,
+  estimateStore,
+} from "../../../../packages/harness/src/shared/tracker/linear-facets.ts";
 import { JIG_TAXONOMY } from "./github-fixtures.ts";
 
 type Call = { query: string; variables: Record<string, unknown> };
@@ -444,5 +448,32 @@ describe("Linear: size in the estimate", () => {
     expect(
       (await t.facetStores()).facets.find((f) => f.facet === "size")?.health,
     ).toBeUndefined();
+  });
+});
+
+describe("Linear estimate size refusal code", () => {
+  it("throws refused (not invalid) when an unknown size reaches linearFacets.input", async () => {
+    const { facets } = linear({ facets: { size: { store: "native" } } });
+    const est = estimateStore(
+      facets,
+      async () => ({
+        teams: page([
+          {
+            id: "team-1",
+            key: "ENG",
+            issueEstimationType: "fibonacci",
+            issueEstimationExtended: false,
+            issueEstimationAllowZero: false,
+          },
+        ]),
+      }),
+      "ENG",
+    );
+    const err = await est.input("xxl").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(TrackerRequestError);
+    expect((err as TrackerRequestError).code).toBe("refused");
+    expect((err as TrackerRequestError).message).toBe(
+      "'xxl' is not a size of this repository",
+    );
   });
 });

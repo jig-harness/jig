@@ -363,7 +363,7 @@ export class MergeActions {
   /** Who may take back another person's request to merge. */
   get #canCancel() {
     return (
-      this.#state.authority?.capabilities.includes("work.operate") === true
+      this.#target !== undefined && mayOperate(this.#state, this.#target.repoId)
     );
   }
 
@@ -669,6 +669,12 @@ export class MergeActions {
     });
   }
 
+  #mayWithdraw(item: MergeControl): boolean {
+    return (
+      this.#canCancel || (this.#allowed && item.unavailable !== "not-permitted")
+    );
+  }
+
   #actions(item: MergeControl): HTMLElement[] {
     if (this.#sending || this.#retry || !this.#live) return [];
     if (!this.#isShown(item)) return this.#elsewhere(item);
@@ -677,7 +683,7 @@ export class MergeActions {
     if (wish && ["merged", "verifying"].includes(wish.stage)) return [];
     if (
       wish &&
-      (this.#allowed || this.#canCancel) &&
+      this.#mayWithdraw(item) &&
       ["waiting", "checking", "sending"].includes(wish.stage)
     )
       return [

@@ -109,12 +109,13 @@ export function* publicationLinks(
         ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
     )
     SELECT requested_id,opened.work_id AS work_id,pull_id,number,repo,host_id,branch_target,
-      NULL AS taken_p,NULL AS taken_item,${agentRunFields},0 AS taken_order,opened.attempt_no AS attempt_no
+      NULL AS taken_p,NULL AS taken_item,NULL AS taken_number,${agentRunFields},0 AS taken_order,opened.attempt_no AS attempt_no
     FROM opened LEFT JOIN effect ON effect.rowid=opened.launch
     UNION ALL
-    SELECT t.requested_id,t.issue,NULL,NULL,t.repo,NULL,NULL,t.p,t.entity,NULL,NULL,NULL,1,0
+    SELECT t.requested_id,t.issue,NULL,NULL,t.repo,NULL,NULL,t.p,t.entity,
+      CAST(json_extract(t.entity,'$[1]') AS INTEGER),NULL,NULL,NULL,1,0
     FROM taken AS t
-    ORDER BY taken_order,taken_p,taken_item,work_id,attempt_no`);
+    ORDER BY taken_order,taken_p,taken_number,taken_item,work_id,attempt_no`);
   const byWork = new Map<string, Link[]>();
   for (const row of rows) {
     yield;

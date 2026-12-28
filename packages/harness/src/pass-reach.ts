@@ -5,7 +5,6 @@
 // connection and sends nothing over it, and reads the names of the
 // environment's variables. Every answer is a warning at most: a person
 // decides what to accept.
-import { CODEX_BYPASS } from "../../../plugin/shared/agent-harness/codex.ts";
 import { harnessOfRuntime } from "../../../plugin/shared/agent-harness/index.ts";
 import {
   codexBypassSetting,
@@ -17,7 +16,6 @@ import { check } from "./doctor-tool.ts";
 import type { DoctorCheck } from "./gc/last-run.ts";
 import { placesReach, type Reach, untested } from "./place-probe.ts";
 import type { InstallationRecord } from "./record.ts";
-import { codexPermission } from "./skills/drive-pr/lib/pass-args.ts";
 
 /** The platforms whose refusals the probe can tell from a missing answer. */
 const PROBED: readonly string[] = ["linux", "darwin"];
@@ -45,13 +43,11 @@ function ownSandbox(tool: string): string | undefined {
   const harness = harnessOfRuntime(tool);
   if (!harness?.capabilities.readOnlySandbox) return undefined;
   try {
-    const { mode } = codexPermission([
-      harness.program,
-      ...(codexBypassSetting() ? [CODEX_BYPASS] : []),
-      ...(codexPassArgsSetting() ?? []),
-    ]);
-    return mode === "no sandbox, no approvals" ||
-      mode === "sandbox danger-full-access"
+    const bypass = codexBypassSetting();
+    const args = codexPassArgsSetting() ?? [];
+    if (args.length > 0)
+      return "this account reaches it, but drive.codex_pass_args was not tried against Codex";
+    return bypass
       ? undefined
       : "this account reaches it, but Codex's own configuration decides whether a sandbox holds a pass's commands, and the doctor cannot look from inside one";
   } catch {

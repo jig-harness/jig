@@ -22,6 +22,7 @@ import {
   type GitHubTarget,
   isGitHubRepositoryId,
 } from "./github.ts";
+import { mayOperate } from "./hub-actions.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic, ViewerError, ViewerRefusal } from "./protocol.ts";
 import { issueNumber } from "./structured-answer.ts";
@@ -263,8 +264,7 @@ function hostedDispatchFault(
   row: ViewerRowUpdate,
   state: LiveState,
 ): string | undefined {
-  const { authority } = state;
-  if (!authority?.capabilities.includes("work.operate"))
+  if (!mayOperate(state, row.repoId))
     return "Your Jig access does not allow dispatch.";
   if (state.view?.health.quarantineActive)
     return "Jig is recovering and not starting new work yet. Try again in a few minutes.";

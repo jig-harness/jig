@@ -523,7 +523,7 @@ export class InboxView {
     return {
       kept,
       may: forHub
-        ? mayAnswer(this.#state)
+        ? mayAnswer(this.#state, item.repoId)
         : item !== undefined && this.#mayPress(item),
       over:
         entry?.stage === "Recorded" ||

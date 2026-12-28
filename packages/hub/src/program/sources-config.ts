@@ -397,7 +397,7 @@ function linearSource(value: unknown) {
   };
 }
 
-const CLOUD_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
+export const CLOUD_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 const JIRA_SITE = /^https:\/\/[a-z0-9][a-z0-9-]{0,62}\.atlassian\.net$/;
 const JIRA_PROJECT_ID = /^[1-9]\d{0,18}$/;
 const JIRA_PROJECT_KEY = /^[A-Z][A-Z0-9_]{0,63}$/;
@@ -566,7 +566,7 @@ export function readSources(value: unknown): SourcesConfig {
   } = value as Record<string, unknown>;
   exact(rest, []);
   if (github === undefined && linear === undefined && jira === undefined)
-    return fail("The sources name neither github nor linear");
+    return fail("The sources name none of github, linear or jira");
   const named = registries(listed);
   const forge = github === undefined ? undefined : githubSource(github);
   const registryFile = sharedRegistryFile(github, shared, named);

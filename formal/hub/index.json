@@ -3,7 +3,7 @@
   "version": 1,
   "tools": {
     "quint": "0.35.0",
-    "apalache": "0.62.4",
+    "apalache": "0.63.0",
     "java": "21"
   },
   "timeoutMs": 120000,
