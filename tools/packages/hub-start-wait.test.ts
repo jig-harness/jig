@@ -354,6 +354,35 @@ test.skipIf(!address).each([
 );
 
 test.skipIf(!address)(
+  "the log of a start whose PostgreSQL answered late can be read",
+  async () => {
+    await withProgram(async (program) => {
+      await using store = await postgresStore(program, {
+        database: false,
+        log: true,
+      });
+      const { overrides } = store;
+      await provision(program, overrides);
+      await until("provision releases its sessions", () => !store.isAsked());
+      store.silence();
+      const start = program.serve(
+        async ({ feed }) => expect(await readiness(feed)).toBe(200),
+        { overrides, startMs: 60_000 },
+      );
+      const answers = until("a session of the start", store.isAsked)
+        // The first attempt gives up after five seconds.
+        .then(() => Bun.sleep(6_000))
+        .then(store.open);
+      const [lines] = await Promise.all([start, answers]);
+      expect(pausesOf(lines)).toContainEqual(
+        expect.objectContaining({ needs: "nothing" }),
+      );
+    });
+  },
+  120_000,
+);
+
+test.skipIf(!address)(
   "a start waits for the cut-off session that holds the lock",
   async () => {
     await withProgram(async (program) => {
