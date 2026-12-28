@@ -700,20 +700,21 @@ export function feedOperations(
       readQuery(() => readMergeWish(db, pullId)),
 
     /** Whether a pull request currently has a live merge wish that the Hub is
-     * carrying out (`waiting`, `checking`, `sending`, or `verifying`). */
+     * carrying out (`waiting`, `checking`, `sending`, or `verifying`). The
+     * Inbox asks it of each card, so of the connection that read them ahead. */
     hasLiveMergeWish: (
       pullId: string,
       item: SourceItemView,
       nowMs: number,
     ): boolean =>
       readQuery(() => {
-        const stored = readMergeWish(db, pullId);
+        const stored = readMergeWish(lists, pullId);
         if (!stored) return false;
         const epoch = storedInteger(
-          readPosition(db)?.epoch ?? 0,
+          readPosition(lists)?.epoch ?? 0,
           "recovery epoch",
         );
-        const { stage } = liveMergeWish(db, stored, item, { epoch, nowMs });
+        const { stage } = liveMergeWish(lists, stored, item, { epoch, nowMs });
         return (
           stage === "waiting" ||
           stage === "checking" ||
