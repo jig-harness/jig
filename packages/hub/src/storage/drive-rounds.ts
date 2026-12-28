@@ -24,6 +24,7 @@ import {
 } from "../drives/round.ts";
 import { type SQL, sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "./connection.ts";
+import { publisherBasePending } from "./base-mergeability.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { stageOfRound } from "./host-stages.ts";
 import type { RepairServing } from "./host-load.ts";
@@ -384,12 +385,11 @@ function decideRound(
   ref: SourceItemRef,
   facts: RoundFacts,
   rounds: readonly EarlierRound[],
-  counted: readonly EarlierRound[],
 ): RoundDecision {
   const next = nextRound(facts);
   if (next.kind !== "round") return next;
   const { pull, readiness } = facts;
-  const refused = counted.some(
+  const refused = rounds.some(
     ({ comparisonRefused, round }) =>
       comparisonRefused &&
       round.headSha === pull.headSha &&
@@ -425,7 +425,7 @@ function decideWithRequest(
   found: NonNullable<ReturnType<typeof roundOnFacts>>,
   nowMs: number,
 ): Standing {
-  const { ref, managed, facts, rounds, counted, decision: decided } = found;
+  const { ref, managed, facts, rounds, decision: decided } = found;
   const { headSha } = facts.pull;
   const standing = roundWaitHandoff(db, ref, headSha, decided, nowMs);
   const { decision, since } = standing;
@@ -455,7 +455,7 @@ function decideWithRequest(
           ...(since === undefined ? {} : { since, waitSinceMs: since }),
         };
   const beyond = { ...facts, oneMore: true };
-  const more = decideRound(db, ref, beyond, rounds, counted);
+  const more = decideRound(db, ref, beyond, rounds);
   if (more.kind !== "round") return standing;
   if (askedAtMs !== undefined) {
     if (lastReadAtMs(db, managed.item) > askedAtMs) return { decision: more };
@@ -504,6 +504,7 @@ function roundFactsOf(
     !!pullLabels &&
     !!comparison &&
     pullLabels.revision >= comparison.revision &&
+    !publisherBasePending(db, item.partition, item.approval?.baseRef) &&
     !changedSince(db, workId, readAtMs, headSha, nowMs);
   const read = isWhole && readinessFacts(db, item, nowMs);
   const readiness = read ? reviewEvidenceAt(read, nowMs) : undefined;
@@ -589,7 +590,7 @@ function roundOnFacts(
   const rounds = earlierRounds(db, workId);
   const counted = countedRounds(rounds);
   const found = roundFactsOf(db, workId, ref, managed, counted, nowMs);
-  const decision = decideRound(db, ref, found.facts, rounds, counted);
+  const decision = decideRound(db, ref, found.facts, rounds);
   return { ref, managed, rounds, counted, ...found, decision };
 }
 
