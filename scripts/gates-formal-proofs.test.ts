@@ -216,7 +216,8 @@ const FORMAL_JOB = {
 };
 
 /** A step without what may change on its own: an action's pinned commit, and
-    the comments and indentation of a script. */
+    the comments and indentation of a script. A line after a backslash belongs
+    to the command before it, so it stays, also when it is a comment. */
 function readable(step: WorkflowStep) {
   const { uses, run, ...rest } = step;
   return {
@@ -227,8 +228,12 @@ function readable(step: WorkflowStep) {
       : {
           run: run
             .split("\n")
-            .map((line) => line.trim())
-            .filter((line) => line && !line.startsWith("#")),
+            .map((line) => line.trimStart())
+            .filter(
+              (line, at, lines) =>
+                lines[at - 1]?.endsWith("\\") ||
+                (line && !line.startsWith("#")),
+            ),
         }),
   };
 }
