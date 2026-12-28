@@ -51,8 +51,9 @@ const heardAfter = (
 function stored(tx: Queries, { partition, target }: SourceTarget) {
   const event = latestEvent(tx, partition, FAMILY, target);
   if (!event) return undefined;
-  const { watermark, waitMs, holdUntilAtMs } = event.body;
+  const { status, watermark, waitMs, holdUntilAtMs } = event.body;
   return {
+    isDormant: status !== "open",
     sinceAtMs: event.occurredAtMs,
     watermark: storedInteger(watermark, "closing list watermark"),
     waitMs: storedInteger(waitMs, "closing list wait"),
@@ -66,11 +67,11 @@ function stored(tx: Queries, { partition, target }: SourceTarget) {
 type Kept = NonNullable<ReturnType<typeof stored>>;
 
 function keep(tx: Queries, { partition, target }: SourceTarget, next: Kept) {
-  const { sinceAtMs, ...state } = next;
+  const { sinceAtMs, isDormant, ...state } = next;
   // The refresh queue reads the state as it reads a coverage gap.
   const body = canonicalJson({
     version: 1,
-    status: "open",
+    status: isDormant ? "closed" : "open",
     reason: "incomplete-read",
     ...state,
   });
@@ -80,7 +81,7 @@ function keep(tx: Queries, { partition, target }: SourceTarget, next: Kept) {
       occurred_ms=excluded.occurred_ms, body=excluded.body`);
 }
 
-/** The whole list is known, or the pull can no longer land. */
+/** The whole list is known, or the pull can never land again. */
 export function closingKnown(tx: Queries, { partition, target }: SourceTarget) {
   tx.run(sql`DELETE FROM event_record
     WHERE p=${partition} AND family=${FAMILY} AND entity=${target}`);
@@ -103,26 +104,30 @@ export function closingUnread(tx: Queries, pull: SourceTarget, atMs: number) {
     waitMs: 0,
     holdUntilAtMs: null,
     ...prior,
+    isDormant: false,
     sinceAtMs: atMs,
     watermark,
   });
 }
 
-/** The first news of a pull that no read ever confirmed. Without this, a stop
- * of the Hub before that read is recorded would leave no trace of it. */
+/** News of a pull that no read ever confirmed, or that was closed with a list
+ * not known whole and may be open again. Without this, nothing would tell of
+ * it until it is read, not even after a stop of the Hub. */
 export function closingNeverRead(
   tx: Queries,
   pull: SourceTarget,
   atMs: number,
 ) {
-  if (isPull(pull) && confirmedWatermark(tx, pull) === 0)
+  if (!isPull(pull)) return;
+  if (confirmedWatermark(tx, pull) === 0 || stored(tx, pull)?.isDormant)
     closingUnread(tx, pull, atMs);
 }
 
 /** A read showed only a part of the list. It is due again after a wait that
  * grows, which reads that others asked for do not lengthen. */
 function closingCut(tx: Queries, pull: SourceTarget, atMs: number) {
-  const prior = stored(tx, pull);
+  const kept = stored(tx, pull);
+  const prior = kept?.isDormant ? undefined : kept;
   const isNews = !prior || heardAfter(tx, pull, prior.watermark);
   if (!isNews && prior.holdUntilAtMs !== null && atMs < prior.holdUntilAtMs)
     return;
@@ -131,6 +136,7 @@ function closingCut(tx: Queries, pull: SourceTarget, atMs: number) {
       ? FIRST_WAIT_MS
       : Math.min(LONGEST_WAIT_MS, prior.waitMs * 2);
   keep(tx, pull, {
+    isDormant: false,
     sinceAtMs: isNews ? atMs : prior.sinceAtMs,
     watermark: latestWatermark(tx, pull),
     waitMs,
@@ -145,10 +151,18 @@ export function keepClosingRead(
   atMs: number,
 ) {
   if (lead?.kind !== "forge") return;
-  // Only an open pull can still land with what it closes.
-  if (isCut && lead.observation.state === "open")
-    closingCut(tx, captured, atMs);
-  else closingKnown(tx, captured);
+  const { state } = lead.observation;
+  if (!isCut || state === "merged") closingKnown(tx, captured);
+  else if (state === "open") closingCut(tx, captured, atMs);
+  // It cannot land now, and keeps no issue waiting until news of it comes.
+  else
+    keep(tx, captured, {
+      isDormant: true,
+      sinceAtMs: atMs,
+      watermark: latestWatermark(tx, captured),
+      waitMs: 0,
+      holdUntilAtMs: null,
+    });
 }
 
 /** The pulls of a partition with a cut list, as rows of the refresh queue. One
@@ -174,7 +188,8 @@ function unreadPulls(db: Queries, forgeId: string): readonly UnreadPull[] {
         sql`SELECT e.p AS partition,e.entity AS target,e.occurred_ms AS since
           FROM partition_head AS h CROSS JOIN event_record AS e
             ON e.p=h.p AND e.family=${FAMILY}
-          WHERE h.p>=${`${forge},`} AND h.p<${`${forge}-`} ORDER BY e.p,e.entity`,
+          WHERE h.p>=${`${forge},`} AND h.p<${`${forge}-`}
+            AND json_extract(e.body,'$.status')='open' ORDER BY e.p,e.entity`,
       )
       .map(({ since, ...pull }) => ({
         ...pull,

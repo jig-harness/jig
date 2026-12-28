@@ -49,6 +49,7 @@ const readPull = async (
   atMs: number,
   closes: readonly number[],
   isWhole: boolean,
+  state: "open" | "closed" | "merged" = "open",
 ) =>
   expect(
     await hub.recordTrustedRead({
@@ -63,7 +64,7 @@ const readPull = async (
             sourceInstanceId: FORGE,
             repo: "sample/widgets",
             prNumber: 7,
-            state: "open",
+            state,
             observedAtMs: atMs,
             headSha: "a".repeat(40),
             baseSha: "b".repeat(40),
@@ -179,6 +180,27 @@ test("a failed read raises a doubt only after news of the pull request", async (
   // An earlier whole list is not taken back by a cut one.
   await readPull(hub, 240, [], false);
   expect(why(hub, 1)).toEqual(["closes it"]);
+});
+
+test("a closed pull request with a cut list is in doubt again once something is heard of it", async () => {
+  using f = recoveryFixture();
+  using hub = await opened(f, () => 1_000);
+  // Issue 2 stands only on a page that was not read.
+  await readPull(hub, 200, [1], false, "closed");
+  await readIssue(hub, 2, 210, []);
+  expect(why(hub, 2)).toEqual([]);
+  expect(hub.pendingSourceRefreshes(PULL.partition, 5, 9_000_000)).toEqual([]);
+  await heard(hub, 220);
+  expect(why(hub, 2)).toEqual(["older-list"]);
+  // Still closed: the wait ends. Open: it starts now, not when it was closed.
+  await readPull(hub, 230, [1], false, "closed");
+  expect(why(hub, 2)).toEqual([]);
+  await readIssue(hub, 2, 240, []);
+  await readPull(hub, 250, [1], false);
+  expect(why(hub, 2)).toEqual(["older-list"]);
+  await readPull(hub, 260, [1], false, "merged");
+  await heard(hub, 270);
+  expect(why(hub, 2)).toEqual([]);
 });
 
 test("a cut list is due again after a wait that doubles up to an hour", async () => {
