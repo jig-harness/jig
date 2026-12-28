@@ -168,30 +168,46 @@ expiring comment bodies. Missing evidence cannot imply resolution.
 Ask every managed reviewer for the same report format, so a team can
 change reviewers without changing the hub. Use [SARIF](../GLOSSARY.md#sarif)
 2.1.0, a published standard that existing analysis tools already write.
-This profile says where each part of a finding goes:
+This profile says where each part of a review goes:
 
 | Part of the review | Place in the SARIF report |
 | --- | --- |
 | Commit that was read | `versionControlProvenance[].revisionId` |
 | Reviewer and its version | `tool.driver` |
-| Identity of the finding | `partialFingerprints["jigFinding/v1"]` |
+| Profile version, round and model | `profile`, `round` and `model` in the run's `properties.jig` |
+| Review that did not finish | `invocations[].executionSuccessful` set to `false` |
+| Identity of the finding | The result's `partialFingerprints["jigFinding/v1"]` |
+| Claim and rationale | `message.text`, with formatting in `message.markdown` |
+| Evidence references | `relatedLocations[]` for code, a link in the message for anything else |
 | Category | `ruleId` |
 | Path, line or range | `locations[].physicalLocation` |
-| Severity | `level`: `error` for blocker and high, `warning` for medium, `note` for low. The exact word goes in `properties.jig` |
-| Confidence, dimension, effort, round and model | `properties.jig` |
-| Review that did not finish | `invocations[].executionSuccessful` set to `false` |
+| Severity | `level`: `error` for blocker and high, `warning` for medium, `note` for low |
+| Exact severity, confidence, dimension and effort | `severity`, `confidence`, `dimension` and `effort`, all words, in the result's `properties.jig` |
+
+Derive a fingerprint from the claim and the file, never from the line, so
+it survives an edit above the finding. A renamed file starts a new
+finding. Each value names one finding in a report.
 
 Treat the report as a claim. SARIF has no standard place for the base
 commit, the policy version or the coverage the hub asked for. Keep those
-in the hub's own record of the attempt. Refuse a report that names another
-commit or leaves out a fingerprint. Accept an empty list of results as a
-clean review only with complete coverage.
+in the hub's own record of the attempt. The published schema makes most of
+this profile optional, so the hub checks it separately. Refuse a report
+unless:
+
+- it holds exactly one run, with a profile version the hub knows
+- that run names one commit, and it is the pinned one
+- each result has a message and a fingerprint, and no fingerprint repeats
+
+A report without results meets these rules. It counts as a clean review
+only when the review finished with complete coverage.
 
 On 2026-12-28 a throwaway converter wrote 1,053 findings that Jig's own
-reviewer had posted in 372 reviews as SARIF. Every report passed the
-published schema and every field came back unchanged. The sample had no
-findings that stand only in a review summary, no unfinished reviews and
-no reports from another reviewer. Test those before fixing the profile.
+reviewer had posted in 373 reviews as SARIF. Every report passed the
+published schema and these rules, and every field came back unchanged.
+Reports that broke one rule each still passed the schema, and the rules
+refused them. The sample had no evidence references, no findings that
+stand only in a review summary, no unfinished reviews and no reports from
+another reviewer. Test those before fixing the profile.
 
 ### How a correction happens
 
