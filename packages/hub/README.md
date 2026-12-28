@@ -1500,7 +1500,7 @@ agent, with a number of slots:
 | `stageCaps` | Maximum occupied slots for each named stage, for example `{"repair": 2}`. Other stages can use the runner's remaining slots. |
 | `repositories` | Repositories this runner serves, each one of the host's `repositories`. Leave out to serve every one. It takes no pickup, repair round, review response or follow-up of another repository, even when it is the only free runner. |
 | `repositoryStages` | Kinds of work this runner serves in a repository, in place of `stages` there, for example `{"owner/name": ["repair"]}`. Each repository is one of the host's and of the runner's `repositories`. |
-| `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
+| `limit` | How many attempts the host works on at once, all runners together. One whose agent has ended and whose result the Hub has, such as a proposal that waits, does not count. Without it, the sum of the slots. |
 | `preparations` | How many workspaces the host [prepares](#the-workspace-of-an-attempt) at once. Without it, one. |
 | `preparationMiBPerSecond` | About how fast all of the host's preparations together may write, from 10 to 100,000 MiB each second. Without it, [as fast as the disk takes it](#how-fast-a-preparation-writes). Git has five minutes for a checkout: at 10, two checkouts of 2 GiB at once both run out of time. At 60, the advised rate, about 17 GiB fit, all preparations together. |
 
@@ -1598,9 +1598,12 @@ for approval and how long finished work took. A pull request shows the time of
 its newest repair round, or of the attempt that opened it.
 
 An agent keeps its slot until nothing of it runs any more. An attempt whose
-proposal [waits for your approval](#publish-what-an-attempt-made) therefore
-keeps no slot, but it counts toward `limit`. Set `limit` above the sum of the
-slots, or a few waiting proposals keep the host from starting new work.
+proposal [waits for your approval](#publish-what-an-attempt-made), or for a hold
+to end, therefore keeps no slot. Once the Hub has the proposal, it does not count
+toward `limit` either, also after the dispatcher starts again. It still counts
+toward the slots approved at the host's enrollment, so enroll a host with more
+slots than `limit`, or a few waiting proposals keep the Hub from offering it new
+work.
 
 Two attempts may change the same files. Each works in a worktree of its own at
 its own base commit, and their pull requests can conflict. Every agent needs

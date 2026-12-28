@@ -8,7 +8,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeSignIn } from "./harness/codex-account.ts";
 import { eventually, hasUserManager } from "./dispatcher-host-fixture.ts";
-import { type FirstRun, openFirstRun } from "./first-run-fixture.ts";
+import { type FirstRun, openFirstRun, REPO } from "./first-run-fixture.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
 import {
   agentEvent,
@@ -76,6 +76,24 @@ function plan(world: FirstRun, text: string, stays = false, base = "main") {
   });
 }
 
+/** The programs whose host joins with `slots`, whatever its limit is. */
+const enrolling = (program: Program, slots: number): Program => ({
+  ...program,
+  enrollment(...place) {
+    const programs = program.enrollment(...place);
+    return {
+      ...programs,
+      join: () =>
+        programs.join({
+          role: "dispatcher",
+          label: "runner",
+          scope: { repositories: [REPO], queues: ["default"] },
+          slots,
+        }),
+    };
+  },
+});
+
 /** Everything set up, with the Hub's first minutes over. */
 async function withFirstRun(
   run: (
@@ -88,10 +106,16 @@ async function withFirstRun(
   ) => Promise<void>,
   baseBranch?: string,
   extra?: Parameters<typeof openFirstRun>[3],
+  enrolledSlots = 1,
 ) {
   await withProgram(async (program: Program) => {
     const { config, clock } = program;
-    await using world = await openFirstRun(suite, program, {}, extra);
+    await using world = await openFirstRun(
+      suite,
+      enrolling(program, enrolledSlots),
+      {},
+      extra,
+    );
     const { sources } = world;
     if (baseBranch !== undefined)
       for (const repo of sources.github.repositories)
@@ -560,6 +584,69 @@ test.skipIf(isSkipped)(
         expect(forge.pushes).toBe(2);
       });
     });
+  },
+  SLOW,
+);
+
+test.skipIf(isSkipped)(
+  "work on at the host's limit while finished results wait for a hold to end",
+  async () => {
+    const run: Parameters<typeof withFirstRun>[0] = async (world, serve) => {
+      const { forge } = world;
+      /** Bring an issue to an approved result that its hold keeps back. */
+      const holdResult = async (issue: number) => {
+        world.openIssue(issue);
+        plan(world, `The sample, for ${issue}.\n`);
+        await world.dispatch(issue);
+        const proposal = await world.waiting(issue, "approval");
+        await world.control("hold", issue);
+        world.approve(proposal);
+        await world.waiting(issue, "release");
+      };
+      await serve(async () => {
+        await world.enroll();
+        world.startUnit();
+        await world.event("following");
+        // The host's limit is one, and each result here is held.
+        await holdResult(12);
+        await holdResult(13);
+        expect(forge.pushes).toBe(0);
+
+        // One hold ends while no dispatcher runs, the other one stands.
+        await world.duringRestart(() => world.control("release", 13));
+        await world.event("released", 13);
+        expect(forge.branches()).toEqual(["jig/issue-13-1"]);
+        world.openIssue(14);
+        plan(world, "The sample, while others wait.\n", true);
+        await world.dispatch(14);
+        await agentEvent(suite, "staying");
+        // An agent that runs takes the one place.
+        world.openIssue(15);
+        expect(await world.dispatch(15, 1)).toStartWith("hosts-busy:");
+
+        // The other result is published beside the agent, and once.
+        await world.control("release", 12);
+        await world.event("released", 12);
+        expect(isolatedAgents(suite)).toHaveLength(1);
+        expect(world.attempts(14)).toEqual([null]);
+        for (const issue of [12, 13]) {
+          expect(world.attempts(issue)).toEqual(["completed"]);
+          expect(world.effects(issue)).toEqual([
+            "1 launch settled",
+            "1 git.push confirmed-applied",
+            "1 forge.write confirmed-applied",
+          ]);
+        }
+        expect(forge.pushes).toBe(2);
+        expect(forge.pulls).toHaveLength(2);
+        await world.control("stop", 14);
+        await world.event("released", 14);
+        expect(
+          world.events().filter(({ event }) => event === "started"),
+        ).toHaveLength(3);
+      });
+    };
+    await withFirstRun(run, undefined, undefined, 4);
   },
   SLOW,
 );

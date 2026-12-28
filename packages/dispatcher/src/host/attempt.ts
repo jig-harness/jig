@@ -867,6 +867,7 @@ export function hostAttempts(
       ports,
       {
         ...held,
+        proposed: seat.proposed,
         ...(description === undefined ? {} : { description }),
         ...executionDetails(hub, order.payload.execution, exitCode, elapsedMs),
       },

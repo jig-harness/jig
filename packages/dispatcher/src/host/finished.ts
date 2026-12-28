@@ -36,6 +36,8 @@ export interface Finished {
   readonly recheck: KeptLease["renewNow"];
   /** Aborts when a lease state change may unblock publication. */
   readonly leaseWake?: KeptLease["wakeSignal"];
+  /** Told once the Hub holds the proposal. */
+  readonly proposed?: () => void;
 }
 
 /** What the host does with an attempt whose agent has ended. */
@@ -284,7 +286,13 @@ export async function finishExecution(
   ports: Pick<HostPorts, "config" | "finish" | "outlives" | "proposed">,
   result: Pick<
     Finished,
-    "offer" | "grant" | "answer" | "signal" | "executionMeta" | "description"
+    | "offer"
+    | "grant"
+    | "answer"
+    | "signal"
+    | "executionMeta"
+    | "description"
+    | "proposed"
   >,
   lease: KeptLease,
   undoClaim: UndoClaim | undefined,

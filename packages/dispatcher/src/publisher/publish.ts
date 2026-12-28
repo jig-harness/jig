@@ -131,7 +131,7 @@ export interface ResumeRequest extends Reported {
   readonly leaseWake?: () => AbortSignal;
   /** Told once the Hub holds the proposal. It renews no lease of an earlier
    * process before that. */
-  readonly proposed?: () => void;
+  readonly proposed?: (() => void) | undefined;
 }
 
 export interface PublishRequest extends ResumeRequest {

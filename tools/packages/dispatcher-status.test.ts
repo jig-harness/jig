@@ -3,8 +3,10 @@
 import { describe, expect, test } from "bun:test";
 import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
 import type { HostConfig } from "../../packages/dispatcher/src/host/config.ts";
+import type { Offer } from "../../packages/dispatcher/src/host/slot.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import {
+  type Grant,
   type HostHub,
   hostHub,
 } from "../../packages/dispatcher/src/host/hub.ts";
@@ -182,6 +184,97 @@ test("an unchanged branch push does not send a status between heartbeats", async
     await round(push(3));
     expect(sent()).toEqual([0, 1, 1]);
   } finally {
+    stop.abort();
+    await done;
+  }
+});
+
+test("saved results of an earlier process leave the host's limit once the Hub has them", async () => {
+  using scratch = enrollmentScratch();
+  let nowMs = 1_766_340_000_000;
+  const loop = makeLoopHarness(
+    {
+      ...makeLoopConfig(
+        scratch.directory,
+        "host",
+        writeLimitsHarness(scratch.directory, "saved-results", "exit 2"),
+        [
+          {
+            name: "claude",
+            kind: "claude",
+            model: "claude-sonnet-5-5",
+            procedure: "pickup",
+            minutes: 30,
+            slots: 1,
+          },
+        ],
+      ),
+      limit: 1,
+    },
+    { now: () => nowMs, sleep: () => Promise.resolve() },
+  );
+  const { ports } = loop;
+  const tell = new Map<string, () => void>();
+  const release = new Map<string, () => void>();
+  const released: string[] = [];
+  for (const leaseId of ["lease-1", "lease-2"])
+    ports.slots.open().write({
+      phase: "launched",
+      offer: { workId: leaseId, target: { targetKind: "pickup" } } as Offer,
+      grant: { workId: leaseId, attempt: 1, leaseId } as Grant,
+    });
+  const stop = new AbortController();
+  const done = runHost(
+    {
+      ...ports,
+      resume:
+        ({ grant: { leaseId } }) =>
+        async ({ proposed }) => {
+          tell.set(leaseId, proposed);
+          await new Promise<void>((resolve) => {
+            release.set(leaseId, resolve);
+          });
+          return undefined;
+        },
+      hub: {
+        ...ports.hub,
+        renew: async ({ leaseId }: Grant) => ({
+          leaseId,
+          status: "work-stopped",
+          stopReason: "hold",
+          endsAtMs: nowMs + 300_000,
+        }),
+        release: async ({ leaseId }: Grant) => {
+          released.push(leaseId);
+          return nowMs;
+        },
+      } as unknown as typeof ports.hub,
+    },
+    stop.signal,
+  );
+  const counts = async () => {
+    nowMs += 30_000;
+    const polls = loop.polls();
+    loop.tickFeed();
+    await eventually("the next feed poll", () => loop.polls() > polls);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const { availableSlots, activeAttempts } = loop.statuses.at(-1) ?? {};
+    return [availableSlots, activeAttempts];
+  };
+  try {
+    await eventually("the first feed poll", () => loop.polls() > 0);
+    await eventually("both results go on", () => tell.size === 2);
+    expect(await counts()).toEqual([0, 2]);
+    // While one of them is not at the Hub, its agent's end may be unproved.
+    tell.get("lease-1")?.();
+    expect(await counts()).toEqual([0, 2]);
+    tell.get("lease-2")?.();
+    expect(await counts()).toEqual([1, 2]);
+    release.get("lease-1")?.();
+    await eventually("the release", () => released.length === 1);
+    expect(await counts()).toEqual([1, 1]);
+  } finally {
+    for (const resolve of release.values()) resolve();
     stop.abort();
     await done;
   }
