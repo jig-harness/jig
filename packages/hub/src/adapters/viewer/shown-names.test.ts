@@ -176,6 +176,18 @@ test.each([
   });
 });
 
+test("a name with signs of a search pattern is hidden as it is written", () => {
+  const failed = attempt({
+    terminal: "failed",
+    launchNames: ["ops+eu", "team.a"],
+    attemptDecline: "outside-scope: ops+eu and team.a, not opsseu or teamXa",
+  });
+  expect(rowFor(team, failed)).toMatchObject({
+    attemptDecline:
+      "outside-scope: [name not shown] and [name not shown], not opsseu or teamXa",
+  });
+});
+
 test("a text without its names still fits the contract, and the Hub's own words stay", () => {
   const long = `effect-forbidden: ${"a ".repeat(247)}`;
   const shown = (more: object) =>
