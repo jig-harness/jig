@@ -1431,6 +1431,23 @@ whatever group or session it moved to. The same happens when the dispatcher is
 killed or stops because it could not account for a process, and only then does
 systemd start it again. Without that guard `run` refuses to start.
 
+After a crash systemd starts the dispatcher again five seconds later, however
+often it crashes. A missing program is different, because another start can't
+help. When `main.js` or `bun` is gone from the path in the unit, one start waits
+up to a minute for it, which covers the moment in which an update replaces the
+directory. Then the unit ends as `failed` with `status=66`, and
+`systemctl --user status jig-dispatcher` shows the line `program-missing` with
+the path. Install the dispatcher again, then run
+`systemctl --user start jig-dispatcher`. `reset-failed` isn't needed. If the path
+of `main.js` or `bun` changed, print and install the unit again first.
+
+An upgrade doesn't change a unit that is already installed. A unit from before
+this behavior starts a missing program again every five seconds without end. A
+dispatcher that runs in such a unit writes `unit-outdated` to its journal at
+each start. Print and install the unit again as above, run
+`systemctl --user daemon-reload`, and restart the dispatcher. The new unit also
+runs an older dispatcher, so a way back needs no other unit.
+
 Within the unit each attempt has a control group of its own, the kernel's list of
 its processes, which the line
 `Delegate=yes` allows. When the harness has ended, the dispatcher kills what is

@@ -8,6 +8,44 @@ import { IN_UNIT } from "./process.ts";
 /** The exit code of a dispatcher that another process replaced. */
 export const REPLACED = 3;
 
+/** The exit code of a start that found no installed program (EX_NOINPUT).
+ * Systemd starts the unit again after every other failure, so a crash and a
+ * missing program must not look alike. */
+const PROGRAM_MISSING = 66;
+
+/** How long one start waits for the program, which an update of Jig takes away
+ * for a moment. */
+const PROGRAM_WAIT_SECONDS = 60;
+
+/** Counts up when an installed unit has to be printed again. The first unit
+ * said 1. Any value tells the dispatcher that it runs in its unit. */
+const UNIT_VERSION = 2;
+
+/** An upgrade of Jig leaves the installed unit as it was, so say that it is old. */
+export function checkUnit(
+  log: (event: string, details: { reason: string }) => void,
+) {
+  if (Number(process.env[IN_UNIT]) < UNIT_VERSION)
+    log("unit-outdated", {
+      reason: "Print the unit again, install it and restart the dispatcher",
+    });
+}
+
+/** Waits for the runtime and the program, and then becomes the dispatcher, so
+ * that the unit's main process is the dispatcher itself. */
+const START = [
+  "program=$1; left=$2; said=; shift 2",
+  "while :; do missing=",
+  '[ -x "$1" ] || missing=$1',
+  '[ -r "$program" ] || missing=$program',
+  '[ -n "$missing" ] || exec "$@"',
+  '[ "$left" -gt 0 ] || break',
+  '[ -n "$said" ] || echo "program-missing: $missing is not there. Waiting $left seconds for it." >&2',
+  "said=1; left=$((left - 1)); sleep 1; done",
+  'echo "program-missing: $missing is not there, so systemd does not start this unit again. Install the dispatcher again and start the unit. If its path or the path of bun changed, print the unit again first." >&2',
+  `exit ${PROGRAM_MISSING}`,
+].join("; ");
+
 /** One argument as systemd reads it: no expansion, whatever it holds. */
 const quoted = (argument: string) =>
   `"${argument
@@ -19,19 +57,30 @@ const quoted = (argument: string) =>
 /** A path as `EnvironmentFile=` reads it, which takes no quotes. */
 const bare = (path: string) => path.replaceAll("%", "%%");
 
-/** `signInFile` holds the agent's sign-in as `NAME=value`. */
-export const hostUnit = (
-  command: readonly string[],
-  signInFile: string,
-): string => `[Unit]
+interface UnitParts {
+  /** The runtime and its arguments, which start `program`. */
+  readonly command: readonly string[];
+  readonly program: string;
+  /** Holds the agent's sign-in as `NAME=value`. */
+  readonly signInFile: string;
+  readonly waitSeconds?: number;
+}
+
+export const hostUnit = ({
+  command,
+  program,
+  signInFile,
+  waitSeconds = PROGRAM_WAIT_SECONDS,
+}: UnitParts): string => `[Unit]
 Description=Jig dispatcher
 Wants=network-online.target
 After=network-online.target
 
 [Service]
-Environment=${IN_UNIT}=1
+Environment=${IN_UNIT}=${UNIT_VERSION}
 EnvironmentFile=-${bare(signInFile)}
-ExecStart=${command.map(quoted).join(" ")}
+# Waits up to ${waitSeconds} s for a missing program, and then fails with ${PROGRAM_MISSING}.
+ExecStart=${["/bin/sh", "-c", START, "jig-dispatcher", program, String(waitSeconds), ...command].map(quoted).join(" ")}
 # Each agent gets a control group of its own below this one.
 Delegate=yes
 # The dispatcher is asked to end and ends its agents in order. Everything that
@@ -40,7 +89,7 @@ KillMode=mixed
 TimeoutStopSec=60
 Restart=on-failure
 RestartSec=5
-RestartPreventExitStatus=${REPLACED}
+RestartPreventExitStatus=${REPLACED} ${PROGRAM_MISSING}
 
 [Install]
 WantedBy=default.target
