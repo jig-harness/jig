@@ -53,6 +53,7 @@ import { observationEntity } from "./source.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 import type { WorkRepository } from "./work-repositories.ts";
+import { UNFUNDED } from "./unstarted.ts";
 
 /** Follow-ups of one merge that the Hub offers by itself. A person may ask for
  * another one. */
@@ -62,8 +63,6 @@ const FOLLOWUP_TRIES = 3;
 const THROTTLED = "released:tracker-rate-limited";
 /** How a follow-up ends when the host's pre-launch read found the issue held. */
 const INELIGIBLE = "released:source-ineligible";
-/** And when the agent's account had no budget left before the launch. */
-const UNFUNDED = "released:runner-budget-exhausted";
 /** How a follow-up ends whose host's process stopped under it. */
 const INTERRUPTED = "released:host-shutdown";
 /** How many ends in a row that never started an agent, and cost no try, before a

@@ -346,11 +346,30 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
   await expectRow({
     reason: `${offered} Its machine skips codex: the sign-in failed. ${history}`,
   });
-  says(3, [{ ...wall, resetsAtMs: start }]);
+  // An account that may not pay waits for a person, whatever end its host gave.
+  const why = "Account Maple may not pay";
+  storeWork(hub, (db) => {
+    db.run(
+      "INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body) VALUES ('work','launch-payer','issue:other',1,?,?,?)",
+      [
+        HOST,
+        start,
+        JSON.stringify({ reason: why, retryMs: 60 * MINUTE, runner: "codex" }),
+      ],
+    );
+  });
+  const barred = { ...wall, resetsAtMs: start + 60 * MINUTE };
+  says(3, [barred]);
+  await expectRow({
+    reason: `${offered} Its machine skips codex: account Maple may not pay. ${history}`,
+  });
+  says(4, [barred], [{ workId: ISSUE, reason: `codex: ${why}. Wait.` }]);
+  await expectRow({ reason: `${offered} codex: ${why}. Wait. ${history}` });
+  says(5, [{ ...wall, resetsAtMs: start }]);
   await expectRow({ reason: `${offered} ${history}` });
   const nobody = "No agent is available for repair.";
   says(
-    4,
+    6,
     [],
     [
       { workId: "issue:other", reason: "Other work." },

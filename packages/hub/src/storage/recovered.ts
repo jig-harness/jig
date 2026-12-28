@@ -87,6 +87,7 @@ import {
 } from "./push-seed.ts";
 import { hostCapacityStorage } from "./host-capacity.ts";
 import { hostLoadOperations } from "./host-load.ts";
+import { payerCheck } from "./stand-in.ts";
 import { lapseOperations } from "./lapse.ts";
 import { leaseOperations, WORK_LEASE_MS } from "./lease.ts";
 import { ownerLeaseOperations } from "./owner-leases.ts";
@@ -878,6 +879,7 @@ export async function recoverStorage(
         now,
         config.pickupLabels,
         config.spendCaps,
+        payerCheck(config.payingAccounts, load.hasGone),
       ),
       Object.assign(
         settlementOperations(writer.mutate, read, fence.instanceId, now),

@@ -147,7 +147,7 @@ export function effectHandlers(
 
   /** An account that is out of budget can pay again later, so the host is told
    * why and when. Any other refusal is about the effect. */
-  function notReserved(
+  function notAdmitted(
     message: Parameters<typeof refused>[0],
     asked: Parameters<typeof refused>[1],
     result: SpendRefusal | { readonly code: StorageRefusal },
@@ -265,7 +265,7 @@ export function effectHandlers(
             : {}),
         },
       );
-      if (!result.ok) return notReserved(message, payload, result);
+      if (!result.ok) return notAdmitted(message, payload, result);
       const { workId, attempt, effectKind } = payload;
       return reply(context, message, "effect.reserved", {
         ...result.value,
@@ -289,7 +289,7 @@ export function effectHandlers(
         return refused(message, payload, "effect-forbidden");
       }
       const result = await hub.consumeEffect(input, dashboardApprovalHosts);
-      if (!result.ok) return refused(message, payload, result.code);
+      if (!result.ok) return notAdmitted(message, payload, result);
       // The listener signs this very receipt once, so it must stay the same object.
       return reply(context, message, "effect.admitted", result.value);
     },

@@ -1,6 +1,7 @@
 // Scope: whole Hubs for the enrollment tests, each with its own database,
 // recovery log, key and listeners, plus the real host client that talks to
 // them. Both sides share one clock, so a test can move three months.
+import type { PayingAccounts } from "../../packages/hub/src/storage/launch-payer.ts";
 import type { SpendCaps } from "../../packages/hub/src/storage/launch-spend.ts";
 import { strict as assert } from "node:assert";
 import {
@@ -301,6 +302,8 @@ export async function openHub(
     readonly sourceInstanceClaimKeys?: boolean;
     /** The spend caps of metered accounts. */
     readonly spendCaps?: SpendCaps;
+    /** The accounts whose payers the administrator allowed. */
+    readonly payingAccounts?: PayingAccounts;
     /** Optional source for direct viewer dispatch (`OP-VIEW-21`). */
     /** Without it this Hub serves no declared priorities. */
     readonly prioritiesOverview?: () => PrioritiesOverview;
@@ -332,6 +335,9 @@ export async function openHub(
     repositories: options.repositories ?? [],
     sourceInstanceClaimKeys: options.sourceInstanceClaimKeys ?? false,
     ...(options.spendCaps ? { spendCaps: options.spendCaps } : {}),
+    ...(options.payingAccounts
+      ? { payingAccounts: options.payingAccounts }
+      : {}),
   };
   await provisionStore(config);
   if (!options.quarantine) endFirstStartHold(config.databasePath);

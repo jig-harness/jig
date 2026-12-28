@@ -110,6 +110,7 @@ export function stubRunners(): AttemptRunners {
     accountWaiting: () => false,
     spendCapped: () => undefined,
     spendCapOn: () => undefined,
+    keptBackOf: () => undefined,
     capacityUntil: () => undefined,
     ready: async () => ({}),
     start: () => true,

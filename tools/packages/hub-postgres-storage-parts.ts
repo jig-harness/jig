@@ -51,6 +51,8 @@ const SECONDS: Readonly<Record<string, number>> = {
   "jira-keys": 51,
   result: 48,
   "measurement-day-pages": 45,
+  // Reckoned from its time beside "spend-cap" on one machine, not yet measured.
+  payer: 40,
   "returned-dispatch": 38,
   // From the first two hosted runs that had it, not yet a median.
   "jira-listing": 34,

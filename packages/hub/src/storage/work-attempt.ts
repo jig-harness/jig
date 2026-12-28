@@ -26,13 +26,15 @@ import {
 } from "./publication.ts";
 import { proposalRecord } from "./publication-record.ts";
 import { ASKED } from "./question-record.ts";
+import { LAUNCH_PAYER } from "./launch-payer.ts";
+import { STAND_IN } from "./stand-in.ts";
 import {
   answeredNext,
   openQuestion,
   type StoredQuestion,
 } from "./questions.ts";
 import { parseStoredJson } from "./records.ts";
-import { RELEASED_BEFORE_START } from "./unstarted.ts";
+import { RELEASED_BEFORE_START, UNFUNDED } from "./unstarted.ts";
 
 export interface WorkAttempt {
   readonly number: number;
@@ -51,6 +53,10 @@ export interface WorkAttempt {
   readonly refusal?: string;
   /** Released before its agent started: no work was done. */
   readonly releasedBeforeStart?: true;
+  /** Why its account may not pay, when that kept its agent from starting. */
+  readonly payerRefusal?: string;
+  /** Why another payer's account runs its agent, while it does. */
+  readonly standIn?: string;
   /** The decline the host reported for a failed attempt. */
   readonly attemptDecline?: string | null;
   /** A repair round failed, and its host said nothing of why. */
@@ -87,6 +93,11 @@ export function refusalMessage(code: string | null): string {
 
 const unstartedField = (unstarted: bigint) =>
   unstarted === 1n ? { releasedBeforeStart: true as const } : {};
+
+const payerField = (payerRefusal: string | null, standIn: string | null) => ({
+  ...(payerRefusal === null ? {} : { payerRefusal }),
+  ...(standIn === null ? {} : { standIn }),
+});
 
 const noReasonField = (proposal: string | null) =>
   proposalRecord(proposal)?.gaveNoReason ? { gaveNoReason: true as const } : {};
@@ -181,6 +192,8 @@ function readNewestAttempt(
     followup_summary: string | null;
     followup_writes: string | null;
     unstarted: bigint;
+    payer_refusal: string | null;
+    stand_in: string | null;
   }>(
     db,
     sql`SELECT attempt_no,host_id,expires_ms,granted_ms,terminal,proposal,
@@ -215,6 +228,12 @@ function readNewestAttempt(
           FROM attempt AS w WHERE w.p=a.p AND w.work_id=a.work_id AND w.host_id=a.host_id
             AND json_extract(w.proposal,'$.followupWrites') IS NOT NULL) AS followup_writes,
         ${RELEASED_BEFORE_START} AS unstarted,
+        (SELECT json_extract(e.body,'$.reason') FROM event_record AS e
+          WHERE e.p=a.p AND e.family=${LAUNCH_PAYER} AND e.entity=a.work_id AND e.revision=a.attempt_no
+            AND a.terminal=${UNFUNDED}) AS payer_refusal,
+        (SELECT json_extract(e.body,'$.reason') FROM event_record AS e
+          WHERE e.p=a.p AND e.family=${STAND_IN} AND e.entity=a.work_id AND e.revision=a.attempt_no
+            AND a.terminal IS NULL) AS stand_in,
         (SELECT c.request_id FROM control_request AS c
           WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
           AND c.request_id LIKE 'refused:%'
@@ -271,6 +290,7 @@ function readNewestAttempt(
       ...launchNamesField(row.launch_runners, row.launch_accounts),
       ...(refusal ? { refusal } : {}),
       ...unstartedField(row.unstarted),
+      ...payerField(row.payer_refusal, row.stand_in),
       attemptDecline: row.attempt_decline,
       ...noReasonField(row.proposal),
       ...refusalHold,

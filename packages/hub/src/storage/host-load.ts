@@ -60,7 +60,15 @@ type Host = Pick<
 
 type StatusSample = HostStatusRequest["payload"];
 
-const PRESENT_MS = 120_000;
+/** How long a host's word holds without a newer one. */
+export const PRESENT_MS = 120_000;
+
+/** No host asking for so long means that none could: this Hub had no
+ * connections, stood still, or its clock jumped. */
+const STILL_MS = 60_000;
+/** How long a host is silent before it counts as gone. An unnoticed standstill
+ * still leaves it two full minutes in which it could have asked. */
+export const GONE_MS = PRESENT_MS + STILL_MS;
 
 /** A dispatcher asks for its feed at least every 30 seconds. */
 export const recentHostFeed = (askedAtMs: number | undefined, nowMs: number) =>
@@ -134,7 +142,7 @@ function runsStage(
 }
 
 /** The newest status of the host's present process. */
-function latestStatus(db: Queries, { hostId, boot }: Host) {
+export function latestStatus(db: Queries, { hostId, boot }: Host) {
   const row = first<{ details: string; observed_ms: bigint }>(
     db,
     sql`SELECT details,observed_ms FROM observation WHERE p=${hostPartition(hostId)}
@@ -213,6 +221,11 @@ function loadOf(
 
 export function hostLoadOperations(read: Queries, now: () => number) {
   const askedAt = new Map<string, number>();
+  /** Since when hosts could ask without a break, and when one last did. */
+  let openSinceMs = Infinity;
+  let heardAtMs = -Infinity;
+  const isUnbroken = (nowMs: number) =>
+    nowMs >= heardAtMs && nowMs - heardAtMs <= STILL_MS;
   const takesOver = new Map<string, number>();
   const repairListeners = new Set<() => void>();
   const takeoverChangedAt = new Map<string, number>();
@@ -325,6 +338,8 @@ export function hostLoadOperations(read: Queries, now: () => number) {
       const wasPresent = recentHostFeed(askedAt.get(hostId), nowMs);
       if (!wasPresent || changed) announced += 1;
       askedAt.set(hostId, nowMs);
+      if (!isUnbroken(nowMs)) openSinceMs = nowMs;
+      heardAtMs = nowMs;
       if (revision !== undefined) takesOver.set(hostId, revision);
       else takesOver.delete(hostId);
       if (carriesQuestions) carries.add(hostId);
@@ -362,5 +377,13 @@ export function hostLoadOperations(read: Queries, now: () => number) {
 
     /** When the host last asked for its feed since this Hub started. */
     feedAskedAt: (hostId: string): number | undefined => askedAt.get(hostId),
+
+    /** Whether the host could have asked for its feed for `GONE_MS`, and did
+     * not. */
+    hasGone(hostId: string): boolean {
+      const nowMs = safeInteger(now(), "Hub clock");
+      const silentSinceMs = Math.max(openSinceMs, askedAt.get(hostId) ?? 0);
+      return isUnbroken(nowMs) && nowMs - silentSinceMs >= GONE_MS;
+    },
   };
 }

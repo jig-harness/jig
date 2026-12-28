@@ -240,6 +240,9 @@ export async function openExecutionHost(
     liveRepo?: string;
     repositories?: NonNullable<Parameters<typeof openHub>[2]>["repositories"];
     spendCaps?: NonNullable<Parameters<typeof openHub>[2]>["spendCaps"];
+    payingAccounts?: NonNullable<
+      Parameters<typeof openHub>[2]
+    >["payingAccounts"];
     watched?: NonNullable<Parameters<typeof openHub>[2]>["watched"];
     recovery?: NonNullable<Parameters<typeof openHub>[2]>["recovery"];
   } = {},
@@ -250,6 +253,7 @@ export async function openExecutionHost(
     liveRepo,
     repositories,
     spendCaps,
+    payingAccounts,
     watched,
     recovery,
   } = options;
@@ -288,6 +292,7 @@ export async function openExecutionHost(
       hostPackage,
       ...(repositories ? { repositories } : {}),
       ...(spendCaps ? { spendCaps } : {}),
+      ...(payingAccounts ? { payingAccounts } : {}),
       ...(watched ? { watched } : {}),
       ...(recovery ? { recovery } : {}),
       ...(liveRepo

@@ -43,7 +43,7 @@ change while the others stay as they are.
 | **Working set** | Which of the repositories they may see do they want to see now? | Not kept. The page has a repository filter, `repoIds` | Widen a grant |
 | **Publisher** | Under which name does a push or a pull request appear? | The host's publisher configuration, the same whoever asked. A merge is asked for under the person's own login, `forgeLogin` or `forgeLogins` | Say who asked for the work, or who pays |
 | **Execution account** | Whose sign-in does the agent run under? | The host's runner: its `signIn`, and `account.name` as its public name | Follow from repository access, or from owning a host |
-| **Payer** | Who gets the bill? | Not kept apart. It is whoever owns the execution account; a metered account has a daily cap at the Hub | Become somebody else without that payer's word. Today a failover can change it (D5) |
+| **Payer** | Who gets the bill? | Only as a name over account names in the Hub's settings. It is whoever owns the execution account; a metered account has a daily cap at the Hub | Become somebody else without that payer's word. Until the administrator names the payer, a failover can change it (D5) |
 
 The **assignee** of an issue or pull request is none of these. It is a fact
 that the tracker states. It decides whose **My work** shows the item.
@@ -177,7 +177,7 @@ the outcome is unknown, and is settled once.
 | D2 | North and South each want the last share of the account's day. | One starts. The other's work goes to another runner the host may use, or waits with the reason. | Holds, same file. | — |
 | D3 | A run ends without a usage report, or the host dies. | The full ceiling of the run stays counted until a complete report replaces it. | Holds, same file. | — |
 | D4 | A restored backup is older than today's launches. | Nothing spent is forgotten or counted twice. | Holds, same file. | — |
-| D5 | The runner of an account fails or reaches its limit, and another runner is free. | Another runner takes the work only if the administrator said that its payer may stand in (choice 3). The receipt names the account that ran it. A person who chose a route sees it wait. | Partly. The host goes on to the next eligible runner, whoever pays for that one. An issue with a `runner:<name>` label waits for that runner. No personal route exists, so no person is charged. | [#3849](https://github.com/jig-harness/jig/issues/3849) (T3) |
+| D5 | The runner of an account fails or reaches its limit, and another runner is free. | Another runner takes the work only if the administrator said that its payer may stand in (choice 3), and only when none of the payer's own accounts can start it. What the Hub can't know counts as an account that could. The receipt names the account that ran it. A person who chose a route sees it wait. | Holds once the administrator names the [payer](../packages/hub/README.md#whose-accounts-may-pay) (`hub-storage-payer.test.ts`, `dispatcher-spend-cap.test.ts`). Until then the host goes on to the next eligible runner, whoever pays for that one. An issue with a `runner:<name>` label waits for that runner. No personal route exists, so no person is charged. | [#3849](https://github.com/jig-harness/jig/issues/3849) (T3) |
 | D6 | Alice lets the Hub use her own account for work she starts herself in `acme/app` until Friday. | Consent is hers alone and names account, payer, repositories, stages, machines, ceiling and end. Carol cannot give it for her. It is checked at the claim, at the launch and before publishing. From its end on, nothing starts; a run under way is settled on her account. | Open. The adapter's admission checks such a grant in tests only (`packages/dispatcher/replay/antigravity-workload.test.ts`). | [#5105](https://github.com/jig-harness/jig/issues/5105), after [#3811](https://github.com/jig-harness/jig/issues/3811) |
 | D7 | Alice withdraws consent while North works for her and South has an offer. South is cut off from the Hub. | South's offer ends, and South cannot launch, because a launch needs the Hub's answer. North starts nothing more, and what it has already spent is settled on her account. Bob's work goes on. Signing out alone withdraws nothing, and the page says so. | Open. | [#5105](https://github.com/jig-harness/jig/issues/5105) |
 | D8 | Bob writes an issue and assigns it to Alice, whose consent is open. Or he retries or answers work that Alice started on her account. | Nothing starts on her account. Her own dispatch does it, or her own retry or answer. | Open. | [#5105](https://github.com/jig-harness/jig/issues/5105) |
@@ -528,9 +528,10 @@ addition to choice 7.
    set filters lists and totals, never Inbox or notifications, so nobody misses
    a question.
 3. **When a runner cannot start, only the shared accounts of one payer stand in
-   for each other.** Any other pair needs the administrator to list it. A
-   personal account never stands in. Today the next eligible runner takes over,
-   whoever pays.
+   for each other.** Any other pair needs the administrator to list it, and runs
+   only when none of the payer's own accounts can start the work. A
+   personal account never stands in. This holds once the administrator names the
+   payer; until then the next eligible runner takes over, whoever pays.
 4. **A finished result is published after the issue is reassigned, on a shared
    account**, as `main` does it, unless the claim itself assigned the issue and
    somebody took it away. On a person's own account, the work stops.
@@ -562,7 +563,7 @@ addition to choice 7.
 | The sources state who a pull request is assigned to, but no route runs work for its assignee | All work runs on shared accounts | [#3811](https://github.com/jig-harness/jig/issues/3811) for the first seat, [#5105](https://github.com/jig-harness/jig/issues/5105) for several people |
 | No export, no team writes, and no token scope for either | An agent reads one call at a time, and an administrator sets teams on the server | [#5124](https://github.com/jig-harness/jig/issues/5124), [#5125](https://github.com/jig-harness/jig/issues/5125) |
 | No default working set for a team | A person who has chosen nothing sees every repository they may read | [#3849](https://github.com/jig-harness/jig/issues/3849) |
-| The payer is not recorded apart from the account, and the host goes on to the next eligible runner, by weight or in list order | The operator must list only runners whose bills may stand in for each other | [#3849](https://github.com/jig-harness/jig/issues/3849) |
+| A Hub whose administrator names no payer lets the host go on to the next eligible runner, by weight or in list order | The operator must list only runners whose bills may stand in for each other | [#3849](https://github.com/jig-harness/jig/issues/3849) |
 | No consent of a person, no end of it and no withdrawal | No personal account may be used | [#5105](https://github.com/jig-harness/jig/issues/5105) |
 | Slots of a shared account are divided by hand, unchecked | A wrong sum meets the provider's limit | [#3408](https://github.com/jig-harness/jig/issues/3408) |
 

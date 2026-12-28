@@ -14,6 +14,7 @@ import {
 } from "../server/startup.ts";
 import type { HubAddress, HubListener } from "../server/types.ts";
 import { readRunOutLeads } from "./run-out-watch.ts";
+import { readPayer } from "./payer.ts";
 import { readSpendCaps } from "./spend-caps.ts";
 import { sourceInstanceClaimKeysOption } from "./claim-keys.ts";
 import { ConfigurationError, exact, path } from "./fields.ts";
@@ -181,6 +182,7 @@ function splitFields(value: unknown) {
     rollout,
     sourceInstanceClaimKeys,
     spendCaps,
+    payer,
     runOutWarning,
     oidc,
     ...input
@@ -220,6 +222,7 @@ function splitFields(value: unknown) {
       sources ? configuredSubjects(sources) : [],
     ),
     spendCaps: readSpendCaps(spendCaps),
+    payingAccounts: readPayer(payer),
     runOutLeads: readRunOutLeads(runOutWarning),
     oidc: readOidc(oidc, input),
     trustsFront,
@@ -270,6 +273,7 @@ function readBase(value: unknown) {
     rollout,
     sourceInstanceClaimKeys,
     spendCaps,
+    payingAccounts,
     runOutLeads,
     oidc,
   } = splitFields(value);
@@ -335,6 +339,7 @@ function readBase(value: unknown) {
       repositories: mergeRepositories(sources),
       sourceInstanceClaimKeys,
       spendCaps,
+      ...(payingAccounts ? { payingAccounts } : {}),
     },
     recoveryLogPath,
     recoveryCopyPath,

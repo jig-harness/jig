@@ -1713,6 +1713,82 @@ the runner makes a missing cap or an older Hub stop its launches. Without
 configuration that has it: before you return to one, take out `spendCaps` and the
 metered runners.
 
+#### Whose accounts may pay
+
+Without a setting, every account that a host lists may run work, and may step in
+when another one is at its limit, whoever pays for it. To decide that yourself,
+name the payer of this Hub's work in the Hub configuration and restart the Hub:
+
+```json
+"payer": {
+  "name": "acme",
+  "accounts": ["acme-claude", "acme-codex"],
+  "standIns": [{ "name": "beta", "accounts": ["beta-claude"] }]
+}
+```
+
+`accounts` are the public names that the runners carry as `account.name`. The
+payer's own accounts stand in for each other. The Hub refuses the launch on every
+account that the setting does not list, and on a runner that names no account. So
+give each runner its `account` first, and take a runner that may not pay out of
+the host's file. List no person's own account: the Hub can't tell one from a
+shared account.
+
+An account under `standIns` runs work only when none of the payer's own accounts
+can start it. The Hub decides that at each launch, whatever the order in the
+host's file. It needs a proof for each own account, from the newest reports of the
+hosts. An own account can't start work when it is:
+
+- at its limit;
+- only on machines that can start no more work: agents take every slot, the
+  machine is paused, or every runner there is at its limit or signed out;
+- of a provider that may not do this work;
+- on no machine that is up, and a machine that is enrolled and gone named it in
+  its last report. A machine is gone when it was silent for three minutes in
+  which it could have reported. The Hub counts them from the first request of a
+  host after its start, and anew after it stood still or its clock jumped.
+
+Everything else counts as an account that could start, and the stand-in waits:
+
+- The Hub can't tell that an own account's runner is busy on a machine that still
+  has a free slot, nor which models a piece of work may use.
+- A report can't prove that one account is signed out while another runner on that
+  machine works. So on a single machine a stand-in helps with a limit, and not
+  with a busy runner or an ended sign-in.
+- An own account that no machine names may only have a wrong name. Work names the
+  account: correct its name in the host's file, or take it out of the setting.
+- An own runner that is held out with `"weight": 0` counts as free. Take it out of
+  the host's file, or the stand-in waits as long as another runner there works. If
+  the held-out runner is the only one of its provider there, the stand-in may start.
+
+A refused launch uses up no try. But a follow-up of a merge that starts no agent
+twelve times in a row goes to a person, also when the payer rule refused it each
+time: for a stand-in that has to wait, after about an hour. Once the setting is
+right, ask for one more with `jig hub work retry`. Work and the machine's card
+name the refused account or runner and the reason: only the administrator can
+end this, or the account only stands in. While a stand-in runs, Work says why. The host passes a
+refused account over for an hour, and a stand-in for five minutes, then asks
+again. So work can start up to an hour after you allowed an account, or at once
+when you restart the host's dispatcher. Do that when you just allowed an own
+account, or a stand-in may pay for up to an hour.
+
+Give one sign-in one name, and each account its own `quotaSource`: a host reports
+each sign-in once, under the first name. Otherwise the Hub does not see that the
+own account is free there, and a stand-in may pay as soon as another machine or
+sign-in proves that account unable. Write each name exactly as the runners do:
+`cedar` is not `Cedar`. A Hub that has heard of accounts from its machines logs
+`hub.payer-account-unknown` at the start for each listed account that no machine
+reports. `entry` is its place in the setting, counted from 1.
+
+When you take a payer out, runs under way finish on its account and nothing new
+starts there. The Hub checks the account name in the host's file, not the sign-in
+behind it, and only for work that it starts itself.
+
+The rule holds for hosts of earlier releases too. An earlier Hub refuses a
+configuration that has `payer`, and lets every account pay. Before you return to
+one, take `payer` out of the Hub configuration and the runners that may not pay
+out of each host's file.
+
 ### PostgreSQL for pickup tests
 
 In the managed base branch's `.config/jig.yaml`, declare the PostgreSQL major
@@ -2945,7 +3021,7 @@ These endings came before an agent started:
 | `released:lease-lapsed` | Its machine went away | 2 tries, then a person | 3 tries, then a person | 4 tries, then a person |
 | `released:tracker-rate-limited` | A request limit kept it from starting | goes on | 3 tries, then a person | goes on |
 | `released:source-ineligible` | Its machine found the item held or closed | 3 tries, then a person | 3 tries, then a person | 3 tries, then a person |
-| `released:runner-budget-exhausted` | The agent's account had no budget left | goes on | goes on | goes on |
+| `released:runner-budget-exhausted` | The agent's account had no budget left, or [may not pay](#whose-accounts-may-pay) | goes on | goes on | goes on |
 | `released:runner-tool-unavailable` | A tool that the agent needs was missing | a person | 3 tries, then a person | 3 tries, then a person |
 | `released:stopped` | Its machine was told to stop | a person | 3 tries, then a person | 3 tries, then a person |
 
@@ -3462,7 +3538,8 @@ other with `linkSource` `dispatcher`. The host of an attempt, when its lease
 ends, how far its result has come, the pull request it opened and how it ended
 show only to a viewer whose scope shows that host, with `"fleetScope": "all"` or
 through a [team](#teams), and has the capability `health.read` or `fleet.read`,
-and only while the host is enrolled.
+and only while the host is enrolled. Why an account may not pay, or stands in,
+names the accounts only to a viewer of every host.
 A fact the source never stated is left out of the row. A history that was not
 delivered in full says so: in `approvalHistory.coverage` for a pull request
 whose approval is known, and in the `reason` of `work.show` otherwise. The
