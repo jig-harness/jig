@@ -2,6 +2,15 @@
 // limits, the host a round prefers and the Work row read it alike.
 import { sql } from "drizzle-orm/sql";
 
+const RELEASED =
+  "a.terminal LIKE 'released:%' AND a.terminal<>'released:completed'";
+
+/** Whether the attempt `a` is, or may still become, one that was released before
+ * its agent started: it is open, or its launch may yet prove unused. */
+export const MAY_PROVE_UNSTARTED = sql.raw(
+  `(a.terminal IS NULL OR (${RELEASED}))`,
+);
+
 /** Whether the attempt `a` was released before its agent started: released
  * for any reason but finished work, with no launch that may have started. A
  * launch is known never to have started while it is a reservation that its
@@ -10,7 +19,7 @@ import { sql } from "drizzle-orm/sql";
  * may have started until reconciliation says otherwise. An open attempt is
  * none, so the value is never null. */
 export const RELEASED_BEFORE_START = sql.raw(
-  `(coalesce(a.terminal LIKE 'released:%' AND a.terminal<>'released:completed', 0)
+  `(coalesce(${RELEASED}, 0)
     AND NOT EXISTS (
       SELECT 1 FROM effect AS e WHERE e.p=a.p AND e.work_id=a.work_id
         AND e.attempt_no=a.attempt_no AND e.effect_kind='launch'

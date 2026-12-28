@@ -226,3 +226,62 @@ test("includes every nested part in the combined report", () => {
     { name: "loop.combined", milliseconds: 180, rows: 0, bytes: 0 },
   ]);
 });
+
+test("accounts for a nested async step's same-turn microtask work in Health", async () => {
+  const { monitor, emitted, spend, endTurn } = fixture(100);
+  using stalls = monitor;
+  const pass = observeLoopPass("source-pulls", async () => {
+    await observeLoopPass("source-pulls.first-reads", async () => {
+      await Promise.resolve();
+      measureLoopWork(() => {
+        spend(155);
+        countLoopRead(55);
+      });
+    });
+  });
+  await pass;
+  endTurn();
+  expect(emitted).toEqual([
+    {
+      name: "source-pulls.first-reads",
+      milliseconds: 155,
+      rows: 55,
+      bytes: 0,
+    },
+  ]);
+  expect(stalls.worst()).toEqual({
+    name: "source-pulls.first-reads",
+    milliseconds: 155,
+    rows: 55,
+    bytes: 0,
+  });
+});
+
+test("combines Turn-0 sync and nested async microtask work into loop.combined", async () => {
+  const { monitor, emitted, spend, endTurn } = fixture(100);
+  using stalls = monitor;
+  const pass = observeLoopPass("source-pulls", async () => {
+    observeLoopPass("source-pulls.targets", () => {
+      spend(60);
+      countLoopRead(10);
+    });
+    await observeLoopPass("source-pulls.first-reads", async () => {
+      await Promise.resolve();
+      measureLoopWork(() => {
+        spend(60);
+        countLoopRead(20);
+      });
+    });
+  });
+  await pass;
+  endTurn();
+  expect(emitted).toEqual([
+    { name: "loop.combined", milliseconds: 120, rows: 30, bytes: 0 },
+  ]);
+  expect(stalls.worst()).toEqual({
+    name: "loop.combined",
+    milliseconds: 120,
+    rows: 30,
+    bytes: 0,
+  });
+});

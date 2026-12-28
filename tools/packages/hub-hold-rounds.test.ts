@@ -237,7 +237,7 @@ test("a follow-up still runs when only the merged pull request carries jig:hold"
         repository_url: `https://api.github.com/repos/${REPO}`,
         labels: [],
       },
-      "issues/12/comments?per_page=49&page=1": [],
+      "issues/12/comments?per_page=50&page=1": [],
       "issues?state=all&sort=created&direction=desc&per_page=100&since=2026-12-16T10:00:00Z":
         [],
     },
@@ -340,7 +340,7 @@ test("a follow-up refuses a held issue when webhook was lost, spends no try, coo
     rest: {
       "pulls/7": pullRest,
       "issues/12": issueRest([]),
-      "issues/12/comments?per_page=49&page=1": [],
+      "issues/12/comments?per_page=50&page=1": [],
       "issues?state=all&sort=created&direction=desc&per_page=100&since=2026-12-16T10:00:00Z":
         [],
     },
@@ -401,7 +401,7 @@ test("a running follow-up agent can still refresh its issue if a hold label arri
           },
         ],
       },
-      "issues/12/comments?per_page=49&page=1": [],
+      "issues/12/comments?per_page=50&page=1": [],
       "issues?state=all&sort=created&direction=desc&per_page=100&since=2026-12-16T10:00:00Z":
         [],
     },

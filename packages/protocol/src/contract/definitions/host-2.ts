@@ -653,6 +653,7 @@ export const hostPart2 = {
             ),
             { minItems: 1, maxItems: 8 },
           ),
+          authorTrust: Type.Optional(Type.Literal(true)),
         },
         { additionalProperties: false },
       ),

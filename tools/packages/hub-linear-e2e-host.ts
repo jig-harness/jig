@@ -236,7 +236,7 @@ async function runFollowup(
   const files = join(config.unpublished, grant.leaseId);
   mkdirSync(files, { recursive: true, mode: 0o700 });
   const evidence = await readMerge(
-    config,
+    { ...config, ownIssues: effects.ownIssues },
     offer.repo,
     offer.target,
     { signal, timeoutMs: 15_000 },

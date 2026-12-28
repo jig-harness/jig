@@ -3,13 +3,17 @@
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import { holdsWork } from "./lapse.ts";
 import { linkedPullOpen } from "./linked-pulls.ts";
-import { restMayStart, takeoverInTheWay } from "./merged-rest.ts";
+import {
+  adoptedRestMayStart,
+  restMayStart,
+  takeoverInTheWay,
+} from "./merged-rest.ts";
 import { madeEffect, managedPulls } from "./publication.ts";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, refuse, storedInteger } from "./connection.ts";
 import { canonicalJson, repoPartition } from "./records.ts";
 import { repoHoldLabels } from "./repo-hold-labels.ts";
-import { hasRetrySlot } from "./retry-slot.ts";
+import { hasRetrySlot, restIsWanted } from "./retry-slot.ts";
 import { readUpToDate } from "./source-reads.ts";
 import { retryInboxId, sourceItemOf, workIdOf } from "./work-id.ts";
 
@@ -72,6 +76,18 @@ function pullLocationFor(
   });
 }
 
+/** The pull requests that earlier attempts opened, each undefined while the
+ * Hub cannot tell which one it is. */
+export function publishedPulls(tx: Queries, workId: string) {
+  const publications = tx.all<{ number: string | null }>(
+    sql`SELECT coalesce(json_extract(evidence,'$.appliedProof.forgeRecordId'),
+          json_extract(evidence,'$.operatorDecision.appliedEvidence.targetRef')) AS number
+      FROM effect WHERE p='work' AND work_id=${workId} AND effect_kind='forge.write'
+      AND json_extract(target_body,'$.action')='pr-open' AND ${madeEffect}`,
+  );
+  return pullLocationFor(tx, workId, publications);
+}
+
 /** What the pull requests of earlier attempts leave for a retry. */
 interface PublicationStanding {
   /** There is one, so only a retry that was asked for starts the work. */
@@ -86,7 +102,7 @@ interface PublicationStanding {
  * Missing or overtaken evidence leaves it blocked. Every earlier attempt is
  * closed here, so a reservation it never consumed can no longer act, and a host
  * that died early may never give it up. */
-function publicationStanding(
+export function publicationStanding(
   tx: Queries,
   workId: string,
   nowMs: number,
@@ -98,16 +114,11 @@ function publicationStanding(
     )
   )
     return { published: true, obstacle: { code: "publication-unsettled" } };
-  const publications = tx.all<{ number: string | null }>(
-    sql`SELECT coalesce(json_extract(evidence,'$.appliedProof.forgeRecordId'),
-          json_extract(evidence,'$.operatorDecision.appliedEvidence.targetRef')) AS number
-      FROM effect WHERE p='work' AND work_id=${workId} AND effect_kind='forge.write'
-      AND json_extract(target_body,'$.action')='pr-open' AND ${madeEffect}`,
-  );
-  const published = publications.length > 0;
+  const pulls = publishedPulls(tx, workId);
+  const published = pulls.length > 0;
   let blocked = false;
   let mergedPart = false;
-  for (const location of pullLocationFor(tx, workId, publications)) {
+  for (const location of pulls) {
     if (!location) {
       blocked = true;
       continue;
@@ -174,6 +185,26 @@ function unshownAttempt(
     : refuse("stale-revision");
 }
 
+/** After a listed author's merge the available attempt starts like any other, so
+ * a person's request grants nothing and only says that the rest is wanted. */
+const wishForRest = (
+  tx: Queries,
+  workId: string,
+  newest: number,
+  asked: {
+    readonly isPerson: boolean;
+    readonly published: boolean;
+    readonly nowMs: number;
+  },
+) =>
+  !asked.isPerson ||
+  asked.published ||
+  hasRetrySlot(tx, workId) ||
+  restIsWanted(tx, workId) ||
+  !adoptedRestMayStart(tx, workId, asked.nowMs)
+    ? refuse("retry-slot-available")
+    : ({ ok: true, attempt: null, restAfterAttempt: newest } as const);
+
 export function grantRetrySlot(
   tx: Queries,
   workId: string,
@@ -219,7 +250,7 @@ export function grantRetrySlot(
   // A host can give a retried attempt back unspent. After a pull request, that
   // starts nothing until a person asks again.
   if (attempt.remaining !== 0n && !(published && !hasRetrySlot(tx, workId)))
-    return refuse("retry-slot-available");
+    return wishForRest(tx, workId, number, { isPerson, published, nowMs });
   tx.run(
     sql`UPDATE work_order SET remaining=1 WHERE p='work' AND work_id=${workId}`,
   );

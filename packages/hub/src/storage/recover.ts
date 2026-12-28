@@ -66,6 +66,9 @@ export interface HubRecoveryOptions {
   readonly onFailure?: (error: unknown, context?: FailureContext) => void;
   /** A rehearsal that succeeded shows what the recovery would leave. */
   readonly onRehearsed?: (read: Queries) => void;
+  /** Told of the new fence once the log has confirmed it, before this recovery
+   * writes anything under it. */
+  readonly onFenced?: (fence: RecoveryFence) => void;
   /** Inspects the work each replayed decision changed, so Push keeps the
    * first position of a transition recorded before a crash. */
   readonly pushTransitionKeys?: PushTransitionKeys | undefined;
@@ -775,6 +778,7 @@ export async function recoverDatabase(
     const current = await currentGeneration(config, options);
     const restored = current + 1;
     const fence = await fencePrevious(config, options, restored);
+    options.onFenced?.(fence);
     store = await open(fence.coordinatorFenceToken, options.reason);
     const { run } = store;
     const db = observedQueries(store.db);

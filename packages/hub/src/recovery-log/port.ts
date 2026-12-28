@@ -111,6 +111,9 @@ export interface RecoveryPurgeMarker {
 
 /** Serving and erasure in the same independent failure domain as the log. */
 export interface HostedRecoveryLog extends RecoveryLogPort {
+  /** Whether this handle refuses every call from now on, as one to a file does
+   * after a write of its own failed. */
+  isStopped(): boolean;
   /** Reads and hashes every payload once, in the order in which they are
    * stored, for the `readTail` calls of one pass over all partitions. It
    * reports no damage: the entry's `readTail` finds and names it. Undefined

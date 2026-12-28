@@ -2,7 +2,7 @@
 // Merge use: Publish, Retry and Merge, and with the answer to a write whose
 // outcome nobody saw. Each is bound to what the item showed.
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
-import { HubActions } from "./hub-actions.ts";
+import { HubActions, mayOperate } from "./hub-actions.ts";
 import { kindOf } from "./inbox-words.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { MergeActions, type Withheld } from "./merge-actions.ts";
@@ -48,16 +48,18 @@ export function pressOf(item: ViewerInboxItem | undefined): Press | undefined {
   }
 }
 
-export function mayPress(state: LiveState, press: Press): boolean {
+export function mayPress(
+  state: LiveState,
+  press: Press,
+  repoId: string,
+): boolean {
   const { authority } = state;
   if (!authority) return false;
   const { capabilities, principalKind } = authority;
   if (press === "Merge") return capabilities.includes("work.merge");
   return (
-    capabilities.includes("work.operate") &&
-    (press === "Retry" || principalKind === "human") &&
-    ((press !== "Publish" && press !== "Answer") ||
-      capabilities.includes("work.read"))
+    mayOperate(state, repoId) &&
+    (press === "Retry" || principalKind === "human")
   );
 }
 
@@ -199,7 +201,7 @@ export class InboxSettlement {
     const { view, phase, scopeEpoch } = state;
     const row = item && view?.rows.get(item.workId);
     const key =
-      item && !row && phase === "live" && mayPress(state, "Retry")
+      item && !row && phase === "live" && mayPress(state, "Retry", item.repoId)
         ? JSON.stringify([scopeEpoch, item.inboxId, item.createdAtMs])
         : undefined;
     if (this.#rowRead?.key === key) return row ?? this.#rowRead?.row;

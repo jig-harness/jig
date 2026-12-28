@@ -306,7 +306,7 @@ export function estimateStore(
       const found = (await map(signal)).find(([v]) => fold(v) === fold(size));
       if (found === undefined)
         throw new TrackerRequestError(
-          "invalid",
+          "refused",
           `'${size}' is not a size of this repository`,
         );
       return { estimate: found[1] };

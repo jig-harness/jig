@@ -24,26 +24,14 @@ import {
   pullAnswer,
   success,
 } from "./hub-read-fixture.ts";
+import { ISSUE_WORK, MERGE, PULL_WORK, show } from "./hub-takeover-fixture.ts";
 import {
-  ISSUE_WORK,
-  MERGE,
-  merged,
-  PULL_WORK,
-  show,
-} from "./hub-takeover-fixture.ts";
-import { BOT, never, openAdoption } from "./hub-adoption-fixture.ts";
-
-function botMerge(mergedAt: string) {
-  return {
-    ...BOT,
-    ...merged,
-    mergedAt,
-    mergeCommit: {
-      ...merged.mergeCommit,
-      parents: list([{ oid: "d".repeat(40) }]),
-    },
-  };
-}
+  BOT,
+  botMerge,
+  listsMerge,
+  never,
+  openAdoption,
+} from "./hub-adoption-fixture.ts";
 
 test("a healthy pull request gets one follow-up when it merges", async () => {
   await using on = await openAdoption();
@@ -107,24 +95,6 @@ test("the merged listing recovers a delivery that was missed while the Hub was d
   await on.look();
   expect(on.followups()).toEqual([]);
 });
-
-/** The merged listing answers with this one merge from now on. */
-function listsMerge(
-  on: Awaited<ReturnType<typeof openAdoption>>,
-  more: Record<string, unknown>,
-) {
-  on.reads.answer("JigMergedPulls", () =>
-    success({
-      repository: {
-        databaseId: REPO_ID,
-        owner: { databaseId: OWNER_ID },
-        pullRequests: list([{ number: 7, ...more }]),
-      },
-    }),
-  );
-  on.reads.answer("JigPull", () => pullAnswer(more));
-  show(on.reads, { more });
-}
 
 test.each([
   [

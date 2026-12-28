@@ -2,6 +2,7 @@
 // and post-merge settlement (comment with PR link and workflow state transition).
 // Every query checks organization.id and team.id so an issue of another team or
 // organization is always refused. Credentials are never logged.
+import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import { sourceKindOf } from "@jig/protocol/source-kind";
 import {
   formatPublicationRefusal,
@@ -9,7 +10,7 @@ import {
 } from "@jig/protocol/publication-preview";
 import { MAX_SNAPSHOT_COMMENTS } from "@jig/protocol/snapshot-comments";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
-import { clip, CUT, IssueIneligible } from "../host/issue.ts";
+import { clip, CUT, IssueIneligible, snapshotComment } from "../host/issue.ts";
 import { ProgramFailed } from "../host/process.ts";
 import type {
   LinearOrgSettings,
@@ -41,10 +42,8 @@ const UNDO_READ_MS = 5_000;
 const ANSWER_BYTES = 4 << 20;
 const TITLE_LIMIT = 256;
 const BODY_LIMIT = 32_768;
-const COMMENT_LIMIT = 8_192;
 const LABEL_LIMIT = 64;
 const MAX_COMMENT_PAGES = 20;
-const HOLD_LABEL = "jig:hold";
 const OPEN_TYPES = new Set(["triage", "backlog", "unstarted", "started"]);
 const CLOSED_TYPES = new Set(["completed", "canceled", "duplicate"]);
 
@@ -108,8 +107,8 @@ export function claimRefusal(
   },
 ): string | undefined {
   if (read.isClosed) return "The Linear issue is closed or trashed";
-  if (read.issue.labels.includes(HOLD_LABEL))
-    return `The Linear issue has the label ${HOLD_LABEL}`;
+  const hold = matchedHoldLabel(read.issue.labels, ["jig:hold"]);
+  if (hold) return `The Linear issue has the label ${hold}`;
   if (
     target.assigneeId !== undefined &&
     read.assigneeId !== null &&
@@ -329,11 +328,8 @@ function parseComments(value: unknown): {
     const createdAtMs = epochMs(node.createdAt ?? node.updatedAt);
     const updatedAtMs = epochMs(node.updatedAt ?? node.createdAt);
     raw.push({ id, body, updatedAtMs });
-    snapshot.push({
-      author: clip(author, 128) || "unknown",
-      body: clip(body.trim(), COMMENT_LIMIT, CUT) || "(no text)",
-      createdAtMs,
-    });
+    // Linear does not know who can write to the repository.
+    snapshot.push(...snapshotComment(author, body, createdAtMs, "unknown"));
   }
   const rawPage = obj(obj(value).pageInfo);
   const hasNextPage = rawPage.hasNextPage === true;
