@@ -451,7 +451,7 @@ async function readPullPages(
         ? unread("incomplete-read")
         : ok(enclosing?.pullRequest);
     },
-    async finish(found, read) {
+    async finish(found, read: PullRead<Found>) {
       const whole = await withWholeClosing(found.item, (closing) =>
         seek(
           session,

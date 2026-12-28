@@ -4501,9 +4501,9 @@ minutes after the read.
 
 When a pull request closes more issues than its first page shows, the reader
 asks for the other pages. If the Hub still does not know every issue that an
-open pull request closes, it treats none as proven free. Each read of an issue
-also brings the open pull requests that close it, and that list decides: the
-issue waits while it names the pull request, is older than the failed read, or
+open pull request closes, it treats none as proven free. When the Hub reads one
+issue by itself, not in a listing, the answer also names the open pull requests
+that close it, and that list decides: the issue waits while it names the pull request, is older than the failed read, or
 is cut short itself. No other issue waits. The Hub reads a pull request with a
 cut list again after one minute, then after two, four and so on up to an hour,
 and a whole list ends the wait at once. After a minute it also reads an issue

@@ -1,13 +1,17 @@
 // Scope: the pull requests of which the Hub does not know every issue they
 // close, since when, and which issues that may concern. Only the newest state
 // of each is kept, and nothing once a read showed the whole list.
-import { sql } from "drizzle-orm/sql";
+import { type SQL, sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { once } from "./item-facts.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { latestEvent } from "./source-events.ts";
 import { latestWatermark, trustedDelta } from "./source-fence.ts";
-import type { ClosingPull, SourceTarget } from "./source-model.ts";
+import type {
+  ClosingPull,
+  SourceTarget,
+  TrustedReadCommit,
+} from "./source-model.ts";
 import { readRow } from "./source-row.ts";
 
 const FAMILY = "closing-unread";
@@ -117,7 +121,7 @@ export function closingNeverRead(
 
 /** A read showed only a part of the list. It is due again after a wait that
  * grows, which reads that others asked for do not lengthen. */
-export function closingCut(tx: Queries, pull: SourceTarget, atMs: number) {
+function closingCut(tx: Queries, pull: SourceTarget, atMs: number) {
   const prior = stored(tx, pull);
   const isNews = !prior || heardAfter(tx, pull, prior.watermark);
   if (!isNews && prior.holdUntilAtMs !== null && atMs < prior.holdUntilAtMs)
@@ -134,30 +138,63 @@ export function closingCut(tx: Queries, pull: SourceTarget, atMs: number) {
   });
 }
 
+/** Keep what a trusted read of a pull says of its list. */
+export function keepClosingRead(
+  tx: Queries,
+  { captured, reads: [lead], closingUnread: isCut }: TrustedReadCommit,
+  atMs: number,
+) {
+  if (lead?.kind !== "forge") return;
+  // Only an open pull can still land with what it closes.
+  if (isCut && lead.observation.state === "open")
+    closingCut(tx, captured, atMs);
+  else closingKnown(tx, captured);
+}
+
+/** The pulls of a partition with a cut list, as rows of the refresh queue. One
+ * that is stale or has an open gap `e` is there already. */
+export const cutLists = (partition: string, openGap: SQL) =>
+  sql`SELECT c.entity,NULL,c.body,c.occurred_ms FROM event_record AS c
+    WHERE c.p=${partition} AND c.family=${FAMILY}
+      AND json_extract(c.body,'$.holdUntilAtMs') IS NOT NULL
+      AND c.entity NOT IN (SELECT target FROM stale)
+      AND NOT EXISTS (SELECT 1 FROM event_record AS e
+        WHERE e.p=c.p AND e.entity=c.entity AND ${openGap})`;
+
 interface UnreadPull extends SourceTarget {
   readonly sinceAtMs: number;
 }
 
-const unreadPulls = (db: Queries): readonly UnreadPull[] =>
-  once(db, [FAMILY], () =>
+/** The unread pulls of one forge, whose repositories lie side by side. */
+function unreadPulls(db: Queries, forgeId: string): readonly UnreadPull[] {
+  const forge = `repo:[${JSON.stringify(forgeId)}`;
+  return once(db, [FAMILY, forgeId], () =>
     db
       .all<{ partition: string; target: string; since: bigint }>(
         sql`SELECT e.p AS partition,e.entity AS target,e.occurred_ms AS since
           FROM partition_head AS h CROSS JOIN event_record AS e
             ON e.p=h.p AND e.family=${FAMILY}
-          WHERE h.p>='repo:' AND h.p<'repo;' ORDER BY e.p,e.entity`,
+          WHERE h.p>=${`${forge},`} AND h.p<${`${forge}-`} ORDER BY e.p,e.entity`,
       )
       .map(({ since, ...pull }) => ({
         ...pull,
         sinceAtMs: storedInteger(since, "closing list time"),
       })),
   );
+}
 
 interface OwnList {
   readonly atMs: number;
   /** Null when the list was not whole. */
   readonly pulls: readonly ClosingPull[] | null;
 }
+
+/** The issue's own list, as the change that its read confirms keeps it. */
+export const closedByDelta = (
+  { closedBy: pulls }: TrustedReadCommit,
+  atMs: number,
+): { closedBy?: OwnList } =>
+  pulls === undefined ? {} : { closedBy: { atMs, pulls } };
 
 /** The open pulls that close the issue, as its own last read listed them. */
 function ownList(db: Queries, { partition, target }: SourceTarget) {
@@ -187,14 +224,7 @@ export function doubtedPulls(
   db: Queries,
   issue: SourceTarget,
 ): readonly DoubtedPull[] {
-  const unread = unreadPulls(db).flatMap((pull) => {
-    const [forgeId = "", repositoryId = ""] = parseStoredJson(
-      pull.partition.slice("repo:".length),
-    ) as string[];
-    return issue.partition === `tracker:${forgeId}`
-      ? [{ ...pull, forgeId, repositoryId }]
-      : [];
-  });
+  const unread = unreadPulls(db, issue.partition.slice("tracker:".length));
   if (unread.length === 0) return [];
   const own = ownList(db, issue);
   const named = new Set(
@@ -205,9 +235,12 @@ export function doubtedPulls(
     if (!own || own.atMs <= sinceAtMs) return "older-list";
     return own.pulls ? undefined : "cut-list";
   };
-  return unread.flatMap(({ forgeId: _forgeId, ...pull }) => {
+  return unread.flatMap((pull) => {
+    const [, repositoryId] = parseStoredJson(
+      pull.partition.slice("repo:".length),
+    ) as [string, string];
     const [, number] = parseStoredJson(pull.target) as [string, number];
-    const doubt = doubtOf(pull.sinceAtMs, `${pull.repositoryId}:${number}`);
-    return doubt ? [{ ...pull, number, doubt }] : [];
+    const doubt = doubtOf(pull.sinceAtMs, `${repositoryId}:${number}`);
+    return doubt ? [{ ...pull, repositoryId, number, doubt }] : [];
   });
 }

@@ -561,7 +561,7 @@ A pull whose list of the issues it closes was never read, was cut short or
 could not be read since something was heard of the pull never proves that an
 issue is free. Keep the links that the list did show, and since when the rest
 is not known. An issue then waits only while its own list of closing pulls,
-which comes with every read of it, names that pull, is not newer than that
+which comes with a read of that one issue but not with a listing, names that pull, is not newer than that
 time, or is not whole itself.
 
 A direct read can prove an item absent of which no row is kept. Commit that

@@ -509,6 +509,23 @@ export function createDispatch(options: DispatchOptions) {
 
 export type Dispatch = ReturnType<typeof createDispatch>;
 
+/** Read the issue again where only its own newer list of closing pull requests
+ * can tell that none closes it. */
+async function readClosers(
+  { storage, clock }: DispatchOptions,
+  { refresher }: IssueSource,
+  workId: string,
+  signal: AbortSignal,
+) {
+  const issue = sourceItemOf(workId);
+  if (issue && storage.closersDue(workId, clock.wallMs()))
+    await refresher.refresh(
+      { partition: issue.partition, target: issue.item },
+      signal,
+      "pickup",
+    );
+}
+
 /** An explicit dispatch goes on waiting even without a pickup label. */
 export async function reofferDispatches(
   options: DispatchOptions,
@@ -534,13 +551,7 @@ export async function reofferDispatches(
     )
       return;
     if (!(await stillBound(storage, source, repository, workId))) return;
-    const issue = sourceItemOf(workId);
-    if (issue && storage.closersDue(workId, clock.wallMs()))
-      await source.refresher.refresh(
-        { partition: issue.partition, target: issue.item },
-        signal,
-        "pickup",
-      );
+    await readClosers(options, source, workId, signal);
     const policy = await readProviderPolicy(source, repository, signal);
     if (policy.reason)
       return keepWorkProviderRefusal(storage, workId, policy.reason);

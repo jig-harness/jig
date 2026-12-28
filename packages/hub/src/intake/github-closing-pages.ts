@@ -5,7 +5,7 @@ import { ok } from "../core/outcome.ts";
 import type { CoverageGapReason } from "../storage/source-model.ts";
 import type { Located } from "./github-locate.ts";
 import { nextCursor, nodesOf } from "./graphql.ts";
-import type { ReadOutcome } from "./read.ts";
+import { type ReadOutcome, unread } from "./read.ts";
 import type { Json } from "./values.ts";
 
 export const CLOSING_OPERATION = "JigPullClosing";
@@ -40,14 +40,31 @@ const ONLY_CUTS: ReadonlySet<CoverageGapReason> = new Set([
   "incomplete-read",
 ]);
 
+/** The list on a further page, or nothing where the pages break off. */
+function furtherList(
+  answer: ReadOutcome<Located>,
+  { updatedAt }: Json,
+): ReadOutcome<unknown> {
+  if (!answer.ok)
+    return ONLY_CUTS.has(answer.failure.code) ? ok(undefined) : answer;
+  if (answer.value.kind === "absent") return unread("source-moved");
+  const { item } = answer.value;
+  // Another edition of an open pull: what the first one showed still blocks.
+  return ok(
+    item.updatedAt === updatedAt ? item.closingIssuesReferences : undefined,
+  );
+}
+
 /** The pull with every issue it closes that GitHub shows. Asks nothing when
- * the first page says that the list ends there. */
+ * the first page says that the list ends there, or when the pull is not open:
+ * only an open one can still land with what it closes. */
 export async function withWholeClosing(
   pull: Json,
   page: (closing: string | null) => Promise<ReadOutcome<Located>>,
 ): Promise<ReadOutcome<Json>> {
   const first = pull.closingIssuesReferences;
-  if (nodesOf(first) && nextCursor(first) === null) return ok(pull);
+  const isWhole = nodesOf(first) && nextCursor(first) === null;
+  if (isWhole || pull.state !== "OPEN") return ok(pull);
   const nodes = [...(nodesOf(first) ?? [])];
   const listed = (hasNextPage: boolean) =>
     ok({
@@ -59,20 +76,11 @@ export async function withWholeClosing(
   // Begun anew, because the first page names no cursor to go on from.
   while (asked.size < MAX_PAGES && !asked.has(cursor)) {
     asked.add(cursor);
-    const answer = await page(cursor);
-    if (!answer.ok) {
-      if (ONLY_CUTS.has(answer.failure.code)) break;
-      return answer;
-    }
-    if (
-      answer.value.kind === "absent" ||
-      answer.value.item.updatedAt !== pull.updatedAt
-    )
-      break;
-    const { closingIssuesReferences: list } = answer.value.item;
-    const seen = nodesOf(list);
+    const list = furtherList(await page(cursor), pull);
+    if (!list.ok) return list;
+    const seen = nodesOf(list.value);
     nodes.push(...(seen ?? []));
-    const next = nextCursor(list);
+    const next = nextCursor(list.value);
     if (!seen || next === undefined) break;
     if (next === null) return listed(false);
     cursor = next;

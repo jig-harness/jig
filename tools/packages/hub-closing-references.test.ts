@@ -3,7 +3,7 @@
 // that wait.
 import { strict as assert } from "node:assert";
 import { expect, spyOn, test } from "bun:test";
-import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
+import { FORGE, OWNER_ID, REPO_ID } from "./hub-intake-fixture.ts";
 import { openPickups, workId } from "./hub-pickups-fixture.ts";
 import {
   ISSUE_WORK,
@@ -14,11 +14,13 @@ import {
 import {
   issueAnswer,
   list,
+  notFound,
   outage,
   PULL,
   pullAnswer,
   REFRESHED,
   refused,
+  success,
 } from "./hub-read-fixture.ts";
 
 type On = Awaited<ReturnType<typeof openTakeover>>;
@@ -302,6 +304,32 @@ test("a source that leaves the Hub between two pages leaves nothing of the first
   const { partition, target: item } = PULL;
   expect(on.store().sourceItem(partition, item)).toBeUndefined();
   expect(on.store().sourceLinks(partition, item)).toEqual([]);
+});
+
+test("only the further pages of an open pull request are read", async () => {
+  await using on = await openTakeover();
+  const { target: item, partition } = PULL;
+  // One that reopens between two pages must not be kept as closed.
+  on.reads.answer("JigPull", () => pullAnswer({ ...CUT, state: "CLOSED" }));
+  expect(await readPull(on)).toEqual(REFRESHED);
+  expect(asked(on)).toEqual(["JigPull"]);
+  on.scratch.advance(1_000);
+  on.reads.answer("JigPull", () => pullAnswer(CUT));
+  on.reads.answer("JigPullClosing", () =>
+    success(
+      {
+        repository: {
+          databaseId: REPO_ID,
+          nameWithOwner: "Example-Owner/Sample",
+          owner: { databaseId: OWNER_ID },
+          pullRequest: null,
+        },
+      },
+      notFound("repository", "pullRequest"),
+    ),
+  );
+  expect(await readPull(on)).toMatchObject({ reason: "source-moved" });
+  expect(on.store().sourceItem(partition, item)?.state).toBe("closed");
 });
 
 test("a pull request that no longer lands keeps no issue waiting", async () => {

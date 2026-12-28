@@ -24,7 +24,13 @@ import {
   unchanged,
 } from "./connection.ts";
 import { observePlaceAfterRead } from "./drive-rounds.ts";
-import { closingCut, closingKnown, closingUnread } from "./closing-unread.ts";
+import {
+  closedByDelta,
+  closingKnown,
+  closingUnread,
+  cutLists,
+  keepClosingRead,
+} from "./closing-unread.ts";
 import { completeDeliveryRefresh } from "./delivery-receipts.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { checksReported } from "./measurement/checks.ts";
@@ -424,35 +430,20 @@ function commitRead(
   foldReviewRead(tx, input);
   closeGap(tx, captured, observedAtMs);
   completeDeliveryRefresh(tx, captured, observedAtMs);
-  const lead = reads[0];
-  if (lead?.kind === "forge") {
-    // Only an open pull can still land with what it closes.
-    if (input.closingUnread && lead.observation.state === "open")
-      closingCut(tx, captured, now?.() ?? observedAtMs);
-    else closingKnown(tx, captured);
-  }
-  const {
-    issueTypeUnread,
-    issueType = issueTypeUnread && "",
-    closedBy,
-  } = input;
+  const nowMs = now?.() ?? observedAtMs;
+  keepClosingRead(tx, input, nowMs);
+  const { issueTypeUnread, issueType = issueTypeUnread && "" } = input;
   const confirmed = canonicalJson({
     ...JSON.parse(delta),
     ...(provenMergeability(input) ? { mergeabilityResolved: true } : {}),
     // The type is no part of the observation, so an offer compares it here.
     // An empty name is a type the read could not see.
     ...(issueType === undefined ? {} : { issueType }),
-    ...(closedBy === undefined
-      ? {}
-      : { closedBy: { atMs: observedAtMs, pulls: closedBy } }),
+    ...closedByDelta(input, observedAtMs),
   });
   addInvalidation(tx, partition, target, confirmed);
   if (input.pullReadiness && coverage === "complete")
-    observePlaceAfterRead(
-      tx,
-      { partition, item: target },
-      now?.() ?? observedAtMs,
-    );
+    observePlaceAfterRead(tx, { partition, item: target }, nowMs);
 }
 
 function isGapReason(value: unknown): value is CoverageGapReason {
@@ -854,13 +845,7 @@ export function sourceReadOperations<Result>(
                 WHERE json_extract(e.body,'$.status')='open'
                   AND COALESCE(i.source_state,'open')='open'
                   AND e.entity NOT IN (SELECT target FROM stale)
-                UNION ALL
-                SELECT c.entity,NULL,c.body,c.occurred_ms FROM event_record AS c
-                WHERE c.p=${p} AND c.family='closing-unread'
-                  AND json_extract(c.body,'$.holdUntilAtMs') IS NOT NULL
-                  AND c.entity NOT IN (SELECT target FROM stale)
-                  AND NOT EXISTS (SELECT 1 FROM event_record AS e
-                    WHERE e.p=c.p AND e.entity=c.entity AND ${openGap("e")})),
+                UNION ALL ${cutLists(p, openGap("e"))}),
               timed AS (
                 SELECT target,gap,attempted_ms,seen,
                   COALESCE(json_extract(gap,'$.holdUntilAtMs'),0) AS hold_until
