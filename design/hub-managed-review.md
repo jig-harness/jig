@@ -168,46 +168,67 @@ expiring comment bodies. Missing evidence cannot imply resolution.
 Ask every managed reviewer for the same report format, so a team can
 change reviewers without changing the hub. Use [SARIF](../GLOSSARY.md#sarif)
 2.1.0, a published standard that existing analysis tools already write.
-This profile says where each part of a review goes:
+This profile says where each part of a review goes. "Run" and "result" are
+SARIF's words for one review and one finding.
 
-| Part of the review | Place in the SARIF report |
-| --- | --- |
-| Commit that was read | `versionControlProvenance[].revisionId` |
-| Reviewer and its version | `tool.driver` |
-| Profile version, round and model | `profile`, `round` and `model` in the run's `properties.jig` |
-| Review that did not finish | `invocations[].executionSuccessful` set to `false` |
-| Identity of the finding | The result's `partialFingerprints["jigFinding/v1"]` |
-| Claim and rationale | `message.text`, with formatting in `message.markdown` |
-| Evidence references | `relatedLocations[]` for code, a link in the message for anything else |
-| Category | `ruleId` |
-| Path, line or range | `locations[].physicalLocation` |
-| Severity | `level`: `error` for blocker and high, `warning` for medium, `note` for low |
-| Exact severity, confidence, dimension and effort | `severity`, `confidence`, `dimension` and `effort`, all words, in the result's `properties.jig` |
+| Part of the review | Place in the SARIF report | Required |
+| --- | --- | --- |
+| Commit that was read | `versionControlProvenance[].revisionId` | Yes |
+| Reviewer and its version | `tool.driver` | The name |
+| Profile version | `profile`, a whole number, in the run's `properties.jig` | Yes |
+| Whether the review finished | `invocations[].executionSuccessful` | Yes |
+| Whether it covered the whole change | `coverage`, either `complete` or `partial`, in the run's `properties.jig` | Yes |
+| Round and model | `round`, a whole number, and `model` in the run's `properties.jig` | No |
+| Findings | `results`, an empty list when there are none | Yes |
+| Identity of the finding | The result's `partialFingerprints["jigFinding/v1"]` | Yes |
+| Claim and rationale | Plain text in `message.text`, with formatting in `message.markdown` | The text |
+| Category | `ruleId` | Yes |
+| File, and the line or range when known | `locations[].physicalLocation` | The file |
+| Severity | `severity` in the result's `properties.jig`: `blocker`, `high`, `medium` or `low` | Yes |
+| Severity for other tools | `level`: `error` for blocker and high, `warning` for medium, `note` for low | Yes |
+| Whether the reviewer kept it from the author | `held`, true or false, in the result's `properties.jig` | Yes |
+| Confidence, dimension, effort and scope | A word each in the result's `properties.jig` | No |
+| Evidence references | `relatedLocations[]` for code, a link in the message for anything else | No |
+
+SARIF reads single braces in a message as placeholders, so write a literal
+`{` or `}` twice.
 
 Derive a fingerprint from the claim and the file, never from the line, so
-it survives an edit above the finding. A renamed file starts a new
-finding. Each value names one finding in a report.
+it survives an edit above the finding. When the same claim stands at several
+places in one file, add a number to the second and later ones, in file
+order. A renamed file starts a new finding.
 
-Treat the report as a claim. SARIF has no standard place for the base
-commit, the policy version or the coverage the hub asked for. Keep those
-in the hub's own record of the attempt. The published schema makes most of
-this profile optional, so the hub checks it separately. Refuse a report
-unless:
+Treat the report as a claim. The hub keeps in its own record of the attempt
+what this profile leaves out: the base commit, the version of the review
+policy, the coverage it asked for, and each finding's visibility and
+revision. SARIF's own `policies` describe the settings of analysis rules, not
+a review policy. The profile has no list of the checks a review completed
+yet, so it cannot prove coverage by check.
 
-- it holds exactly one run, with a profile version the hub knows
+The published schema makes most of this profile optional, so the hub checks
+it separately. Refuse a report unless:
+
+- it holds one run, with a profile version the hub knows
 - that run names one commit, and it is the pinned one
-- each result has a message and a fingerprint, and no fingerprint repeats
+- it says in one invocation whether the review finished, and states its
+  coverage
+- it has a list of results, even an empty one
+- each result has text, a category, a file, a severity with the matching
+  `level`, `held` and a fingerprint
+- no fingerprint repeats
 
-A report without results meets these rules. It counts as a clean review
-only when the review finished with complete coverage.
+An empty list of results counts as a clean review only when the review
+finished, its coverage is `complete`, and that is the coverage the hub asked
+for.
 
-On 2026-12-28 a throwaway converter wrote 1,053 findings that Jig's own
-reviewer had posted in 373 reviews as SARIF. Every report passed the
-published schema and these rules, and every field came back unchanged.
-Reports that broke one rule each still passed the schema, and the rules
-refused them. The sample had no evidence references, no findings that
-stand only in a review summary, no unfinished reviews and no reports from
-another reviewer. Test those before fixing the profile.
+On 2026-12-28 a throwaway converter wrote 11,365 stored results of Jig's own
+reviewer, with 27,816 findings, in this profile. Every report passed the
+published schema and these rules, and every finding came back unchanged. Of
+the reviews, 2,254 were partial or did not finish. Of the findings, 7,983 had
+been held. A second test broke one rule at a time in 17 made-up reports: the
+schema accepted all 17 and the rules refused them all. The stored results had
+no ranges, no evidence references and no claim repeated within a file, and
+they came from one reviewer. Test those before fixing the profile.
 
 ### How a correction happens
 
