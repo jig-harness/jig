@@ -40,12 +40,14 @@ const SLOW_FLOOR_SECONDS = 30;
 
 /** Median seconds per file across the last eight main runs of `gates` with two
  * others beside them, measured on 2026-12-27. The ten files that were off by
- * half or more have the medians of five hosted runs of 2026-12-28. Unmeasured
+ * half or more have the medians of five hosted runs of 2026-12-28. The two
+ * `held-back` files are estimated from a run on another machine. Unmeasured
  * files default to `DEFAULT_SECONDS`. */
 const SECONDS: Readonly<Record<string, number>> = {
   "measurement-portions": 92,
   "jira-keys": 87,
   "measurement-charges": 71,
+  "held-back": 67,
   "measurement-scope": 62,
   outbound: 59,
   "measurement-retention": 59,
@@ -56,6 +58,7 @@ const SECONDS: Readonly<Record<string, number>> = {
   "measurement-day-pages": 45,
   "measurement-lineage": 43,
   "returned-dispatch": 38,
+  "held-back-changes": 35,
   clock: 32,
   "older-base-conflict": 29,
   recovery: 28,
