@@ -11,6 +11,7 @@ import {
   writeSync,
 } from "node:fs";
 import { dirname } from "node:path";
+import { mayBeUnread } from "../storage/alone.ts";
 import { rewriteFlushed, settleFlushed } from "../storage/disk-flush.ts";
 
 // SQLite proves that its pages are whole, never that they are the newest ones.
@@ -92,16 +93,14 @@ export class NoWholeLog extends PairFault {
 }
 
 /** Whether a refusal may come from a read that failed and not from what the file
- * holds. SQLite reports a read that ends with EIO inside a statement as
- * SQLITE_CORRUPT, exactly like a damaged page. */
+ * holds. */
 export function mayBeFailedRead(fault: RecoveryLogFault): boolean {
   let at: unknown = fault;
   while (at instanceof RecoveryLogFault) at = at.cause;
-  const primary = at instanceof SQLiteError ? at.errno & 0xff : undefined;
-  if (primary === 11) return true;
+  if (mayBeUnread(at)) return true;
   // Any other error of SQLite is certain about the one file that it was met in.
   if (fault instanceof NoWholeLog && fault.isAlone)
-    return primary === undefined;
+    return !(at instanceof SQLiteError);
   return fault instanceof PairFault;
 }
 

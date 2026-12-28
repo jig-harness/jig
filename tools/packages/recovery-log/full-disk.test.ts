@@ -14,7 +14,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { Refusal } from "../../../packages/hub/src/program/failure.ts";
 import {
   createSqliteRecoveryLog,
@@ -24,11 +23,9 @@ import {
 } from "../../../packages/hub/src/recovery-log/sqlite.ts";
 import { withProgram } from "../hub-program-install.ts";
 import type { Beside, FailedCall } from "./failed-flush-process.ts";
+import { buildFullDisk, compiler, outcomeOn } from "./full-disk-library.ts";
 import type { Making, Mode, Outcome } from "./full-disk-process.ts";
 
-// The full disk replaces functions of the C library, and finds the name of an
-// open file in /proc.
-const compiler = process.platform === "linux" ? Bun.which("cc") : null;
 const withFullDisk = test.skipIf(compiler === null);
 
 let directory: string;
@@ -36,16 +33,12 @@ let disk: string;
 
 beforeAll(() => {
   directory = mkdtempSync(join(tmpdir(), "jig-full-disk-"));
-  disk = join(directory, "full-disk.so");
-  if (compiler === null) return;
-  const source = join(import.meta.dirname, "full-disk.c");
-  const built = Bun.spawnSync(
-    [compiler, "-shared", "-fPIC", "-o", disk, source, "-ldl"],
-    { timeout: 30_000 },
-  );
-  expectSpawnExit(built, 0, "cc");
+  disk = buildFullDisk(directory);
 });
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
+
+const outcomeOf = <T>(program: string, ...what: string[]) =>
+  outcomeOn<T>({ directory, disk }, program, ...what);
 
 const SWEEPS = (
   [
@@ -61,34 +54,6 @@ const SWEEPS = (
     ] as const
   ).map(([how, mode]) => [how, what, making, mode] as const),
 );
-
-/** Run a program of this directory with the broken disk loaded, and give what it
- * prints as JSON. */
-async function outcomeOf<T>(program: string, ...what: string[]): Promise<T> {
-  const child = Bun.spawn(
-    [
-      process.execPath,
-      "--no-env-file",
-      join(import.meta.dirname, program),
-      ...what,
-      directory,
-      disk,
-    ],
-    {
-      env: { ...process.env, LD_PRELOAD: disk },
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: 100_000,
-    },
-  );
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  expectSpawnExit({ exitCode, stdout, stderr }, 0, what.join("-"));
-  return JSON.parse(stdout);
-}
 
 withFullDisk.each(SWEEPS)(
   "a disk that is full %s any write while it makes %s can be repaired by making room",

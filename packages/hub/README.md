@@ -289,7 +289,7 @@ whether both have the decision. It then pauses: it decides and signs nothing,
 
 | `needs` | What ends the pause |
 | --- | --- |
-| `nothing` | The Hub itself. It has not looked yet, or it could not read or write the log or the database and looks again. `problem` says what it met. |
+| `nothing` | The Hub itself. It has not looked yet, or it could not read or write the log or the database and looks again. The same after a look that found the log damaged or replaced, where one failed read can be the reason. `problem` says what it met. |
 | `room` | You free space on the disk of the database, the recovery log or its copy. The Hub then goes on by itself. |
 | `repair` | You repair what kept the Hub from reading or writing the log or the database for more than an hour. `code` and `problem` name it: a disk that is read-only or gone, a missing permission, a server that is down, another program that holds the log. The Hub then goes on by itself. |
 | `restart` | A person. Another start took over, the database and the log do not fit, a file or the installed package was changed, or the look itself failed or took longer than 15 minutes. Read the log, then start the Hub again: a start that cannot go on says why. |
@@ -311,6 +311,15 @@ it has run longer. A service manager gives up on a program that fails too often,
 and this keeps the Hub to three starts an hour. To go on earlier, restart it
 yourself. Later looks come after 5 seconds, 15 seconds, a minute, and then every
 five minutes, also while it needs `room` or `repair`.
+
+A look that says `log-invalid` or `log-replaced` can have met one failed read of
+the disk instead of damage. The Hub then looks again, up to three times in one
+pause. Each of these looks first reads the whole log and its copy and writes
+nothing until both are whole, as the Hub left them, and fit each other. While it
+reads, the Hub answers nothing and a stop waits: with a copy up to about 20
+seconds for each gigabyte of the log, and longer on a slow disk. When that stays
+wrong, the pause needs `restart`. A log behind its copy (`log-behind-copy`) is
+never looked at again.
 
 A disk can fill up again between the last look and the start after it. A start
 that meets a full disk therefore does not end at once: it logs
@@ -680,6 +689,11 @@ does not write to a registry, so the generation in a source's own record stays
 as its owner left it.
 
 ### After the database is damaged
+
+SQLite reports most reads that the disk refuses exactly like damage. When a
+start or `backup` says so, check the disk first, and run the command once more.
+Only if it says the same again, go on here. A line that names `restore` can come
+from such a read too.
 
 When the disk reports a write error at a commit, the Hub pauses with
 `storage-error`. The next start writes the database's write-ahead log to the

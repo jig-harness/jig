@@ -7,10 +7,8 @@ import {
   PoorerCopy,
   UnusableCopy,
 } from "../recovery-log/sqlite-place.ts";
-import {
-  type DamagedDatabase,
-  ForeignInstance,
-} from "../storage/connection.ts";
+import { mayBeUnread } from "../storage/alone.ts";
+import { DamagedDatabase, ForeignInstance } from "../storage/connection.ts";
 
 export type Code =
   | HubStartupFailureCode
@@ -98,19 +96,49 @@ const poorerCopyHint =
 const onceMoreHint =
   "one failed read of the disk can look the same as a damaged file, and this run cannot tell which it was. First check the disk, and run this once more. Only if it says the same again, go on with this:";
 
+const damagedHint =
+  'follow the README\'s section "After the database is damaged"';
+
+/** Whether a read that failed once may be all that `error` found wrong with the
+ * Hub's own database. SQLite's own check lists such a read as damage that it
+ * found, without an error. */
+function mayBeUnreadDatabase(error: unknown): boolean {
+  let at = error;
+  while (at instanceof Error && at.cause !== undefined) at = at.cause;
+  return at instanceof DamagedDatabase || mayBeUnread(at);
+}
+
 // Keep the original error for diagnosis. Only closed codes and the server's
 // fixed bind description may cross the command boundary.
 export class Refusal extends Error {
   readonly code: Code;
-  constructor(code: Code, cause?: unknown, detail?: string) {
+  /** One failed read of the recovery log can be the only reason. */
+  readonly mayBeFailedRead: boolean;
+  constructor(
+    code: Code,
+    cause?: unknown,
+    detail?: string,
+    mayBeFailedRead = false,
+  ) {
     super(detail ? `${code}: ${detail}` : code, { cause });
     this.code = code;
+    this.mayBeFailedRead = mayBeFailedRead;
   }
+  /** Of a file that could not be read, a look at the database only knows that it
+   * proves nothing. So this always asks for a second one. */
   static restore(cause?: unknown) {
-    return new Refusal("restore-required", cause, restoreHint);
+    return new Refusal(
+      "restore-required",
+      cause,
+      `${onceMoreHint} ${restoreHint}`,
+    );
   }
-  static unsafe(cause?: unknown) {
-    return new Refusal("recovery-unsafe", cause, unsafeHint);
+  /** `met` is the error behind it, when there was one. */
+  static unsafe(cause?: unknown, met?: unknown) {
+    const hint = mayBeUnreadDatabase(met)
+      ? `${onceMoreHint} ${unsafeHint}`
+      : unsafeHint;
+    return new Refusal("recovery-unsafe", cause, hint);
   }
   static rehearsal(cause: unknown) {
     return new Refusal("recovery-unsafe", cause, rehearsalHint);
@@ -119,10 +147,11 @@ export class Refusal extends Error {
     return new Refusal("hub-busy", cause, detail);
   }
   static damaged(path: string, cause: DamagedDatabase) {
+    const once = mayBeUnreadDatabase(cause) ? ` ${onceMoreHint}` : "";
     return new Refusal(
       "storage-unavailable",
       cause,
-      `${path}: this database is damaged, so no backup was written. Keep the backups you have, stop the Hub, and follow the README's section "After the database is damaged"`,
+      `${path}:${once} this database is damaged, so no backup was written. Keep the backups you have, stop the Hub, and ${damagedHint}`,
     );
   }
   static log(fault: RecoveryLogFault, cause: unknown = fault) {
@@ -132,8 +161,9 @@ export class Refusal extends Error {
     if (fault instanceof PoorerCopy) hint = poorerCopyHint;
     if (fault instanceof NoWholeLog) hint = noWholeLogHint;
     if (fault instanceof LossyWay) hint = lossyHints[fault.source];
-    if (mayBeFailedRead(fault)) hint = `${onceMoreHint} ${hint}`;
-    return new Refusal(code, cause, `${path}: ${hint}`);
+    const isOneRead = mayBeFailedRead(fault);
+    if (isOneRead) hint = `${onceMoreHint} ${hint}`;
+    return new Refusal(code, cause, `${path}: ${hint}`, isOneRead);
   }
   /** What `rebuild-log` met. */
   static rebuild(fault: RecoveryLogFault) {
@@ -221,13 +251,19 @@ export function atStep(step: string, error: unknown): unknown {
   )
     return error;
   const problem = problemOf(failure.cause);
-  const locked = /^SQLITE_(BUSY|LOCKED)/.test(problem)
-    ? ". Another program kept the database locked. End it, then start the Hub again"
-    : "";
+  let next = "";
+  if (/^SQLITE_(BUSY|LOCKED)/.test(problem))
+    next =
+      ". Another program kept the database locked. End it, then start the Hub again";
+  else if (problem.startsWith("SQLITE_IOERR"))
+    next =
+      ". The database cannot be read or written. Check the disk, the directory and their permissions, and run this again";
+  else if (mayBeUnreadDatabase(failure.cause))
+    next = `: ${onceMoreHint} stop the Hub, and ${damagedHint}`;
   return new Refusal(
     "storage-unavailable",
     error,
-    `${step} failed with ${problem}${locked}`,
+    `${step} failed with ${problem}${next}`,
   );
 }
 

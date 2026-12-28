@@ -520,8 +520,8 @@ async function serve(
     clock,
     startedAtMs: startup.sinceMs,
     whenPaused: authority.whenPaused,
-    proveStart: () =>
-      proveStart(config, storage, clock, logger, authority.fence, checks),
+    proveStart: (isInDoubt) =>
+      proveStart(config, storage, clock, logger, authority, checks, isInDoubt),
     onReport: reportPause(logger),
     end: stop.end,
   });

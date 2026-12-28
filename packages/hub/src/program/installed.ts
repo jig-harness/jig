@@ -9,7 +9,12 @@ import { loadRelay, measurePackage } from "./artifacts.ts";
 import type { Config } from "./config.ts";
 import { checked, checkedAsync, diagnostic, Refusal } from "./failure.ts";
 import { holdFullStart, reportPause } from "./pause-watch.ts";
-import { logFiles, proveRecovery, type RecoveryChecks } from "./recovery.ts";
+import {
+  logFiles,
+  proveRecovery,
+  type RecoveryChecks,
+  requireWholeLog,
+} from "./recovery.ts";
 import type { Logger } from "./recovery-connection.ts";
 import { type ServerWait, serverWait } from "./server-wait.ts";
 
@@ -133,15 +138,18 @@ export async function serveOnceAnswered(
 }
 
 /** Prove that a start with this configuration would come through everything it
- * checks before it first changes something. The addresses are still ours. */
+ * checks before it first changes something. The addresses are still ours. While
+ * the log is in doubt, only look at it until it is whole again. */
 export async function proveStart(
   config: Config,
   storage: Config["storage"],
   clock: HubClock,
   logger: Logger,
-  fence: RecoveryFence,
+  { fence }: { readonly fence: RecoveryFence },
   checks: RecoveryChecks,
+  isLogInDoubt: boolean,
 ): Promise<void> {
+  if (isLogInDoubt) requireWholeLog(config.recovery);
   await requireProvisioned(storage);
   requirePackage(config.expectedPackageDigest);
   requireRelay(config);

@@ -282,7 +282,7 @@ function closeAll(closes: readonly (() => void)[]) {
 
 /** Whether a file is no log at all or damaged. A file that cannot be read just
  * now throws. */
-function isUnusable(path: string): boolean {
+export function isUnusable(path: string): boolean {
   try {
     using db = new Database(path, { readonly: true });
     db.run(LOCK_WAIT);
@@ -373,7 +373,7 @@ function faultOfPair(
 /** Open the log and its copy, or neither. SQLite folds a log whose connections
  * nobody closed when the process ends, without a note, and the next start would
  * refuse it. */
-function connectBoth(given: string, copyGiven: string | undefined) {
+export function connectBoth(given: string, copyGiven?: string, isLook = false) {
   const closes: (() => void)[] = [];
   const open = (path: string) => {
     const connection = connect(path);
@@ -403,6 +403,7 @@ function connectBoth(given: string, copyGiven: string | undefined) {
     const { needsFold } = reconcileCopyOnOpen(log.db, copy.db, path, copyPath, {
       countChanges,
       settledChanges,
+      isLook,
     });
     return { log, copy, needsFold };
   } catch (error) {

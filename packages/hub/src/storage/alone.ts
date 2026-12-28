@@ -6,6 +6,11 @@ import { pathToFileURL } from "node:url";
 export const unreadable = (error: unknown) =>
   error instanceof SQLiteError && [11, 26].includes(error.errno & 0xff);
 
+/** SQLITE_CORRUPT. SQLite says it of a damaged page, and in exactly the same way
+ * of a read that ends with EIO inside a statement. */
+export const mayBeUnread = (error: unknown) =>
+  error instanceof SQLiteError && (error.errno & 0xff) === 11;
+
 // SQLITE_OPEN_READONLY and SQLITE_OPEN_URI.
 const openReadonly = 0x01;
 const openUri = 0x40;

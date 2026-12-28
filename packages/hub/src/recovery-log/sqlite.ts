@@ -45,6 +45,7 @@ export {
   createSqliteRecoveryLog,
   type SqliteLogOptions,
 } from "./sqlite-file.ts";
+export { checkSqliteRecoveryLog } from "./sqlite-look.ts";
 export {
   LOG_FAULT_CODES,
   type LogFaultCode,

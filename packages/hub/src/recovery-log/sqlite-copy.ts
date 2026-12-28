@@ -743,7 +743,8 @@ function compareCopySnapshots(
 
 /** Compare WAL snapshots without holding write locks. When their counters
  * differ, take the writer's locks in primary-then-copy order and recheck the
- * counters before acting. A commit between the snapshots can look like lag. */
+ * counters before acting. A commit between the snapshots can look like lag.
+ * With `isLook` a copy that only lags stays as it is. */
 export function reconcileCopyOnOpen(
   primary: Database,
   copy: Database,
@@ -752,7 +753,10 @@ export function reconcileCopyOnOpen(
   {
     countChanges,
     settledChanges,
-  }: Pick<CopySupport, "countChanges" | "settledChanges">,
+    isLook = false,
+  }: Pick<CopySupport, "countChanges" | "settledChanges"> & {
+    readonly isLook?: boolean;
+  },
 ): { readonly synced: boolean; readonly needsFold: boolean } {
   const pair = { primary, copy, primaryPath, copyPath };
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -777,6 +781,7 @@ export function reconcileCopyOnOpen(
       )
         return undefined;
       if (result instanceof RecoveryLogFault) throw result;
+      if (isLook) return { synced: false, needsFold: false };
       rewriteWal(primaryPath); // The copy holds nothing the log could lose.
       rewriteWal(copyPath); // The fold below relies on all of it.
       try {

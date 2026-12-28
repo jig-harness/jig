@@ -7,6 +7,7 @@ import {
   type RecoveryResult,
 } from "../recovery-log/port.ts";
 import { matchesFence } from "../recovery-log/integrity.ts";
+import { checkSqliteRecoveryLog } from "../recovery-log/sqlite.ts";
 import type { HubStartupEvidence } from "../server/types.ts";
 import type { HubClock } from "../core/clock.ts";
 import type { PushTransitionKeys } from "../storage/push-seed.ts";
@@ -24,6 +25,7 @@ import {
   connect,
   type Logger,
   type Meet,
+  openLogFile,
   type RecoveryConnection,
 } from "./recovery-connection.ts";
 
@@ -50,6 +52,7 @@ export interface RecoveryPorts {
 
 function verified<T>(
   result: RecoveryResult<T> | { ok: false; code: string },
+  met?: unknown,
 ): T {
   if (result.ok) return result.value as T;
   if (result.code === "restore-required") throw Refusal.restore(result);
@@ -58,7 +61,20 @@ function verified<T>(
   // Another command opened the log meanwhile, so the database is not at fault.
   if (result.code === "stale-fence")
     throw new Refusal("recovery-unsafe", result, "another start was faster");
-  throw Refusal.unsafe(result);
+  throw Refusal.unsafe(result, met);
+}
+
+/** Reports what stops a recovery or its rehearsal, and keeps it: their result
+ * has only a code. */
+function keeping(report: RecoveryPorts["onFailure"]) {
+  let last: unknown;
+  return {
+    onFailure(error: unknown, context?: FailureContext) {
+      last = error;
+      diagnose(report, error, context);
+    },
+    met: () => last,
+  };
 }
 
 type Partitions = Awaited<ReturnType<HubDatabase["snapshot"]>>["partitions"];
@@ -142,6 +158,7 @@ export async function recoverAuthority(
     return verified(result);
   };
   const { instance } = storage;
+  const kept = keeping(onFailure);
   const database = checked("storage-unavailable", () => databaseOf(storage));
   const current = await coordinator.readCoordinator(instance.instanceId);
   if (logPath && !current.ok && current.code === "unknown-head") {
@@ -178,7 +195,7 @@ export async function recoverAuthority(
     reason,
     now: clock.wallMs,
     ...(hubDigest === undefined ? {} : { start: { hubDigest, cleanStop } }),
-    ...(onFailure ? { onFailure } : {}),
+    onFailure: kept.onFailure,
     ...(onFenced ? { onFenced } : {}),
     ...(pushTransitionKeys ? { pushTransitionKeys } : {}),
   };
@@ -187,9 +204,11 @@ export async function recoverAuthority(
       ...options,
       ...(onRehearsed ? { onRehearsed } : {}),
     }),
+    kept.met(),
   );
   await beforeFence?.();
-  const authority = verified(await database.recover(options));
+  const recovered = await database.recover(options);
+  const authority = verified(recovered, kept.met());
   try {
     const {
       schemaVersion,
@@ -221,6 +240,14 @@ export const logFiles = (source: RecoverySource): string[] =>
   "logPath" in source
     ? [source.logPath, ...(source.copyPath ? [source.copyPath] : [])]
     : [];
+
+/** Refuse a log in a file that is damaged or does not fit its copy, before
+ * anything is written for a look at the whole start. */
+export function requireWholeLog(source: RecoverySource) {
+  if (!("logPath" in source)) return;
+  const { logPath, copyPath } = source;
+  openLogFile(() => checkSqliteRecoveryLog(logPath, copyPath));
+}
 
 /** Ends a start that was only tried. */
 class Proven extends Error {}
@@ -304,14 +331,16 @@ export async function rehearseRestore(
   );
   if (!current.ok) diagnose(ports.onFailure, current.code);
   const expectedFence = verified(current);
+  const kept = keeping(ports.onFailure);
   const result = await databaseOf(storage).rehearse({
     ...ports,
+    onFailure: kept.onFailure,
     expectedFence,
     reason,
   });
   // Another start opened the log meanwhile: the database is not at fault.
   if (!result.ok && result.code === "stale-fence") throw Refusal.busy(result);
-  return verified(result);
+  return verified(result, kept.met());
 }
 
 export const failures =

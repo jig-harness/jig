@@ -14,8 +14,10 @@ export interface PauseWatchOptions {
   /** The monotonic reading when this start began. */
   readonly startedAtMs: number;
   readonly whenPaused: Promise<WriterPause>;
-  /** Settles once a start is sure to go on from what the disks hold now. */
-  readonly proveStart: () => Promise<void>;
+  /** Settles once a start is sure to go on from what the disks hold now. After a
+   * look that left the recovery log in doubt, it writes nothing until the log
+   * was read whole. */
+  readonly proveStart: (isLogInDoubt: boolean) => Promise<void>;
   /** Told of a new report, and in one word of what the last try met. */
   readonly onReport: (report: PauseReport, problem?: string) => void;
   readonly end: (reason: Refusal) => void;
@@ -33,6 +35,17 @@ const PASSES = [
 ] as const satisfies readonly Code[];
 
 const passes: ReadonlySet<Code> = new Set<Code>(PASSES);
+
+/** The verdicts on a log and its copy that one failed read can cause as well as
+ * real damage. A log behind its copy is not one: only a whole look finds that. */
+const DOUBTFUL: ReadonlySet<Code> = new Set<Code>([
+  "log-invalid",
+  "log-replaced",
+]);
+
+/** How often in one pause the Hub looks again after such a verdict, before a
+ * person must. */
+const LOOKS_IN_DOUBT = 3;
 
 /** The fields of the event `hub.recovery-pause`. */
 export const PAUSE_EVENT = {
@@ -90,6 +103,8 @@ interface Tried {
   readonly problem?: string;
   /** The refusal of a try that can end otherwise the next time. */
   readonly code?: Code;
+  /** Perhaps nothing but one read of the log failed. */
+  readonly isInDoubt?: boolean;
 }
 
 /** Nobody knows whether a failure that no check explains can pass, so a person
@@ -105,7 +120,10 @@ function triedWith(error: unknown): Tried {
   const { code } = refused;
   // A log in a file answers only `unavailable`, and its refusal says why.
   const problem = innermost === "unavailable" ? code : innermost;
-  if (!passes.has(code)) return { needs: "restart", problem };
+  if (!passes.has(code)) {
+    const isInDoubt = refused.mayBeFailedRead && DOUBTFUL.has(code);
+    return { needs: "restart", problem, isInDoubt };
+  }
   const isFull = FULL.has(code) || FULL.has(problem);
   return { needs: isFull ? "room" : "nothing", problem, code };
 }
@@ -155,6 +173,8 @@ export function watchPause({
   const { signal } = stopping;
   let report: PauseReport | undefined;
   let met: string | undefined;
+  /** The looks so far that left the recovery log in doubt. */
+  let doubts = 0;
 
   function tell(next: PauseReport, problem?: string) {
     const known =
@@ -168,11 +188,11 @@ export function watchPause({
 
   /** Try once. A stop does not wait for it, and neither does the pause for one
    * that hangs. */
-  async function tryStart(): Promise<Tried> {
+  async function tryStart(isLogInDoubt: boolean): Promise<Tried> {
     const over = new AbortController();
     try {
       return await Promise.race([
-        proveStart().then(() => ({ needs: "end" as const })),
+        proveStart(isLogInDoubt).then(() => ({ needs: "end" as const })),
         clock
           .sleep(LONGEST_PROOF_MS, AbortSignal.any([signal, over.signal]))
           .then(() => ({
@@ -187,6 +207,25 @@ export function watchPause({
     }
   }
 
+  /** Tell what a try that proved no start came to, and whether another one is
+   * to follow. */
+  function looksAgain(
+    { needs, problem, code, isInDoubt }: Tried & Pick<PauseReport, "needs">,
+    { sinceMs, cause }: Pick<PauseReport, "sinceMs" | "cause">,
+    lasts: boolean,
+  ): boolean {
+    if (isInDoubt && doubts < LOOKS_IN_DOUBT) {
+      doubts += 1;
+      // What the pause asks for stays, until it is sure to be something else.
+      tell(report ?? { sinceMs, cause, needs: "nothing" }, problem);
+      return true;
+    }
+    if (needs === "nothing" && code !== undefined && lasts)
+      tell({ sinceMs, cause: code, needs: "repair" }, problem);
+    else tell({ sinceMs, cause, needs }, problem);
+    return needs !== "restart";
+  }
+
   async function settle({ sinceMs, reason }: WriterPause) {
     const cause = failureFields(reason).code;
     if (!SETTLES.has(cause)) return tell({ sinceMs, cause, needs: "restart" });
@@ -197,14 +236,11 @@ export function watchPause({
     for (let tried = 1; ; tried += 1) {
       await clock.sleep(waitMs, signal);
       if (signal.aborted) return;
-      const { needs, problem, code } = await tryStart();
+      const { needs, ...met } = await tryStart(doubts > 0);
       if (signal.aborted) return;
       if (needs === "end") return end(Refusal.pauseOver());
       const lasts = clock.monotonicMs() - beganAtMs >= LONGEST_FAULT_MS;
-      if (needs === "nothing" && code !== undefined && lasts)
-        tell({ sinceMs, cause: code, needs: "repair" }, problem);
-      else tell({ sinceMs, cause, needs }, problem);
-      if (needs === "restart") return;
+      if (!looksAgain({ ...met, needs }, { sinceMs, cause }, lasts)) return;
       waitMs = WAITS_MS[Math.min(tried, WAITS_MS.length - 1)] ?? waitMs;
     }
   }

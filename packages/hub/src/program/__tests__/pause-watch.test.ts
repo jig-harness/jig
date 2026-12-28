@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import type { HubClock } from "../../core/clock.ts";
 import type { PauseReport } from "../../server/types.ts";
+import {
+  type LogFaultCode,
+  PairFault,
+} from "../../recovery-log/sqlite-place.ts";
 import { PostgresFailure } from "../../storage/postgres/failure.ts";
 import type { WriterPause } from "../../storage/writer-pause.ts";
 import { Refusal } from "../failure.ts";
@@ -27,6 +31,7 @@ async function paused(
   const reports: PauseReport["needs"][] = [];
   const problems: (string | undefined)[] = [];
   const ends: Refusal[] = [];
+  const inDoubt: boolean[] = [];
   const idle = Promise.withResolvers<void>();
   const clock: HubClock = {
     wallMs: () => now,
@@ -51,7 +56,8 @@ async function paused(
     clock,
     startedAtMs: 0,
     whenPaused: pause.promise,
-    async proveStart() {
+    async proveStart(isLogInDoubt) {
+      inDoubt.push(isLogInDoubt);
       const outcome = proofs[tried];
       tried += 1;
       if (outcome === "hangs") await new Promise(() => undefined);
@@ -80,6 +86,7 @@ async function paused(
     ends: ends.map(({ code }) => code),
     report,
     tried,
+    inDoubt,
   };
 }
 
@@ -91,7 +98,59 @@ test("a failed write ends the Hub once a start is proven", async () => {
     ends: ["pause-over"],
     report: { sinceMs: 7, cause: "storage-error", needs: "nothing" },
     tried: 1,
+    inDoubt: [false],
   });
+});
+
+/** The refusal of a log that one failed read explains as well as damage. */
+const doubtful = (code: LogFaultCode) =>
+  Refusal.log(new PairFault(code, "/log"));
+
+test("a log in doubt is looked at again, and only read until it is whole", async () => {
+  const { reports, ends, inDoubt } = await paused(full, [
+    doubtful("log-replaced"),
+    later,
+    doubtful("log-invalid"),
+    undefined,
+  ]);
+  expect(inDoubt).toEqual([false, true, true, true]);
+  expect(reports.at(-1)).toBe("nothing");
+  expect(ends).toEqual(["pause-over"]);
+});
+
+test("a log that stays in doubt keeps the Hub paused after three more looks", async () => {
+  const doubts = Array(5).fill(doubtful("log-invalid"));
+  const stays = await paused(full, doubts);
+  expect(stays.waits).toEqual([1e3, 5e3, 15e3, 60e3]);
+  expect([stays.tried, stays.ends]).toEqual([4, []]);
+  expect(stays.report).toEqual({
+    sinceMs: 7,
+    cause: "storage-error",
+    needs: "restart",
+  });
+  // Other errors between them give it no more looks.
+  const mixed = await paused(
+    full,
+    doubts.flatMap((doubt) => [doubt, later]),
+  );
+  expect([mixed.tried, mixed.ends]).toEqual([7, []]);
+});
+
+test("a look in doubt asks for nothing else than the look before it", async () => {
+  const { reports } = await paused(full, [
+    laterRoom,
+    doubtful("log-invalid"),
+    undefined,
+  ]);
+  expect(reports).toEqual(["nothing", "room", "room"]);
+});
+
+test("a log behind its copy is not in doubt", async () => {
+  const { tried, report } = await paused(full, [
+    doubtful("log-behind-copy"),
+    undefined,
+  ]);
+  expect([tried, report?.needs]).toEqual([1, "restart"]);
 });
 
 test("a full disk is named until a try finds room, and each wait is longer", async () => {
