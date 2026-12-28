@@ -13,6 +13,7 @@ import { type Outcome, failed, ok } from "../core/outcome.ts";
 import type { TrackerBinding } from "../core/source-bindings/mode-record.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import {
+  type ClosingPull,
   type CoverageGapReason,
   type EpicWorkEvidence,
   type InventoryScope,
@@ -165,6 +166,8 @@ export type TargetAnswer =
       readonly epicWork?: EpicWorkEvidence;
       readonly issueType?: string | null;
       readonly issueTypeUnread?: true;
+      readonly closingUnread?: true;
+      readonly closedBy?: readonly ClosingPull[] | null;
       readonly repoHoldLabels?: {
         readonly repositoryId: string;
         readonly holdLabels: readonly string[] | null;

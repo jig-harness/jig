@@ -381,6 +381,16 @@ export const EVENT_FAMILIES = {
     writers: ["OP-SRC-03", "OP-SRC-04", "OP-SRC-08"],
     readers: ["OP-SRC-03", "OP-SRC-04"],
   },
+  "closing-unread": {
+    name: "closing-unread",
+    entity:
+      "Pull whose list of the issues it closes is not known whole, in its repository partition",
+    binding: "The pull",
+    body: "The row time is since when the list is not known. The pull's watermark then and, for a list that was read in part, the present wait and when the next read is due. The Hub removes this record when a read shows the whole list or the pull can no longer land",
+    bodyFields: ["status", "reason", "watermark", "waitMs", "holdUntilAtMs"],
+    writers: ["OP-SRC-01", "OP-SRC-02", "OP-SRC-03", "OP-SRC-08"],
+    readers: ["OP-SRC-03"],
+  },
   link: {
     name: "link",
     entity:

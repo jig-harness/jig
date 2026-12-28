@@ -1,0 +1,207 @@
+// Scope: how the Hub keeps that it does not know every issue that a pull
+// request closes, and which issues wait for it, on each engine that stores a
+// Hub.
+import { expect, test } from "bun:test";
+import {
+  type RecoveredHubStorage,
+  repoPartition,
+  trackerPartition,
+} from "../../packages/hub/src/storage/index.ts";
+import type { ClosingPull } from "../../packages/hub/src/storage/source-model.ts";
+import { open, recoveryFixture } from "./hub-storage-recovery-fixture.ts";
+
+const FORGE = "github.com";
+const REPOSITORY = "1001";
+const PULL = {
+  partition: repoPartition(FORGE, REPOSITORY),
+  target: '["pull",7]',
+};
+const issue = (number: number) => ({
+  partition: trackerPartition(FORGE),
+  target: JSON.stringify([REPOSITORY, String(number)]),
+});
+const workId = (number: number) => `issue:${FORGE}:${REPOSITORY}:${number}`;
+const accepted = expect.objectContaining({ ok: true });
+
+async function opened(
+  f: ReturnType<typeof recoveryFixture>,
+  now: () => number,
+) {
+  const hub = await open(f, { now });
+  for (const partition of [PULL.partition, issue(1).partition])
+    expect(await hub.addPartition(partition)).toEqual(accepted);
+  return hub;
+}
+
+const heard = async (hub: RecoveredHubStorage, atMs: number) =>
+  expect(
+    await hub.recordWebhookDelivery({
+      ...PULL,
+      authenticatedIdentity: `delivery-${atMs}`,
+      bodyDigest: `sha256:${"f".repeat(64)}`,
+      receivedAtMs: atMs,
+    }),
+  ).toEqual(accepted);
+
+/** A read of the pull request that shows these issues, and maybe not all. */
+const readPull = async (
+  hub: RecoveredHubStorage,
+  atMs: number,
+  closes: readonly number[],
+  isWhole: boolean,
+) =>
+  expect(
+    await hub.recordTrustedRead({
+      captured: hub.captureSourceTarget(PULL),
+      sourceUpdatedAtMs: 100,
+      coverage: isWhole ? "complete" : "partial",
+      reads: [
+        {
+          kind: "forge",
+          repositoryId: REPOSITORY,
+          observation: {
+            sourceInstanceId: FORGE,
+            repo: "sample/widgets",
+            prNumber: 7,
+            state: "open",
+            observedAtMs: atMs,
+            headSha: "a".repeat(40),
+            baseSha: "b".repeat(40),
+            mergeableState: "clean",
+            unresolvedThreadCount: 0,
+          },
+        },
+      ],
+      links: [
+        {
+          producer: FORGE,
+          scope: REPOSITORY,
+          factFamily: "closing-references",
+          relation: "closes",
+          peers: closes.map((number) => {
+            const { partition, target } = issue(number);
+            return { partition, item: target };
+          }),
+        },
+      ],
+      ...(isWhole ? {} : { closingUnread: true }),
+    }),
+  ).toEqual(accepted);
+
+const failed = async (hub: RecoveredHubStorage, atMs: number) =>
+  expect(
+    await hub.recordCoverageGap({
+      ...PULL,
+      reason: "unreachable",
+      observedAtMs: atMs,
+      holdUntilAtMs: null,
+    }),
+  ).toEqual(accepted);
+
+const readIssue = async (
+  hub: RecoveredHubStorage,
+  number: number,
+  atMs: number,
+  closedBy: readonly ClosingPull[] | null,
+) =>
+  expect(
+    await hub.recordTrustedRead({
+      captured: hub.captureSourceTarget(issue(number)),
+      sourceUpdatedAtMs: 100,
+      coverage: "complete",
+      reads: [
+        {
+          kind: "tracker",
+          verifiedRepositoryId: REPOSITORY,
+          observation: {
+            sourceInstanceId: FORGE,
+            namespace: REPOSITORY,
+            itemId: String(number),
+            state: "open",
+            title: "Sample issue",
+            observedAtMs: atMs,
+          },
+        },
+      ],
+      closedBy,
+    }),
+  ).toEqual(accepted);
+
+/** Why the pull request keeps the issue waiting, or nothing. */
+const why = (hub: RecoveredHubStorage, number: number) =>
+  hub
+    .linkedPullsInTheWay(workId(number))
+    .map(({ doubt }) => doubt ?? "closes it");
+
+test("only the issues that an unread pull request may close wait for it", async () => {
+  using f = recoveryFixture();
+  using hub = await opened(f, () => 1_000);
+  await readIssue(hub, 1, 200, []);
+  // The first word of a pull request is enough, even if the Hub then stops.
+  await heard(hub, 200);
+  expect(why(hub, 1)).toEqual(["older-list"]);
+  await readIssue(hub, 1, 201, []);
+  await readIssue(hub, 2, 201, [[REPOSITORY, 7]]);
+  await readIssue(hub, 3, 201, null);
+  await readIssue(hub, 4, 201, [["2002", 7]]);
+  expect([1, 2, 3, 4].map((number) => why(hub, number))).toEqual([
+    [],
+    ["named"],
+    ["cut-list"],
+    [],
+  ]);
+  // Only a newer list can help an older one, and only after a minute.
+  await readIssue(hub, 5, 199, []);
+  expect(hub.closersDue(workId(5), 60_199)).toBe(false);
+  expect(hub.closersDue(workId(5), 60_200)).toBe(true);
+  expect(hub.closersDue(workId(3), 60_200)).toBe(false);
+  // What a cut list shows is certain, and a whole one ends every other wait.
+  await readPull(hub, 300, [1], false);
+  expect(why(hub, 1)).toEqual(["closes it"]);
+  await readPull(hub, 301, [2], true);
+  expect([1, 2, 3, 5].map((number) => why(hub, number))).toEqual([
+    [],
+    ["closes it"],
+    [],
+    [],
+  ]);
+});
+
+test("a failed read raises a doubt only after news of the pull request", async () => {
+  using f = recoveryFixture();
+  using hub = await opened(f, () => 1_000);
+  await readPull(hub, 200, [1], true);
+  await failed(hub, 210);
+  expect([why(hub, 1), why(hub, 2)]).toEqual([["closes it"], []]);
+  await heard(hub, 220);
+  await failed(hub, 230);
+  expect([why(hub, 1), why(hub, 2)]).toEqual([["closes it"], ["older-list"]]);
+  // An earlier whole list is not taken back by a cut one.
+  await readPull(hub, 240, [], false);
+  expect(why(hub, 1)).toEqual(["closes it"]);
+});
+
+test("a cut list is due again after a wait that doubles up to an hour", async () => {
+  using f = recoveryFixture();
+  let nowMs = 1_000;
+  using hub = await opened(f, () => nowMs);
+  const due = () => hub.pendingSourceRefreshes(PULL.partition, 5, nowMs);
+  await readPull(hub, nowMs, [], false);
+  for (const minutes of [1, 2, 4, 8, 16, 32, 60, 60]) {
+    nowMs += minutes * 60_000 - 1;
+    expect(due()).toEqual([]);
+    nowMs += 1;
+    expect(due()).toEqual([{ ...PULL, holdUntilAtMs: nowMs }]);
+    await readPull(hub, nowMs, [], false);
+  }
+  // News of the pull request makes it due at once, and starts the wait anew.
+  await heard(hub, nowMs);
+  expect(due()).toHaveLength(1);
+  await readPull(hub, nowMs, [], false);
+  expect(due()).toEqual([]);
+  nowMs += 60_000;
+  expect(due()).toHaveLength(1);
+  await readPull(hub, nowMs, [], true);
+  nowMs += 3_600_000;
+  expect(due()).toEqual([]);
+});

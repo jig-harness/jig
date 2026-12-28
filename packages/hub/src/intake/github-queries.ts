@@ -84,6 +84,9 @@ export const ISSUE_QUERY = `query JigIssue($owner: String!, $name: String!, $num
       labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
       ${ISSUE_FIELD_VALUES}
       ${issueRelations(64)}
+      closedByPullRequestsReferences(first: 64, includeClosedPrs: false) {
+        nodes { number state repository { databaseId } } pageInfo { hasNextPage }
+      }
     }
   }
 }`;

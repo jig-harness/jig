@@ -1,0 +1,213 @@
+// Scope: the pull requests of which the Hub does not know every issue they
+// close, since when, and which issues that may concern. Only the newest state
+// of each is kept, and nothing once a read showed the whole list.
+import { sql } from "drizzle-orm/sql";
+import { first, type Queries, storedInteger } from "./connection.ts";
+import { once } from "./item-facts.ts";
+import { canonicalJson, parseStoredJson } from "./records.ts";
+import { latestEvent } from "./source-events.ts";
+import { latestWatermark, trustedDelta } from "./source-fence.ts";
+import type { ClosingPull, SourceTarget } from "./source-model.ts";
+import { readRow } from "./source-row.ts";
+
+const FAMILY = "closing-unread";
+/** A cut list is read again after this long, and after twice as long each time
+ * that it is still cut. */
+const FIRST_WAIT_MS = 60_000;
+const LONGEST_WAIT_MS = 3_600_000;
+
+const isPull = ({ target }: SourceTarget) => target.startsWith('["pull",');
+
+/** The newest change of the target that a trusted read confirmed, or 0. */
+function confirmedWatermark(tx: Queries, { partition, target }: SourceTarget) {
+  const row = first<{ watermark: bigint }>(
+    tx,
+    sql`SELECT t.watermark FROM invalidation AS t
+      WHERE t.p=${partition} AND t.target=${target} AND ${trustedDelta("t")}='trusted'
+      ORDER BY t.watermark DESC LIMIT 1`,
+  );
+  return row ? storedInteger(row.watermark, "invalidation.watermark", 1) : 0;
+}
+
+/** Whether something was heard of the pull after this position. A moved base
+ * changes nothing about what it closes. */
+const heardAfter = (
+  tx: Queries,
+  { partition, target }: SourceTarget,
+  watermark: number,
+) =>
+  !!first(
+    tx,
+    sql`SELECT 1 FROM invalidation AS k
+      WHERE k.p=${partition} AND k.target=${target} AND k.watermark>${watermark}
+        AND ${trustedDelta("k")} IS NOT 'trusted'
+        AND json_extract(k.delta,'$.kind') IS NOT 'mergeability' LIMIT 1`,
+  );
+
+function stored(tx: Queries, { partition, target }: SourceTarget) {
+  const event = latestEvent(tx, partition, FAMILY, target);
+  if (!event) return undefined;
+  const { watermark, waitMs, holdUntilAtMs } = event.body;
+  return {
+    sinceAtMs: event.occurredAtMs,
+    watermark: storedInteger(watermark, "closing list watermark"),
+    waitMs: storedInteger(waitMs, "closing list wait"),
+    holdUntilAtMs:
+      holdUntilAtMs === null
+        ? null
+        : storedInteger(holdUntilAtMs, "closing list hold"),
+  };
+}
+
+type Kept = NonNullable<ReturnType<typeof stored>>;
+
+function keep(tx: Queries, { partition, target }: SourceTarget, next: Kept) {
+  const { sinceAtMs, ...state } = next;
+  // The refresh queue reads the state as it reads a coverage gap.
+  const body = canonicalJson({
+    version: 1,
+    status: "open",
+    reason: "incomplete-read",
+    ...state,
+  });
+  tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
+    VALUES (${partition},${FAMILY},${target},1,${target},${sinceAtMs},${body})
+    ON CONFLICT(p,family,entity,revision) DO UPDATE SET
+      occurred_ms=excluded.occurred_ms, body=excluded.body`);
+}
+
+/** The whole list is known, or the pull can no longer land. */
+export function closingKnown(tx: Queries, { partition, target }: SourceTarget) {
+  tx.run(sql`DELETE FROM event_record
+    WHERE p=${partition} AND family=${FAMILY} AND entity=${target}`);
+}
+
+/** A read of the pull failed. What an earlier whole read said still stands
+ * while nothing was heard of the pull since. */
+export function closingUnread(tx: Queries, pull: SourceTarget, atMs: number) {
+  if (
+    !isPull(pull) ||
+    readRow(tx, pull.partition, pull.target)?.columns.source_state === "merged"
+  )
+    return;
+  const prior = stored(tx, pull);
+  const confirmed = prior ? prior.watermark : confirmedWatermark(tx, pull);
+  const isKnown = prior !== undefined || confirmed > 0;
+  if (isKnown && !heardAfter(tx, pull, confirmed)) return;
+  const watermark = latestWatermark(tx, pull);
+  keep(tx, pull, {
+    waitMs: 0,
+    holdUntilAtMs: null,
+    ...prior,
+    sinceAtMs: atMs,
+    watermark,
+  });
+}
+
+/** The first news of a pull that no read ever confirmed. Without this, a stop
+ * of the Hub before that read is recorded would leave no trace of it. */
+export function closingNeverRead(
+  tx: Queries,
+  pull: SourceTarget,
+  atMs: number,
+) {
+  if (isPull(pull) && confirmedWatermark(tx, pull) === 0)
+    closingUnread(tx, pull, atMs);
+}
+
+/** A read showed only a part of the list. It is due again after a wait that
+ * grows, which reads that others asked for do not lengthen. */
+export function closingCut(tx: Queries, pull: SourceTarget, atMs: number) {
+  const prior = stored(tx, pull);
+  const isNews = !prior || heardAfter(tx, pull, prior.watermark);
+  if (!isNews && prior.holdUntilAtMs !== null && atMs < prior.holdUntilAtMs)
+    return;
+  const waitMs =
+    isNews || prior.waitMs === 0
+      ? FIRST_WAIT_MS
+      : Math.min(LONGEST_WAIT_MS, prior.waitMs * 2);
+  keep(tx, pull, {
+    sinceAtMs: isNews ? atMs : prior.sinceAtMs,
+    watermark: latestWatermark(tx, pull),
+    waitMs,
+    holdUntilAtMs: atMs + waitMs,
+  });
+}
+
+interface UnreadPull extends SourceTarget {
+  readonly sinceAtMs: number;
+}
+
+const unreadPulls = (db: Queries): readonly UnreadPull[] =>
+  once(db, [FAMILY], () =>
+    db
+      .all<{ partition: string; target: string; since: bigint }>(
+        sql`SELECT e.p AS partition,e.entity AS target,e.occurred_ms AS since
+          FROM partition_head AS h CROSS JOIN event_record AS e
+            ON e.p=h.p AND e.family=${FAMILY}
+          WHERE h.p>='repo:' AND h.p<'repo;' ORDER BY e.p,e.entity`,
+      )
+      .map(({ since, ...pull }) => ({
+        ...pull,
+        sinceAtMs: storedInteger(since, "closing list time"),
+      })),
+  );
+
+interface OwnList {
+  readonly atMs: number;
+  /** Null when the list was not whole. */
+  readonly pulls: readonly ClosingPull[] | null;
+}
+
+/** The open pulls that close the issue, as its own last read listed them. */
+function ownList(db: Queries, { partition, target }: SourceTarget) {
+  const row = first<{ delta: string }>(
+    db,
+    sql`SELECT t.delta FROM invalidation AS t
+      WHERE t.p=${partition} AND t.target=${target} AND ${trustedDelta("t")}='trusted'
+      ORDER BY t.watermark DESC LIMIT 1`,
+  );
+  const delta = row && parseStoredJson(row.delta);
+  return (delta as { closedBy?: OwnList } | undefined)?.closedBy;
+}
+
+/** Why an unread pull keeps an issue waiting: the issue names it, or the
+ * issue's own list is older than the doubt, or is not whole either. */
+export type ClosingDoubt = "named" | "older-list" | "cut-list";
+
+export interface DoubtedPull extends UnreadPull {
+  readonly repositoryId: string;
+  readonly number: number;
+  readonly doubt: ClosingDoubt;
+}
+
+/** The unread pulls of the issue's forge that may close it. A list read in the
+ * same millisecond in which the doubt began does not settle it. */
+export function doubtedPulls(
+  db: Queries,
+  issue: SourceTarget,
+): readonly DoubtedPull[] {
+  const unread = unreadPulls(db).flatMap((pull) => {
+    const [forgeId = "", repositoryId = ""] = parseStoredJson(
+      pull.partition.slice("repo:".length),
+    ) as string[];
+    return issue.partition === `tracker:${forgeId}`
+      ? [{ ...pull, forgeId, repositoryId }]
+      : [];
+  });
+  if (unread.length === 0) return [];
+  const own = ownList(db, issue);
+  const named = new Set(
+    own?.pulls?.map(([repositoryId, number]) => `${repositoryId}:${number}`),
+  );
+  const doubtOf = (sinceAtMs: number, name: string) => {
+    if (named.has(name)) return "named";
+    if (!own || own.atMs <= sinceAtMs) return "older-list";
+    return own.pulls ? undefined : "cut-list";
+  };
+  return unread.flatMap(({ forgeId: _forgeId, ...pull }) => {
+    const [, number] = parseStoredJson(pull.target) as [string, number];
+    const doubt = doubtOf(pull.sinceAtMs, `${pull.repositoryId}:${number}`);
+    return doubt ? [{ ...pull, number, doubt }] : [];
+  });
+}

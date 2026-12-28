@@ -29,7 +29,11 @@ import {
   quarantined,
   trackerPartition,
 } from "./records.ts";
-import { type LinkedPull, linkedPullsInTheWay } from "./linked-pulls.ts";
+import {
+  closersDue,
+  type LinkedPull,
+  linkedPullsInTheWay,
+} from "./linked-pulls.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type HeldSources, sourceIds } from "./source-bindings.ts";
 import { checkReplay, replayIdentity, saveReplay } from "./replay.ts";
@@ -305,6 +309,10 @@ export function viewerDispatchOperations(
     linkedPullsInTheWay(workId: string): readonly LinkedPull[] {
       return readQuery(() => linkedPullsInTheWay(read, workId));
     },
+
+    /** Whether the issue must be read again before it can start by itself. */
+    closersDue: (workId: string, nowMs: number): boolean =>
+      readQuery(() => closersDue(read, workId, nowMs)),
 
     /** The configured base branch at the commit of the last stored offer.
      * With no configured branch, an earlier offer does not show which branch

@@ -12,7 +12,11 @@ import {
 import { createHash } from "node:crypto";
 import { object } from "../server/wire.ts";
 import { trackerPartition } from "../storage/records.ts";
-import type { LinkAssertion, TrustedRead } from "../storage/source-model.ts";
+import type {
+  ClosingPull,
+  LinkAssertion,
+  TrustedRead,
+} from "../storage/source-model.ts";
 import { approvalEvidence } from "./github-approval.ts";
 import { reviewThreadsOf } from "./github-review-threads.ts";
 import { members, named, wholeList } from "./graphql.ts";
@@ -101,7 +105,8 @@ function unresolvedThreads(threads: readonly unknown[]): number | undefined {
   return count(unresolved, 1_000);
 }
 
-/** The issues a pull closes: the producer's complete set, or none at all. */
+/** The issues a pull closes, as far as the answer names them. A list that is
+ * not whole takes none back, because its read is partial. */
 function closingLinks(
   pull: Json,
   context: GithubContext,
@@ -116,10 +121,9 @@ function closingLinks(
         peer && { partition, item: issueTarget(peer.namespace, peer.itemId) }
       );
     },
-    MAX_MEMBERS,
+    // The pages of one read bound it. None that was seen may be left out.
+    Infinity,
   );
-  // A cut list would retract the links it leaves out.
-  if (!peers.complete) return { links: [], complete: false };
   return {
     links: [
       {
@@ -127,11 +131,34 @@ function closingLinks(
         scope: repositoryId,
         factFamily: "closing-references",
         relation: "closes",
-        peers: peers.values,
+        peers: peers.values ?? [],
       },
     ],
-    complete: true,
+    complete: peers.complete,
   };
+}
+
+/** The open pulls that the issue itself says close it, or null when the answer
+ * does not hold them all. */
+function closedBy(issue: Json): readonly ClosingPull[] | null {
+  const pulls = wholeList(
+    members(
+      issue.closedByPullRequestsReferences,
+      (pull) => {
+        const repositoryId = stableId(object(pull.repository)?.databaseId);
+        const number = itemNumber(pull.number);
+        const state = named(PULL_STATE, pull.state);
+        return repositoryId !== undefined && number !== undefined && state
+          ? { state, pull: [repositoryId, number] as const }
+          : undefined;
+      },
+      MAX_MEMBERS,
+    ),
+  );
+  return (
+    pulls?.flatMap(({ state, pull }) => (state === "open" ? [pull] : [])) ??
+    null
+  );
 }
 
 /** The landed range and merge timestamp of a merged pull request. Left out
@@ -233,6 +260,7 @@ export function pullFacts(
     coverage: whole ? "complete" : "partial",
     reads: [{ kind: "forge", repositoryId, observation }],
     links: closing.links,
+    ...(closing.complete ? {} : { closingUnread: true as const }),
     reviewThreads: reviewThreadsOf(
       pages,
       object(pull.reviewThreads)?.totalCount,
@@ -389,6 +417,7 @@ export function issueFacts(
       },
     ],
     links: [],
+    closedBy: closedBy(issue),
   };
 }
 

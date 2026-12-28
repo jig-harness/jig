@@ -17,6 +17,7 @@ import {
   type RepoHoldLabels,
   trackerPartition,
 } from "../storage/index.ts";
+import { sourceItemOf } from "../storage/work-id.ts";
 import { keepWorkProviderRefusal } from "../storage/provider-refusal.ts";
 import { checkAuthority } from "../viewer/recovery-authority.ts";
 import { RefusedCommand } from "./administration-input.ts";
@@ -299,6 +300,7 @@ export function createDispatch(options: DispatchOptions) {
         reader,
         issue.work,
         signal,
+        true,
       );
       if (obstacle) throw refusedFor(obstacle);
     }
@@ -532,6 +534,13 @@ export async function reofferDispatches(
     )
       return;
     if (!(await stillBound(storage, source, repository, workId))) return;
+    const issue = sourceItemOf(workId);
+    if (issue && storage.closersDue(workId, clock.wallMs()))
+      await source.refresher.refresh(
+        { partition: issue.partition, target: issue.item },
+        signal,
+        "pickup",
+      );
     const policy = await readProviderPolicy(source, repository, signal);
     if (policy.reason)
       return keepWorkProviderRefusal(storage, workId, policy.reason);

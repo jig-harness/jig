@@ -118,7 +118,15 @@ export interface TrustedReadCommit {
   readonly issueType?: string | null;
   /** The read asked for the native type and could not see it. */
   readonly issueTypeUnread?: true;
+  /** The pull may close more issues than `links` names. */
+  readonly closingUnread?: true;
+  /** The open pulls that the issue itself says close it, null when that list
+   * is not whole. */
+  readonly closedBy?: readonly ClosingPull[] | null;
 }
+
+/** A pull by the forge's id of its repository and its number. */
+export type ClosingPull = readonly [repositoryId: string, number: number];
 
 /** A direct read that proved an item absent of which no row is kept. */
 export interface TrustedAbsence {

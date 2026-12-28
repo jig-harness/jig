@@ -197,6 +197,7 @@ table leaves out.
 | `owner-priorities` | The one individual setting, in the directory partition, with one revision for each change | The setting itself | The `revision` that the individual priorities record states, the `record` and the `weights` as JSON text, and the operating-system `actor`. A `record` of null says that the setting was removed. No version is removed | The hub, through the operator's `priorities` command | The hub, wherever it orders issues to offer |
 | `inbox-message` | One sender's message under one idempotency key, in the work partition, written once | The repository, in lower case | The `sender`'s principal, the `repoId`, the `workId` it concerns or null, the `kind` (`message` or `question`), the `dueAtMs` and the `device` (`phone` or `computer`), each null when not stated, and the `contentDigest` of its free text: the message, what an answer frees and where to answer. The text is sensitive evidence beside the log, under the message and its post time. Every ten minutes the Hub's upkeep purges the text of messages posted 14 days or more before, then removes their records; a failed purge leaves the record for the next pass. It never answers a parked decision, authorizes a write or changes what is eligible | `OP-EXT-12` | `OP-EXT-13`, the Inbox |
 | `coverage-gap` | Source target, or the whole scope of a scan, in its source partition | The target | The `status` (`open` or `closed`), the closed-list `reason` nobody could read it, `holdUntilAtMs` for the earliest retry when known, and the `watermark` the target had when the gap was written | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-08` | `OP-SRC-03`, `OP-SRC-04`, through the refresh queue |
+| `closing-unread` | Pull whose list of the issues it closes is not known whole, in its repository partition | The pull | The row time is since when the list is not known. The `watermark` of the pull then and, for a list that was read in part, the present wait `waitMs` and `holdUntilAtMs` for the next read; `status` and `reason` read as those of a coverage gap. The Hub removes this record when a read shows the whole list or the pull can no longer land | `OP-SRC-01`, `OP-SRC-02`, `OP-SRC-03`, `OP-SRC-08` | `OP-SRC-03`, through the refresh queue, and the Hub when offering, claiming and retrying an issue |
 | `link` | Item, producer, source scope and fact family, in the item's partition | The item | One change to a producer's set of links: `producer`, `scope`, `factFamily`, `sourceRevision`, the whole set now `asserted` and the links `retracted` | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-05`, `OP-SRC-08` | The hub, for the history behind `item_edge` |
 | `linear-listing` | Team, in the tracker workspace partition | The team | The `backfill` position and the `changes` window. The Hub keeps the latest revision so a restart can resume both listings | `OP-SRC-04` | `OP-SRC-04` |
 | `inventory-scan` | Scan boundary ID, in the source partition | The canonical scope | The `scope`, `grantRevision`, `issuedTo` (the host of the connector that asked, or null for the Hub's own scan), `baselineEvidenceRevision`, `issuedAtMs`, `expiresAtMs` and, in the revision that closes the enumeration, `completedAtMs`. `settling` is `mark` or `remove` while rows that the scan missed are left, else null. `rest` is where an interrupted scan of the Hub's own goes on (`step`, `cursor` and `after`), else null | `OP-SRC-08` | `OP-SRC-08` |
@@ -555,6 +556,13 @@ the queue, so it never takes the place of one that can be read. After that it
 comes back behind the targets nobody has tried. A change newer than the gap
 ends the wait at once. The next trusted read closes the gap, and a failure
 observed before that read cannot open it again.
+
+A pull whose list of the issues it closes was never read, was cut short or
+could not be read since something was heard of the pull never proves that an
+issue is free. Keep the links that the list did show, and since when the rest
+is not known. An issue then waits only while its own list of closing pulls,
+which comes with every read of it, names that pull, is not newer than that
+time, or is not whole itself.
 
 A direct read can prove an item absent of which no row is kept. Commit that
 absence too, as a trusted invalidation that closes the gap, or the change that

@@ -24,6 +24,7 @@ import {
   unchanged,
 } from "./connection.ts";
 import { observePlaceAfterRead } from "./drive-rounds.ts";
+import { closingCut, closingKnown, closingUnread } from "./closing-unread.ts";
 import { completeDeliveryRefresh } from "./delivery-receipts.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { checksReported } from "./measurement/checks.ts";
@@ -423,13 +424,27 @@ function commitRead(
   foldReviewRead(tx, input);
   closeGap(tx, captured, observedAtMs);
   completeDeliveryRefresh(tx, captured, observedAtMs);
-  const { issueTypeUnread, issueType = issueTypeUnread && "" } = input;
+  const lead = reads[0];
+  if (lead?.kind === "forge") {
+    // Only an open pull can still land with what it closes.
+    if (input.closingUnread && lead.observation.state === "open")
+      closingCut(tx, captured, now?.() ?? observedAtMs);
+    else closingKnown(tx, captured);
+  }
+  const {
+    issueTypeUnread,
+    issueType = issueTypeUnread && "",
+    closedBy,
+  } = input;
   const confirmed = canonicalJson({
     ...JSON.parse(delta),
     ...(provenMergeability(input) ? { mergeabilityResolved: true } : {}),
     // The type is no part of the observation, so an offer compares it here.
     // An empty name is a type the read could not see.
     ...(issueType === undefined ? {} : { issueType }),
+    ...(closedBy === undefined
+      ? {}
+      : { closedBy: { atMs: observedAtMs, pulls: closedBy } }),
   });
   addInvalidation(tx, partition, target, confirmed);
   if (input.pullReadiness && coverage === "complete")
@@ -633,6 +648,7 @@ export function settleAbsence(
   verifiedAtMs: number,
 ) {
   closeGap(tx, { partition, target }, verifiedAtMs);
+  closingKnown(tx, { partition, target });
   completeDeliveryRefresh(
     tx,
     {
@@ -777,12 +793,12 @@ export function sourceReadOperations<Result>(
     },
 
     /** Targets whose newest change no trusted read has confirmed, and pull
-     * requests not known to be closed whose last read failed though nothing
-     * changed. Those nobody tried since their newest change come first, oldest
-     * untried change first; the rest follow by their last attempt. A target is
-     * left out while the hold of its last attempt lasts, so that it never
-     * takes the place of one that can be read. `offset` selects a later page
-     * of the same order. */
+     * requests not known to be closed whose last read failed, or did not show
+     * every issue they close, though nothing changed. Those nobody tried since
+     * their newest change come first, oldest untried change first; the rest
+     * follow by their last attempt. A target is left out while the hold of its
+     * last attempt lasts, so that it never takes the place of one that can be
+     * read. `offset` selects a later page of the same order. */
     pendingSourceRefreshes(
       partition: string,
       limit: number,
@@ -837,7 +853,14 @@ export function sourceReadOperations<Result>(
                   LEFT JOIN source_item AS i ON i.p=e.p AND i.item=e.entity
                 WHERE json_extract(e.body,'$.status')='open'
                   AND COALESCE(i.source_state,'open')='open'
-                  AND e.entity NOT IN (SELECT target FROM stale)),
+                  AND e.entity NOT IN (SELECT target FROM stale)
+                UNION ALL
+                SELECT c.entity,NULL,c.body,c.occurred_ms FROM event_record AS c
+                WHERE c.p=${p} AND c.family='closing-unread'
+                  AND json_extract(c.body,'$.holdUntilAtMs') IS NOT NULL
+                  AND c.entity NOT IN (SELECT target FROM stale)
+                  AND NOT EXISTS (SELECT 1 FROM event_record AS e
+                    WHERE e.p=c.p AND e.entity=c.entity AND ${openGap("e")})),
               timed AS (
                 SELECT target,gap,attempted_ms,seen,
                   COALESCE(json_extract(gap,'$.holdUntilAtMs'),0) AS hold_until
@@ -916,6 +939,7 @@ export function sourceReadOperations<Result>(
           });
         if (repeated) return recorded ? changed : unchanged;
         withholdPullReadiness(tx, target);
+        closingUnread(tx, target, observedAtMs);
         appendGap(
           tx,
           target,
