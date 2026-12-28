@@ -17,6 +17,7 @@ import {
   recordedStatus,
   tokenFile,
 } from "../../packages/hub/src/program/jira-sign-in.ts";
+import { byCodeUnit } from "../../plugin/shared/code-unit-order.ts";
 import { readJson } from "./config.ts";
 import { RENEWAL_TIMER, signInHere } from "./jira-installed.ts";
 import type { HubSourceRunner } from "./source.ts";
@@ -55,8 +56,8 @@ function settingsFinding(
     cloudId: jira.cloudId === signIn.cloudId,
     tokenFile: jira.tokenFile === tokenFile(signIn),
     projects: isDeepStrictEqual(
-      keys.toSorted(),
-      [...signIn.projects].toSorted(),
+      keys.toSorted(byCodeUnit),
+      [...signIn.projects].toSorted(byCodeUnit),
     ),
     reader: signIn.reader === hub.hub.uid,
     callback:
