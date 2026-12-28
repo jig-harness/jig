@@ -322,7 +322,10 @@ describe.skipIf(
         commitAll(root, "plain two (#11)");
       }
       row.afterPlain?.(root);
-      const { calls } = runRelease(root, { precompose: row.precompose });
+      const { calls } = runRelease(
+        root,
+        row.precompose ? { precompose: true } : {},
+      );
       const written = readFileSync(join(root, "CHANGELOG.md"), "utf8");
       expect(written).toContain(credit("Odd note.", 41));
       if (row.notesDir)
