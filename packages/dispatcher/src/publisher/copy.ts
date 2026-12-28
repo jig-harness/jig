@@ -2,7 +2,7 @@
 // repository. Git's words do not say reliably that a disk is full, so the disk
 // is asked. Where it is well the copy is at fault: it is repaired and the
 // publication made again, a fixed number of times. Only then a person decides.
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -12,10 +12,12 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { open, rm, statfs } from "node:fs/promises";
+import { open, readFile, rm, statfs } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { promisify } from "node:util";
+import { inflate } from "node:zlib";
 import { diskRefusal } from "../disk-refusal.ts";
-import { person, type PublicationProblem } from "./problem.ts";
+import { person, type PublicationProblem, Unanswered } from "./problem.ts";
 
 const MB = 1 << 20;
 /** Less room than this is a short disk. Git removes what it wrote in vain
@@ -97,8 +99,26 @@ export class CopyFailed extends Error {
   }
 }
 
+/** What is in the copy is damaged, and git showed it again after a repair that
+ * keeps the objects. Another caller's repair of that kind changes nothing. */
+export class CopyDamaged extends CopyFailed {
+  override name = "CopyDamaged";
+  constructor(repo: string, directory: string, repairs: number) {
+    super(
+      person(
+        "git-command-failed",
+        `This host's copy of ${repo} is damaged, and repairs did not help. The patch is kept. Once no result of this repository waits for approval or is being published, delete ${directory}. The next publication makes the copy anew.`,
+      ),
+      repairs,
+    );
+    this.message = `This host's copy of ${repo} is damaged`;
+  }
+}
+
 interface Shared {
   repairs: number;
+  /** What `repairs` was after the last thorough one. */
+  lastThorough: number;
   /** The fetches that failed since the last one that did not. */
   failedFetches: number;
   readonly running: Set<Promise<unknown>>;
@@ -112,7 +132,12 @@ const copies = new Map<string, Shared>();
 export function sharedCopy(directory: string) {
   let shared = copies.get(directory);
   if (!shared) {
-    shared = { repairs: 0, failedFetches: 0, running: new Set() };
+    shared = {
+      repairs: 0,
+      lastThorough: 0,
+      failedFetches: 0,
+      running: new Set(),
+    };
     copies.set(directory, shared);
   }
   const copy = shared;
@@ -135,15 +160,22 @@ export function sharedCopy(directory: string) {
         copy.running.delete(run);
       }
     },
-    /** Run `repair` alone, unless another one ran since `seen` was counted. */
-    async repair(seen: number, repair: () => Promise<void>): Promise<boolean> {
+    /** Run `repair` alone, unless another one ran since `seen` was counted.
+     * For a damaged copy only a thorough one stands in for a thorough one. */
+    async repair(
+      seen: number,
+      repair: () => Promise<void>,
+      { thorough = false, isDamaged = false } = {},
+    ): Promise<boolean> {
       while (copy.repairing !== undefined) await copy.repairing;
-      if (copy.repairs !== seen) return false;
+      const last = thorough && isDamaged ? copy.lastThorough : copy.repairs;
+      if (last > seen) return false;
       const { promise, resolve } = Promise.withResolvers<void>();
       copy.repairing = promise;
       try {
         await Promise.allSettled(copy.running);
         copy.repairs += 1;
+        if (thorough) copy.lastThorough = copy.repairs;
         await repair();
         return true;
       } finally {
@@ -193,6 +225,42 @@ export function cleanCopy(directory: string, thorough: boolean) {
     renameSync(objects, kept);
 }
 
+const inflated = promisify(inflate);
+
+/** The objects that are files of their own, as the two parts of their names. */
+const looseObjects = (objects: string) =>
+  readdirSync(objects)
+    .filter((folder) => /^[0-9a-f]{2}$/.test(folder))
+    .flatMap((folder) =>
+      readdirSync(join(objects, folder))
+        .filter((name) => /^[0-9a-f]{38}$/.test(name))
+        .map((name) => [folder, name] as const),
+    );
+
+/** Whether each object in the copy's own folder has the content that its name
+ * stands for. `kept` is left out, because a fetch does not read it. */
+export async function hasSoundObjects(
+  directory: string,
+  arePacksSound: (indexes: readonly string[]) => Promise<boolean>,
+): Promise<boolean> {
+  const objects = join(directory, "objects");
+  try {
+    for (const [folder, name] of looseObjects(objects)) {
+      const file = await readFile(join(objects, folder, name));
+      const sha = createHash("sha1").update(await inflated(file));
+      if (sha.digest("hex") !== `${folder}${name}`) return false;
+    }
+    const indexes = readdirSync(packs(directory))
+      .filter((name) => name.endsWith(".idx"))
+      .map((name) => join(packs(directory), name));
+    return indexes.length === 0 || (await arePacksSound(indexes));
+  } catch (error) {
+    // Neither a short disk nor a check that did not finish says anything.
+    if (diskRefusal(error) || error instanceof Unanswered) throw error;
+    return false;
+  }
+}
+
 /** Where git also finds objects, but for a fetch: it would leave out what it
  * finds there, sound or not. */
 export function keptObjects(
@@ -227,7 +295,8 @@ export function inCopy<T>(repairs: number, change: () => T): T {
 }
 
 /** Run what works on the copy, and again after each repair of it. `repair` says
- * whether it was this caller's, for only those are counted. */
+ * whether it was this caller's. Only those are counted, and each failure of a
+ * damaged copy: two callers would else put each other off without end. */
 export async function withRepairs<T>(
   run: () => Promise<T>,
   repair: (failed: CopyFailed, thorough: boolean) => Promise<boolean>,
@@ -249,7 +318,7 @@ export async function withRepairs<T>(
           throw failure;
         },
       );
-      if (isMine) repaired += 1;
+      if (isMine || error instanceof CopyDamaged) repaired += 1;
     }
   }
 }

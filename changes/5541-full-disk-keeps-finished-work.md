@@ -15,4 +15,5 @@ release: patch
 - A git command that fails on the publisher's own copy of a repository no longer
   hands finished work to a person at once, or ends it as a patch that does not
   apply. The dispatcher asks the disk itself whether it takes writes, waits when
-  it does not, and otherwise repairs the copy, at most twice.
+  it does not, and otherwise repairs the copy, at most twice. When its objects
+  are damaged again later, a person is told which directory to delete.

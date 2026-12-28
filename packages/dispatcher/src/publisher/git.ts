@@ -11,7 +11,9 @@ import { DiskRefused, gitDiskRefusal } from "../disk-refusal.ts";
 import {
   askDisk,
   cleanCopy,
+  CopyDamaged,
   CopyFailed,
+  hasSoundObjects,
   inCopy,
   keptObjects,
   sharedCopy,
@@ -233,15 +235,20 @@ export function gitRepository(
   const init = ["init", "--quiet", "--bare", directory];
 
   /** Repair this copy, unless another caller did since `seen` was counted. */
-  const repair = (seen: number, thorough: boolean) =>
-    copy.repair(seen, async () => {
-      await requireDisk("repair its copy");
-      inCopy(copy.repairs, () => cleanCopy(directory, thorough));
-      const ended = await runGit(init);
-      if (ended.code !== 0) await failed(init, ended);
-    });
+  const repair = (seen: number, thorough: boolean, isDamaged = false) =>
+    copy.repair(
+      seen,
+      async () => {
+        await requireDisk("repair its copy");
+        inCopy(copy.repairs, () => cleanCopy(directory, thorough));
+        const ended = await runGit(init);
+        if (ended.code !== 0) await failed(init, ended);
+      },
+      { thorough, isDamaged },
+    );
 
-  /** Whether all that a commit or tree names is in this copy. */
+  /** Whether all that a commit or tree names is in this copy, or with `--all`
+   * what every ref of it names. */
   const isWhole = async (name: string) =>
     (await git(["rev-list", "--objects", "--quiet", name])).code === 0;
 
@@ -282,6 +289,37 @@ export function gitRepository(
     );
   }
 
+  /** The commit a remote branch is at, or undefined when there is none. */
+  async function head(
+    branch: string,
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
+    const ref = `refs/heads/${branch}`;
+    const { code, stdout } = await remote(
+      ["ls-remote", "--refs", url, ref],
+      signal,
+    );
+    if (code !== 0) throw new Unanswered("The remote branch cannot be read");
+    const line = stdout.split("\n").find((one) => one.endsWith(`\t${ref}`));
+    const sha = line?.split("\t")[0];
+    return sha !== undefined && SHA.test(sha) ? sha : undefined;
+  }
+
+  /** Whether damaged objects of this copy can be what a fetch fails for. Not
+   * while the forge does not show the branch: then the forge is waited for. */
+  async function isDamaged(branch: string, signal?: AbortSignal) {
+    try {
+      if ((await head(branch, signal)) === undefined) return false;
+      return !(await hasSoundObjects(directory, async (indexes) => {
+        const verify = ["verify-pack", ...indexes];
+        return (await git(verify, {}, REMOTE_MS, "", signal)).code === 0;
+      }));
+    } catch (error) {
+      if (error instanceof Unanswered) return false;
+      throw error;
+    }
+  }
+
   /** Fetch a branch into a ref of this copy. A failure is the forge's, unless
    * the disk is short, or what was fetched before turns out to be broken. */
   async function fetchInto(
@@ -303,10 +341,9 @@ export function gitRepository(
     if (failures > 1 && !signal?.aborted) {
       // A dead lock or a broken ref would stop every fetch there is.
       await repair(repairs, false);
-      const base = ["rev-parse", "--quiet", "--verify", BASE];
-      const known = await git(base);
-      if (known.code === 0 && !(await isWhole(BASE)))
-        throw new CopyFailed(person("git-command-failed"), copy.repairs);
+      // A fetch reads every ref of the copy, not only the one it moves.
+      if (!(await isWhole("--all")) || (await isDamaged(branch, signal)))
+        throw new CopyDamaged(repo, directory, copy.repairs);
     }
     throw new Unanswered(unanswered);
   }
@@ -542,8 +579,8 @@ export function gitRepository(
     fetchBase,
 
     /** Repair the copy that failed. False when another caller already did. */
-    repair: ({ repairs }: CopyFailed, thorough: boolean) =>
-      repair(repairs, thorough),
+    repair: (failure: CopyFailed, thorough: boolean) =>
+      repair(failure.repairs, thorough, failure instanceof CopyDamaged),
 
     /** Refuse a commit whose content is not here to be pushed. */
     async requireCommit(sha: string, baseSha: string) {
@@ -733,21 +770,7 @@ export function gitRepository(
       return undefined;
     },
 
-    /** The commit a remote branch is at, or undefined when there is none. */
-    async head(
-      branch: string,
-      signal?: AbortSignal,
-    ): Promise<string | undefined> {
-      const ref = `refs/heads/${branch}`;
-      const { code, stdout } = await remote(
-        ["ls-remote", "--refs", url, ref],
-        signal,
-      );
-      if (code !== 0) throw new Unanswered("The remote branch cannot be read");
-      const line = stdout.split("\n").find((one) => one.endsWith(`\t${ref}`));
-      const sha = line?.split("\t")[0];
-      return sha !== undefined && SHA.test(sha) ? sha : undefined;
-    },
+    head,
 
     /** Whether the branch's commit `tip` has this commit in its history. */
     async contains(branch: string, tip: string, sha: string) {

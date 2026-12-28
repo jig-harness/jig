@@ -1117,7 +1117,14 @@ the result waits. When the disk is well, the dispatcher logs
 `repairing-repository-copy`, repairs the copy and prepares the result again, at
 most twice. Only then does it ask a person. The second repair moves the copy's
 objects to `kept` inside it, because results that wait for approval have their
-commits there. Do not delete that directory while such a result waits.
+commits there. Do not delete that directory while such a result waits. The
+objects are moved aside only once. When they are damaged again after that, and
+the forge can be reached, two repairs are made and a person is asked. The reason
+names the copy's directory: delete it once no result of that repository waits
+for approval or is being published, and the next publication makes the copy
+anew. The patch is kept meanwhile. A host that always has less than 64 megabytes
+of free space takes no new work after a git command failed there, even if the
+patch itself is at fault, until there is room.
 
 Every 30 seconds the Hub ends each
 attempt whose lease ran out more than a minute ago and that has no result

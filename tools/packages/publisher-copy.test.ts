@@ -4,11 +4,13 @@
 import { strict as assert } from "node:assert";
 import { afterAll, describe, expect, test } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -19,13 +21,17 @@ import { requireUnshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
 import { DiskRefused } from "../../packages/dispatcher/src/disk-refusal.ts";
 import {
   askDisk,
+  CopyDamaged,
   CopyFailed,
   sharedCopy,
   shownBy,
   withRepairs,
 } from "../../packages/dispatcher/src/publisher/copy.ts";
 import { gitRepository } from "../../packages/dispatcher/src/publisher/git.ts";
-import { person } from "../../packages/dispatcher/src/publisher/problem.ts";
+import {
+  person,
+  Unanswered,
+} from "../../packages/dispatcher/src/publisher/problem.ts";
 import { repositoryDirectory } from "../../packages/dispatcher/src/publisher/publications.ts";
 import type { Tried } from "./publisher-copy-inside.ts";
 import {
@@ -353,6 +359,14 @@ describe("the disk is well", () => {
       (host) => rmSync(objectAt(host, "main:README.md")),
     ],
     [
+      "another ref to a commit that is gone",
+      (host) =>
+        writeFileSync(
+          join(copyOf(host), "refs/jig/pushed"),
+          `${"1".repeat(40)}\n`,
+        ),
+    ],
+    [
       "a file in its place",
       (host) => {
         rmSync(copyOf(host), { recursive: true });
@@ -413,6 +427,181 @@ describe("the disk is well", () => {
     expect(shown.stdout.toString()).toContain("+two");
     expect(await copy.push(BRANCH, null, sha)).toEqual({ kind: "pushed" });
     expect(host.remote.show("rev-parse", BRANCH)).toBe(sha);
+  });
+
+  /** Change what is in a file that git wrote, and leave its size. */
+  function spoil(path: string) {
+    chmodSync(path, 0o600);
+    const bytes = readFileSync(path);
+    writeFileSync(path, bytes.fill(7, 12, bytes.length - 20));
+  }
+  const spoilObject = (name: string) => (host: PublisherScratch) =>
+    spoil(objectAt(host, name));
+  /** Damage the middle of a pack that holds all there is. */
+  function spoilPack(host: PublisherScratch) {
+    const { exitCode } = Bun.spawnSync(
+      ["git", `--git-dir=${copyOf(host)}`, "repack", "-adq"],
+      { env: { PATH: process.env.PATH ?? "", HOME: root } },
+    );
+    assert.equal(exitCode, 0);
+    const packs = join(copyOf(host), "objects/pack");
+    const pack = readdirSync(packs).find((name) => name.endsWith(".pack"));
+    spoil(join(packs, pack ?? ""));
+  }
+
+  /** A copy that had its thorough repair before `damage` is done to it. */
+  async function damagedAgain(
+    host: PublisherScratch,
+    damage: (host: PublisherScratch) => void,
+    ask?: typeof askDisk,
+  ) {
+    const copy = gitRepository(
+      copyOf(host),
+      REPO,
+      host.settings(),
+      () => TOKEN,
+      ask,
+    );
+    await copy.prepare("main", host.claim.baseSha);
+    const { repairs } = sharedCopy(copyOf(host));
+    await copy.repair(
+      new CopyFailed(person("git-command-failed"), repairs),
+      true,
+    );
+    await copy.prepare("main", host.claim.baseSha);
+    damage(host);
+    return copy;
+  }
+
+  test.each([
+    ["commit", spoilObject("main")],
+    ["tree", spoilObject("main^{tree}")],
+    ["pack", spoilPack],
+  ])(
+    "a copy whose %s is damaged after its thorough repair goes to a person",
+    async (_, damage) => {
+      await using host = publisherScratch();
+      const request = host.request(host.propose(host.patch()));
+      const copy = await damagedAgain(host, damage);
+      let waits = 0;
+      host.onWait(() => (waits += 1));
+      expect(await host.start(trusting).publish(request)).toEqual({
+        state: "person",
+        reason: `This host's git command failed while preparing publication. This host's copy of ${REPO} is damaged, and repairs did not help. The patch is kept. Once no result of this repository waits for approval or is being published, delete ${copyOf(host)}. The next publication makes the copy anew.`,
+      });
+      // One for the first failed fetch, which is the forge's, and two repairs.
+      expect(waits).toBe(3);
+      expect(host.effects.handOvers).toEqual([]);
+      expect(readFileSync(join(host.files, "change.patch"), "utf8")).toBe(
+        host.patch(),
+      );
+      // What the person is told to do helps.
+      rmSync(copyOf(host), { recursive: true });
+      const { baseSha } = host.claim;
+      await copy.prepare("main", baseSha);
+      await copy.requireCommit(host.remote.show("rev-parse", "main"), baseSha);
+    },
+  );
+
+  test.each([
+    ["sound", () => undefined, "published"],
+    ["damaged again", spoilObject("main"), "person"],
+  ])(
+    "a forge that is away is waited for when the copy is %s",
+    async (_, damage, state) => {
+      await using host = publisherScratch();
+      const request = host.request(host.propose(host.patch()));
+      await damagedAgain(host, damage);
+      const forge = join(host.root, "remote");
+      renameSync(forge, `${forge}-away`);
+      let waits = 0;
+      host.onWait(() => {
+        waits += 1;
+        if (waits === 12) renameSync(`${forge}-away`, forge);
+      });
+      expect(await host.start(trusting).publish(request)).toMatchObject({
+        state,
+      });
+      // It ended only after the forge was back.
+      expect(waits).toBeGreaterThanOrEqual(12);
+    },
+  );
+
+  test("a short disk is waited for when the copy is damaged again", async () => {
+    await using host = publisherScratch();
+    let refused: string | undefined;
+    const copy = await damagedAgain(
+      host,
+      spoilObject("main"),
+      async () => refused,
+    );
+    refused = "ENOSPC";
+    for (const _ of [1, 2, 3, 4])
+      await expect(copy.prepare("main", host.claim.baseSha)).rejects.toThrow(
+        DiskRefused,
+      );
+  });
+
+  test("two results that find the same damage don't put each other off", async () => {
+    await using host = publisherScratch();
+    const { baseSha } = host.claim;
+    const copy = gitRepository(
+      copyOf(host),
+      REPO,
+      host.settings(),
+      () => TOKEN,
+    );
+    await copy.prepare("main", baseSha);
+    spoilObject("main")(host);
+    // Each one's pause lasts until the other one pauses too, or is done.
+    let release: () => void = () => undefined;
+    const pause = async () => {
+      release();
+      const { promise, resolve } = Promise.withResolvers<void>();
+      release = resolve;
+      await promise;
+    };
+    let tries = 0;
+    const result = () =>
+      withRepairs(
+        async () => {
+          for (;;) {
+            tries += 1;
+            assert(tries < 40, "the two go round without end");
+            try {
+              return await copy.prepare("main", baseSha);
+            } catch (error) {
+              if (!(error instanceof Unanswered)) throw error;
+            }
+          }
+        },
+        (failed, thorough) => copy.repair(failed, thorough),
+        pause,
+      ).finally(() => release());
+    const first = result();
+    const second = Bun.sleep(1).then(result);
+    await Promise.all([first, second]);
+  });
+
+  test("a damaged copy's failures count, whoever repairs it", async () => {
+    let tries = 0;
+    await expect(
+      withRepairs(
+        async () => {
+          tries += 1;
+          throw new CopyDamaged(REPO, "/copy", tries);
+        },
+        async () => false,
+        async () => undefined,
+      ),
+    ).rejects.toThrow("is damaged, and repairs did not help");
+    expect(tries).toBe(3);
+    const copy = sharedCopy(join(root, "damaged"));
+    const nothing = async () => undefined;
+    const asked = { thorough: true, isDamaged: true };
+    expect(await copy.repair(0, nothing)).toBe(true);
+    expect(await copy.repair(0, nothing, asked)).toBe(true);
+    expect(await copy.repair(0, nothing, asked)).toBe(false);
   });
 
   test("a repair that another caller made is not made again, and not counted", async () => {
