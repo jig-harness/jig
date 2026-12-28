@@ -241,8 +241,11 @@ describe.skipIf(skipsIsolation("a refusal of the Hub"))(
       ]);
       answers.resolve();
       await eventually(
-        "the other one frees its slot, or the dispatcher exits",
-        () => host.child.exitCode !== null || world.slots().length === 0,
+        "the other one ends and frees its slot, or the dispatcher exits",
+        () =>
+          host.child.exitCode !== null ||
+          (world.of(WAITING, "released").length > 0 &&
+            world.slots().length === 0),
         SLOW / 2,
       );
       assert.equal(host.child.exitCode, null, "the dispatcher ended");
