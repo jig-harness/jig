@@ -1,6 +1,10 @@
 // Scope: the status of a rolling upgrade on the `feed` and `auth` listeners, for
 // whoever the listener has already verified. A Hub that has no release key and
 // no rollout refuses it, as one that never heard of it.
+import { readableWork } from "../adapters/viewer/host-capacity.ts";
+import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
+import { hostAccess } from "../core/viewer/access.ts";
+import type { ViewerAccess } from "../core/viewer/ports.ts";
 import type { RolloutStatusRequest } from "@jig/protocol/rolling-upgrade-viewer";
 import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
@@ -13,7 +17,11 @@ import type { RecoveredHubStorage } from "../storage/index.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 
 export interface RolloutStatusOptions {
-  readonly hub: Pick<RecoveredHubStorage, "ready" | "rolloutSnapshot">;
+  readonly hub: Pick<
+    RecoveredHubStorage,
+    "ready" | "rolloutSnapshot" | "hostCapacityFacts" | "workItem"
+  >;
+  readonly repositories: readonly BoundRepository[];
   readonly viewers: Pick<ViewerSessions, "verifyAccess">;
   readonly rollout: Pick<RolloutOptions, "hubDigest"> | undefined;
 }
@@ -21,8 +29,24 @@ export interface RolloutStatusOptions {
 export function rolloutStatusHandler({
   hub,
   viewers,
+  repositories,
   rollout,
 }: RolloutStatusOptions): Readonly<Record<"rollout.status", HubHandler>> {
+  /** The machines that a viewer of part of the fleet sees, each with how much
+   * open work it has that this viewer may read. */
+  const openByHost = (viewer: ViewerAccess, nowMs: number) =>
+    new Map(
+      viewer.visibleHostIds.flatMap((hostId) => {
+        const access = hostAccess(viewer, hostId);
+        if (!access) return [];
+        const { attempts, effects } = hub.hostCapacityFacts(hostId, nowMs);
+        const open = [...attempts, ...effects].filter(
+          readableWork(hub, repositories, access),
+        );
+        return [[hostId, new Set(open.map((one) => one.work_id)).size]];
+      }),
+    );
+
   return {
     async "rollout.status"(request) {
       const { access } = sessionOf(request);
@@ -33,9 +57,9 @@ export function rolloutStatusHandler({
       const snapshot = hub.rolloutSnapshot();
       if (!snapshot && !rollout) throw new RequestRefusal("not-found");
       const visible =
-        access.fleetScope === "all"
+        access.fleetScope === "all" || !snapshot
           ? undefined
-          : new Set(access.visibleHostIds);
+          : openByHost(access, snapshot.nowMs);
       return {
         status: 200,
         message: {

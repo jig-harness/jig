@@ -94,7 +94,7 @@ function heldParts(
   parts: readonly GrantPart[],
   asked: Pick<LiveViewerGrant, "repositories" | "capabilities">,
 ) {
-  return parts.flatMap(({ expiresAtMs: _end, ...part }) => {
+  return parts.flatMap(({ expiresAtMs: _end, teamIds, ...part }) => {
     const capabilities = intersect(asked.capabilities, part.capabilities);
     if (!capabilities.length) return [];
     const hosts = readsHosts(capabilities) && part.fleetScope !== "none";
@@ -105,6 +105,7 @@ function heldParts(
         repositories: intersect(asked.repositories, part.repositories),
         fleetScope: hosts ? part.fleetScope : ("none" as const),
         visibleHostIds: hosts ? uniqueSorted(part.visibleHostIds) : [],
+        ...(hosts && teamIds ? { teamIds } : {}),
       },
     ];
   });
@@ -119,7 +120,7 @@ export const firstEnd = ({ parts, expiresAtMs }: LiveViewerGrant): number =>
 export async function effectiveScope(
   grant: LiveViewerGrant,
   asked: Pick<LiveViewerGrant, "repositories" | "capabilities">,
-  members: Pick<ViewerAccess, "teamIds" | "visibleHostIds">,
+  { visibleHostIds: hostIds }: Pick<ViewerAccess, "visibleHostIds">,
 ): Promise<
   Pick<
     ViewerAccess,
@@ -136,7 +137,7 @@ export async function effectiveScope(
     const parts = heldParts(grant.parts, asked);
     const scope = {
       ...joined(parts),
-      teamIds: uniqueSorted(members.teamIds),
+      teamIds: uniqueSorted(parts.flatMap(({ teamIds = [] }) => teamIds)),
       parts,
     };
     // The same access through another session is the same scope.
@@ -151,9 +152,9 @@ export async function effectiveScope(
   const capabilities =
     grant.principalKind === "service" ? held.filter(serviceCapability) : held;
   const fleetScope = readsHosts(capabilities) ? grant.fleetScope : "none";
-  const teamIds = uniqueSorted(members.teamIds);
-  const visibleHostIds =
-    fleetScope === "none" ? [] : uniqueSorted(members.visibleHostIds);
+  // Only a provider's group puts anybody in a team.
+  const teamIds: string[] = [];
+  const visibleHostIds = fleetScope === "none" ? [] : uniqueSorted(hostIds);
   const scope = {
     capabilities,
     fleetScope,

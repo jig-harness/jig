@@ -25,6 +25,7 @@ import type { PrioritiesCommand } from "./priorities-command.ts";
 import type { RolloutCommands } from "./rollout-commands.ts";
 import type { SourceBindingCommands } from "./source-binding-commands.ts";
 import type { TakeOver } from "./take-over.ts";
+import { teamCommands } from "./team-commands.ts";
 import { viewerCommands } from "./viewer-commands.ts";
 
 const MAX_BODY = 1_048_576;
@@ -122,6 +123,7 @@ const commands: Readonly<
   Record<string, (operations: Operations, input: Input) => unknown>
 > = {
   ...viewerCommands,
+  ...teamCommands,
   "reviewer-health": (operations) => {
     if (!operations.reviewerHealth) throw noSource();
     return operations.reviewerHealth();
@@ -270,6 +272,7 @@ const ADMISSIONS = new Set([
   "grant",
   "allow",
   "token",
+  "team-set",
   "dispatch",
   "take-over",
 ]);

@@ -297,6 +297,37 @@ function groupsOf(settings: OidcSettings, groups?: GroupTally): Finding {
   return unread === signIns ? fail("groups", text) : warn("groups", text);
 }
 
+/** A team gives nothing that `groupGrants` does not open, and a damaged one
+ * gives nothing at all. A running Hub of an earlier release names neither. */
+function teamsOf({
+  teams = [],
+  damagedTeams = [],
+}: Partial<SignInReport>): Finding[] {
+  const lacks = teams.flatMap(({ team, withoutGrant, gone }) => [
+    ...(withoutGrant.length
+      ? [
+          `${team} shows no machine to ${withoutGrant.join(", ")}: groupGrants gives the group no "fleetScope": "team-scoped".`,
+        ]
+      : []),
+    ...(gone.length
+      ? [
+          `${team} names machines that are no longer enrolled as shared ones: ${gone.join(", ")}.`,
+        ]
+      : []),
+  ]);
+  return [
+    ...(damagedTeams.length
+      ? [
+          fail(
+            "teams",
+            `The stored record of ${damagedTeams.join(", ")} is damaged, so the team shows no machine to anybody. Set the team again, or remove it.`,
+          ),
+        ]
+      : []),
+    ...(lacks.length ? [warn("teams", lacks.join(" "))] : []),
+  ];
+}
+
 /** Only a Hub of an earlier release does not know the question. */
 const refusedOf = (code: string): Finding =>
   code === "invalid-request"
@@ -339,6 +370,7 @@ async function hubFindings(
     frontOf(report),
     ...peopleOf(settings, report),
     groupsOf(settings, report.groups),
+    ...teamsOf(report),
   ];
 }
 

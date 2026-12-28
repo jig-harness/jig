@@ -40,8 +40,11 @@ function stateOf(
   return steps.some(({ step }) => step === last) ? "target" : "current";
 }
 
-function rowOf(host: FleetHost, snapshot: RolloutSnapshot): Row {
-  const { enrollment, installed, open, lastContactAtMs, steps } = host;
+function rowOf(
+  host: FleetHost,
+  snapshot: RolloutSnapshot,
+): Omit<Row, "attempts"> {
+  const { enrollment, installed, lastContactAtMs, steps } = host;
   const state = stateOf(host, snapshot);
   return {
     hostId: enrollment.hostId,
@@ -64,7 +67,6 @@ function rowOf(host: FleetHost, snapshot: RolloutSnapshot): Row {
         }
       : {},
     step: steps.at(-1)?.step ?? null,
-    attempts: open,
     lastContactAtMs: lastContactAtMs ?? null,
     nextAction: NEXT[state],
   };
@@ -119,14 +121,18 @@ export const emptyStatus = (
 
 export function statusOf(
   snapshot: RolloutSnapshot,
-  /** The hosts this caller may see. Without it, the whole fleet. */
-  visible?: ReadonlySet<string>,
+  /** The hosts this caller may see, each with its open work that they may read.
+   * Without it, the whole fleet. */
+  visible?: ReadonlyMap<string, number>,
 ): RolloutStatus {
   const { state, transition, handover, nowMs } = snapshot;
   const fleet = snapshot.fleet.filter(
     ({ enrollment }) => !visible || visible.has(enrollment.hostId),
   );
-  const installations = fleet.map((host) => rowOf(host, snapshot));
+  const installations = fleet.map((host) => ({
+    ...rowOf(host, snapshot),
+    attempts: visible?.get(host.enrollment.hostId) ?? host.open,
+  }));
   const { approvedBy, approvedUntilMs, maxUnavailable } = state;
   return {
     generation: state.generation,

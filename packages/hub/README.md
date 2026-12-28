@@ -137,11 +137,12 @@ cause that concerns no single entry, such as a fence that another start
 moved, names the last decision this Hub recorded.
 The two are left out when recovery stops before it can tell, as when the
 coordinator cannot be read. Once it has started, the Hub also checks its stored
-rows about viewers: grants, profiles, the group mapping, tokens, sessions and
-work requests. It logs `hub.viewer-rows-damaged` with a code, the kind and the
+rows about viewers: grants, profiles, the group mapping, teams, tokens, sessions
+and work requests. It logs `hub.viewer-rows-damaged` with a code, the kind and the
 number of rows for each kind that has damaged ones, and nothing that a row
 holds. The check only logs: a row that is not JSON refuses the request that reads
-it, but a wrong field may be read as it is. A group mapping
+it, but a wrong field may be read as it is. A damaged [team](#teams) refuses
+nothing: it shows no machine. A group mapping
 that the start itself cannot read refuses the start, which logs the same event
 first. A new Hub's first start also records a six-minute
 [quarantine](#opening-recovered-storage) from the Hub's clock, and a later
@@ -3257,14 +3258,17 @@ with exit code 1 when one failed. It never prints a secret.
 | `front` | Who may come in through the front without signing in. In `both`, only the owner should. `doctor` names them, because the Hub does not know who the owner is. |
 | `people` | Whether company sign-in lets anybody in: how many groups the running Hub's `groupGrants` has, and how many people were allowed by `oidc-subject:`. It warns when both are none. It gives the two numbers and no name, and cannot tell whether a group has members. It does not say that a new or restored Hub still lets nobody sign in. |
 | `groups` | Whether the sign-ins since the Hub started named their groups. A claim that is missing, has another form or is cut off counts as no groups. It also warns when no sign-in had a group that `groupGrants` names, as the Hub started with it: restart the Hub after a change. |
+| `teams` | Shown only when a [team](#teams) shows somebody less than it says: one of its groups has no `groupGrants` entry that shows machines, or one of its machines is no longer enrolled as a shared one. It fails when the stored record of a team is damaged: set that team again, or remove it. |
 
-`issuer`, `front`, `people` and `groups` come from the running Hub. While it is
-stopped, `doctor` says that its names, its front grants and its groups are not
-known, and has no `people` line.
+`issuer`, `front`, `people`, `groups` and `teams` come from the running Hub. While
+it is stopped, `doctor` says that its names, its front grants and its groups are
+not known, and has no line for `people` or `teams`.
 
 Each entry of `groupGrants` names one group value as the provider sends it, and
 what it gives.
-`"repositories": "all"` is every repository the Hub serves. `work.merge` and
+`"repositories": "all"` is every repository the Hub serves. `fleetScope` is
+`none` for no machine, `all` for every machine, or `team-scoped` for the
+machines of the group's [teams](#teams). `work.merge` and
 `fleet.admin` are refused there: give them per person, with `allow`.
 
 - A person has what each of their groups gives and what `allow` gave them, side
@@ -3317,6 +3321,55 @@ started again, the old settings count, whatever `hub.json` and `doctor` say.
   another one everybody has a new name, and neither counts.
 - **At the provider,** remove the application or its secret yourself. The Hub
   tells the provider nothing.
+
+### Teams
+
+A team shows some of the shared machines to the people of some of the provider's
+groups. It has a name, the group values that make somebody a member, and the IDs
+of its machines, which `hosts` lists. The Hub keeps the teams, and the
+administrator sets them on the server:
+
+```sh
+bun main.js team hub.json set north --group engineering --machine <host ID>
+bun main.js team hub.json list
+bun main.js team hub.json remove north
+```
+
+`set` replaces the whole team, so name every group and every machine each time:
+`--group` and `--machine` may both be repeated. A team may have no machine yet.
+A personal machine and one that is not enrolled are refused.
+
+A team shows its members nothing by itself. The entry of the group in
+`groupGrants` must say `"fleetScope": "team-scoped"`, with `health.read` or
+`fleet.read` beside it. Then:
+
+- A member sees the team's machines, their slots and what they wait for, beside
+  the repositories of the same group. Work of a machine for another repository
+  is neither named nor counted. Two groups of one person never add up here
+  either.
+- The accounts of the machines and their use, and the list of a machine's ended
+  work, stay for people who see every machine.
+- Whoever may read a work record still reads on which shared machine it ran, in
+  a team or not.
+- Known limit: a token made for fewer repositories still lists every machine that
+  the person sees, by its ID and name and without any work.
+- Only signing in with the company puts somebody in a team. `allow` refuses
+  `team-scoped`, and people who come in through the front have no team.
+- A change counts at once. Whoever loses a machine by it has lost it before the
+  command answers, and an open page starts over. Somebody taken out of the group
+  at the provider keeps the machines until their session ends, as above.
+- A Hub in quarantine refuses `set`, and still lists and removes.
+- The teams outlive a change of `issuer`: whoever has the same group value at the
+  new provider is in the team at once, so look through `team list` before.
+- A team whose stored record is damaged shows its machines to nobody, and all
+  other teams go on. `list` shows it as `damaged`, and `doctor` names it. `set` it
+  again as a whole, or `remove` it. Known limit: both may refuse when the damage
+  is in the team's stored name or revision number. It still shows nothing then.
+
+The Hub needs no new schema for this. To go back to a release without teams,
+first change `team-scoped` to `none` in `groupGrants`: the earlier release
+refuses to start with it. It ignores the stored teams, and they are there again
+after the next update.
 
 ### Follow the work
 
@@ -3376,9 +3429,9 @@ gives the command that publishes it. `url` opens the item on GitHub, and once an
 attempt has opened a pull request, the issue and the pull request link to each
 other with `linkSource` `dispatcher`. The host of an attempt, when its lease
 ends, how far its result has come, the pull request it opened and how it ended
-show only to a viewer whose scope has
-`"fleetScope": "all"` and the capability `health.read` or `fleet.read`, and only
-while the host is enrolled.
+show only to a viewer whose scope shows that host, with `"fleetScope": "all"` or
+through a [team](#teams), and has the capability `health.read` or `fleet.read`,
+and only while the host is enrolled.
 A fact the source never stated is left out of the row. A history that was not
 delivered in full says so: in `approvalHistory.coverage` for a pull request
 whose approval is known, and in the `reason` of `work.show` otherwise. The
