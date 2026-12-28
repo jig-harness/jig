@@ -233,8 +233,8 @@ consented; `write:jira-work` covers assigning, transitions, comments, new
 issues and links. It also allows deleting issues, which no classic scope
 separates; the finer scopes do, and Atlassian says to use those only where the
 classic ones do not fit. So the account's project role must not allow deleting
-or administering, and an account that may is refused. `offline_access` is what makes Atlassian give a refresh
-token. No `manage:` scope is asked for. A scope added later needs a new
+or administering, and a write app whose account may is refused.
+`offline_access` is what makes Atlassian give a refresh token. No `manage:` scope is asked for. A scope added later needs a new
 consent, so nothing widens by itself. Jira's create metadata was read in full
 with a 3LO token that also had `read:issue-meta:jira`; no issue was created with
 one yet, so the live proof of step 7 files one with the scopes above alone.
@@ -395,9 +395,10 @@ days (3LO page). A
 therefore ends it each time; exempt the account or plan the consent. Then:
 
 - Health shows [a general card](#what-the-page-shows), and Web Push tells the
-  operator once, not at every attempt. `doctor` says since when, for which site
-  and account, and the one command that asks for consent again. An outage raises
-  no such card: Health then shows Jira's reads as failing.
+  operator once, not at every attempt. `status.json` says since when, for which
+  site and account, and why; `doctor` will say it from step 8 on, with the one
+  command that asks for consent again. An outage raises no such card: Health
+  then shows Jira's reads as failing.
 - The Hub offers nothing new from that site, and keeps what it shows marked as
   old. Without the write app's consent the dispatcher claims nothing new.
 - Work under way goes on and its pull request is published on GitHub. Its
@@ -406,8 +407,8 @@ therefore ends it each time; exempt the account or plan the consent. Then:
 - After consent by the same account, reading goes on from the stored cursor
   and the sweep runs once.
 
-While all is well `doctor` names the account, the day of consent and the last
-renewal.
+While all is well `status.json`, and `doctor` from step 8 on, names the account,
+the day of consent and the last renewal.
 
 #### Second: a service account
 
@@ -538,18 +539,23 @@ only once and its answer must be kept in one go. A renewal that meets it waits
 75 seconds and leaves the rest to the next runs. It asks about the account only;
 step 8 adds the second question to it.
 
-**A 3LO app's account** passes the check of the projects too, and a write app's
-the check of every right in the table. An app that reads is asked for
-`ADMINISTER` alone, as built in step 5: its token has no scope that writes,
-deletes or administers, and on Jira's Free plan every account administers every
-project, so no read app could sign in there. A service account that reads gets
-the whole check, because it needs a plan that can restrict rights anyway, and
-its rights are set up for the Hub from the start.
+**A 3LO app's account** passes the check of the projects too. How far its rights
+are checked is decided by what its app may do:
 
-*Open, for the maintainer:* this design first said that the check of the rights
-holds for every 3LO app's account. What step 5 built is weaker for the app that
-reads. If that is not wanted, that app is asked for all the rights too, and
-Jig's own site needs a trial or a paid plan for it as well.
+- **The app that writes is checked in full:** its account may have none of the
+  rights in the row of `mypermissions`, at the consent and at every renewal.
+- **The app that only reads is asked for `ADMINISTER` alone,** not for the
+  project rights. Its token has only `read:` scopes, so it can neither delete nor
+  administer in a project, whatever the account may do. On Jira's Free plan
+  every account administers every project, so the full check would refuse every
+  read app there, and would take nothing away from what its token may do.
+
+A service account gets the full check for both kinds of credential. It needs a
+plan that can restrict rights anyway, and its rights are set up for the Hub from
+the start. `permissions/check`, introspection and the account's type are asked
+for a service account only. The first of these looks for rights that are missing,
+not for too many: a 3LO app's account that lacks one can do less, and Jira
+refuses that write.
 
 ##### Where root writes
 
@@ -769,10 +775,11 @@ not hide the next:
 the three hold for the sign-ins of its machine, and nothing else. A
 dispatcher on another machine reports its own as for a 3LO app.
 
-The details are for root on the machine: `doctor <configuration>`, given the
-configuration of a sign-in, reads `status.json`, sends nothing and prints the
-account, its kind, the last renewal, the credential's end or "no end known", and
-one of the texts below. The status file gets `signIn`, `credentialEndsAt` and,
+The details are for root on the machine. Step 5 leaves them in `status.json` and
+the journal; `doctor` knows only the company sign-in so far. With step 8
+`doctor <configuration>`, given the configuration of a sign-in, reads
+`status.json`, sends nothing and prints the account, its kind, the last renewal,
+the credential's end or "no end known", and one of the texts below. The status file gets `signIn`, `credentialEndsAt` and,
 for a wait, what it waits for.
 
 | When | `doctor` says | Card |
@@ -969,7 +976,7 @@ assumptions and carry no Jira risk.
 ### The slices of step 8
 
 Each is a pull request of at most 500 lines of product code, and each leaves a
-working Hub. Slices 1 to 3 also change a 3LO app's sign-in.
+working Hub. Slices 1, 2, 3, 6 and 7 also change a 3LO app's sign-in.
 
 | Slice | Builds | Needs |
 | --- | --- | --- |
