@@ -1,0 +1,132 @@
+# Reviewing a change before publication: a study design
+
+**What problem this solves.** A worker's change becomes a pull request before
+an independent reviewer reads it. When the review has findings, the change goes
+back through the whole line: wait for the checks, claim a repair, run an agent,
+push, and be reviewed again. The same review could run on the host before the
+pull request opens, where a fix and a new review take minutes. That only helps
+if the review after publication continues from the private one. If it starts
+over, the change is reviewed twice and still goes back. This design says what a
+replay already showed, what has to exist before a trial, and which result would
+settle the question.
+
+It extends [managed review](hub-managed-review.md)
+([#3591](https://github.com/jig-harness/jig/issues/3591)). No review policy,
+merge rule or authority changes, and nothing here is built.
+
+## What the replay showed
+
+On 2026-12-28 Jig's own reviewer, in the version then in use, read 32 randomly
+chosen merged [pickups](../GLOSSARY.md) offline, from their first published
+versions. It posted nothing. In 26 of them the first run had findings. For
+those, an agent fixed or rejected the findings and the reviewer read the result
+again, at most twice. A fresh review of the whole change then judged the result,
+and the commit that was really merged.
+
+| Question | Result |
+| --- | --- |
+| Does an earlier run find what the published review found? | One run found 70 to 73% of its 66 findings, two runs together 80% |
+| How long does the private loop take? | A median of 3 minutes and $0.23 at list price. These pull requests had been open for a median of 176 minutes |
+| Is the result as good as what was merged? | A fresh review raised 14 high findings after the loop and 17 on the merged commits, against 26.5 on the first versions, the mean of two runs. The first two are too close to tell apart |
+| Does a fresh review come back clean? | After the loop in 1 of 26, on the merged commits in 3 of 26 |
+| Did the merged commits hide serious defects? | No sign of it. An independent reader checked 12 high findings on them, chosen because no earlier round had settled them. All pointed at something real, wholly or in part. The reader rated two medium and ten low |
+
+Two lessons shape the trial:
+
+- **A clean review cannot be the goal.** A reviewer that starts over always
+  finds something. Today's line settles because a later round reads only what
+  changed and holds small findings back.
+- **The public review has to continue from the private one.** Otherwise 25 of
+  the 26 changes would have gone back for repair anyway.
+
+The replay has limits. Its fixing agents could not run tests. It used one
+repository and one reviewer. It reviewed the whole change after every fix, and
+the reader checked only findings rated high.
+
+## Start a repair sooner, first
+
+A smaller change needs no private review. The Hub starts a repair only when the
+reviewer and every required check have finished, so that
+[one round answers both](../packages/hub/README.md#repair-the-pull-request).
+The review is usually done long before the checks. Starting as soon as it has
+findings would have saved a median of 13 minutes for each of the 31 recent
+pickups that a review sent back, about a tenth of the time they were open.
+
+The cost is a second round when a check fails as well. That happened in at
+least 6 of their 40 repairs. The rule can soften it: start early only while no required
+check has failed, and include any that fails before the host claims the round.
+
+This effect is too small to show in a trial on open time, and the replay gives
+its size. Decide it as an ordinary change, and compare the time from review to
+next version and the rounds per pull request before and after. Decide it before
+the trial below, since it changes what the trial compares with.
+
+## What has to exist before a trial
+
+1. **A review that can be continued.** The reviewer keeps its memory in its
+   own comment on the pull request, so it has none before one exists. It needs
+   to accept its own earlier record, bound to the commit, base, policy version
+   and reviewer version. It then posts that record as the first round and reads
+   only what changed since.
+2. **A reviewer the worker cannot reach.** The host runs the pinned reviewer
+   outside the worker's isolation, on a read-only copy, with the policy of the
+   protected base and no forge token. The worker sees the findings as untrusted
+   text. It never sees the reviewer's credentials or writes its record.
+3. **A place in the attempt.** The host already asks the agent for one
+   correction when its own checks fail. The private review uses that step, after
+   the checks pass and before the result is handed over. It covers first
+   versions and repairs, and needs no new kind of order.
+4. **A limit.** At most two corrections and ten minutes. When the review fails
+   or takes longer, the change is published as it is today.
+
+The record lists every private finding with its outcome, also the rejected ones
+and the reason. It counts as review evidence only once the reviewer itself has
+posted it for that exact commit.
+
+**Test this offline first.** Repeat the replay with a review that continues.
+Go on to a trial only if the review after publication sends back at most a
+third of the changes. Today it is about 7 in 10.
+
+## Protocol fixed before scoring
+
+- **Decision owner.** The maintainer who sets the review policy. The study
+  informs the choice and changes no policy.
+- **Question.** Does a private review that the public one continues bring a
+  pickup to merge-ready sooner, without letting more defects through?
+- **Arms.** `today`: the line as it is when the trial starts. `private`: the
+  same line with the private review in every attempt that hands over a change.
+- **Assignment.** A coin per pickup, drawn from its issue before launch. Every
+  later attempt and repair of that pickup keeps its arm. Count each pickup in
+  the arm it was given, whatever happened to it, also when it never published.
+- **Primary outcome.** Time from the launch of the worker to the first moment
+  the pull request is merge-ready. Time from opening would hide the minutes
+  that the private review adds before it.
+- **Quality guard.** The same pinned reviewer reads every merged commit afresh.
+  An independent reader who does not know the arm checks each high finding and
+  rates it. Compare the raw count per pull request, and report every defect the
+  reader confirms as high.
+- **Also reported.** Published versions, cost, findings rejected, private
+  reviews that failed or ran out of time, and what a person had to answer.
+- **Sample.** 100 pickups per arm. In the 45 most recent ones, the logarithm of
+  open time had a standard deviation of 1.13, so this shows a cut of 30% four
+  times in five. It also shows a rise of 0.3 high findings per merged pull
+  request, from 0.65. Work the size out again from launch times before
+  starting. At the present pace this takes about three weeks.
+- **Adopt** only when the 95% interval of the ratio of times lies below 1, its
+  estimate is at most 0.8, the interval for the added high findings stays below
+  0.3, and the extra cost is at most $1 per pickup.
+- **Leave today's line** when the trial finishes and any of these fails.
+- **Withhold** when fewer than 80 pickups per arm finish, or when the reviewer,
+  its policy or the repair rule changed during the trial.
+- **Stop at once** when the worker could read the reviewer's credentials or
+  change its record, or when a defect confirmed as high was in a private record
+  and missing from the public one.
+
+## What would change this design
+
+- The replay with a continued review misses its mark. Then keep the earlier
+  repair and drop the private review.
+- Most of the remaining time turns out to be waiting for a free host. Then more
+  capacity helps, and a private review makes it worse, since it keeps a host
+  busy for longer.
+- Another reviewer re-finds much less than 70%. The result here holds for one.
