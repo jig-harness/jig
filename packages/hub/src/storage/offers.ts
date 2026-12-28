@@ -307,7 +307,7 @@ export function announce(
   if (offeredAtMs !== undefined) {
     const body = canonicalJson({
       version: 1,
-      ...(pastUnread?.length ? { pastUnread } : {}),
+      ...(pastUnread?.length ? { pastUnread, offerId: event.offerId } : {}),
     });
     tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
       VALUES ('work','issue-offer-clock',${event.workId},1,${event.offerId},${offeredAtMs},${body})

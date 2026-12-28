@@ -2,6 +2,11 @@
 // request closes, and which issues wait for it, on each engine that stores a
 // Hub.
 import { expect, test } from "bun:test";
+import { drainSourceInvalidations } from "../../packages/hub/src/intake/drain.ts";
+import {
+  issueWork,
+  pickupTerms,
+} from "../../packages/hub/src/program/issue-offers.ts";
 import {
   type RecoveredHubStorage,
   repoPartition,
@@ -9,6 +14,7 @@ import {
 } from "../../packages/hub/src/storage/index.ts";
 import type { ClosingPull } from "../../packages/hub/src/storage/source-model.ts";
 import { submit } from "./hub-connector-fixture.ts";
+import { grant, host, ownerEnrollment } from "./hub-storage-fixture.ts";
 import { open, recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 
 const FORGE = "github.com";
@@ -476,4 +482,117 @@ test("a link that a later read no longer showed is left to the issue's own newer
   expect(why(hub, 2)).toEqual(["closes it"]);
   await readIssue(hub, 2, ++nowMs, []);
   expect(why(hub, 2)).toEqual([]);
+});
+
+/** A person's offer of issue 2 past the unread pull request, and the Hub that
+ * reopens on what the test left. */
+async function dispatched(f: ReturnType<typeof recoveryFixture>) {
+  let nowMs = 1_000;
+  const repositories = [{ repositoryId: REPOSITORY, repoId: "sample/widgets" }];
+  const configured = { ...f, config: { ...f.config, repositories } };
+  const expiresAtMs = 9_000_000;
+  ownerEnrollment(f.db, { ...grant, expiresAtMs }, "sample/widgets");
+  const reopen = async () => {
+    const fence = await f.anchor.readCoordinator("sample");
+    if (!fence.ok) throw new Error(fence.code);
+    return open(configured, { now: () => nowMs, expectedFence: fence.value });
+  };
+  const work = issueWork(FORGE, REPOSITORY, "2");
+  const wire = {
+    hostId: host.hostId,
+    boot: host.boot,
+    grantRevision: grant.revision,
+  };
+  const offer = async (hub: RecoveredHubStorage, offerId: string) => {
+    const { watermark } = hub.captureSourceTarget(issue(2));
+    const [enrolled] = hub.enrollments();
+    if (!enrolled) throw new Error("no host");
+    const terms = pickupTerms(work, enrolled, {
+      offerId,
+      watermark,
+      repo: "sample/widgets",
+      number: "2",
+      baseBranch: "main",
+      baseSha: "b".repeat(40),
+    });
+    expect(
+      await hub.offerWork({ ...terms, lifetimeMs: 600_000, byPerson: true }),
+    ).toEqual(accepted);
+  };
+  const claim = (hub: RecoveredHubStorage, offerId: string) => {
+    const stored = f.db
+      .query<{ evaluation: number }, [string]>(
+        "SELECT evaluation FROM offer WHERE offer_id=?",
+      )
+      .get(offerId);
+    return hub.claimWork({
+      ...wire,
+      id: `claim-${offerId}`,
+      authorityGeneration: 1,
+      offerId,
+      workId: workId(2),
+      expectedEvidenceRevision: hub.captureSourceTarget(issue(2)).watermark,
+      evaluationGeneration: Number(stored?.evaluation),
+      leaseId: "lease",
+      expiresAtMs: nowMs + 60_000,
+      nowMs,
+    });
+  };
+  {
+    using hub = await open(configured, { now: () => nowMs });
+    for (const partition of [PULL.partition, issue(2).partition])
+      expect(await hub.addPartition(partition)).toEqual(accepted);
+    expect(
+      await hub.recordDirectoryGrant({
+        ...grant,
+        subject: host.hostId,
+        expiresAtMs,
+      }),
+    ).toEqual(accepted);
+    expect(
+      await hub.applyDirectoryGrant({
+        subject: host.hostId,
+        revision: grant.revision,
+        destination: "work",
+      }),
+    ).toEqual(accepted);
+    await readIssue(hub, 2, nowMs, null);
+    await drainSourceInvalidations(hub, issue(2).partition, {
+      nowMs: () => nowMs,
+    });
+    await heard(hub, nowMs);
+    expect(why(hub, 2)).toEqual(["older-list"]);
+    await offer(hub, "person");
+  }
+  return { reopen, offer, claim, wait: (ms: number) => (nowMs += ms) };
+}
+
+test("a person's offer past an unread pull request is still claimed after a restart", async () => {
+  using f = recoveryFixture();
+  const { reopen, claim } = await dispatched(f);
+  using hub = await reopen();
+  expect(await claim(hub, "person")).toEqual(accepted);
+});
+
+test("an offer that an older Hub made by itself does not go past what a person went past before", async () => {
+  using f = recoveryFixture();
+  const { reopen, offer, claim, wait } = await dispatched(f);
+  const clock = "family='issue-offer-clock'";
+  const row = f.db
+    .query<{ body: string }, []>(`SELECT body FROM event_record WHERE ${clock}`)
+    .get();
+  // The person's offer ran out. An older Hub offers the issue, whatever the
+  // unread list says, and renews only the row's offer ID and time.
+  wait(700_000);
+  {
+    using hub = await reopen();
+    await offer(hub, "older-hub");
+  }
+  f.db.run(`UPDATE event_record SET body=? WHERE ${clock}`, [row?.body ?? ""]);
+  using hub = await reopen();
+  expect(why(hub, 2)).toEqual(["older-list"]);
+  expect(await claim(hub, "older-hub")).toEqual({
+    ok: false,
+    code: "stale-evidence",
+  });
 });

@@ -545,19 +545,17 @@ export function offeredScopeRefusal(
 
 /** Whether this is the work's newest offer, and the person who made it was told
  * that this pull request may close the issue. */
-function wentPast(
-  tx: Queries,
-  workId: string,
-  offerId: string | undefined,
-  pull: LinkedPull,
-): boolean {
+function wentPast(tx: Queries, workId: string, pull: LinkedPull, offerId = "") {
   const row = first<{ body: string }>(
     tx,
     sql`SELECT body FROM event_record WHERE p='work' AND family='issue-offer-clock'
-      AND entity=${workId} AND binding=${offerId ?? ""}`,
+      AND entity=${workId} AND binding=${offerId}`,
   );
-  const kept = row && (parseStoredJson(row.body) as { pastUnread?: string[] });
-  return kept?.pastUnread?.includes(pullName(pull)) ?? false;
+  type Kept = { offerId?: string; pastUnread?: string[] };
+  const kept = row && (parseStoredJson(row.body) as Kept);
+  // An older Hub renews the row for its own offer and leaves the names.
+  if (kept?.offerId !== offerId) return false;
+  return kept.pastUnread?.includes(pullName(pull)) ?? false;
 }
 
 /** Whether an offer still says what its source does. One of a round is decided
@@ -606,7 +604,7 @@ export function offerStands(
   return (
     !takeoverInTheWay(tx, workId, nowMs, automatic === true) &&
     !linkedPullOpen(tx, workId, (pull) =>
-      wentPast(tx, workId, dispatchId, pull),
+      wentPast(tx, workId, pull, dispatchId),
     ) &&
     !pickupTypeMoved(tx, inputs, automatic) &&
     inputs.every((position) =>
