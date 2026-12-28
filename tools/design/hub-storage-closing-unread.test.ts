@@ -312,6 +312,42 @@ for (const wasRead of [false, true])
       expect(why(hub, 2)).toEqual(["older-list"]);
     });
 
+test("a listing that comes again after a stop is kept, and says nothing new", async () => {
+  using f = recoveryFixture();
+  using hub = await opened(f, () => 1_000);
+  await readIssue(hub, 2, 210, []);
+  expect(await listed(hub, 220)).toEqual({ ok: true, changed: true });
+  // The sweep stopped before it read the pull request, and lists it again.
+  for (const nowMs of [230, 240])
+    expect(await listed(hub, nowMs)).toEqual({ ok: true, changed: false });
+  expect(why(hub, 2)).toEqual(["older-list"]);
+  // The wait counts from the first listing, so it is no longer than before.
+  await readIssue(hub, 2, 225, []);
+  expect(why(hub, 2)).toEqual([]);
+});
+
+for (const [doubt, own] of [
+  ["named", [[REPOSITORY, 7]]],
+  ["cut-list", null],
+] as const)
+  test(`an issue in doubt (${doubt}) is read again after a wait that doubles up to an hour`, async () => {
+    using f = recoveryFixture();
+    using hub = await opened(f, () => 1_000);
+    await heard(hub, 0);
+    let nowMs = 0;
+    for (const minutes of [1, 1, 2, 4, 8, 16, 32, 60, 60]) {
+      nowMs += minutes * 60_000;
+      expect(hub.closersDue(workId(2), nowMs - 1)).toBe(false);
+      expect(hub.closersDue(workId(2), nowMs)).toBe(true);
+      await readIssue(hub, 2, nowMs, own);
+      expect(why(hub, 2)).toEqual([doubt]);
+    }
+    // Time alone frees nothing; the issue's newer list does.
+    await readIssue(hub, 2, nowMs + 1, []);
+    expect(why(hub, 2)).toEqual([]);
+    expect(hub.closersDue(workId(2), Number.MAX_SAFE_INTEGER)).toBe(false);
+  });
+
 test("a cut list of a pull request in an unknown state keeps issues waiting", async () => {
   using f = recoveryFixture();
   using hub = await opened(f, () => 1_000);

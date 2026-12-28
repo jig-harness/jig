@@ -96,17 +96,22 @@ export function closingKnown(tx: Queries, { partition, target }: SourceTarget) {
 }
 
 /** A read of the pull failed. What an earlier whole read said still stands
- * while nothing was heard of the pull since. */
-export function closingUnread(tx: Queries, pull: SourceTarget, atMs: number) {
+ * while nothing was heard of the pull since. Answers whether a row was
+ * written. */
+export function closingUnread(
+  tx: Queries,
+  pull: SourceTarget,
+  atMs: number,
+): boolean {
   if (
     !isPull(pull) ||
     readRow(tx, pull.partition, pull.target)?.columns.source_state === "merged"
   )
-    return;
+    return false;
   const prior = stored(tx, pull);
   const confirmed = prior ? prior.watermark : confirmedWatermark(tx, pull);
   const isKnown = prior !== undefined || confirmed > 0;
-  if (isKnown && !heardAfter(tx, pull, confirmed)) return;
+  if (isKnown && !heardAfter(tx, pull, confirmed)) return false;
   keep(tx, pull, {
     isDormant: false,
     sinceAtMs: atMs,
@@ -114,6 +119,7 @@ export function closingUnread(tx: Queries, pull: SourceTarget, atMs: number) {
     waitMs: 0,
     holdUntilAtMs: null,
   });
+  return true;
 }
 
 /** News of a pull that no read ever confirmed, or whose list is not known
@@ -125,17 +131,18 @@ export function closingNeverRead(
   tx: Queries,
   pull: SourceTarget,
   atMs: number,
-) {
-  if (!isPull(pull)) return;
-  if (confirmedWatermark(tx, pull) === 0 || stored(tx, pull))
-    closingUnread(tx, pull, atMs);
+): boolean {
+  if (!isPull(pull)) return false;
+  const isDoubtful =
+    confirmedWatermark(tx, pull) === 0 || stored(tx, pull) !== undefined;
+  return isDoubtful && closingUnread(tx, pull, atMs);
 }
 
 /** A listing of the open pulls named this one. That is news of a pull that the
  * Hub does not hold as open, which its own read may fail to settle or never
  * reach. A merged one never opens again. One without a row was never confirmed,
  * so its doubt needs no change, of which every viewer would hear. Answers
- * whether it is news. */
+ * whether anything was written: a sweep that was cut short lists it again. */
 export function closingListedOpen(
   tx: Queries,
   pull: SourceTarget,
@@ -152,8 +159,8 @@ export function closingListedOpen(
       target,
       canonicalJson({ version: 1, kind: "listing", entity: target }),
     );
-  closingNeverRead(tx, pull, atMs);
-  return true;
+  const isKept = closingNeverRead(tx, pull, atMs);
+  return row !== undefined || isKept;
 }
 
 /** A read showed only a part of the list. It is due again after a wait that
@@ -264,6 +271,17 @@ export interface DoubtedPull extends UnreadPull {
   readonly repositoryId: string;
   readonly number: number;
   readonly doubt: ClosingDoubt;
+  /** When a newer read of the issue may end the doubt. */
+  readonly issueDueAtMs: number;
+}
+
+/** When to read the issue for the sake of a doubt: a minute after the news, in
+ * which the pull may answer for itself, and then each time the doubt is twice
+ * as old, or after an hour. The pull's own repository may stay unreadable, and
+ * the issue's list no longer names a pull that was closed. */
+function issueDueAt(sinceAtMs: number, readAtMs = 0) {
+  const waitMs = Math.max(FIRST_WAIT_MS, readAtMs - sinceAtMs);
+  return Math.max(sinceAtMs, readAtMs) + Math.min(LONGEST_WAIT_MS, waitMs);
 }
 
 /** The unread pulls of the issue's forge that may close it. A list read in the
@@ -289,6 +307,9 @@ export function doubtedPulls(
     ) as [string, string];
     const [, number] = parseStoredJson(pull.target) as [string, number];
     const doubt = doubtOf(pull.sinceAtMs, `${repositoryId}:${number}`);
-    return doubt ? [{ ...pull, repositoryId, number, doubt }] : [];
+    const issueDueAtMs = issueDueAt(pull.sinceAtMs, own?.atMs);
+    return doubt
+      ? [{ ...pull, repositoryId, number, doubt, issueDueAtMs }]
+      : [];
   });
 }

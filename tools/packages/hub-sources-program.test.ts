@@ -995,3 +995,55 @@ test.skipIf(!postgres)(
   },
   60_000,
 );
+
+test.skipIf(!postgres)(
+  "a Hub killed in its first sweep reads every open pull request after its restart",
+  async () => {
+    await withProgram(async ({ cwd, config, clock, run, serve }) => {
+      await using apis = await openSources(config.instanceId);
+      const { answers, state } = apis;
+      const answer = answers.JigPull;
+      assert(answer);
+      answers.JigPull = (source, variables) =>
+        answer(
+          { ...source, pull: { ...source.pull, number: variables.number } },
+          variables,
+        );
+      apis.openPulls([7, 8, 9, 10]);
+      const held = Promise.withResolvers<void>();
+      const killed = Promise.withResolvers<void>();
+      state.app = async (request) => {
+        if (request.method !== "POST") return undefined;
+        const body = await request.clone().text();
+        if (!/"query":"query JigPull\b/.test(body)) return undefined;
+        held.resolve();
+        await killed.promise;
+        return new Response("unavailable", { status: 503 });
+      };
+      const sources = sourcesConfig(cwd, apis.registry);
+      await using anchor = await provisionAnchor(postgres ?? "");
+      writeFileSync(config.recoveryUrlFile, anchor.writer);
+      writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
+      run("provision", { sources });
+      clock.set(-SKEW_MS);
+      const start = { ...apis.start, overrides: { sources } };
+      const known = () =>
+        readHub(config.databasePath, (db) =>
+          db
+            .query<{ item: string }, [string]>(
+              "SELECT item FROM source_item WHERE p=?",
+            )
+            .all(REPO_PARTITION),
+        );
+      // The listing is kept, and no pull request on it was read yet.
+      await serve(() => held.promise, { ...start, crash: true });
+      expect(known()).toEqual([]);
+      delete state.app;
+      killed.resolve();
+      await serve(async () => {
+        await until("every open pull request", () => known().length === 4);
+      }, start);
+    });
+  },
+  90_000,
+);

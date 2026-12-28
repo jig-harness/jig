@@ -411,3 +411,61 @@ test("a sweep that ends early keeps the issues of each reopened pull request wai
     expect.objectContaining({ number: 8 }),
   );
 });
+
+test("a sweep that stopped before its first read completes after a restart", async () => {
+  await using on = await openTakeover();
+  const { reads } = on;
+  const numbers = [NUMBER, 8, 9, 10];
+  for (const operation of ["JigOpenPulls", "JigPulls"])
+    reads.answer(operation, () => pullsAnswer(numbers));
+  reads.answer("JigPull", () => refused("quota-wait"));
+  const sweep = () =>
+    reads.scanner.scan({
+      partition: PULL.partition,
+      scope: { kind: "pulls" },
+      readOpen: true,
+    });
+  expect(await sweep()).toMatchObject({ reason: "quota-wait" });
+  await on.hub.restart();
+  on.scratch.advance(300_000);
+  reads.answer("JigPull", ({ variables: { number } }) =>
+    pullAnswer({ number }),
+  );
+  expect(await sweep()).toMatchObject({ kind: "completed" });
+  for (const number of numbers)
+    expect(
+      on.store().sourceItem(PULL.partition, `["pull",${number}]`),
+    ).toMatchObject({ state: "open" });
+});
+
+for (const [how, own] of Object.entries({
+  names: closedBy(),
+  "cannot list": UNREADABLE,
+}))
+  test(`an issue that ${how} a pull request of an unreadable repository starts after it is closed`, async () => {
+    await using on = await openPickups();
+    expect((await on.hub.hub.addPartition(PULL.partition)).ok).toBe(true);
+    await heard(on, "opened");
+    on.reads.answer("JigPull", () => refused("access-missing"));
+    await on.reads.refresher.refresh(PULL);
+    on.scratch.advance(1);
+    await on.change(12, own);
+    const issueReads = () =>
+      asked(on).filter((operation) => operation === "JigIssue").length;
+    const before = issueReads();
+    const passes = async (minutes: number) => {
+      for (let minute = 0; minute < minutes; minute++) {
+        on.scratch.advance(60_000);
+        await on.offered();
+        await on.evaluate();
+      }
+    };
+    await passes(10);
+    expect(await on.offered()).toEqual([]);
+    // One read in each of the minutes 1, 3 and 7: every wait is twice as long.
+    expect(issueReads() - before).toBe(3);
+    on.set(12, closedBy("CLOSED"));
+    await passes(10);
+    expect(await on.offered()).toEqual([workId(12)]);
+    expect(issueReads() - before).toBe(4);
+  });

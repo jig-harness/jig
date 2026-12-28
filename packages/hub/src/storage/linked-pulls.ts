@@ -17,9 +17,9 @@ export interface LinkedPull {
    * state may be out of date, and reading it again may free the issue. */
   readonly current: boolean;
   /** Set when the Hub does not know every issue that it closes: why it may
-   * close this one too, and since when. */
+   * close this one too, and when a read of the issue may tell. */
   readonly doubt?: ClosingDoubt;
-  readonly sinceAtMs?: number;
+  readonly issueDueAtMs?: number;
 }
 
 /** The pull requests that keep new work on this issue from starting: each
@@ -68,20 +68,15 @@ export function linkedPullsInTheWay(
   return [...linked, ...doubted.map((pull) => ({ ...pull, current: false }))];
 }
 
-/** For how long a pull request gets to answer for itself, before an issue that
- * it may close is read for its sake. */
-const OWN_ANSWER_MS = 60_000;
-
-/** Whether only a newer read of the issue can still tell, for now, that no pull
- * request closes it. */
+/** Whether it is time to read the issue again, since its newer list may tell
+ * that no pull request closes it. */
 export const closersDue = (
   db: Queries,
   workId: string,
   nowMs: number,
 ): boolean =>
   linkedPullsInTheWay(db, workId).some(
-    ({ doubt, sinceAtMs = nowMs }) =>
-      doubt === "older-list" && sinceAtMs + OWN_ANSWER_MS <= nowMs,
+    ({ issueDueAtMs }) => issueDueAtMs !== undefined && issueDueAtMs <= nowMs,
   );
 
 /** Whether a pull request keeps new work on this issue from starting. */

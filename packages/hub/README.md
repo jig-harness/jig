@@ -4506,8 +4506,10 @@ issue by itself, not in a listing, the answer also names the open pull requests
 that close it, and that list decides: the issue waits while it names the pull request, is older than the failed read, or
 is cut short itself. No other issue waits. The Hub reads a pull request with a
 cut list again after one minute, then after two, four and so on up to an hour,
-and a whole list ends the wait at once. After a minute it also reads an issue
-that it would otherwise start, once, to get a newer list.
+and a whole list ends the wait at once. It reads an issue that it would
+otherwise start again after the same growing times, to get a newer list. So a
+closed pull request frees the issue even if the Hub can no longer read the
+pull request's repository.
 
 Linear links a pull request by its web address, so give `createLinearReader`
 the forge and the stable IDs of its repositories. If it cannot name every pull
