@@ -40,7 +40,7 @@ const SUBPROCESS_TIMEOUT_MS = 10_000;
 const REF_SPLIT = /(\0\d+\0)/;
 const REF_TOKEN = /^\0(\d+)\0$/;
 const UNSUPPORTED_BULLET_MARKER = /^( {0,3}[*+][ \t]+| {1,3}-[ \t]+|-\t+)/gm;
-const INLINE_HTML_COMMENT = /<!--[\s\S]*?-->/g;
+const INLINE_HTML_COMMENT = /^<!--(?:>|->|[\s\S]*-->)$/;
 const BLOCK_NODE_KINDS = new Set([
   "heading",
   "paragraph",
@@ -121,7 +121,8 @@ function visibleText(nodes: readonly MdNode[]): string {
   return nodes
     .map((n) => {
       if (n.kind === "html") return "";
-      if (n.kind === "text") return n.text.replace(INLINE_HTML_COMMENT, "");
+      if (n.kind === "text")
+        return INLINE_HTML_COMMENT.test(n.text) ? "" : n.text;
       return visibleText(n.children);
     })
     .join("");
