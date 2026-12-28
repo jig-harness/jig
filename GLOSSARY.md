@@ -2493,6 +2493,10 @@ make, use the entry's term instead.
   reviewer analyzes the change. The *drive* handles the findings alongside
   feedback from other reviewers.
   See [managed review](design/hub-managed-review.md).
+- <a id="sarif"></a>**SARIF (Static Analysis Results Interchange
+  Format)** — a published JSON format in which analysis tools report what
+  they found and where.
+  See [managed review](design/hub-managed-review.md#what-a-reviewer-hands-over).
 - **Reference reviewer** — the reviewer Jig plans to ship to implement the
   *reviewer-evidence contract*, so a team with no AI reviewer of its own has
   one to drive against. It is ai-review, planned as `jig-harness/ai-review`

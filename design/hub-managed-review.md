@@ -163,6 +163,36 @@ grant changes. Retain redacted evidence under deletion and retention rules.
 Keep minimum replay and unresolved obligation records independent of
 expiring comment bodies. Missing evidence cannot imply resolution.
 
+### What a reviewer hands over
+
+Ask every managed reviewer for the same report format, so a team can
+change reviewers without changing the hub. Use [SARIF](../GLOSSARY.md#sarif)
+2.1.0, a published standard that existing analysis tools already write.
+This profile says where each part of a finding goes:
+
+| Part of the review | Place in the SARIF report |
+| --- | --- |
+| Commit that was read | `versionControlProvenance[].revisionId` |
+| Reviewer and its version | `tool.driver` |
+| Identity of the finding | `partialFingerprints["jigFinding/v1"]` |
+| Category | `ruleId` |
+| Path, line or range | `locations[].physicalLocation` |
+| Severity | `level`: `error` for blocker and high, `warning` for medium, `note` for low. The exact word goes in `properties.jig` |
+| Confidence, dimension, effort, round and model | `properties.jig` |
+| Review that did not finish | `invocations[].executionSuccessful` set to `false` |
+
+Treat the report as a claim. SARIF has no standard place for the base
+commit, the policy version or the coverage the hub asked for. Keep those
+in the hub's own record of the attempt. Refuse a report that names another
+commit or leaves out a fingerprint. Accept an empty list of results as a
+clean review only with complete coverage.
+
+On 2026-12-28 a throwaway converter wrote 1,053 findings that Jig's own
+reviewer had posted in 372 reviews as SARIF. Every report passed the
+published schema and every field came back unchanged. The sample had no
+findings that stand only in a review summary, no unfinished reviews and
+no reports from another reviewer. Test those before fixing the profile.
+
 ### How a correction happens
 
 Today the [drive](../plugin/skills/drive-pr/README.md) reads unresolved
