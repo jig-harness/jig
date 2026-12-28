@@ -364,13 +364,13 @@ function labelFindings(
           },
         ]
       : [];
-  const raw = texts(config, new Set([...ROLES, "issue_tracker.types"]));
-  const whole = new Set([...raw, ...raw.map((s) => s.trim())]);
+  const whole = new Set(texts(config, ROLES).map((s) => s.trim()));
   const ps = knownPrefixes(config, taxonomy);
   const ok = (l: string) =>
     defined(l, taxonomy) &&
     (declared(l, taxonomy) ||
-      ((Boolean(l.slice(l.lastIndexOf(":") + 1).trim()) || whole.has(l)) &&
+      ((Boolean(l.slice(l.lastIndexOf(":") + 1).trim()) ||
+        whole.has(l.trim())) &&
         (taxonomy.flags.has(head(l)) || !ps || ps.has(fold(head(l))))));
   const roleChecks = [...ROLES, ...typeFields(config)].flatMap((field) =>
     finding(

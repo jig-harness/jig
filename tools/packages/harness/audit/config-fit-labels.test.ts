@@ -292,9 +292,19 @@ categories:
         ],
       ],
       [
-        "rule (a): a trailing-colon label written as a whole elsewhere stays accepted",
+        "rule (a): a trailing-colon label written as a whole in a store alias stays accepted, padded or not",
         'issue_tracker:\n  facets:\n    type: { store: label, labels: { bug: "hitl:" } }\n  labels:\n    bug: ["hitl:"]\n    extractable_tails: ["hitl: "]\n',
-        [warn("issue_tracker.labels.extractable_tails", "hitl: ")],
+        [],
+      ],
+      [
+        "check 3 false warning: trailing-colon label written as a type alias stays accepted in types and roles",
+        'issue_tracker:\n  types:\n    bug: ["hitl:"]\n  labels:\n    extractable_tails: ["hitl:"]\n',
+        [],
+      ],
+      [
+        "check 3 false warning: padded trailing-colon role reference meets a type alias",
+        'issue_tracker:\n  types:\n    bug: ["hitl:"]\n  labels:\n    extractable_tails: ["hitl: "]\n',
+        [],
       ],
       [
         "rule (b): unknown prefixes warn across legacy and role fields; known prefixes stay accepted",
