@@ -1,7 +1,7 @@
 // Scope: host rows as seen by one viewer, shared by Health and host.capacity.
 import { createHash } from "node:crypto";
 import { measurementReader } from "./measurement-reader.ts";
-import { fleetAccess } from "../../core/viewer/access.ts";
+import { fleetAccess, holds } from "../../core/viewer/access.ts";
 import type {
   HostCapacityEntry,
   HostCapacityRequest,
@@ -16,7 +16,7 @@ import {
   viewerCursors,
   type CursorOwner,
 } from "./cursor.ts";
-import type { BoundRepository } from "./work-rows.ts";
+import { type BoundRepository, readableWork } from "./work-rows.ts";
 
 const STALE_MS = 120_000;
 const PURPOSE = "host.capacity";
@@ -224,6 +224,12 @@ export function createHostCapacity({
     const repoIds = repositories
       .filter(({ repoId }) => access.repositories.includes(repoId))
       .map(({ repositoryId }) => repositoryId);
+    // The capability that opened this page says nothing about reading work.
+    const readableIds = holds(viewer, "work.read")
+      ? readableWork(repositories, viewer, access.repositories).map(
+          ({ repositoryId }) => repositoryId,
+        )
+      : [];
     const includesWork = ({ work_id }: { work_id: string }) =>
       all || storage.workItem(work_id, repoIds) !== undefined;
 
@@ -267,7 +273,7 @@ export function createHostCapacity({
           ...diskHolds(
             fleetSample,
             attempts,
-            (workId) => storage.workItem(workId, repoIds) !== undefined,
+            (workId) => storage.workItem(workId, readableIds) !== undefined,
           ),
           ...runnerToolHolds(fleetSample),
         ].slice(0, 32),

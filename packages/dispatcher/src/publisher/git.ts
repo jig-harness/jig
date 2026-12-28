@@ -8,6 +8,14 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { isSourceHookExemption } from "@jig/protocol/protected-paths";
 import { DiskRefused, gitDiskRefusal } from "../disk-refusal.ts";
+import {
+  askDisk,
+  cleanCopy,
+  CopyFailed,
+  inCopy,
+  keptObjects,
+  sharedCopy,
+} from "./copy.ts";
 import { person, PublicationProblem, Unanswered } from "./problem.ts";
 import type { PublisherSettings } from "./settings.ts";
 
@@ -53,6 +61,8 @@ export const workflowPaths = (
 interface Ended {
   readonly code: number;
   readonly stdout: string;
+  /** How often the copy had been repaired when the command began. */
+  readonly repairs: number;
 }
 
 export interface CommitInput {
@@ -115,18 +125,28 @@ export function gitRepository(
   repo: string,
   settings: Pick<PublisherSettings, "committer" | "forge">,
   token: () => string,
+  ask: typeof askDisk = askDisk,
 ) {
+  const copy = sharedCopy(directory);
   const url = `${settings.forge.git}/${repo}.git`;
   const protocol = new URL(url).protocol.slice(0, -1);
   const { name, email } = settings.committer;
 
-  async function git(
+  /** Git's own command, past any options before it. */
+  const commandOf = (args: readonly string[]) =>
+    args.find((one) => !one.startsWith("-"));
+
+  const git = (...asked: Parameters<typeof runGit>): Promise<Ended> =>
+    copy.use(() => runGit(...asked));
+
+  async function runGit(
     args: readonly string[],
     extra: Readonly<Record<string, string>> = {},
     timeout = LOCAL_MS,
     input = "",
     signal?: AbortSignal,
   ): Promise<Ended> {
+    const { repairs } = copy;
     const env = {
       PATH: process.env.PATH ?? "/usr/bin:/bin",
       HOME: directory,
@@ -137,6 +157,7 @@ export function gitRepository(
       GIT_ATTR_NOSYSTEM: "1",
       GIT_TERMINAL_PROMPT: "0",
       GIT_ALLOW_PROTOCOL: protocol,
+      ...keptObjects(directory, commandOf(args)),
       ...extra,
     };
     try {
@@ -154,7 +175,7 @@ export function gitRepository(
       // A command that reads nothing may be gone before this is written.
       running.child.stdin?.on("error", () => undefined).end(input);
       const { stdout } = await running;
-      return { code: 0, stdout };
+      return { code: 0, stdout, repairs };
     } catch (error) {
       const { code, stdout, stderr } = error as {
         code?: unknown;
@@ -165,8 +186,8 @@ export function gitRepository(
       // a timeout, says nothing about what happened.
       if (typeof code !== "number")
         throw new Unanswered(`git ${args[0]} did not finish`);
-      // Else a full disk would read as a patch that does not apply. What a push
-      // did, only the remote says.
+      // Where git names the disk, no question is needed. It often does not, so
+      // nothing follows from its silence. What a push did, the remote says.
       const refused =
         args[0] === "push" ? undefined : gitDiskRefusal(stderr ?? "");
       if (refused)
@@ -174,21 +195,72 @@ export function gitRepository(
           refused,
           `This host's disk refused git ${args[0]} a write (${refused})`,
         );
-      return { code, stdout: stdout ?? "" };
+      return { code, stdout: stdout ?? "", repairs };
     }
+  }
+
+  async function requireDisk(what: string | undefined) {
+    const refused = await ask(directory);
+    if (refused)
+      throw new DiskRefused(
+        refused,
+        `This host's disk takes no writes, so git could not ${what} (${refused})`,
+      );
+  }
+
+  /** A command on this copy alone failed. That says nothing about the work:
+   * either the disk is short, or the copy is at fault. */
+  async function failed(
+    args: readonly string[],
+    { code, repairs }: Ended,
+    ends = person(
+      "git-command-failed",
+      `This host's git could not ${commandOf(args)} (exit code ${code})`,
+    ),
+  ): Promise<never> {
+    await requireDisk(commandOf(args));
+    throw new CopyFailed(ends, repairs);
   }
 
   async function done(
     args: readonly string[],
     extra?: Readonly<Record<string, string>>,
   ) {
-    const { code, stdout } = await git(args, extra);
-    if (code !== 0)
-      throw person(
-        "git-command-failed",
-        `This host's git could not ${args[0]} (exit code ${code})`,
-      );
-    return stdout.trim();
+    const ended = await git(args, extra);
+    return ended.code === 0 ? ended.stdout.trim() : await failed(args, ended);
+  }
+
+  const init = ["init", "--quiet", "--bare", directory];
+
+  /** Repair this copy, unless another caller did since `seen` was counted. */
+  const repair = (seen: number, thorough: boolean) =>
+    copy.repair(seen, async () => {
+      await requireDisk("repair its copy");
+      inCopy(copy.repairs, () => cleanCopy(directory, thorough));
+      const ended = await runGit(init);
+      if (ended.code !== 0) await failed(init, ended);
+    });
+
+  /** Whether all that a commit or tree names is in this copy. */
+  const isWhole = async (name: string) =>
+    (await git(["rev-list", "--objects", "--quiet", name])).code === 0;
+
+  /** Whether a commit is in the history of `tip`. */
+  async function isWithin(sha: string, tip: string): Promise<boolean> {
+    const args = ["merge-base", "--is-ancestor", sha, tip];
+    const ended = await git(args);
+    if (ended.code <= 1) return ended.code === 0;
+    const { stdout } = await git(
+      ["cat-file", "--batch-check"],
+      {},
+      LOCAL_MS,
+      `${sha}\n`,
+    );
+    // An unknown commit is in no history that is here from end to end.
+    const isUnknown =
+      stdout.trim() === `${sha} missing` &&
+      (await git(["rev-list", "--count", tip])).code === 0;
+    return isUnknown ? false : await failed(args, ended);
   }
 
   /** The token reaches git in its environment, never in its arguments, and
@@ -208,6 +280,35 @@ export function gitRepository(
       "",
       signal,
     );
+  }
+
+  /** Fetch a branch into a ref of this copy. A failure is the forge's, unless
+   * the disk is short, or what was fetched before turns out to be broken. */
+  async function fetchInto(
+    branch: string,
+    ref: string,
+    unanswered: string,
+    signal?: AbortSignal,
+  ) {
+    const { code, repairs } = await remote(
+      [
+        ...["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", url],
+        `+refs/heads/${branch}:${ref}`,
+      ],
+      signal,
+    );
+    const failures = copy.fetched(code === 0);
+    if (code === 0) return;
+    await requireDisk("fetch");
+    if (failures > 1 && !signal?.aborted) {
+      // A dead lock or a broken ref would stop every fetch there is.
+      await repair(repairs, false);
+      const base = ["rev-parse", "--quiet", "--verify", BASE];
+      const known = await git(base);
+      if (known.code === 0 && !(await isWhole(BASE)))
+        throw new CopyFailed(person("git-command-failed"), copy.repairs);
+    }
+    throw new Unanswered(unanswered);
   }
 
   /** Parse `git --raw -z --no-renames` output into changed files with link
@@ -248,14 +349,18 @@ export function gitRepository(
 
   /** The widths of the conflict markers that Git writes into these files. */
   async function markerWidths(head: string, paths: ReadonlySet<string>) {
-    const { code, stdout } = await git(
-      [`--attr-source=${head}`, "check-attr", "--stdin", "-z", WIDTH],
+    const args = [
+      ...[`--attr-source=${head}`, "check-attr", "--stdin", "-z", WIDTH],
+    ];
+    const ended = await git(
+      args,
       {},
       LOCAL_MS,
       [...paths].map((path) => `${path}\0`).join(""),
     );
-    if (code !== 0) throw person("git-attributes-failed");
-    const widths = stdout
+    if (ended.code !== 0)
+      return await failed(args, ended, person("git-attributes-failed"));
+    const widths = ended.stdout
       .split("\0")
       .filter((_, at) => at % 3 === 2)
       .map(Number)
@@ -268,11 +373,13 @@ export function gitRepository(
     tree: string,
     pattern: string,
   ): Promise<readonly string[]> {
-    const { code, stdout } = await git([
+    const args = [
       ...["grep", "-I", "-z", "--full-name", "-E", "-e", pattern, tree],
-    ]);
-    if (code > 1) throw person("git-conflict-markers-failed");
-    return stdout
+    ];
+    const ended = await git(args);
+    if (ended.code > 1)
+      return await failed(args, ended, person("git-conflict-markers-failed"));
+    return ended.stdout
       .split("\n")
       .filter(Boolean)
       .map((line) => line.slice(tree.length + 1));
@@ -313,13 +420,15 @@ export function gitRepository(
     base: string,
     tree: string,
   ): Promise<ChangedFile[]> {
-    const merged = await git([
+    const args = [
       `--attr-source=${head}`,
       ...["merge-tree", "--write-tree", "--name-only", "--messages", "-z"],
       ...[head, base],
-    ]);
+    ];
+    const merged = await git(args);
     const { tree: own, conflicts } = readMerge(merged.stdout);
-    if (merged.code > 1 || !SHA.test(own)) throw person("git-merge-failed");
+    if (merged.code > 1 || !SHA.test(own))
+      return await failed(args, merged, person("git-merge-failed"));
     await requireResolved([head, base, tree], conflicts);
     const changed = await changes(own, tree);
     const [headChanges, baseChanges] = [
@@ -376,21 +485,15 @@ export function gitRepository(
 
   /** Fetch one branch into `BASE` without checking any ancestor. */
   async function fetchBase(baseBranch: string): Promise<void> {
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    await done(["init", "--quiet", "--bare", directory]);
-    const ref = `refs/heads/${baseBranch}`;
-    if ((await git(["check-ref-format", ref])).code !== 0)
-      throw person("base-branch-invalid");
-    const fetched = await remote([
-      "fetch",
-      "--quiet",
-      "--no-tags",
-      "--no-write-fetch-head",
-      url,
-      `+${ref}:${BASE}`,
-    ]);
-    if (fetched.code !== 0)
-      throw new Unanswered("The base branch could not be fetched");
+    inCopy(copy.repairs, () =>
+      mkdirSync(directory, { recursive: true, mode: 0o700 }),
+    );
+    await done(init);
+    const format = ["check-ref-format", `refs/heads/${baseBranch}`];
+    const named = await git(format);
+    if (named.code === 1) throw person("base-branch-invalid");
+    if (named.code !== 0) await failed(format, named);
+    await fetchInto(baseBranch, BASE, "The base branch could not be fetched");
   }
 
   /** The parents of a commit of this copy, in their order. */
@@ -409,29 +512,43 @@ export function gitRepository(
     | { readonly status: "ok"; readonly text: string }
     | { readonly status: "unreadable" }
   > {
-    const dir = await git(["ls-tree", "-z", at, "--", ".config"]);
-    if (dir.code !== 0) return { status: "unreadable" };
-    if (!dir.stdout) return { status: "absent" };
-    if (!/^040000 tree /.test(dir.stdout)) return { status: "unreadable" };
-    const file = await git([
+    const { stdout } = await git(
+      ["cat-file", "--batch-check"],
+      {},
+      LOCAL_MS,
+      `${at}\n`,
+    );
+    if (stdout.trim() === `${at} missing`) return { status: "unreadable" };
+    const dir = await done(["ls-tree", "-z", at, "--", ".config"]);
+    if (!dir) return { status: "absent" };
+    if (!/^040000 tree /.test(dir)) return { status: "unreadable" };
+    const file = await done([
       "ls-tree",
       "-z",
       `${at}:.config`,
       "--",
       "jig.yaml",
     ]);
-    if (file.code !== 0) return { status: "unreadable" };
-    if (!file.stdout) return { status: "absent" };
-    if (!/^100(644|755) blob /.test(file.stdout))
-      return { status: "unreadable" };
-    const config = await git(["show", `${at}:${CONFIG}`]);
+    if (!file) return { status: "absent" };
+    if (!/^100(644|755) blob /.test(file)) return { status: "unreadable" };
+    const show = ["show", `${at}:${CONFIG}`];
+    const config = await git(show);
     return config.code === 0
       ? { status: "ok", text: config.stdout }
-      : { status: "unreadable" };
+      : await failed(show, config);
   }
 
   return {
     fetchBase,
+
+    /** Repair the copy that failed. False when another caller already did. */
+    repair: ({ repairs }: CopyFailed, thorough: boolean) =>
+      repair(repairs, thorough),
+
+    /** Refuse a commit whose content is not here to be pushed. */
+    async requireCommit(sha: string, baseSha: string) {
+      await done(["rev-list", "--objects", "--quiet", sha, `^${baseSha}`]);
+    },
 
     /** Fetch the branch the attempt started from, and refuse a commit that it
      * does not contain. A round names why it ends when the branch is not at
@@ -447,49 +564,22 @@ export function gitRepository(
           throw new PublicationProblem("failed", moved);
         return;
       }
-      const within = await git(["merge-base", "--is-ancestor", baseSha, BASE]);
-      if (within.code !== 0) throw person("base-missing-commit");
+      if (!(await isWithin(baseSha, BASE))) throw person("base-missing-commit");
     },
 
     /** Fetch a private snapshot so another round cannot change its policy ref. */
     async roundBaseTip(branch: string, ancestor: string) {
       const ref = `refs/jig/round/${randomUUID()}`;
       try {
-        const fetched = await remote([
-          "fetch",
-          "--quiet",
-          "--no-tags",
-          "--no-write-fetch-head",
-          url,
-          `+refs/heads/${branch}:${ref}`,
-        ]);
-        if (fetched.code !== 0)
-          throw new Unanswered("The base branch could not be fetched");
+        const why = "The base branch could not be fetched";
+        await fetchInto(branch, ref, why);
         const tip = await done(["rev-parse", ref]);
-        const contained = await git([
-          "merge-base",
-          "--is-ancestor",
-          ancestor,
-          tip,
-        ]);
-        if (
-          contained.code === 1 ||
-          (contained.code > 1 &&
-            (
-              await git(
-                ["cat-file", "--batch-check"],
-                {},
-                LOCAL_MS,
-                `${ancestor}\n`,
-              )
-            ).stdout.trim() === `${ancestor} missing`)
-        )
+        if (!(await isWithin(ancestor, tip)))
           throw new PublicationProblem("failed", BASE_REWRITTEN);
-        if (contained.code !== 0)
-          throw new Unanswered("Git could not check the base branch history");
         return tip;
       } finally {
-        await done(["update-ref", "-d", ref]);
+        // A private ref that stays behind changes nothing for anybody.
+        await git(["update-ref", "-d", ref]).catch(() => undefined);
       }
     },
 
@@ -520,26 +610,33 @@ export function gitRepository(
     /** Make the patch one commit on the base. Its index is its own, so no
      * working tree is ever written. */
     async commit({ baseSha, patch, title, seconds, merges }: CommitInput) {
-      const scratch = mkdtempSync(join(directory, "commit-"));
+      const scratch = inCopy(copy.repairs, () =>
+        mkdtempSync(join(directory, "commit-")),
+      );
       try {
         const file = join(scratch, "patch");
         writeFileSync(file, patch, { mode: 0o600 });
         const index = { GIT_INDEX_FILE: join(scratch, "index") };
         await done(["read-tree", baseSha], index);
-        const applied = await git(
-          [
-            ...["apply", "--cached", "--whitespace=nowarn"],
-            // A merge may leave the branch's own files as they were.
-            ...(merges ? ["--allow-empty"] : []),
-            file,
-          ],
-          index,
-        );
-        if (applied.code !== 0)
+        const apply = [
+          ...["apply", "--cached", "--whitespace=nowarn"],
+          // A merge may leave the branch's own files as they were.
+          ...(merges ? ["--allow-empty"] : []),
+          file,
+        ];
+        const applied = await git(apply, index);
+        if (applied.code !== 0) {
+          await requireDisk("apply");
+          // The check writes nothing. When it takes the patch, or a file that
+          // the patch changes is not here, the copy failed and not the work.
+          const checked = await git([...apply, "--check"], index);
+          if (checked.code === 0 || !(await isWhole(`${baseSha}^{tree}`)))
+            await failed(apply, applied);
           throw new PublicationProblem(
             "failed",
             "The patch does not apply to the commit the attempt started from",
           );
+        }
         const tree = await done(["write-tree"], index);
         const files = merges
           ? await resolution(baseSha, merges, tree)
@@ -631,7 +728,9 @@ export function gitRepository(
         commit,
         "--",
       ]);
-      return diff.code === 0 ? diff.stdout : undefined;
+      if (diff.code === 0) return diff.stdout;
+      await requireDisk("diff");
+      return undefined;
     },
 
     /** The commit a remote branch is at, or undefined when there is none. */
@@ -652,13 +751,8 @@ export function gitRepository(
 
     /** Whether the branch's commit `tip` has this commit in its history. */
     async contains(branch: string, tip: string, sha: string) {
-      const fetched = await remote([
-        ...["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", url],
-        `+refs/heads/${branch}:${PUSHED}`,
-      ]);
-      if (fetched.code !== 0)
-        throw new Unanswered("The remote branch cannot be read");
-      return (await git(["merge-base", "--is-ancestor", sha, tip])).code === 0;
+      await fetchInto(branch, PUSHED, "The remote branch cannot be read");
+      return await isWithin(sha, tip);
     },
 
     /** Put the branch at the commit. Git and the remote refuse it unless the

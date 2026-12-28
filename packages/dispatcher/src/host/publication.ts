@@ -323,6 +323,8 @@ export function hostEffects(
     },
     waits: ({ workId, attempt }, cause) =>
       log("waiting", { workId, attempt, ...cause }),
+    repairs: ({ workId, attempt }, reason) =>
+      log("repairing-repository-copy", { workId, attempt, reason }),
   });
 
   const linearPort: HostPorts["linear"] = settings.linear

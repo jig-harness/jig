@@ -1,0 +1,465 @@
+// Scope: the publisher's own copy of a repository when git cannot work on it: a
+// full disk is waited out whatever git says of it, a broken copy is repaired,
+// and only a refusal of the work itself ends the work at once.
+import { strict as assert } from "node:assert";
+import { afterAll, describe, expect, test } from "bun:test";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { requireUnshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
+import { DiskRefused } from "../../packages/dispatcher/src/disk-refusal.ts";
+import {
+  askDisk,
+  CopyFailed,
+  sharedCopy,
+  shownBy,
+  withRepairs,
+} from "../../packages/dispatcher/src/publisher/copy.ts";
+import { gitRepository } from "../../packages/dispatcher/src/publisher/git.ts";
+import { person } from "../../packages/dispatcher/src/publisher/problem.ts";
+import { repositoryDirectory } from "../../packages/dispatcher/src/publisher/publications.ts";
+import type { Tried } from "./publisher-copy-inside.ts";
+import {
+  BRANCH,
+  publisherScratch,
+  type PublisherScratch,
+  REPO,
+  TOKEN,
+} from "./publisher-fixture.ts";
+
+const KB = 1_024;
+const FILES = 3_000;
+const trusting = { settings: { approval: false } };
+const published = { state: "published", pullRequest: 41 } as const;
+
+const root = mkdtempSync(join(tmpdir(), "jig-publisher-copy-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+/** Run a program with a file system of its own at `place`, which goes with it. */
+function onSmallDisk(
+  place: string,
+  bytes: number,
+  command: readonly string[],
+  ...more: readonly string[]
+) {
+  const { exitCode, stdout, stderr } = Bun.spawnSync(
+    [
+      ...["bwrap", "--dev-bind", "/", "/"],
+      ...["--size", String(bytes), "--tmpfs", place, ...more, ...command],
+    ],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  return { exitCode, stdout: stdout.toString(), stderr: stderr.toString() };
+}
+
+function hasSmallDisks(): boolean {
+  if (!Bun.which("bwrap")) return false;
+  const place = join(root, "probe");
+  mkdirSync(place);
+  return onSmallDisk(place, 1 << 20, ["true"]).exitCode === 0;
+}
+const canFill = hasSmallDisks();
+const onlyWith = canFill
+  ? "a really full disk"
+  : "a really full disk (NOT RUN: bubblewrap can make no file system here)";
+
+/** A repository whose index alone is larger than the room that is left. */
+function largeRepository() {
+  const remote = join(root, "large");
+  const bare = join(remote, "o/r.git");
+  mkdirSync(bare, { recursive: true });
+  const run = (args: readonly string[], input = "") => {
+    const { exitCode, stdout, stderr } = Bun.spawnSync(["git", ...args], {
+      cwd: bare,
+      stdin: Buffer.from(input),
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: root,
+        GIT_CONFIG_NOSYSTEM: "1",
+      },
+    });
+    assert.equal(exitCode, 0, stderr.toString());
+    return stdout.toString().trim();
+  };
+  run(["init", "--quiet", "--bare", "--initial-branch=main"]);
+  const files = Array.from({ length: FILES }, (_, at) => {
+    const text = `${at}\n`;
+    return `M 100644 inline packages/part-${at % 50}/src/some-file-name-${at}.ts\ndata ${text.length}\n${text}`;
+  });
+  run(
+    ["fast-import", "--quiet"],
+    `commit refs/heads/main\ncommitter Owner <owner@example.test> 1 +0000\ndata 4\nbase\n${files.join("\n")}\n`,
+  );
+  return { remote, baseSha: run(["rev-parse", "main"]) };
+}
+
+function fullDisk(isKnown: boolean, room: readonly number[]): Tried[] {
+  const place = join(root, `disk-${isKnown ? "known" : "new"}`);
+  mkdirSync(place);
+  const { remote, baseSha } = largeRepository();
+  const { exitCode, stdout, stderr } = onSmallDisk(place, 24 << 20, [
+    process.execPath,
+    join(import.meta.dir, "publisher-copy-inside.ts"),
+    ...[place, remote, baseSha, isKnown ? "known" : "new"],
+    ...room.map(String),
+  ]);
+  assert.equal(exitCode, 0, stderr);
+  rmSync(remote, { recursive: true });
+  return JSON.parse(stdout) as Tried[];
+}
+
+describe.skipIf(!canFill)(onlyWith, () => {
+  test.each([
+    ["a new copy", false],
+    ["a copy that is there", true],
+  ])(
+    "no amount of free room gives %s to a person",
+    (_, isKnown) => {
+      const steps = Array.from({ length: 12 }, (_, at) => at * 48 * KB);
+      const room = [0, 8 * KB, 98 * KB, 258 * KB, ...steps];
+      const tried = fullDisk(isKnown, room);
+      expect(tried).toHaveLength(room.length);
+      expect(
+        tried.filter(
+          ({ full, later }) =>
+            !["waits", "done"].includes(full) || later !== "done",
+        ),
+      ).toEqual([]);
+      expect(tried[0]?.full).toBe("waits");
+    },
+    60_000,
+  );
+
+  test("the disk says itself that it is short or read only", () => {
+    const place = join(root, "asked");
+    mkdirSync(place);
+    const ask = [
+      process.execPath,
+      "-e",
+      `import { askDisk } from ${JSON.stringify(join(import.meta.dir, "../../packages/dispatcher/src/publisher/copy.ts"))};
+       console.log(await askDisk(${JSON.stringify(join(place, "not/there"))}));`,
+    ];
+    expect(onSmallDisk(place, 8 << 20, ask).stdout.trim()).toBe("ENOSPC");
+    expect(
+      onSmallDisk(place, 256 << 20, ask, "--remount-ro", place).stdout.trim(),
+    ).toBe("EROFS");
+    expect(onSmallDisk(place, 256 << 20, ask).stdout.trim()).toBe("undefined");
+    // The state may lie on another disk behind a link.
+    const link = join(root, "linked");
+    symlinkSync(place, link);
+    const linked = ask.map((part) => part.replace(`"${place}/`, `"${link}/`));
+    expect(linked).not.toEqual(ask);
+    expect(onSmallDisk(place, 8 << 20, linked).stdout.trim()).toBe("ENOSPC");
+  });
+});
+
+/** Put a `git` before the real one that a test can make fail. It fails for as
+ * long as its answers last. */
+function failingGit(folder: string) {
+  const git = requireUnshimmedGit();
+  const bin = join(folder, "bin");
+  const answers = join(folder, "answers");
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "git"),
+    `#!/bin/sh
+if [ -s '${answers}' ]; then
+  read -r command code words < '${answers}'
+  case " $* " in *" $command "*)
+    case " $* " in *" --check "*) ;; *)
+      sed -i 1d '${answers}'
+      printf '%s\\n' "$words" >&2
+      exit "$code";;
+    esac;;
+  esac
+fi
+exec '${git}' "$@"
+`,
+    { mode: 0o755 },
+  );
+  const path = process.env.PATH ?? "";
+  process.env.PATH = `${bin}${delimiter}${path}`;
+  return {
+    fail: (command: string, words: string, times = 1, code = 128) =>
+      writeFileSync(answers, `${command} ${code} ${words}\n`.repeat(times)),
+    left: () => readFileSync(answers, "utf8").split("\n").filter(Boolean),
+    [Symbol.dispose]() {
+      process.env.PATH = path;
+    },
+  };
+}
+
+const copyOf = (host: PublisherScratch) =>
+  repositoryDirectory(join(host.state, "publisher"), REPO);
+
+/** What git 2.53 really said on a full tmpfs, command by command. */
+const SAID = [
+  ["init", "error: could not set 'core.repositoryformatversion' to '0'"],
+  [
+    "read-tree",
+    "fatal: sha1 file '/copy/index.lock' write error. Out of diskspace",
+  ],
+  [
+    "apply",
+    "fatal: sha1 file '/copy/index.lock' write error. Out of diskspace",
+  ],
+  [
+    "write-tree",
+    "fatal: sha1 file '/copy/index.lock' write error. Out of diskspace",
+  ],
+  [
+    "commit-tree",
+    "fatal: unable to write loose object file: No space left on device",
+  ],
+  [
+    "fetch",
+    "error: cannot update ref 'refs/jig/base': couldn't write '/copy/refs/jig/base.lock'",
+  ],
+] as const;
+
+test.each(SAID)(
+  "a short disk is waited for when git %s says: %s",
+  async (command, words) => {
+    await using host = publisherScratch();
+    using git = failingGit(host.root);
+    let refused: string | undefined = "ENOSPC";
+    const copy = gitRepository(
+      join(host.root, "copy"),
+      REPO,
+      host.settings(),
+      () => TOKEN,
+      async () => refused,
+    );
+    const { baseSha } = host.claim;
+    const work = async () => {
+      await copy.prepare("main", baseSha);
+      return await copy.commit({
+        baseSha,
+        title: "Say two",
+        seconds: 1,
+        patch: Buffer.from(host.patch()),
+      });
+    };
+    git.fail(command, words);
+    await expect(work()).rejects.toThrow(DiskRefused);
+    expect(git.left()).toEqual([]);
+    refused = undefined;
+    expect((await work()).files).toMatchObject([{ path: "README.md" }]);
+  },
+);
+
+describe("the disk is well", () => {
+  test.each(["init", "read-tree", "apply", "write-tree", "commit-tree"])(
+    "room that came back before the question costs git %s one more try",
+    async (command) => {
+      await using host = publisherScratch();
+      using git = failingGit(host.root);
+      const pauses: number[] = [];
+      let last = 0;
+      host.onWait((_, nowMs) => {
+        pauses.push(nowMs - last);
+        last = nowMs;
+      });
+      git.fail(command, "fatal: unable to write new index file");
+      const request = host.request(host.propose(host.patch()));
+      expect(await host.start(trusting).publish(request)).toEqual(published);
+      expect(pauses).toHaveLength(1);
+    },
+  );
+
+  test("a broken copy that git cannot even make anew goes to a person", async () => {
+    await using host = publisherScratch();
+    using git = failingGit(host.root);
+    // The first try and, for each repair, its own `init` and the next try's.
+    git.fail("init", "fatal: cannot copy a template", 9);
+    const request = host.request(host.propose(host.patch()));
+    expect(await host.start(trusting).publish(request)).toMatchObject({
+      state: "person",
+    });
+  });
+
+  test("a copy that never works goes to a person after two repairs", async () => {
+    await using host = publisherScratch();
+    using git = failingGit(host.root);
+    const times: number[] = [];
+    host.onWait((_, nowMs) => times.push(nowMs - 1_800_000_000_000));
+    git.fail("read-tree", "fatal: unable to write new index file", 9);
+    const request = host.request(host.propose(host.patch()));
+    expect(await host.start(trusting).publish(request)).toEqual({
+      state: "person",
+      reason:
+        "This host's git command failed while preparing publication. This host's git could not read-tree (exit code 128)",
+    });
+    expect(git.left()).toHaveLength(6);
+    expect(times).toEqual([5_000, 15_000]);
+    expect(existsSync(join(host.files, "change.patch"))).toBe(true);
+  });
+
+  test("a patch that does not apply ends at once and repairs nothing", async () => {
+    await using host = publisherScratch();
+    const patch = host.patch().replace("-one", "-other");
+    let waits = 0;
+    host.onWait(() => (waits += 1));
+    const publisher = host.start(trusting);
+    expect(await publisher.publish(host.request(host.propose(patch)))).toEqual({
+      state: "failed",
+      reason: "The patch does not apply to the commit the attempt started from",
+    });
+    expect(waits).toBe(0);
+    expect(sharedCopy(copyOf(host)).repairs).toBe(0);
+  });
+
+  /** Where git keeps an object that is a file of its own. */
+  const objectAt = (host: PublisherScratch, name: string) => {
+    const sha = host.remote.show("rev-parse", name);
+    return join(copyOf(host), "objects", sha.slice(0, 2), sha.slice(2));
+  };
+  const emptied = (path: string) => {
+    rmSync(path);
+    writeFileSync(path, "");
+  };
+
+  test.each<[string, (host: PublisherScratch) => void]>([
+    [
+      "a dead lock on a ref",
+      (host) => writeFileSync(join(copyOf(host), "refs/jig/base.lock"), ""),
+    ],
+    [
+      "a dead lock on the configuration",
+      (host) => writeFileSync(join(copyOf(host), "config.lock"), ""),
+    ],
+    [
+      "half a configuration",
+      (host) => writeFileSync(join(copyOf(host), "config"), "[core\n\trepo"),
+    ],
+    ["no HEAD", (host) => rmSync(join(copyOf(host), "HEAD"))],
+    [
+      "an empty ref",
+      (host) => writeFileSync(join(copyOf(host), "refs/jig/base"), ""),
+    ],
+    ["an empty commit", (host) => emptied(objectAt(host, "main"))],
+    ["an empty tree", (host) => emptied(objectAt(host, "main^{tree}"))],
+    [
+      "no file of the patch",
+      (host) => rmSync(objectAt(host, "main:README.md")),
+    ],
+    [
+      "a file in its place",
+      (host) => {
+        rmSync(copyOf(host), { recursive: true });
+        writeFileSync(copyOf(host), "");
+      },
+    ],
+  ])(
+    "a copy with %s is repaired and the result published once",
+    async (_, damage) => {
+      await using host = publisherScratch();
+      const request = host.request(host.propose(host.patch()));
+      const publisher = host.start(trusting);
+      const copy = gitRepository(
+        copyOf(host),
+        REPO,
+        host.settings(),
+        () => TOKEN,
+      );
+      await copy.prepare("main", host.claim.baseSha);
+      damage(host);
+      expect(await publisher.publish(request)).toEqual(published);
+      expect(host.remote.show("show", `${BRANCH}:README.md`)).toBe("two");
+      expect(host.effects.handOvers).toEqual(["git.push", "forge.write"]);
+    },
+  );
+
+  test("a repair keeps the commit of another result that waits for its owner", async () => {
+    await using host = publisherScratch();
+    const { baseSha } = host.claim;
+    const copy = gitRepository(
+      copyOf(host),
+      REPO,
+      host.settings(),
+      () => TOKEN,
+    );
+    await copy.prepare("main", baseSha);
+    const { sha } = await copy.commit({
+      baseSha,
+      title: "Say two",
+      seconds: 1,
+      patch: Buffer.from(host.patch()),
+    });
+    const failed = () =>
+      new CopyFailed(
+        person("git-command-failed"),
+        sharedCopy(copyOf(host)).repairs,
+      );
+    expect(await copy.repair(failed(), false)).toBe(true);
+    for (const _ of [1, 2]) {
+      expect(await copy.repair(failed(), true)).toBe(true);
+      await copy.prepare("main", baseSha);
+    }
+    expect(readdirSync(copyOf(host)).filter((n) => n === "kept")).toHaveLength(
+      1,
+    );
+    await copy.requireCommit(sha, baseSha);
+    const shown = Bun.spawnSync(["sh", "-c", shownBy(copyOf(host), sha)]);
+    expect(shown.stdout.toString()).toContain("+two");
+    expect(await copy.push(BRANCH, null, sha)).toEqual({ kind: "pushed" });
+    expect(host.remote.show("rev-parse", BRANCH)).toBe(sha);
+  });
+
+  test("a repair that another caller made is not made again, and not counted", async () => {
+    const seen: (readonly [number, boolean])[] = [];
+    let tries = 0;
+    const run = async () => {
+      tries += 1;
+      throw new CopyFailed(person("git-command-failed"), tries);
+    };
+    await expect(
+      withRepairs(
+        run,
+        async ({ repairs }, thorough) => {
+          seen.push([repairs, thorough]);
+          return repairs !== 1;
+        },
+        async () => undefined,
+      ),
+    ).rejects.toThrow("git command failed");
+    expect(seen).toEqual([
+      [1, false],
+      [2, false],
+      [3, true],
+    ]);
+  });
+
+  test("a repair waits for the commands that run, and holds up the next ones", async () => {
+    const copy = sharedCopy(join(root, "gate"));
+    const order: string[] = [];
+    const first = Promise.withResolvers<void>();
+    const running = copy.use(async () => {
+      await first.promise;
+      order.push("first");
+    });
+    const repair = copy.repair(0, async () => void order.push("repair"));
+    const second = copy.use(async () => void order.push("second"));
+    const late = copy.repair(0, async () => void order.push("again"));
+    first.resolve();
+    await Promise.all([running, repair, second]);
+    expect(await late).toBe(false);
+    expect(order).toEqual(["first", "repair", "second"]);
+  });
+
+  test("the question leaves nothing on the disk", async () => {
+    const place = join(root, "well");
+    mkdirSync(place);
+    expect(await askDisk(join(place, "copy/of"))).toBeUndefined();
+    expect(readdirSync(place)).toEqual([]);
+  });
+});

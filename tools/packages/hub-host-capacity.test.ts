@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { joined } from "../../packages/hub/src/core/viewer/access.ts";
 import {
   createHostCapacity,
   type FleetOptions,
@@ -568,11 +569,28 @@ test("partial machine metrics are sent only to readers that opt in", () => {
 });
 
 test("a host whose disk is full names the results it holds up, to who may read them", () => {
-  const work = (
-    hostSees: boolean,
-    fleetScope: "all" | "none",
-    by = "disk",
-    workId = "issue:12",
+  type Part = Pick<
+    ViewerAccess,
+    "repositories" | "capabilities" | "fleetScope" | "visibleHostIds"
+  >;
+  const part = (
+    repository: string,
+    capabilities: Part["capabilities"],
+    fleetScope: "all" | "none" = "all",
+  ): Part => ({
+    repositories: [repository],
+    capabilities,
+    fleetScope,
+    visibleHostIds: fleetScope === "none" ? [] : ["a"],
+  });
+  const repositories = [
+    { repoId: "o/secret", repositoryId: "1" },
+    { repoId: "o/open", repositoryId: "2" },
+  ];
+  /** The card of a viewer with these parts. The work is of `o/secret`. */
+  const card = (
+    parts: readonly Part[],
+    { by = "disk", workId = "issue:12", isGroups = true } = {},
   ) => {
     const storage = {
       enrollments: () => [
@@ -607,33 +625,59 @@ test("a host whose disk is full names the results it holds up, to who may read t
         ownerLeaseRepos: [],
       }),
       hostMetrics24h: () => ({ ok: false }),
-      workItem: () => (hostSees ? {} : undefined),
+      workItem: (_: string, among: readonly string[]) =>
+        among.includes("1") ? {} : undefined,
     } as unknown as FleetOptions["storage"];
     const { hosts } = createHostCapacity({
       storage,
-      repositories: [],
+      repositories,
       cursorKey: new Uint8Array(32),
       recoveryEpoch: 0,
       now: () => 0,
     }).summary({
       principalId: "viewer",
       grantRevision: 1,
-      repositories: [],
-      capabilities: ["health.read"],
-      fleetScope,
-      visibleHostIds: ["a"],
+      scopeDigest: "scope",
+      ...joined(parts),
+      ...(isGroups ? { parts } : {}),
     } as unknown as ViewerAccess);
-    return hosts[0]?.circuitBreakerStates;
+    return hosts[0];
   };
-  expect(work(true, "all")).toEqual([
-    { dependency: "disk:issue:12", state: "open", opensUntilAtMs: null },
-  ]);
-  expect(work(false, "all")).toEqual([]);
-  expect(work(true, "none") ?? []).toEqual([]);
-  expect(work(true, "all", "paused")).toEqual([]);
+  const named = (...asked: Parameters<typeof card>) =>
+    card(...asked)?.circuitBreakerStates;
+  const both = part("o/secret", ["work.read", "health.read"]);
+  const it = [
+    {
+      dependency: "disk:issue:12",
+      state: "open" as const,
+      opensUntilAtMs: null,
+    },
+  ];
+  expect(named([both])).toEqual(it);
+  expect(named([both], { isGroups: false })).toEqual(it);
+  // Every other viewer of the machine learns of the disk, and of no result.
+  const others: (readonly [readonly Part[], boolean])[] = [
+    [[part("o/secret", ["health.read"])], true],
+    [[part("o/secret", ["health.read"])], false],
+    [[part("o/secret", ["fleet.read"])], false],
+    [[part("o/open", ["work.read", "health.read"])], true],
+    [
+      [part("o/secret", ["fleet.read"]), part("o/open", ["work.read"], "none")],
+      true,
+    ],
+  ];
+  for (const [parts, isGroups] of others) {
+    const shown = card(parts, { isGroups });
+    expect(shown?.limitedBy).toBe("disk");
+    expect(shown?.circuitBreakerStates).toEqual([]);
+  }
+  expect(
+    named([part("o/secret", ["work.read", "health.read"], "none")]) ?? [],
+  ).toEqual([]);
+  expect(named([both], { by: "paused" })).toEqual([]);
   // The protocol takes at most 128 characters, and two long names stay two.
   const long = (last: string) =>
-    work(true, "all", "disk", `issue:${"a".repeat(121)}${last}`)?.[0]
+    named([both], { workId: `issue:${"a".repeat(121)}${last}` })?.[0]
       ?.dependency ?? "";
   expect(long("1")).toMatch(/^disk:issue:a+:[a-f0-9]{64}$/);
   expect(long("1")).toHaveLength(128);

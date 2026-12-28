@@ -12,3 +12,7 @@ release: patch
   the results that wait. A dispatcher that is restarted before the disk takes
   the result still spends that attempt. The agent's files stay on disk, and the
   log names their directory.
+- A git command that fails on the publisher's own copy of a repository no longer
+  hands finished work to a person at once, or ends it as a patch that does not
+  apply. The dispatcher asks the disk itself whether it takes writes, waits when
+  it does not, and otherwise repairs the copy, at most twice.

@@ -505,6 +505,26 @@ export function repositoryScope(
   );
 }
 
+/** The bound repositories that one of these capabilities is given for. */
+function repositoriesGiven<T extends Pick<BoundRepository, "repoId">>(
+  repositories: readonly T[],
+  access: ViewerAccess,
+  among: readonly string[] | undefined,
+  ...capabilities: readonly ViewerCapability[]
+): readonly T[] {
+  const held = repositoriesWith(access, ...capabilities);
+  return repositories.filter(
+    ({ repoId }) => held.includes(repoId) && (among?.includes(repoId) ?? true),
+  );
+}
+
+/** The bound repositories whose work the viewer reads on the Work page. */
+export const readableWork = <T extends Pick<BoundRepository, "repoId">>(
+  repositories: readonly T[],
+  access: ViewerAccess,
+  among?: readonly string[],
+) => repositoriesGiven(repositories, access, among, "work.read");
+
 /** The rows of the repositories bound to this Hub. */
 export function workRows({ storage, repositories }: WorkRowOptions) {
   const names = new Map(
@@ -529,15 +549,9 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     access: ViewerAccess,
     among: readonly string[] | undefined,
     ...capabilities: readonly ViewerCapability[]
-  ) => {
-    const held = repositoriesWith(access, ...capabilities);
-    return repositories.filter(
-      ({ repoId }) =>
-        held.includes(repoId) && (among?.includes(repoId) ?? true),
-    );
-  };
+  ) => repositoriesGiven(repositories, access, among, ...capabilities);
   const allowed = (access: ViewerAccess, among?: readonly string[]) =>
-    given(access, among, "work.read");
+    readableWork(repositories, access, among);
   const visible = (access: ViewerAccess, among?: readonly string[]) =>
     allowed(access, among).map(({ repositoryId }) => repositoryId);
   const scope = (

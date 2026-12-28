@@ -6,6 +6,8 @@ import type {
   PublishEffect,
   PublisherEffects,
 } from "./effects.ts";
+import { withRepairs } from "./copy.ts";
+import type { gitRepository } from "./git.ts";
 import { comparisonMoved } from "./prepare-round.ts";
 import { rateRefusal } from "../effects/ledger.ts";
 import { signatureRetries } from "../host/hub.ts";
@@ -260,6 +262,38 @@ export function createPauses(
     },
   };
 }
+
+/** Runs what works on this host's copy of a repository, which is repaired and
+ * used again a few times when git cannot work on it. `alone` lends the copy
+ * while no other attempt fetches into it. */
+export const copyRepairs =
+  (
+    options: Pick<PauseOptions, "sleep"> & {
+      readonly repairs?: (claim: PublicationClaim, reason: string) => void;
+    },
+    alone: (
+      repo: string,
+      repair: (
+        git: Pick<ReturnType<typeof gitRepository>, "repair">,
+      ) => Promise<boolean>,
+    ) => Promise<boolean>,
+  ) =>
+  <T>(
+    { claim, signal }: Pick<ResumeRequest, "claim" | "signal">,
+    run: () => Promise<T>,
+    pausesMs?: readonly number[],
+  ): Promise<T> =>
+    withRepairs(
+      run,
+      (failed, thorough) =>
+        alone(claim.repo, (git) => git.repair(failed, thorough)),
+      async ({ message }, ms) => {
+        options.repairs?.(claim, message);
+        await options.sleep(ms, signal);
+        if (signal.aborted) throw new Interrupted();
+      },
+      pausesMs,
+    );
 
 /** Wait until no hold and no unrenewed lease is in the way. Says whether one
  * was. */
