@@ -133,21 +133,25 @@ export function closingNeverRead(
 
 /** A listing of the open pulls named this one. That is news of a pull that the
  * Hub does not hold as open, which its own read may fail to settle or never
- * reach. A merged one never opens again. Answers whether it is news. */
+ * reach. A merged one never opens again. One without a row was never confirmed,
+ * so its doubt needs no change, of which every viewer would hear. Answers
+ * whether it is news. */
 export function closingListedOpen(
   tx: Queries,
   pull: SourceTarget,
   atMs: number,
 ): boolean {
   const { partition, target } = pull;
-  const state = readRow(tx, partition, target)?.columns.source_state;
+  const row = readRow(tx, partition, target);
+  const state = row?.columns.source_state;
   if (state === "open" || state === "merged") return false;
-  addInvalidation(
-    tx,
-    partition,
-    target,
-    canonicalJson({ version: 1, kind: "listing", entity: target }),
-  );
+  if (row)
+    addInvalidation(
+      tx,
+      partition,
+      target,
+      canonicalJson({ version: 1, kind: "listing", entity: target }),
+    );
   closingNeverRead(tx, pull, atMs);
   return true;
 }
