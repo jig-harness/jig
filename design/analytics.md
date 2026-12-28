@@ -530,12 +530,12 @@ PostgreSQL 18, with the same number of rows in memory, needed about 7 ms for the
 four weeks at 50 hosts and 82 to 113 ms at 500. There the database counts, and
 the hub's own thread stays free.
 
-At 500 hosts on SQLite the measurement also showed limits. Sorting 140,000 values for
-a median held the thread for 19 ms, so that step must be done in parts too. And
-a whole year took two seconds. The usual range of a month needs half a year,
-about one second, so the page shows the month first and adds the range when it
-is ready. Nothing on a page reads more than that. Whoever wants the year takes
-the export, which is read in pages.
+At 500 hosts on SQLite the measurement also showed limits. Sorting 140,000
+values for a median held the thread for 19 ms, so that step must be done in
+parts too. And a whole year took two seconds. The usual range of a month needs
+half a year, about one second, so the page shows the month first and adds the
+range when it is ready. Nothing on a page reads more than that. Whoever wants
+the year takes the export, which is read in pages.
 
 **It must never slow the serving loop.** The hub serves hosts and pages from one
 thread, and today's daily totals have held it for seconds. So:
@@ -569,7 +569,7 @@ product code, M under 600, L more.
 | 1 | **The use of each run, kept**, with its pull request, and `jig hub results changes`: runs, rounds by cause, tokens and result of each change. Tokens only for who sees the whole fleet | Which changes took most, and in what? (1, 2) | M | — |
 | 2 | **What was in force at a start**, copied at the claim | — | S | — |
 | 3 | **The end of a wait** for a place or a red base | — | S | — |
-| 4 | **What became of each finding**, as counts in the host's result, kept with the run | — | S | — |
+| 4 | **What became of each finding**, as counts in the host's result, kept with the run | — | M | — |
 | 5 | **The right to costs**, on what Health shows today too, and how each account is billed | — | M | decision 3 |
 | 6 | **The row of a change**: its time in parts, its end, the cases above | Where does work stand still? (3) | M | 1 to 4 |
 | 7 | **The list as a page** on desk and phone, *Worth a look*, *Still open*, *What it took* | 1, 2 on a phone | M | 6 |
