@@ -1863,8 +1863,9 @@ turn, with its lease kept, and its agent starts that much later. A repair round
 goes before other work that waits. An attempt asks GitHub what it needs, such as
 a missing commit, before it waits for its turn, so a slow answer there holds up
 only other fetches of the same clone. A pickup that waits when the dispatcher is
-stopped gets its try back, once across stops and lapsed leases; a follow-up
-spends one of its three. On a host whose disk keeps up, allow more at once with
+stopped gets its try back, once across stops and lapsed leases; for a follow-up,
+the first such end in a row is free, and each later one spends one of its three
+tries. On a host whose disk keeps up, allow more at once with
 `"preparations": 2` in the host's configuration (at most 200).
 
 When a command fails, the agent is not started and the attempt is spent. The
