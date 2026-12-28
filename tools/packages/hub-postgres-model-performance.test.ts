@@ -175,7 +175,7 @@ test.skipIf(isSkipped)(
   SLOW,
 );
 
-function seedComparison(db: Queries) {
+function createSeeder(db: Queries) {
   let inv = 0;
   const order = (workId: string, remaining = 0) =>
     db.run(sql`INSERT INTO work_order(p,work_id,target,evidence_rev,evaluation,remaining,eligibility)
@@ -206,13 +206,24 @@ function seedComparison(db: Queries) {
         ${JSON.stringify({ appliedProof: { forgeRecordId: String(pullNo) } })},
         300)`);
   };
+  const pendingOpenPull = (workId: string, attempt: number, id: string) => {
+    inv += 1;
+    db.run(sql`INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
+      VALUES('work',${`pending-${id}`},${workId},${attempt},${String(inv).padStart(32, "0")},'forge.write',
+        ${JSON.stringify({ action: "pr-open", repo: "example/app" })},
+        'digest',999999,'possibly-sent','{}',300)`);
+  };
   const settle = (pullNo: number, outcome: "merged" | "closed" = "merged") => {
     const entity = JSON.stringify(["pull", pullNo]);
     db.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
       VALUES (${PARTITION},'pull-settlement',${entity},1,${entity},500000,
         ${JSON.stringify({ outcome, mergeSha: "a".repeat(40), version: 1 })})`);
   };
+  return { order, addAttempt, openPull, pendingOpenPull, settle };
+}
 
+function seedComparison(db: Queries) {
+  const { order, addAttempt, openPull, settle } = createSeeder(db);
   // 20 pickups with merged pulls (mix of completed, published, released:completed)
   // + 30 repair passes across them (mix of completed and released:completed)
   const pickupTerminals = [
@@ -264,6 +275,128 @@ function seedComparison(db: Queries) {
   addAttempt("pull:github.com:1001:1", 4, "ci.repair", "failed");
 }
 
+type Seeder = ReturnType<typeof createSeeder>;
+
+function seedSettledMonth(seeder: Seeder) {
+  const { order, addAttempt, openPull, settle } = seeder;
+  const finished = ["completed", "published", "released:completed"] as const;
+  // 22 pickups with merged pulls + 24 finished repairs (11 released:completed, 12 completed, 1 published).
+  for (let n = 1; n <= 22; n += 1) {
+    const issue = `issue:github.com:1001:${n}`;
+    const pull = `pull:github.com:1001:${n}`;
+    order(issue);
+    order(pull);
+    addAttempt(issue, 1, "pickup", finished[n % 3] ?? "completed");
+    openPull(issue, 1, n);
+    settle(n, "merged");
+    addAttempt(
+      pull,
+      1,
+      "ci.repair",
+      n <= 11 ? "released:completed" : "completed",
+    );
+  }
+  addAttempt("pull:github.com:1001:1", 2, "ci.repair", "published");
+  addAttempt("pull:github.com:1001:2", 2, "ci.repair", "completed");
+
+  // 5 pickups with closed pulls + 7 finished repairs (3 released:completed, 4 completed).
+  for (let n = 23; n <= 27; n += 1) {
+    const issue = `issue:github.com:1001:${n}`;
+    const pull = `pull:github.com:1001:${n}`;
+    order(issue);
+    order(pull);
+    addAttempt(issue, 1, "pickup", finished[n % 3] ?? "completed");
+    openPull(issue, 1, n);
+    settle(n, "closed");
+    addAttempt(
+      pull,
+      1,
+      "ci.repair",
+      n <= 25 ? "released:completed" : "completed",
+    );
+    if (n <= 24) addAttempt(pull, 2, "ci.repair", "completed");
+  }
+}
+
+function seedNoPullAndUnsettledMonth(seeder: Seeder) {
+  const { order, addAttempt, openPull, pendingOpenPull } = seeder;
+  // 12 finished/failed pickups without a pull (4 released:completed + 3 completed + 1 published + 4 failed).
+  const noPull: readonly string[] = [
+    "released:completed",
+    "released:completed",
+    "released:completed",
+    "released:completed",
+    "completed",
+    "completed",
+    "completed",
+    "published",
+    "failed",
+    "failed",
+    "failed",
+    "failed",
+  ];
+  noPull.forEach((terminal, idx) => {
+    const issue = `issue:github.com:1001:${28 + idx}`;
+    order(issue);
+    addAttempt(issue, 1, "pickup", terminal);
+  });
+
+  // 3 pickups with open (unsettled) pulls + 3 finished repairs on those open pulls.
+  for (let n = 40; n <= 42; n += 1) {
+    const issue = `issue:github.com:1001:${n}`;
+    const pull = `pull:github.com:1001:${n}`;
+    order(issue);
+    order(pull);
+    addAttempt(issue, 1, "pickup", "completed");
+    openPull(issue, 1, n);
+    addAttempt(
+      pull,
+      1,
+      "ci.repair",
+      n === 41 ? "released:completed" : "completed",
+    );
+  }
+
+  // 1 failed pickup with a pending pr-open effect stays unknown.
+  order("issue:github.com:1001:43");
+  addAttempt("issue:github.com:1001:43", 1, "pickup", "failed");
+  pendingOpenPull("issue:github.com:1001:43", 1, "43");
+
+  // 6 cancelled / interrupted / asked / refused pickups stay unknown.
+  const cancelledPickups = [
+    "released:stopped",
+    "released:superseded",
+    "released:host-shutdown",
+    "aborted",
+    "asked",
+    "refused",
+  ] as const;
+  cancelledPickups.forEach((terminal, idx) => {
+    const issue = `issue:github.com:1001:${44 + idx}`;
+    order(issue);
+    addAttempt(issue, 1, "pickup", terminal);
+  });
+
+  // 6 cut-short / cancelled / failed repair passes on settled pulls stay unknown.
+  const cancelledRepairs = [
+    "failed",
+    "aborted",
+    "asked",
+    "refused",
+    "released:stopped",
+    "released:host-shutdown",
+  ] as const;
+  cancelledRepairs.forEach((terminal, idx) => {
+    addAttempt(`pull:github.com:1001:${3 + idx}`, 2, "ci.repair", terminal);
+  });
+}
+
+function seedIndependentMonth(db: Queries) {
+  const seeder = createSeeder(db);
+  seedSettledMonth(seeder);
+  seedNoPullAndUnsettledMonth(seeder);
+}
+
 function measureEngine(db: Queries) {
   seedComparison(db);
   const perf = modelPerformanceOperations(db, () => 700_000).modelPerformance();
@@ -299,31 +432,56 @@ function measureEngine(db: Queries) {
   return { perf, sampleRuns, attention, unstarted, qRefusal };
 }
 
+function measureIndependentMonth(db: Queries) {
+  seedIndependentMonth(db);
+  const perf = modelPerformanceOperations(db, () => 700_000).modelPerformance();
+  const sampleRuns = [1, 23, 35, 36, 43].map((n) => ({
+    issue: n,
+    runs: readRunRecords(
+      db,
+      everything,
+      `issue:github.com:1001:${n}`,
+      700_000,
+    ).runs.map(({ workId, attempt, kind, failure }) => ({
+      workId,
+      attempt,
+      kind,
+      failure,
+    })),
+  }));
+  return { perf, sampleRuns };
+}
+
+async function runBothEngines<T>(measure: (db: Queries) => T) {
+  using sqliteFixture = fixture();
+  const { sqlite } = connect(sqliteFixture.config);
+  let sqliteResult: T;
+  try {
+    sqliteResult = measure(drizzle(sqlite));
+  } finally {
+    sqlite.close();
+  }
+
+  await using database = await disposableDatabase(
+    ADDRESS ?? "",
+    "storage",
+    [],
+    "C",
+  );
+  const config = { url: database.url.href, instance, timeoutMs: 10_000 };
+  await provisionPostgres(config);
+  let pgResult: T;
+  {
+    using pg = await openPostgresStorage(config);
+    pgResult = measure(pg.db);
+  }
+  return { sqliteResult, pgResult };
+}
+
 test.skipIf(!ADDRESS)(
   "SQLite and PostgreSQL 18 agree on finished runs, failed pickups, and legacy rows",
   async () => {
-    using sqliteFixture = fixture();
-    const { sqlite } = connect(sqliteFixture.config);
-    let sqliteResult: ReturnType<typeof measureEngine>;
-    try {
-      sqliteResult = measureEngine(drizzle(sqlite));
-    } finally {
-      sqlite.close();
-    }
-
-    await using database = await disposableDatabase(
-      ADDRESS ?? "",
-      "storage",
-      [],
-      "C",
-    );
-    const config = { url: database.url.href, instance, timeoutMs: 10_000 };
-    await provisionPostgres(config);
-    let pgResult: ReturnType<typeof measureEngine>;
-    {
-      using pg = await openPostgresStorage(config);
-      pgResult = measureEngine(pg.db);
-    }
+    const { sqliteResult, pgResult } = await runBothEngines(measureEngine);
 
     expect(pgResult).toEqual(sqliteResult);
     const pickup = sqliteResult.perf.rows.find(({ kind }) => kind === "pickup");
@@ -389,6 +547,115 @@ test.skipIf(!ADDRESS)(
         attempt: 1,
         kind: "pickup",
         failure: "unclassified",
+      },
+    ]);
+  },
+  60_000,
+);
+
+test.skipIf(!ADDRESS)(
+  "SQLite and PostgreSQL 18 agree on an independent mixed month with open pulls, cancelled work, and pending openings",
+  async () => {
+    const { sqliteResult, pgResult } = await runBothEngines(
+      measureIndependentMonth,
+    );
+
+    expect(pgResult).toEqual(sqliteResult);
+    const pickup = sqliteResult.perf.rows.find(({ kind }) => kind === "pickup");
+    const repair = sqliteResult.perf.rows.find(
+      ({ kind }) => kind === "ci.repair",
+    );
+    expect(pickup).toMatchObject({
+      attempts: 49,
+      knownOutcomes: 39,
+      mergedShare: 22 / 39,
+      sample: null,
+    });
+    expect(repair).toMatchObject({
+      attempts: 40,
+      knownOutcomes: 31,
+      mergedShare: 24 / 31,
+      sample: null,
+    });
+    expect(sqliteResult.sampleRuns).toEqual([
+      {
+        issue: 1,
+        runs: [
+          {
+            workId: "issue:github.com:1001:1",
+            attempt: 1,
+            kind: "pickup",
+            failure: null,
+          },
+          {
+            workId: "pull:github.com:1001:1",
+            attempt: 1,
+            kind: "ci.repair",
+            failure: null,
+          },
+          {
+            workId: "pull:github.com:1001:1",
+            attempt: 2,
+            kind: "ci.repair",
+            failure: null,
+          },
+        ],
+      },
+      {
+        issue: 23,
+        runs: [
+          {
+            workId: "issue:github.com:1001:23",
+            attempt: 1,
+            kind: "pickup",
+            failure: null,
+          },
+          {
+            workId: "pull:github.com:1001:23",
+            attempt: 1,
+            kind: "ci.repair",
+            failure: null,
+          },
+          {
+            workId: "pull:github.com:1001:23",
+            attempt: 2,
+            kind: "ci.repair",
+            failure: null,
+          },
+        ],
+      },
+      {
+        issue: 35,
+        runs: [
+          {
+            workId: "issue:github.com:1001:35",
+            attempt: 1,
+            kind: "pickup",
+            failure: null,
+          },
+        ],
+      },
+      {
+        issue: 36,
+        runs: [
+          {
+            workId: "issue:github.com:1001:36",
+            attempt: 1,
+            kind: "pickup",
+            failure: "unclassified",
+          },
+        ],
+      },
+      {
+        issue: 43,
+        runs: [
+          {
+            workId: "issue:github.com:1001:43",
+            attempt: 1,
+            kind: "pickup",
+            failure: "unclassified",
+          },
+        ],
       },
     ]);
   },

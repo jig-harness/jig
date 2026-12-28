@@ -8,7 +8,6 @@
 import type { LaunchTarget } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { type Queries, storedInteger } from "../connection.ts";
-import { isFinishedAttempt } from "../finished-attempt.ts";
 import {
   agentRunOf,
   type OpenedPull,
@@ -27,6 +26,7 @@ import {
   union,
   workInputs,
 } from "./boundary.ts";
+import { isFinishedAttempt } from "./finished-attempt.ts";
 import { readCharges } from "./charge-row.ts";
 import { countingReport } from "./delivered.ts";
 import { isPurged, purgedSince } from "./erased.ts";

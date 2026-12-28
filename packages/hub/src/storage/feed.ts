@@ -19,7 +19,6 @@ import {
   dashboardDeadline,
 } from "./dashboard-attention.ts";
 import { FEED_DECISIONS, type FeedChange, ordersOn } from "./feed-changes.ts";
-import { finishedAttempt } from "./finished-attempt.ts";
 import type { RepairHostsChanged } from "./host-load.ts";
 import { changedRepairPlaces } from "./repair-place-feed.ts";
 import type { managedPullRoster } from "./followup.ts";
@@ -831,7 +830,7 @@ export function feedOperations(
                   WHERE a.p='work' AND a.work_id LIKE 'pull:%'
                     AND json_extract(o.payload,'$.followup') IS NOT NULL
                   GROUP BY a.work_id
-                  HAVING SUM(CASE WHEN ${finishedAttempt("a.terminal")} OR a.terminal IS NULL THEN 1 ELSE 0 END)=0
+                  HAVING SUM(CASE WHEN a.terminal='completed' OR a.terminal IS NULL THEN 1 ELSE 0 END)=0
                      AND SUM(CASE WHEN a.terminal IS NOT NULL AND a.terminal<>'released:tracker-rate-limited' THEN 1 ELSE 0 END)>=3`,
               )
               .map(({ work_id }) => work_id),
@@ -881,7 +880,7 @@ export function feedOperations(
                       FROM attempt AS a
                       JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
                       JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
-                      WHERE a.p='work' AND ${finishedAttempt("a.terminal")}
+                      WHERE a.p='work' AND a.terminal='completed'
                         AND json_extract(o.payload,'$.followup') IS NOT NULL
                         AND a.work_id IN (SELECT value FROM json_each(${list(takenMerged)}))`,
                 )

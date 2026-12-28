@@ -1,7 +1,6 @@
 // A viewer may restore one spent claim slot after an attempt ends. The slot
 // and its request are recorded by the same recovered writer.
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
-import { isFinishedAttempt } from "./finished-attempt.ts";
 import { holdsWork } from "./lapse.ts";
 import { linkedPullOpen } from "./linked-pulls.ts";
 import {
@@ -235,7 +234,7 @@ export function grantRetrySlot(
   if (unshown) return unshown;
   if (attempt.terminal === null) return refuse("already-claimed");
   // A merge is followed up once.
-  if (isPull && isFinishedAttempt(attempt.terminal))
+  if (isPull && attempt.terminal === "completed")
     return refuse("already-published");
   const source = sourceIssue(tx, workId);
   if (source?.closed) return refuse("retry-issue-closed");

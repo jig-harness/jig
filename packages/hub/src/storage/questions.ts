@@ -17,7 +17,6 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
-import { finishedAttempt } from "./finished-attempt.ts";
 import { followupOfAttempt } from "./followup.ts";
 import { endHeldWishes } from "./merge-wish-rows.ts";
 import {
@@ -84,7 +83,7 @@ function askedInARow(tx: Queries, workId: string): readonly StoredQuestion[] {
   const ends = tx.all<{ terminal: string; proposal: string | null }>(
     sql`SELECT terminal,proposal FROM attempt WHERE p='work' AND work_id=${workId}
       AND terminal IS NOT NULL
-      AND (${finishedAttempt("terminal")} OR terminal NOT LIKE 'released:%')
+      AND (terminal='released:completed' OR terminal NOT LIKE 'released:%')
       ${isPull(workId) ? sql`AND terminal=${ASKED}` : sql``}
       ORDER BY attempt_no DESC LIMIT ${MAX_IN_A_ROW}`,
   );

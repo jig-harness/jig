@@ -15,7 +15,6 @@ import {
   unchanged,
 } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
-import { PUBLISHED } from "./finished-attempt.ts";
 import { openedPullEffect } from "./publication.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 
@@ -28,7 +27,9 @@ export const LAPSE_GRACE_MS = 60_000;
 export const RESULT_AWAY_MS = 60 * 60_000;
 /** How an attempt ended that its host never gave back. */
 export const LAPSED = "released:lease-lapsed";
-export { PUBLISHED };
+/** How an attempt on an issue ended whose host opened its pull request and went
+ * away before it reported the end. */
+export const PUBLISHED = "published";
 const SHUTDOWN_TRY_RETURNED = "shutdown-try-returned";
 const UNSETTLED =
   "status IN ('possibly-started','running','possibly-sent','escalated')";

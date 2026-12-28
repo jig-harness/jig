@@ -3,13 +3,13 @@
 import type { LaunchTarget } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { type Queries, readQuery, storedInteger } from "../connection.ts";
-import { isFinishedAttempt } from "../finished-attempt.ts";
 import { allOpenedPulls, startedRepairRounds } from "../publication.ts";
 import { settlementOf } from "../pull-settlement.ts";
 import { parseStoredJson } from "../records.ts";
 import { sourceItemOf } from "../work-id.ts";
 import { boundaryReader } from "./boundary.ts";
 import { isPurged, purgedSince } from "./erased.ts";
+import { isFinishedAttempt } from "./finished-attempt.ts";
 
 // Run minutes and observed model evidence have the same raw reporting window.
 const WINDOW_MS = 28 * 86_400_000;
@@ -112,6 +112,25 @@ function durations({ started, ended }: LaunchRow) {
   return duration >= 0 ? duration / MINUTE_MS : null;
 }
 
+function attemptOutcome(
+  row: LaunchRow,
+  workflow: LaunchTarget["workflow"],
+  pullId: string | undefined,
+  pull: (id: string) => ReturnType<typeof pullResult>,
+) {
+  if (pullId) {
+    // A pass over an open pull that did not finish did nothing for how it ended.
+    const isCutShort =
+      pullId === row.work_id && !isFinishedAttempt(row.terminal);
+    return { ...pull(pullId), ...(isCutShort ? { merged: null } : {}) };
+  }
+  const endedWithoutPull =
+    workflow === "pickup" &&
+    (isFinishedAttempt(row.terminal) || row.terminal === "failed") &&
+    !Number(row.pending_pull);
+  return { merged: endedWithoutPull ? false : null, rounds: null };
+}
+
 function attemptRecord(
   db: Queries,
   row: LaunchRow,
@@ -120,20 +139,12 @@ function attemptRecord(
 ) {
   const target = parseStoredJson(row.target_body) as LaunchTarget;
   const attempt = storedInteger(row.attempt_no, "attempt number", 1);
-  const pullId = pullOf(row.work_id, attempt);
-  // A pass over an open pull that did not finish did nothing for how it ended.
-  const isCutShort = pullId === row.work_id && !isFinishedAttempt(row.terminal);
-  const result = pullId
-    ? { ...pull(pullId), ...(isCutShort ? { merged: null } : {}) }
-    : {
-        merged:
-          target.workflow === "pickup" &&
-          (isFinishedAttempt(row.terminal) || row.terminal === "failed") &&
-          !Number(row.pending_pull)
-            ? false
-            : null,
-        rounds: null,
-      };
+  const result = attemptOutcome(
+    row,
+    target.workflow,
+    pullOf(row.work_id, attempt),
+    pull,
+  );
   const models = observedModels(db, row);
   const configured = displayModel(target.model);
   return {
