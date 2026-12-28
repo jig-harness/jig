@@ -298,7 +298,7 @@ interface LogRow {
 /** What a start tells the operator while its PostgreSQL does not answer: the
  * cause, and that it waits. A slow server is enough for it. */
 const AWAY_NOTICE =
-  /^[\w-]+: .*\nPostgreSQL is away\. This start tries again until its server answers, .*\n/gm;
+  /^[\w-]+: .*\nPostgreSQL is away\. This start tries again until its server answers, and ends once it has run for 20 minutes, so that its service manager does not give up on it\.\n/gm;
 
 /** Every whole line the program logged. A crash can cut the last one. Any other
  * line that is no row of the log fails here. */

@@ -363,6 +363,7 @@ test.skipIf(!address)(
       });
       const { overrides } = store;
       await provision(program, overrides);
+      await until("provision releases its sessions", () => !store.isAsked());
       store.silence();
       const start = program.serve(
         async ({ feed }) => expect(await readiness(feed)).toBe(200),
