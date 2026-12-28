@@ -26,6 +26,15 @@ describe("sticky structure", () => {
     ).toThrow("conflict");
   });
 
+  it.each(["-1", "−1", "1.5", "2x"])(
+    "refuses the count %s in the reviewer's words",
+    (count) => {
+      expect(() =>
+        parseDeclaredUnanchored(LIVE_DECLARATION.replace("2", count)),
+      ).toThrow("invalid");
+    },
+  );
+
   it.each([
     ["in a sentence", `The reviewer writes ${LIVE_DECLARATION}`],
     ["in a code span", `\`${LIVE_DECLARATION}\``],

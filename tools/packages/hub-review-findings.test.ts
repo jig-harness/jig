@@ -327,6 +327,15 @@ test.each([
       "_2 finding(s) without a diff-anchorable line are in the summary above only._",
     ],
   ],
+  [
+    "more findings than it lists, one of them listed twice",
+    [
+      bullet({ ...HIGH, severity: "low" }),
+      bullet({ ...HIGH, severity: "low" }),
+      "",
+      "_2 finding(s) without a diff-anchorable line are in the summary above only._",
+    ],
+  ],
   ["a severe finding in prose", ["**High**: the lock in src/a.ts stays."]],
   [
     "a severe finding in a table",
