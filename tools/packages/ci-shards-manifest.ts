@@ -14,7 +14,8 @@
  *   and every other PostgreSQL test file that no shard names
  * - `hub-postgres`: the Hub's database in PostgreSQL. It holds every
  *   `hub-postgres-*` and `postgres-*` file that no shard names, the recovery
- *   checkpoint tests, host outage, host refusal, and pause walkthroughs (~547s)
+ *   checkpoint tests, and the host outage, host refusal, full disk and pause
+ *   walkthroughs (~753s)
  *
  * The storage tests' second run (`hub-postgres-storage-<number>`) keeps three
  * cores busy, so no shard has two parts of it, and `repair-rounds`, the longest
@@ -187,7 +188,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/hub-restore-bindings.test.ts",
           "tools/packages/hub-merge-readiness.test.ts",
           "tools/packages/hub-postgres-storage-4.test.ts",
-          "tools/packages/first-run-full-disk.test.ts",
         ],
         requiredCases: {
           "tools/packages/hub-program.test.ts": [
@@ -228,10 +228,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/hub-postgres-storage-4.test.ts": [
             "every storage test of part 4 passes on PostgreSQL",
           ],
-          "tools/packages/first-run-full-disk.test.ts": [
-            "a finished result waits out a full disk, whichever write it refuses, and is published once",
-            "a stop, a hold and a restart count while and after a result waits for the disk",
-          ],
         },
       },
       {
@@ -251,8 +247,13 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/hub-postgres-storage-5.test.ts",
           "tools/packages/dispatcher-host-refusal.test.ts",
           "tools/packages/hub-pause-program.test.ts",
+          "tools/packages/first-run-full-disk.test.ts",
         ],
         requiredCases: {
+          "tools/packages/first-run-full-disk.test.ts": [
+            "a finished result waits out a full disk, whichever write it refuses, and is published once",
+            "a stop, a hold and a restart count while and after a result waits for the disk",
+          ],
           "tools/packages/host-outage.test.ts": [
             "an issue whose host is away past its lease gets one draft, from the host that took it over",
             "a result that the Hub knows stays with its host while that host is away",
