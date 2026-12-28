@@ -271,7 +271,7 @@ test("slowWarnings flags files over 3x their expected seconds and over 30 s, and
   expect(secondsOf(unknown)).toBe(6);
   expect(secondsOf(ownerDuty)).toBe(15);
   expect(secondsOf(firstStart)).toBe(1);
-  expect(secondsOf(portions)).toBe(92);
+  expect(secondsOf(portions)).toBe(55);
 
   // Exact boundaries and fast files below the 30 s floor stay quiet.
   expect(
@@ -349,8 +349,9 @@ test("dealt accounts for the 1.4x part 5 runner factor while keeping five parts 
   const rawSums = storageParts.map((part) =>
     part.reduce((sum, file) => sum + secondsOf(file), 0),
   );
-  expect(rawSums).toHaveLength(5);
-  for (const sum of rawSums.slice(0, 4)) expect(rawSums[4]).toBeLessThan(sum);
+  expect(rawSums).toHaveLength(6);
+  for (const sum of rawSums.toSpliced(4, 1))
+    expect(rawSums[4]).toBeLessThan(sum);
 });
 
 test("timingSummary reports expected and real seconds with any part multiplier", async () => {

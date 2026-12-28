@@ -41,8 +41,8 @@ test("the after-merge shard is refused when its files or its matrix leg are left
     ).filter((problem) => problem.startsWith("packages matrix"));
   };
   const cut = source.replace(
-    "repair-base, after-merge, program, hub-postgres]",
-    "repair-base, program, hub-postgres]",
+    "repair-base, after-merge, program, hub-postgres, hub-storage]",
+    "repair-base, program, hub-postgres, hub-storage]",
   );
   expect(cut).not.toBe(source);
   expect(matrixProblems(cut)).toHaveLength(1);
@@ -66,6 +66,7 @@ test("the manifest keeps the measured shards and the cases each half runs", () =
     "after-merge",
     "program",
     "hub-postgres",
+    "hub-storage",
   ]);
   expect(files["after-merge"]).toEqual([
     "tools/packages/after-merge.test.ts",
@@ -115,11 +116,16 @@ test("each part of the storage tests has a shard to itself, and the longest shar
       .map((file) => [name, file]),
   );
   expect(parts).toEqual(
-    ["first-run", "repair-base", "after-merge", "program", "hub-postgres"].map(
-      (name, n) => [
-        name,
-        `tools/packages/hub-postgres-storage-${n + 1}.test.ts`,
-      ],
-    ),
+    [
+      "first-run",
+      "repair-base",
+      "after-merge",
+      "program",
+      "hub-postgres",
+      "hub-storage",
+    ].map((name, n) => [
+      name,
+      `tools/packages/hub-postgres-storage-${n + 1}.test.ts`,
+    ]),
   );
 });

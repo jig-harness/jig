@@ -136,6 +136,8 @@ function splitBatch(
 }
 
 // Whole-file medians from the ten green `main` runs of 2026-12-27.
+// The storage parts have what their dealing in hub-postgres-storage-parts.ts
+// expects of a median runner.
 // Unknown files start at 30 seconds.
 const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/first-run-owners.test.ts": 34,
@@ -158,11 +160,12 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/hub-postgres-store.test.ts": 126,
   "tools/packages/hub-postgres-schema.test.ts": 16,
   "tools/packages/hub-head-changes.test.ts": 2,
-  "tools/packages/hub-postgres-storage-1.test.ts": 102,
-  "tools/packages/hub-postgres-storage-2.test.ts": 57,
-  "tools/packages/hub-postgres-storage-3.test.ts": 100,
-  "tools/packages/hub-postgres-storage-4.test.ts": 71,
-  "tools/packages/hub-postgres-storage-5.test.ts": 102,
+  "tools/packages/hub-postgres-storage-1.test.ts": 73,
+  "tools/packages/hub-postgres-storage-2.test.ts": 73,
+  "tools/packages/hub-postgres-storage-3.test.ts": 72,
+  "tools/packages/hub-postgres-storage-4.test.ts": 73,
+  "tools/packages/hub-postgres-storage-5.test.ts": 56,
+  "tools/packages/hub-postgres-storage-6.test.ts": 72,
   "tools/packages/hub-postgres-storage-parts.test.ts": 1,
   "tools/packages/hub-postgres-recovery.test.ts": 54,
   "tools/packages/hub-postgres-program.test.ts": 20,

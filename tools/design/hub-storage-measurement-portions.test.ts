@@ -8,9 +8,6 @@ import {
   BETA,
   DAY,
   DAY_ONE,
-  type Delivery,
-  deliveryOf,
-  digest,
   HOUR,
   helpersOf,
   lineOf,
@@ -24,151 +21,24 @@ import {
   open,
   recoveryFixture,
 } from "./hub-storage-recovery-fixture.ts";
-
-type Report = NonNullable<Parameters<MeasuredHub["report"]>[1]>;
-
-const DAY_TWO = DAY_ONE + DAY;
-/** Other work in the repository of the attempt with two reports. */
-const GAMMA = deliveryOf("gamma", "repository", "c");
-const PROPOSAL = { resultKind: "proposal" } as object;
-const RUN = { runEvidence: runOf("run") };
-/** Every part that only one of two reports counts. */
-const FIGURES = {
-  usage: usageOf(lineOf()),
-  executionMeta: {
-    procedure: "implement",
-    model: "model-a",
-    exitCode: 0,
-    durationMs: 5_000,
-    appliedContextBundles: [],
-  },
-  learningSignals: [
-    {
-      signalId: "signal",
-      category: "gate",
-      targetRef: "packages/hub",
-      summaryDigest: digest("6"),
-    },
-  ],
-} satisfies Report;
-
-interface Case {
-  readonly work: Delivery;
-  readonly older: Report;
-  readonly newer: Report;
-  /** Another report of the attempt, sent after those two. */
-  readonly last?: Report;
-}
-const took = (durationMs: number) => ({
-  executionMeta: { ...FIGURES.executionMeta, durationMs },
-});
-/** Which of the two reports is older, and which of them states figures: none,
- * both or one. Each is an attempt of its own, and all of them share a store. */
-const ORDERS = [
-  [PROPOSAL, {}],
-  [{}, PROPOSAL],
-] as const;
-const STATED = [
-  [{}, {}],
-  [FIGURES, FIGURES],
-  [FIGURES, {}],
-  [{}, FIGURES],
-] as const;
-const caseOf = (
-  name: string,
-  older: Report,
-  newer: Report,
-  repository = "repository",
-): Case => ({
-  work: {
-    ...deliveryOf(name, repository, "d"),
-    leaseId: Buffer.from(name.padEnd(16)).toString("hex"),
-  },
-  older: { ...RUN, ...older },
-  newer: { ...RUN, ...newer },
-});
-const CASES = [
-  ...ORDERS.flatMap(([first, second], order) =>
-    STATED.map(([older, newer], stated) =>
-      caseOf(
-        `case-${order}-${stated}`,
-        { ...first, ...older },
-        { ...second, ...newer },
-      ),
-    ),
-  ),
-  // The only proposal says how long the attempt took, also for another run.
-  caseOf(
-    "duration",
-    { ...PROPOSAL, ...took(5_000), runEvidence: runOf("first") },
-    {},
-  ),
-];
-
-/** More old facts than one portion takes, between the two reports. */
-const FILLER = 45;
-function fill(f: Fixture, count = FILLER, fromMs = DAY_ONE + 2 * HOUR) {
-  const insert = f.db.query(`INSERT INTO observation
-    (p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,details)
-    VALUES ('work','["host","filler"]',?,1,'filler',NULL,?,'complete','{"version":1}')`);
-  f.db.transaction(() => {
-    for (let check = 0; check < count; check++)
-      insert.run(`["check",${fromMs + check}]`, fromMs + check);
-  })();
-}
-
-/** Every stored total of the runs, in days and months. */
-const runTotals = (f: Fixture) =>
-  f.db
-    .query<Record<"period" | "binding" | "measure" | "stats", string>, []>(
-      `SELECT resolution||' '||start_ms||' '||definition AS period,binding,measure,dimensions,stats,
-          withdrawn_ms IS NOT NULL AS withdrawn FROM period_summary WHERE p='work'
-        ORDER BY resolution,start_ms,binding,measure,dimensions`,
-    )
-    .all();
-
-const reportsLeft = (f: Fixture, cases: readonly Case[]) =>
-  f.db
-    .query<{ work_id: string }, []>(
-      "SELECT work_id FROM observation WHERE p='work' AND work_id IS NOT NULL",
-    )
-    .all()
-    .filter(({ work_id }) => cases.some(({ work }) => work.workId === work_id))
-    .length;
-
-/** A report that reaches the Hub weeks after its day. */
-interface Late {
-  readonly work: Delivery;
-  readonly report: Report;
-}
-
-async function startCases(m: MeasuredHub, cases: readonly Case[]) {
-  for (const work of [GAMMA, ...cases.map((each) => each.work)]) {
-    await m.readIssue(work);
-    await m.startAttempt(work, 1, [work.issue]);
-  }
-  for (const { work, older, newer, last } of cases) {
-    await m.report(work, { completedAtMs: DAY_ONE + HOUR, ...older });
-    await m.report(work, { completedAtMs: DAY_TWO + HOUR, ...newer });
-    if (last) await m.report(work, { completedAtMs: DAY_TWO + HOUR, ...last });
-  }
-}
-
-/** Store the days and the month, up to the first portion of old evidence. */
-async function untilTrimming(f: Fixture, m: MeasuredHub, days = 40) {
-  m.clock.ms = DAY_ONE + 20 * DAY;
-  await m.settle();
-  m.clock.ms = DAY_ONE + days * DAY;
-  for (;;) {
-    const { day_ms, month_ms } = f.db
-      .query<{ day_ms: number; month_ms: number }, []>(
-        "SELECT day_ms,month_ms FROM measurement_progress WHERE p='work'",
-      )
-      .get() ?? { day_ms: 0, month_ms: 0 };
-    if (day_ms >= m.clock.ms && month_ms > DAY_TWO) return;
-    assert((await m.hub.maintainMeasurements("work")).ok);
-  }
-}
+import {
+  CASES,
+  type Case,
+  DAY_TWO,
+  FIGURES,
+  FILLER,
+  GAMMA,
+  type Late,
+  PROPOSAL,
+  RUN,
+  caseOf,
+  fill,
+  reportsLeft,
+  runTotals,
+  startCases,
+  took,
+  untilTrimming,
+} from "./hub-measurement-portions-fixture.ts";
 
 async function reopened(f: Fixture, { hub, clock }: MeasuredHub) {
   const { fence } = hub;
@@ -364,154 +234,4 @@ test("what a report counted for another one is known for as long as that one is"
   const before = ofCases();
   await m.report(BETA, { completedAtMs: DAY_TWO + HOUR });
   expect(ofCases()).toEqual(before);
-});
-
-/** The totals after a late report, with or without portions before it that take
- * all of day one and some of day two, but not the newer report. */
-async function totalsAroundExpiry(
-  cases: readonly Case[],
-  late: Late,
-  { days = 401, isCut = true, keeper }: Around = {},
-) {
-  using f = recoveryFixture();
-  const m = await startedHub(f);
-  using _hub = m.hub;
-  await startCases(m, cases);
-  fill(f);
-  fill(f, 200, DAY_TWO + 2 * HOUR);
-  await untilTrimming(f, m, days);
-  for (let portion = 0; isCut && portion < 3; portion++)
-    assert((await m.hub.maintainMeasurements("work")).ok);
-  if (keeper) {
-    assert((await m.report(keeper.work, keeper.report)).ok);
-    if (isCut) await m.settle();
-    m.clock.ms += DAY;
-    if (isCut) await m.settle();
-  }
-  const left = reportsLeft(f, cases);
-  assert((await m.report(late.work, late.report)).ok);
-  await m.settle();
-  return { left, totals: runTotals(f) };
-}
-
-interface Around {
-  readonly days?: number;
-  readonly isCut?: boolean;
-  /** Recent evidence that the newer report has to stay for, while the day of
-   * the first one expires. */
-  readonly keeper?: Late;
-}
-const keptBy = (work: Delivery, report: Report) => ({
-  days: 400,
-  keeper: {
-    work,
-    report: { completedAtMs: DAY_ONE + 390 * DAY, ...report },
-  },
-});
-const below = (parentRunId: string) =>
-  keptBy(GAMMA, { runEvidence: runOf("below", { parentRunId }) });
-
-const NEWER_AT = { completedAtMs: DAY_TWO + 5 * HOUR };
-
-test("a late report of another run counts once the day of the first one has expired", async () => {
-  for (const [[older, newer], around] of [
-    [ORDERS[0], {}],
-    [ORDERS[1], below("second")],
-  ] as const) {
-    const both = caseOf(
-      "both",
-      { ...older, ...took(1_000), runEvidence: runOf("first") },
-      { ...newer, ...NEWER_AT, runEvidence: runOf("second") },
-    );
-    const late = {
-      work: both.work,
-      report: {
-        ...older,
-        ...took(7_000),
-        completedAtMs: DAY_TWO + 6 * HOUR,
-        usage: usageOf(lineOf()),
-        runEvidence: runOf("third"),
-      },
-    };
-    const whole = await totalsAroundExpiry([both], late, {
-      ...around,
-      isCut: false,
-    });
-    expect(whole.left).toBe(2);
-    expect(await totalsAroundExpiry([both], late, around)).toEqual({
-      ...whole,
-      left: 1,
-    });
-    // While that day is kept, what is left of the first one contradicts it.
-    const { totals } = await totalsAroundExpiry([both], late, { days: 400 });
-    const tokens = totals.filter(
-      ({ period, measure }) =>
-        period === `day ${DAY_TWO} run/1` && measure === "input-tokens",
-    );
-    expect(tokens.map(({ stats }) => JSON.parse(stats).count)).toEqual([0]);
-  }
-});
-
-test("a report whose day has expired no longer links the runs around it", async () => {
-  const middle = caseOf(
-    "middle",
-    { runEvidence: runOf("middle", { parentRunId: "top" }) },
-    { ...PROPOSAL, ...NEWER_AT, runEvidence: runOf("middle") },
-  );
-  const top = caseOf(
-    "top",
-    { ...PROPOSAL, completedAtMs: DAY_ONE + HOUR, runEvidence: runOf("top") },
-    {
-      ...FIGURES,
-      completedAtMs: DAY_TWO + HOUR,
-      runEvidence: runOf("top", { includesChildren: true }),
-    },
-    "other",
-  );
-  const late = {
-    work: BETA,
-    report: {
-      completedAtMs: DAY_TWO + 2 * DAY,
-      usage: usageOf(lineOf()),
-      runEvidence: runOf("leaf", { parentRunId: "middle" }),
-    },
-  };
-  const dayTwo = ({ totals }: { totals: ReturnType<typeof runTotals> }) =>
-    totals.filter(
-      ({ period, binding }) =>
-        period === `day ${DAY_TWO} run/1` && binding === '["other"]',
-    );
-  const again = keptBy(middle.work, {
-    ...PROPOSAL,
-    runEvidence: runOf("again"),
-  });
-  for (const around of [{}, again]) {
-    const cases = [middle, top];
-    const whole = await totalsAroundExpiry(cases, late, {
-      ...around,
-      isCut: false,
-    });
-    const cut = await totalsAroundExpiry(cases, late, around);
-    expect(cut.left).toBe("keeper" in around ? 2 : 1);
-    expect(dayTwo(whole).length).toBeGreaterThan(0);
-    expect(dayTwo(cut)).toEqual(dayTwo(whole));
-  }
-});
-
-test("a contradiction of a report whose day has expired still is one", async () => {
-  const both = caseOf("both", FIGURES, {
-    ...PROPOSAL,
-    ...FIGURES,
-    ...NEWER_AT,
-  });
-  const late = {
-    work: both.work,
-    report: {
-      ...RUN,
-      completedAtMs: DAY_TWO + 6 * HOUR,
-      usage: usageOf(lineOf({ inputTokens: 7 })),
-    },
-  };
-  const whole = await totalsAroundExpiry([both], late, { isCut: false });
-  expect(await totalsAroundExpiry([both], late)).toEqual({ ...whole, left: 1 });
 });

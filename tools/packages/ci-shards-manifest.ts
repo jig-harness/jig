@@ -7,16 +7,18 @@
  * - `boundary`: package boundary checks with Turborepo cache (no PostgreSQL)
  * - `first-run`: `tools/packages/first-run.test.ts`
  * - `repair-rounds`: `tools/packages/repair-rounds.test.ts`
- * - `repair-base`: `tools/packages/repair-base.test.ts`, the owners' first run and
- *   the walkthroughs of a host's refusal and of a pause (~649s of tests)
+ * - `repair-base`: `tools/packages/repair-base.test.ts` and the owners' first run
+ *   (~560s of tests)
  * - `after-merge`: `tools/packages/after-merge.test.ts` and the PostgreSQL
- *   store's cases (~640s of tests)
+ *   store's cases (~612s of tests)
  * - `program`: the remaining walkthroughs and retry cases (~633s of tests),
  *   and every other PostgreSQL test file that no shard names
  * - `hub-postgres`: the Hub's database in PostgreSQL. It holds every
  *   `hub-postgres-*` and `postgres-*` file that no shard names, the recovery
  *   checkpoint tests, and the walkthroughs of an outage of one of two hosts and
- *   of a follow-up that keeps its result (~773s)
+ *   of a follow-up that keeps its result (~727s)
+ * - `hub-storage`: the last part of the storage tests' second run, and the
+ *   walkthroughs of a host's refusal and of a pause (~180s)
  *
  * The storage tests' second run (`hub-postgres-storage-<number>`) keeps three
  * cores busy, so no shard has two parts of it, and `repair-rounds`, the longest
@@ -105,8 +107,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
         files: [
           "tools/packages/first-run-owners.test.ts",
           "tools/packages/repair-base.test.ts",
-          "tools/packages/dispatcher-host-refusal.test.ts",
-          "tools/packages/hub-pause-program.test.ts",
           "tools/packages/hub-postgres-storage-2.test.ts",
         ],
         requiredCases: {
@@ -134,16 +134,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "a round killed at every step after its agent pushes, replies and resolves once (consume)",
             "a round whose branch moved during a restart pushes nothing and says why: before the Hub had the result",
             "a round whose branch moved during a restart pushes nothing and says why: while it waited for approval",
-          ],
-          "tools/packages/dispatcher-host-refusal.test.ts": [
-            "of one attempt's evidence does so with the recovery log on PostgreSQL",
-          ],
-          "tools/packages/hub-pause-program.test.ts": [
-            "another Hub that starts during the proof keeps the Hub: database in PostgreSQL",
-            "another Hub that starts during the proof keeps the Hub: log in PostgreSQL",
-            "the same with the database in PostgreSQL: flush recovery-log.sqlite-wal",
-            "the same with the database in PostgreSQL: commit recovery-log.sqlite",
-            "the same with the database in PostgreSQL: a commit whose answer is lost",
           ],
           "tools/packages/hub-postgres-storage-2.test.ts": [
             "every storage test of part 2 passes on PostgreSQL",
@@ -330,6 +320,35 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "a PostgreSQL index takes every document that SQLite takes and finds each run once",
             "a PostgreSQL column holds every whole number that SQLite's holds",
             "provisioning ends with its signal and refuses a version that it doesn't have",
+          ],
+        },
+      },
+    ],
+  },
+  {
+    name: "hub-storage",
+    postgres: true,
+    phases: [
+      {
+        kind: "walkthrough",
+        files: [
+          "tools/packages/dispatcher-host-refusal.test.ts",
+          "tools/packages/hub-pause-program.test.ts",
+          "tools/packages/hub-postgres-storage-6.test.ts",
+        ],
+        requiredCases: {
+          "tools/packages/dispatcher-host-refusal.test.ts": [
+            "of one attempt's evidence does so with the recovery log on PostgreSQL",
+          ],
+          "tools/packages/hub-pause-program.test.ts": [
+            "another Hub that starts during the proof keeps the Hub: database in PostgreSQL",
+            "another Hub that starts during the proof keeps the Hub: log in PostgreSQL",
+            "the same with the database in PostgreSQL: flush recovery-log.sqlite-wal",
+            "the same with the database in PostgreSQL: commit recovery-log.sqlite",
+            "the same with the database in PostgreSQL: a commit whose answer is lost",
+          ],
+          "tools/packages/hub-postgres-storage-6.test.ts": [
+            "every storage test of part 6 passes on PostgreSQL",
           ],
         },
       },
