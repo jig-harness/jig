@@ -47,9 +47,10 @@ const START_COMMANDS = new Set<Command>([
 let compiledStartDir: string | undefined;
 let compiledStartPath: string | undefined;
 
-/** Compile the non-patched recovery-start entrypoint to Bun bytecode once per
- * test file. Every start still runs in its own OS process; only TypeScript
- * parsing and Hub module resolution are hoisted out of the per-cut loop. */
+/** Compile the non-patched recovery-start entrypoint to minified Bun bytecode
+ * once per test file. Every start still runs in its own OS process; only
+ * TypeScript parsing and Hub module resolution are hoisted out of the per-cut
+ * loop. */
 export function useLostFlushRunner(): void {
   if (process.platform !== "linux") return;
   beforeAll(async () => {
@@ -60,6 +61,7 @@ export function useLostFlushRunner(): void {
       target: "bun",
       format: "cjs",
       bytecode: true,
+      minify: true,
     });
     const output = built.outputs[0];
     expect(
