@@ -1,7 +1,7 @@
 // Scope: whether the work on a pull request was done outside this Hub: no
 // attempt of the Hub opened it, and nobody handed it over.
 import { sql } from "drizzle-orm/sql";
-import { type Queries, storedInteger } from "./connection.ts";
+import { ifJson, isShown, type Queries, storedInteger } from "./connection.ts";
 import { once } from "./item-facts.ts";
 import {
   type ManagedPull,
@@ -17,6 +17,7 @@ const undecidedOpenings = (
 ): ReadonlyMap<string, ReadonlySet<string>> =>
   once(db, ["undecided-openings"], () => {
     const found = new Map<string, Set<string>>();
+    const body = sql`target_body`;
     // The index on the status finds the few there are, and mostly none. Only
     // those are matched to a repository.
     const effects = db
@@ -24,7 +25,7 @@ const undecidedOpenings = (
         sql`SELECT rowid AS effect FROM effect
           WHERE p='work' AND status IN ('possibly-sent','escalated')
             AND effect_kind='forge.write'
-            AND json_extract(target_body,'$.action')='pr-open'`,
+            AND json_extract(${isShown(db) ? ifJson(body) : body},'$.action')='pr-open'`,
       )
       .map(({ effect }) => storedInteger(effect, "effect row"));
     if (!effects.length) return found;

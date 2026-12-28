@@ -2,7 +2,7 @@
 // a release lifts.
 import { once } from "./item-facts.ts";
 import { sql } from "drizzle-orm/sql";
-import { type Queries, refuse } from "./connection.ts";
+import { ifJson, isShown, type Queries, refuse } from "./connection.ts";
 import { openingRows, opensPull } from "./publication.ts";
 import { takeoverOfWork } from "./pull-takeover.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
@@ -10,9 +10,12 @@ import { holdIdOf, shortHoldIdOf, sourceItemOf } from "./work-id.ts";
 
 /** Matches a hold or stop still in force. A stop stays until a person releases
  * it. A hold also ends once the Hub clock reaches its deadline; without a
- * clock it stays until released. */
-export function controlInForce(nowMs?: number) {
-  const deadline = sql`json_extract(arguments,'$.args.holdUntilAtMs')`;
+ * clock it stays until released. In a read that is only shown, a hold with a
+ * damaged record is in force, and the row of its target says that it can't be
+ * read. */
+export function controlInForce(nowMs?: number, shown = false) {
+  const body = shown ? ifJson(sql`arguments`) : sql`arguments`;
+  const deadline = sql`json_extract(${body},'$.args.holdUntilAtMs')`;
   const held =
     nowMs === undefined
       ? sql`action='hold'`
@@ -30,7 +33,7 @@ const controlsWithEffects = (db: Queries, nowMs: number | undefined) =>
         sql`SELECT c.action,c.target,(SELECT json_group_array(e.rowid) FROM effect AS e
             WHERE e.p='work' AND e.work_id IN (SELECT c.target UNION ALL
               SELECT o.work_id FROM work_order AS o WHERE o.p='work' AND o.target=c.target)) AS effects
-          FROM control_request AS c WHERE c.p='work' AND ${controlInForce(nowMs)}
+          FROM control_request AS c WHERE c.p='work' AND ${controlInForce(nowMs, isShown(db))}
           ORDER BY c.request_id`,
       )
       .map(({ effects, ...control }) => ({

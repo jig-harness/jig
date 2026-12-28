@@ -8,7 +8,13 @@ import {
   runKey,
 } from "./item-facts.ts";
 import { type SQL, sql } from "drizzle-orm/sql";
-import { first, type Queries, storedInteger } from "./connection.ts";
+import {
+  first,
+  ifJson,
+  isShown,
+  type Queries,
+  storedInteger,
+} from "./connection.ts";
 import {
   approvalGrantCurrent,
   liveDecision,
@@ -75,12 +81,39 @@ const APPROVAL = /^[a-f0-9]{24}$/;
 
 // The host proves what it opened. After an interruption the owner may have found
 // the pull request instead, and the Hub has read it.
-export const openedPullNumber = sql`CASE e.status
-  WHEN 'confirmed-applied' THEN json_extract(e.evidence,'$.appliedProof.forgeRecordId')
-  WHEN 'operator-resolved' THEN json_extract(e.evidence,'$.operatorDecision.appliedEvidence.targetRef') END`;
-export const openedPullEffect = sql`e.p='work' AND e.effect_kind='forge.write'
-  AND e.status IN ('confirmed-applied','operator-resolved')
+const pullNumberIn = (evidence: SQL) => sql`CASE e.status
+  WHEN 'confirmed-applied' THEN json_extract(${evidence},'$.appliedProof.forgeRecordId')
+  WHEN 'operator-resolved' THEN json_extract(${evidence},'$.operatorDecision.appliedEvidence.targetRef') END`;
+export const openedPullNumber = pullNumberIn(sql`e.evidence`);
+const madeForgeWrite = sql`e.p='work' AND e.effect_kind='forge.write'
+  AND e.status IN ('confirmed-applied','operator-resolved')`;
+export const openedPullEffect = sql`${madeForgeWrite}
   AND json_extract(e.target_body,'$.action')='pr-open' AND ${openedPullNumber} IS NOT NULL`;
+
+const shownNumber = pullNumberIn(ifJson(sql`e.evidence`));
+const shownEffect = sql`${madeForgeWrite}
+  AND json_extract(${ifJson(sql`e.target_body`)},'$.action')='pr-open' AND ${shownNumber} IS NOT NULL`;
+
+/** How a statement over many items finds what opened a pull request. One that
+ * is only shown passes over a damaged write, which `unreadWrite` finds. */
+export const openingsFor = (shown: boolean) =>
+  shown
+    ? { number: shownNumber, effect: shownEffect }
+    : { number: openedPullNumber, effect: openedPullEffect };
+
+/** A damaged write that may have opened a pull request, or may still turn out
+ * to have. */
+export const unreadWrite = sql`effect_kind='forge.write'
+  AND status IN ('confirmed-applied','operator-resolved','possibly-sent','escalated')
+  AND NOT (json_valid(target_body) AND json_valid(evidence))`;
+
+/** Whether this work has such a write. A prepared item knows it already. */
+export const hasUnreadWrite = (db: Queries, workId: string): boolean =>
+  itemFacts(db)?.work.get(workId)?.unreadWrite ??
+  first(
+    db,
+    sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND ${unreadWrite} LIMIT 1`,
+  ) !== undefined;
 
 /** The points that a reply was made to. A reply is a comment of its own, so a
  * thread says something new only once it has more than that one. */
@@ -133,10 +166,13 @@ export const repoScopes = sql`SELECT p,json_extract(substr(p,6),'$[0]') AS forge
 /** Every effect that opened a pull request in one of `scopes`, read in one
  * pass over the effects: the effect is the outer loop, so each of its rows is
  * read once whatever the number of repositories. */
-export const openingsIn = (scopes: SQL) =>
-  sql`SELECT s.p,s.forge,s.repo,e.rowid AS effect,${openedPullNumber} AS number
+export const openingsIn = (
+  scopes: SQL,
+  { number, effect }: ReturnType<typeof openingsFor>,
+) =>
+  sql`SELECT s.p,s.forge,s.repo,e.rowid AS effect,${number} AS number
     FROM effect AS e CROSS JOIN (${scopes}) AS s
-    WHERE ${openedPullEffect} AND ${opensPullInRepo(sql`s.forge`, sql`s.repo`)}`;
+    WHERE ${effect} AND ${opensPullInRepo(sql`s.forge`, sql`s.repo`)}`;
 
 const openingsKey = (forge: string, repository: string) =>
   JSON.stringify(["pull-openings", forge, repository]);
@@ -174,6 +210,7 @@ function pinnedOpenings(
         : listed
           ? repoScopes
           : sql`${repoScopes} UNION ALL ${asked}`,
+      openingsFor(isShown(db)),
     ),
   );
   for (const { forge: f, repo, effect, number } of rows) {
@@ -436,6 +473,7 @@ export function managedPulls(
 const openingEffects = (db: Queries) =>
   once(db, ["opening-effects"], () => {
     const found = new Map<string, number[]>();
+    const { number: opened, effect: opening } = openingsFor(isShown(db));
     // An ID is compared with the number as text, so one stored as a number
     // is not found by it.
     for (const { effect, work_id, number } of db.all<{
@@ -443,8 +481,8 @@ const openingEffects = (db: Queries) =>
       work_id: string;
       number: ExtractedJson;
     }>(
-      sql`SELECT e.rowid AS effect,e.work_id,${openedPullNumber} AS number
-        FROM effect AS e WHERE ${openedPullEffect}`,
+      sql`SELECT e.rowid AS effect,e.work_id,${opened} AS number
+        FROM effect AS e WHERE ${opening}`,
     ))
       for (const key of typeof number === "string"
         ? [work_id, number]
@@ -460,8 +498,8 @@ const isWorkOf = (ids: readonly string[]) =>
   sql`e.work_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
 
 /** Alone, the work leads to its effects by an index. */
-const opensForWork = (ids: readonly string[]) =>
-  sql`${openedPullEffect} AND ${isWorkOf(ids)}`;
+const opensForWork = (db: Queries, ids: readonly string[]) =>
+  sql`${openingsFor(isShown(db)).effect} AND ${isWorkOf(ids)}`;
 
 /** Matches the effects that opened one of these pull requests, or any for this
  * work. */
@@ -474,7 +512,7 @@ function opensAmong(
     return numbers.length
       ? sql`${openedPullEffect} AND (${isWorkOf(ids)}
           OR ${openedPullNumber} IN (SELECT value FROM json_each(${JSON.stringify(numbers)})))`
-      : opensForWork(ids);
+      : opensForWork(db, ids);
   }
   const effects = openingEffects(db);
   const rows = [...ids, ...numbers].flatMap((key) => effects.get(key) ?? []);
@@ -573,6 +611,20 @@ function inOrder<T>(
 export const allOpenedPulls = (db: Queries): readonly OpenedPull[] =>
   readOpenedPulls(db);
 
+/** Pulls opened by effects in one bounded `rowid` slice. */
+export const openedPullsInRange = (db: Queries, after: number, until: number) =>
+  openedPullsOf(
+    db.all<OpeningRow>(
+      sql`SELECT e.work_id,e.attempt_no,e.reservation,${openedPullNumber} AS number,
+          json_extract(e.target_body,'$.repo') AS repo,a.host_id,
+          ${publicationBranch} AS branch_target,NULL AS base_branch,NULL AS head_branch
+        FROM effect AS e NOT INDEXED CROSS JOIN attempt AS a
+          ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
+        WHERE ${openedPullEffect} AND e.rowid>${after} AND e.rowid<=${until}
+        ORDER BY e.rowid`,
+    ),
+  );
+
 /** `allOpenedPulls`, with a pause after each part of the effects. Only a reader
  * that is pinned to one position may let others in there. */
 export function* openedPullsInParts(
@@ -606,7 +658,7 @@ export const READ_PART = 500;
 export const openedByIndex = (
   db: Queries,
   workIds: readonly string[],
-): readonly OpenedPull[] => openedPullsBy(db, opensForWork(workIds));
+): readonly OpenedPull[] => openedPullsBy(db, opensForWork(db, workIds));
 
 interface OpeningRow {
   readonly work_id: string;

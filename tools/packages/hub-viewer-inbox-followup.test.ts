@@ -156,7 +156,7 @@ test.each(["taken over", "published"])(
     const until =
       Temporal.Instant.fromEpochMilliseconds(waitsUntilMs).toString();
     expect(await detail()).toContain(
-      `Its follow-up waits for the tracker's request limit. No machine starts it before ${until}.`,
+      `Its follow-up waits: the tracker's request limit is used up, or its evidence could not be read. No machine starts it before ${until}.`,
     );
     const limit = await watchOutsideAttention(hub, PULL, true);
     scratch.advance(1_800_000);

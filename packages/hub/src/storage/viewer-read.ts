@@ -10,6 +10,12 @@ import type { RecoveryMutation } from "./recovered.ts";
 import type { RecoveryStore, StoreReader } from "./recovery-store.ts";
 import { KEPT_CHANGES, keptChangeTimes } from "./source-change.ts";
 import type { MeasurementReader } from "./measurement/boundary.ts";
+import {
+  type CycleQuery,
+  type KeptOpenings,
+  keptOpenings,
+  readHealthTotals,
+} from "./measurement/cycle-times.ts";
 import { readDeliveredUsage } from "./measurement/delivered.ts";
 import { readRowRounds, type RowRounds } from "./measurement/row-rounds.ts";
 import {
@@ -41,6 +47,10 @@ type ReadStorage = ReturnType<typeof workItemOperations> &
       reader: MeasurementReader,
       days: 7 | 14,
     ) => ReturnType<typeof readDeliveredUsage>;
+    readonly healthTotals: (
+      reader: MeasurementReader,
+      query: CycleQuery,
+    ) => ReturnType<typeof readHealthTotals>;
   };
 
 /** Leave time for listeners between groups of synchronous SQLite operations. */
@@ -104,6 +114,7 @@ export function viewerRead(
   presence: RepairPresence,
   admitted = readerQueue(),
   damaged?: DamagedWork,
+  openings: KeptOpenings = keptOpenings(),
 ) {
   // Stored facts this Hub's readers keep between reads; never shared with
   // another Hub in the same process.
@@ -158,6 +169,8 @@ export function viewerRead(
       ) => readQuery(() => readEndedWork(db, reader, hostId, outcome, nowMs));
       const deliveredUsage = (reader: MeasurementReader, days: 7 | 14) =>
         readDeliveredUsage(db, reader, days, nowMs);
+      const healthTotals = (reader: MeasurementReader, query: CycleQuery) =>
+        readHealthTotals(db, reader, query, nowMs, openings);
       const { keepSnapshot: _keep, ...feed } = feedOperations(
         db,
         keep,
@@ -178,6 +191,7 @@ export function viewerRead(
           rowRounds,
           endedWork,
           deliveredUsage,
+          healthTotals,
         },
         turn,
       );

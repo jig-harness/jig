@@ -180,7 +180,7 @@ function lapsed(
   );
   const targets = db.all<{ id: string }>(
     sql`SELECT DISTINCT target AS id FROM control_request WHERE p='work'
-      AND ${controlInForce(fromMs)} AND NOT (${controlInForce(toMs)})`,
+      AND ${controlInForce(fromMs, true)} AND NOT (${controlInForce(toMs, true)})`,
   );
   return {
     work: [

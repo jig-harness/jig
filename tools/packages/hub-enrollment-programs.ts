@@ -15,6 +15,7 @@ export interface JoinAs {
   readonly role: "dispatcher" | "integration";
   readonly label: string;
   readonly scope: HostScope;
+  readonly slots?: number;
 }
 
 const LABEL = "runner \u009b31m\u202e\u{e0041}";
@@ -134,7 +135,7 @@ export function enrollmentPrograms(
   const host = (name: string, args: string[] = [], code?: number) =>
     run("dispatcher", [name, ...hostArguments, ...args], code);
 
-  const joinArguments = ({ role, label }: JoinAs) => [
+  const joinArguments = ({ role, label, slots = 1 }: JoinAs) => [
     "--hub",
     hub.hubUrl,
     "--fingerprint",
@@ -145,6 +146,8 @@ export function enrollmentPrograms(
     label,
     "--scope",
     "scope.json",
+    "--slots",
+    String(slots),
   ];
   const writeScope = (scope: HostScope) =>
     writeFileSync(join(cwd, "scope.json"), JSON.stringify(scope));

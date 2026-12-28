@@ -6,7 +6,7 @@ import { sql } from "drizzle-orm/sql";
 import { REPAIR_READ_BOUND_MS } from "../drives/round.ts";
 import { followupWaitDeadlinesAfter } from "./followup-waits.ts";
 import { askedRoundDeadlinesAfter } from "./one-more-round.ts";
-import { first, type Queries, storedInteger } from "./connection.ts";
+import { first, ifJson, type Queries, storedInteger } from "./connection.ts";
 import { controlInForce } from "./controls-in-force.ts";
 import { resultAwayDeadlinesAfter } from "./lapse.ts";
 import { waitingDispatch } from "./offers.ts";
@@ -32,7 +32,8 @@ import { sourceItemOf, workIdOf } from "./work-id.ts";
 function unfinishedRecords(nowMs: number) {
   return sql`
     SELECT work_id AS target FROM work_order AS o WHERE p='work' AND (
-      EXISTS (SELECT 1 FROM json_each(o.eligibility)
+      NOT json_valid(o.eligibility)
+      OR EXISTS (SELECT 1 FROM json_each(${ifJson(sql`o.eligibility`)})
         WHERE key NOT IN ('pickupPosition','offerId')
           AND NOT (key IN ('baseRefusal','dispatchBaseRefusal') AND value IS ''))
       OR coalesce((SELECT a.terminal NOT IN
@@ -57,7 +58,7 @@ function unfinishedRecords(nowMs: number) {
       AND NOT (json_extract(body,'$.wish.stage') IS 'needs-person'
         AND json_extract(body,'$.send.acknowledged') IS NOT NULL)
     UNION SELECT target FROM control_request WHERE p='work' AND (
-      ${controlInForce(nowMs)}
+      ${controlInForce(nowMs, true)}
       OR disposition NOT IN ('applied','superseded','rejected','expired')
       OR (action NOT IN ('hold','stop','release','retry') AND disposition IS NULL)
     )
@@ -219,7 +220,7 @@ export function dashboardUnfinishedWork(
 /** At these boundaries, the same committed position can have another roster.
  * Use strictly later deadlines so the first read at a deadline sees its end. */
 export function dashboardDeadline(db: Queries, nowMs: number): number {
-  const holdUntil = sql`CAST(json_extract(arguments,'$.args.holdUntilAtMs') AS INTEGER)`;
+  const holdUntil = sql`CAST(json_extract(${ifJson(sql`arguments`)},'$.args.holdUntilAtMs') AS INTEGER)`;
   const wishUntil = sql`CAST(json_extract(body,'$.wish.endsAtMs') AS INTEGER)`;
   const row = first<{ at: bigint | null }>(
     db,

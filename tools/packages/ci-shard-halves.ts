@@ -16,7 +16,8 @@ export interface PackageTestBatch extends ShardPhase {
 type PackageHalves = [PackageTestBatch[], PackageTestBatch[]];
 
 // Medians from hosted package runs, summed by case: #4289, and for
-// repair-rounds and after-merge the runs of 2026-12-23 and 2026-12-24.
+// repair-rounds and after-merge the runs of 2026-12-23 and 2026-12-24. The
+// kept follow-up has the times of its two green runs of 2026-12-27.
 // A new case in a split file belongs to the complement of the named cases.
 const splitFiles: Readonly<
   Record<
@@ -27,6 +28,16 @@ const splitFiles: Readonly<
     }
   >
 > = {
+  "tools/packages/followup-kept.test.ts": {
+    names: [
+      "a result whose evidence cannot be read waits for the request budget and lands once, also when the Hub dies meanwhile (PostgreSQL)",
+      "a result lands once when gh takes one second a call, and when the Hub is silent for twelve seconds (PostgreSQL)",
+      "two results that wait on one host at the same time land once each (PostgreSQL)",
+      "a result whose evidence changed while unread, during the look, or while the Hub is silent is refused (PostgreSQL)",
+      "a follow-up whose host is killed on the last try gets it once more, and not for ever (PostgreSQL)",
+    ],
+    seconds: [174, 157],
+  },
   "tools/packages/repair-base.test.ts": {
     names: [
       "review repair with a recorded base SHA: advance",
@@ -140,7 +151,7 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/hub-dispatch-program.test.ts": 7,
   "tools/packages/hub-shipped-routes.test.ts": 2,
   "tools/packages/hub-restore-bindings.test.ts": 4,
-  "tools/packages/hub-takeover-program.test.ts": 95,
+  "tools/packages/hub-takeover-program.test.ts": 170,
   "tools/packages/hub-merge-readiness.test.ts": 12,
   "tools/packages/hub-retry.test.ts": 14,
   "tools/packages/dispatcher-host-refusal.test.ts": 47,

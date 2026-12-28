@@ -1,14 +1,23 @@
 // Scope: a pull request of a dependency bot from the command that hands it over
 // to its follow-up, through the installed programs, and that neither the bot nor
 // the earlier dispatcher and the Hub ever write to it at the same time.
+import { spendBudget } from "./after-merge-fixture.ts";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isRecord } from "../../plugin/shared/guards.ts";
-import { openTracker, type Tracker } from "./after-merge-forge.ts";
+import {
+  openTracker,
+  permissionAnswer,
+  type Tracker,
+} from "./after-merge-forge.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { type FirstRun, openFirstRun, REPO } from "./first-run-fixture.ts";
-import { agentEvent, signalIsolatedAgent } from "./harness/session.ts";
+import {
+  agentEvent,
+  agentLog,
+  signalIsolatedAgent,
+} from "./harness/session.ts";
 import { startSuite, type Suite } from "./harness/suite.ts";
 import { REPO_ID } from "./hub-intake-fixture.ts";
 import {
@@ -112,6 +121,12 @@ async function withBot(
       conflicts: () => forge.conflicts(BRANCH),
     });
     forge.graphql = review.graphql;
+    apis.state.rest = (path) => {
+      const asked = `repositories/${REPO_ID}/collaborators/`;
+      return path.startsWith(asked)
+        ? permissionAnswer(path.slice(asked.length).split("/")[0])
+        : undefined;
+    };
     const isOpen = () => tracker.openPulls().includes(NUMBER);
     apis.showPull(() => ({
       ...review.read(),
@@ -299,6 +314,44 @@ test.skipIf(isSkipped)(
             fields: { workId: PULL },
           }),
         );
+      },
+      ["update-bot[bot]"],
+    );
+  },
+  SLOW,
+);
+
+test.skipIf(isSkipped)(
+  "the first follow-up of a listed bot's merge waits for the request budget and lands",
+  async () => {
+    await withBot(
+      async (world, serve) => {
+        const { review, tracker } = world;
+        review.check("SUCCESS");
+        await serve(async () => {
+          await world.tell();
+          await world.knows("author='update-bot'");
+          await world.tell();
+          await world.knows("readiness_expires IS NOT NULL");
+          followsUp(tracker.merge(NUMBER, "squash"), true);
+          await world.tell();
+          await eventually(
+            "the agent of the follow-up",
+            () => agentLog(suite).some(({ event }) => event === "staying"),
+            90_000,
+          );
+          const budget = spendBudget(world, 20);
+          signalIsolatedAgent(suite);
+          await eventually(
+            "the Hub asks GitHub in vain",
+            () => budget.refusals() > 0,
+          );
+          await world.event("released", PULL);
+          expect(Date.now()).toBeGreaterThanOrEqual(budget.resetAtMs);
+          expect(tracker.issue(NUMBER).comments).toEqual(["It is there."]);
+          await world.says("Its follow-up is done");
+          expect(world.attempts(PULL)).toHaveLength(1);
+        });
       },
       ["update-bot[bot]"],
     );

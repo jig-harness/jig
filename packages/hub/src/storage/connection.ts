@@ -152,6 +152,15 @@ export class ForeignInstance extends HubStorageError {
   }
 }
 
+/** A damaged record that many items share, such as a repository's policy. None
+ * of them can be shown as the damaged one. */
+export class DamagedSharedRecord extends HubStorageError {
+  constructor(cause: Error) {
+    const code = cause instanceof HubStorageError ? cause.code : undefined;
+    super(code ?? "storage-error", cause.message, { cause });
+  }
+}
+
 /** SQLite found pages or an index that do not fit the rest of the file. */
 export class DamagedDatabase extends HubStorageError {
   constructor(message: string, options?: { readonly cause?: unknown }) {
@@ -427,12 +436,14 @@ export function readQuery<T>(read: () => T): T {
 /** PostgreSQL's codes for a stored text that is no JSON. */
 const UNPARSED: readonly string[] = ["22P02", "22P05"];
 
-/** Whether a stored record can't be decoded: its text doesn't parse, or the
+/** Whether a stored record of one item can't be decoded: its text doesn't parse, or the
  * Hub's own decoder refuses what it says. The store itself has answered. A full
- * disk, a lost connection, a damaged file or a wrong statement is none. */
+ * disk, a lost connection, a damaged file or a wrong statement is none, and
+ * neither is a record that many items share. */
 export function isUnreadableRecord(error: unknown): boolean {
   let current = error;
   for (let depth = 0; depth < 8 && current instanceof Error; depth++) {
+    if (current instanceof DamagedSharedRecord) return false;
     // SQLite has the same code, 1, for a mistake in the statement.
     if (current instanceof SQLiteError)
       return current.errno === 1 && current.message === "malformed JSON";
@@ -448,6 +459,26 @@ export function isUnreadableRecord(error: unknown): boolean {
   }
   return false;
 }
+
+/** Read what is not about one item. Its damage ends the whole read. */
+export function sharedRecord<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    throw isUnreadableRecord(error)
+      ? new DamagedSharedRecord(error as Error)
+      : error;
+  }
+}
+
+/** Whether the answers of this connection are only shown. Such a read may pass
+ * over a damaged record that the row of its own item tells of. A read that
+ * decides something must fail on it. */
+export const isShown = ({ resume }: Queries): boolean => resume !== undefined;
+
+/** A stored document, or NULL where its text does not parse. */
+export const ifJson = (column: SQL): SQL =>
+  sql`CASE WHEN json_valid(${column}) THEN ${column} END`;
 
 function databaseFailure(error: unknown): HubStorageError {
   if (error instanceof HubStorageError) {

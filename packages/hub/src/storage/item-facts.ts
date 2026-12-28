@@ -4,10 +4,11 @@
 // many items at once (`prepare-items.ts`) and keeps them here; each single read
 // looks here first. Such a reader sees no write, so an answer cannot go stale.
 // Any other connection has no facts and reads every time.
-import type { Queries } from "./connection.ts";
+import { type Queries, sharedRecord } from "./connection.ts";
 import type { AgentRunRow, OpenedPull } from "./publication.ts";
 import type { SourceEvent, StoredEvent } from "./source-events.ts";
 import type { FacetedRow } from "./source-items.ts";
+import type { ChangeTime } from "./source-change.ts";
 import type { AssertedEdge } from "./source-links.ts";
 import type { SourceItemView } from "./source-model.ts";
 
@@ -37,6 +38,8 @@ export interface WorkRows {
   readonly retry: boolean;
   /** A write to its pull request, such as a reply to a review thread. */
   readonly forgeWrite: boolean;
+  /** One of these writes is damaged, as `unreadWrite` says. */
+  readonly unreadWrite: boolean;
 }
 
 /** The effects that opened a pull request. */
@@ -55,7 +58,7 @@ export interface PullOpenings {
 export interface FoundItem extends Kept<FacetedRow, SourceItemView> {
   readonly open: bigint;
   /** Only for an item of the list itself. */
-  readonly changed: bigint | null;
+  readonly changed: ChangeTime;
   readonly isListed: boolean;
 }
 
@@ -126,15 +129,15 @@ export function decoded<Row, Value extends object>(
 }
 
 /** An answer that is the same for every item, such as a repository's policy.
- * A pinned reader asks once for each key. */
+ * A pinned reader asks once for each key. Damage in it is no single item's. */
 export function once<Value>(
   db: Queries,
   key: readonly (string | number)[],
   read: () => Value,
 ): Value {
   const { pinned } = db;
-  if (!pinned) return read();
+  if (!pinned) return sharedRecord(read);
   const name = JSON.stringify(key);
-  if (!pinned.has(name)) pinned.set(name, read());
+  if (!pinned.has(name)) pinned.set(name, sharedRecord(read));
   return pinned.get(name) as Value;
 }

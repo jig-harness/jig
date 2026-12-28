@@ -13,14 +13,15 @@ import {
   matchedHoldLabel,
 } from "@jig/protocol/hold-labels";
 import { sql } from "drizzle-orm/sql";
-import { first, type Queries, storedInteger } from "./connection.ts";
+import { first, isShown, type Queries, storedInteger } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { FOLLOWUP_WAIT, followupWaitUntil } from "./followup-waits.ts";
-import { holdsWork } from "./lapse.ts";
+import { holdsWork, LAPSED } from "./lapse.ts";
 import {
   madeEffect,
   managedPulls,
   type OpenedPull,
+  openingsFor,
   openingsIn,
   repoScopes,
 } from "./publication.ts";
@@ -46,7 +47,7 @@ import {
 import { completeMergeRead } from "./merge-evidence.ts";
 import { hasRetrySlot } from "./retry-slot.ts";
 import { sourceItemOperations } from "./source-items.ts";
-import { readUpToDate } from "./source-reads.ts";
+import { failedReadOf, readUpToDate } from "./source-reads.ts";
 import { eventBody } from "./source-events.ts";
 import { readsClosed } from "./source-facts.ts";
 import { observationEntity } from "./source.ts";
@@ -64,6 +65,12 @@ const THROTTLED = "released:tracker-rate-limited";
 const INELIGIBLE = "released:source-ineligible";
 /** And when the agent's account had no budget left before the launch. */
 const UNFUNDED = "released:runner-budget-exhausted";
+/** How a follow-up ends whose host's process stopped under it. */
+const INTERRUPTED = "released:host-shutdown";
+/** How many ends in a row that never started an agent, and cost no try, before a
+ * person looks. Each limit they waited for ended by itself, and the next one
+ * came. */
+const MAX_FREE_ENDS = 12;
 /** How many such refusals in a row reach a person while the Hub's own reads show
  * neither a hold nor a close. */
 const MAX_SOURCE_REFUSALS = 3;
@@ -207,20 +214,35 @@ function attemptsOn(tx: Queries, workId: string) {
     : ends.some(({ terminal }) => terminal === "completed")
       ? ("done" as const)
       : undefined;
-  const worked = ends.filter(
-    ({ terminal, launched, waited }) =>
-      waited !== 1n &&
-      terminal !== THROTTLED &&
-      !(launched !== 1n && (terminal === INELIGIBLE || terminal === UNFUNDED)),
+  const isFree = ({ terminal, launched, waited }: (typeof ends)[number]) =>
+    launched !== 1n &&
+    (waited === 1n ||
+      [THROTTLED, INELIGIBLE, UNFUNDED].includes(terminal ?? ""));
+  const worked = ends.filter((end) => !isFree(end));
+  // Something outside cut these off: their host stopped, or their evidence
+  // could not be read at the end. One costs no try, two in a row cost one, so
+  // the last try is offered once more and never without end.
+  const isCutOff = ({ terminal, launched }: (typeof ends)[number]) =>
+    terminal === INTERRUPTED ||
+    terminal === LAPSED ||
+    (launched === 1n && terminal === THROTTLED);
+  const tries = worked.filter((end, at) => {
+    const before = worked[at - 1];
+    return (
+      end.terminal !== ASKED &&
+      !(isCutOff(end) && !(before && isCutOff(before)))
+    );
+  }).length;
+  const unstarted = ends.slice(
+    ends.findLastIndex(({ launched }) => launched === 1n) + 1,
   );
-  const tries = worked.filter(({ terminal }) => terminal !== ASKED).length;
-  const refusedAtMs = ends
-    .slice(ends.findLastIndex(({ launched }) => launched === 1n) + 1)
+  const refusedAtMs = unstarted
     .filter(({ terminal }) => terminal === INELIGIBLE)
     .at(-MAX_SOURCE_REFUSALS)?.granted_ms;
   return {
     prior,
     tries,
+    freeEnds: unstarted.filter(isFree).length,
     asked: worked.at(-1)?.terminal === ASKED,
     /** When the first of the latest refusals at the source was tried, once
      * there are enough of them. */
@@ -363,6 +385,27 @@ const adoptedIssueUnread = (
   issue !== workId.replace(/^pull:/, "issue:") &&
   !linkedIssueReadable(tx, sourceItemOf(issue));
 
+/** Whether a failed read holds the follow-up of an adopted merge, and its wait
+ * is over. The regular reads pass over a merged pull request and a closed issue whose
+ * last read failed, so the offer has to. */
+export function failedReadDue(
+  tx: Queries,
+  workId: string,
+  nowMs: number,
+): boolean {
+  const ref = sourceItemOf(workId);
+  const takeover = ref && takeoverOf(tx, ref);
+  if (takeover?.actor !== CONFIGURED_MERGE_ACTOR) return false;
+  const failed = [ref, sourceItemOf(takeover.issue)].flatMap((item) => {
+    const { failedRead } = item ? failedReadOf(tx, item) : {};
+    return failedRead ? [failedRead] : [];
+  });
+  return (
+    failed.length > 0 &&
+    failed.every(({ holdUntilAtMs }) => (holdUntilAtMs ?? 0) <= nowMs)
+  );
+}
+
 /** A hold or recent refusal of the issue also keeps the follow-up waiting. */
 function followupHeld(
   tx: Queries,
@@ -416,15 +459,16 @@ export function followupRuns(
   );
 }
 
-/** Whether the Hub hands the follow-up to a person: after enough tries, or
- * after enough refusals that its own reads do not explain. */
+/** Whether the Hub hands the follow-up to a person: after enough tries, after
+ * too many ends in a row that started nothing, or after enough refusals that its own reads do not explain. */
 function followupHandover(
   tx: Queries,
   workId: string,
   followup: Followup,
-  { tries, asked, refusedSinceMs }: ReturnType<typeof attemptsOn>,
+  { tries, freeEnds, asked, refusedSinceMs }: ReturnType<typeof attemptsOn>,
 ): Extract<FollowupState, { kind: "person" }> | undefined {
-  const isSpent = tries >= FOLLOWUP_TRIES && !asked;
+  const isSpent =
+    (tries >= FOLLOWUP_TRIES && !asked) || freeEnds >= MAX_FREE_ENDS;
   if (!isSpent && refusedSinceMs === undefined) return undefined;
   if (hasRetrySlot(tx, workId)) return undefined;
   if (isSpent) return { kind: "person" };
@@ -526,7 +570,7 @@ export function managedProofs(
     WITH scopes AS MATERIALIZED (${scopes}),
     managed AS MATERIALIZED (
       SELECT p,forge,repo,number,MAX(opener) AS opener FROM (
-        SELECT p,forge,repo,number,effect AS opener FROM (${openingsIn(sql`SELECT * FROM scopes`)})
+        SELECT p,forge,repo,number,effect AS opener FROM (${openingsIn(sql`SELECT * FROM scopes`, openingsFor(isShown(tx)))})
         UNION ALL
         SELECT s.p,s.forge,s.repo,CAST(json_extract(t.entity,'$[1]') AS TEXT),NULL
           FROM scopes AS s CROSS JOIN event_record AS t ON t.p=s.p AND t.family=${TAKEOVER}

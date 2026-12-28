@@ -36,7 +36,9 @@
 
 import { spawnSync } from "node:child_process";
 import {
+  accessSync,
   chmodSync,
+  constants as fsConstants,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -66,7 +68,11 @@ import {
   runGitProbe,
   safeRealpath,
 } from "./drive-pass-shim-git.ts";
-import { swallow } from "../../../../plugin/shared/errors.ts";
+import {
+  errnoCode,
+  JigError,
+  swallow,
+} from "../../../../plugin/shared/errors.ts";
 import {
   gitAliasCapableConfigEnv,
   gitIdentityEnv,
@@ -201,20 +207,64 @@ function stripDirFromPath(pathValue: string, dirToRemove: string): string {
 export function realBinaryForAuthorizedCall(
   name: string,
   env: Record<string, string | undefined>,
+  probeFs: PathProbeFs = DEFAULT_PATH_PROBE_FS,
 ): string | null {
   const shimDir = env[PASS_GUARD_SHIM_DIR_ENV];
   if (typeof shimDir !== "string" || shimDir === "") return null;
-  return findRealBinary(name, env, shimDir);
+  return findRealBinary(name, env, shimDir, probeFs);
 }
 
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-function isExecutableFile(path: string): boolean {
-  const stat = statSync(path, { throwIfNoEntry: false });
-  if (!stat?.isFile()) return false;
-  return process.platform === "win32" || (stat.mode & 0o111) !== 0;
+/** Expected PATH misses: not found, no permission/not executable, not a directory, symlink loop. Other FS errors fail closed. */
+const EXPECTED_PATH_MISS_CODES = new Set([
+  "ENOENT",
+  "EACCES",
+  "EPERM",
+  "ENOTDIR",
+  "ELOOP",
+]);
+
+export interface PathProbeFs {
+  statSync: (path: string) => { isFile(): boolean; mode: number } | undefined;
+  accessSync: (path: string, mode?: number) => void;
+}
+
+const DEFAULT_PATH_PROBE_FS: PathProbeFs = {
+  statSync: (path) => statSync(path, { throwIfNoEntry: false }),
+  accessSync,
+};
+
+function isExecutableFile(
+  tool: string,
+  path: string,
+  probeFs: PathProbeFs = DEFAULT_PATH_PROBE_FS,
+): boolean {
+  try {
+    const stat = probeFs.statSync(path);
+    if (!stat?.isFile()) return false;
+    if (process.platform === "win32") return true;
+    if ((stat.mode & 0o111) === 0) return false;
+    probeFs.accessSync(path, fsConstants.X_OK);
+    return true;
+  } catch (error) {
+    const code = errnoCode(error);
+    if (code !== undefined && EXPECTED_PATH_MISS_CODES.has(code)) {
+      swallow(
+        error,
+        `PATH binary lookup skips expected miss (${code}) for ${tool} at ${path}`,
+      );
+      return false;
+    }
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new JigError(
+      "path-lookup-failed",
+      `cannot inspect ${tool} at ${path}: ${detail}`,
+      { cause: error },
+    );
+  }
 }
 
 /**
@@ -228,13 +278,14 @@ function findRealBinary(
   tool: string,
   env: Record<string, string | undefined>,
   skipDir: string | null,
+  probeFs: PathProbeFs = DEFAULT_PATH_PROBE_FS,
 ): string | null {
   if (process.platform === "win32") {
     const resolved = resolveWindowsCommand(tool, {
       cwd: process.cwd(),
       env,
       isFile: (candidate) =>
-        isExecutableFile(candidate) &&
+        isExecutableFile(tool, candidate, probeFs) &&
         (skipDir === null || !sameDir(dirname(candidate), skipDir)),
     });
     return resolved === tool ? null : resolved;
@@ -245,7 +296,7 @@ function findRealBinary(
     if (skipDir !== null && sameDir(dir, skipDir)) continue;
     // Absolute, so the spawn never searches PATH again for a bare name.
     const candidate = resolve(dir, tool);
-    if (isExecutableFile(candidate)) return candidate;
+    if (isExecutableFile(tool, candidate, probeFs)) return candidate;
   }
   return null;
 }
@@ -479,6 +530,7 @@ function writeShimDirectory(
   cwd: string,
   existingShimDir: string | null,
   wraps: boolean,
+  probeFs: PathProbeFs = DEFAULT_PATH_PROBE_FS,
 ): string {
   const shimDir = safeRealpath(mkdtempSync(join(tmpdir(), "jig-pass-guard-")));
   try {
@@ -486,7 +538,7 @@ function writeShimDirectory(
     const bunfigPath = join(shimDir, "bunfig.toml");
     const configPath = join(shimDir, "config.json");
 
-    const realGit = findRealBinary("git", baseEnv, existingShimDir);
+    const realGit = findRealBinary("git", baseEnv, existingShimDir, probeFs);
     const worktree = baseEnv.DRIVE_PR_WORKTREE || cwd;
     const repoInfo = readDrivenRepoInfo(realGit, worktree, baseEnv);
     // The temp root is resolved from the INSTALL-TIME environment — which
@@ -506,7 +558,8 @@ function writeShimDirectory(
     writeFileSync(bunfigPath, "", "utf8");
     const guard = guardArgv(bunfigPath);
     for (const { name, trigger, envConfigExpandsSubcommand } of GUARDED_TOOLS) {
-      if (findRealBinary(name, baseEnv, existingShimDir) === null) continue;
+      if (findRealBinary(name, baseEnv, existingShimDir, probeFs) === null)
+        continue;
       const target = join(shimDir, name);
       writeFileSync(
         target,
@@ -553,6 +606,7 @@ function writeShimDirectory(
 export function installPassGuardShims(
   baseEnv: Record<string, string | undefined>,
   cwd: string,
+  probeFs: PathProbeFs = DEFAULT_PATH_PROBE_FS,
 ): InstalledPassGuardShims {
   if (baseEnv[PASS_GUARD_ENV] !== "1") {
     return { ok: true, env: baseEnv, shimDir: null, cleanup: noop };
@@ -572,7 +626,7 @@ export function installPassGuardShims(
   const existingShimDir = baseEnv[PASS_GUARD_SHIM_DIR_ENV] ?? null;
   let shimDir: string | null = null;
   try {
-    shimDir = writeShimDirectory(baseEnv, cwd, existingShimDir, wraps);
+    shimDir = writeShimDirectory(baseEnv, cwd, existingShimDir, wraps, probeFs);
   } catch (error) {
     // writeShimDirectory removed its own partial directory, so nothing leaks:
     // refuse to arm the pass, with the reason told.

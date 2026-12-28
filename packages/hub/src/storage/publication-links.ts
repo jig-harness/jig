@@ -1,10 +1,10 @@
 import { sql } from "drizzle-orm/sql";
+import { ifJson } from "./connection.ts";
 import {
   type AgentRun,
   agentRunFields,
   agentRunFrom,
-  openedPullEffect,
-  openedPullNumber,
+  openingsFor,
   opensPullInRepo,
   publicationBranch,
 } from "./publication.ts";
@@ -23,7 +23,8 @@ type Link = {
 
 interface LinkRow {
   readonly requested_id: string;
-  readonly work_id: string;
+  /** NULL for a damaged takeover. */
+  readonly work_id: string | null;
   readonly pull_id: string | null;
   readonly number: string | null;
   readonly repo: string | null;
@@ -41,7 +42,7 @@ function pullIdOf(row: LinkRow): string | undefined {
   if (row.taken_p !== null && row.taken_item !== null)
     return workIdOf({ partition: row.taken_p, item: row.taken_item });
   if (!row.number || !/^[1-9]\d{0,14}$/.test(row.number)) return undefined;
-  const [, source, scope] = row.work_id.split(":");
+  const [, source, scope] = (row.work_id ?? "").split(":");
   const branch = row.branch_target
     ? (parseStoredJson(row.branch_target) as readonly unknown[])
     : undefined;
@@ -57,12 +58,14 @@ export type PublicationLinks = ReadonlyMap<string, readonly Link[]>;
 
 /** The takeovers of the requested issues are sought by binding in each
  * repository. Without statistics SQLite may instead build a temporary index
- * over all records, reading every one of them, so the index is named. A launch
- * with damage gives no times: the row of its own work says that it is damaged. */
+ * over all records, reading every one of them, so the index is named. A damaged
+ * launch gives no times, and a damaged opening or takeover no link: the row of
+ * its own item says that it is damaged. */
 export function* publicationLinks(
   readRows: WorkReadRows,
   workIds: readonly string[],
 ): Generator<void, PublicationLinks> {
+  const { number, effect } = openingsFor(true);
   const requested = workIds.map((id) => [id, ...id.split(":")]);
   const rows = readRows<LinkRow>(sql`WITH requested AS MATERIALIZED (
       SELECT json_extract(value,'$[0]') AS id,json_extract(value,'$[1]') AS kind,
@@ -83,14 +86,14 @@ export function* publicationLinks(
           ON e.p=h.p AND e.family='pull-takeover' AND e.binding=r.id
       WHERE r.kind='issue' AND h.p>='repo:' AND h.p<'repo;'
     ), taken AS (
-      SELECT e.requested_id,e.p,e.entity,json_extract(e.body,'$.issue') AS issue,
-        json_extract(e.body,'$.repo') AS repo
+      SELECT e.requested_id,e.p,e.entity,json_extract(${ifJson(sql`e.body`)},'$.issue') AS issue,
+        json_extract(${ifJson(sql`e.body`)},'$.repo') AS repo
       FROM taken_rows AS e
       WHERE e.revision=(SELECT MAX(n.revision) FROM event_record AS n
         WHERE n.p=e.p AND n.family=e.family AND n.entity=e.entity)
     ), proven AS MATERIALIZED (
-      SELECT e.rowid AS effect_row,e.work_id,e.p,e.attempt_no,${openedPullNumber} AS number
-      FROM effect AS e WHERE ${openedPullEffect}
+      SELECT e.rowid AS effect_row,e.work_id,e.p,e.attempt_no,${number} AS number
+      FROM effect AS e WHERE ${effect}
     ), matching AS (
       SELECT e.work_id AS id,'issue' AS kind,e.effect_row
       FROM proven AS e WHERE e.work_id IN (SELECT id FROM requested WHERE kind='issue')
@@ -100,7 +103,7 @@ export function* publicationLinks(
       WHERE ${opensPullInRepo(sql`pull.forge`, sql`pull.repo`)}
     ), opened AS (
       SELECT r.id AS requested_id,e.work_id,e.attempt_no,
-        CASE WHEN r.kind='pull' THEN r.id END AS pull_id,${openedPullNumber} AS number,
+        CASE WHEN r.kind='pull' THEN r.id END AS pull_id,${number} AS number,
         json_extract(e.target_body,'$.repo') AS repo,a.host_id,
         CASE WHEN r.kind<>'pull' THEN ${publicationBranch} END AS branch_target,
         (SELECT rowid FROM effect WHERE p=e.p AND work_id=e.work_id AND attempt_no=e.attempt_no
@@ -122,7 +125,8 @@ export function* publicationLinks(
   for (const row of rows) {
     yield;
     const pullId = pullIdOf(row);
-    if (!pullId || !row.repo || !sourceItemOf(pullId)) continue;
+    if (!pullId || !row.repo || row.work_id === null || !sourceItemOf(pullId))
+      continue;
     const peer = sourceItemOf(
       pullId === row.requested_id ? row.work_id : pullId,
     );

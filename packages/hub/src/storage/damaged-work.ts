@@ -50,14 +50,14 @@ export function damagedWork(tell?: (found: UnreadableWork) => void) {
 export function readable<T>(
   { resume }: Pick<Queries, "resume">,
   read: () => T,
-  instead: () => T,
+  instead: (error: unknown) => T,
 ): T {
   try {
     return read();
   } catch (error) {
     if (!isUnreadableRecord(error)) throw error;
     resume?.();
-    return instead();
+    return instead(error);
   }
 }
 

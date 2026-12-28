@@ -6,7 +6,7 @@ import {
   forgeLoginFor,
   type WorkIdentities,
 } from "../core/viewer/ports.ts";
-import { HubStorageError, type Queries } from "./connection.ts";
+import { HubStorageError, ifJson, type Queries } from "./connection.ts";
 import { controlInForce } from "./controls-in-force.ts";
 import { linkedWork } from "./linked-work.ts";
 import { askedDispatch, waitingDispatch } from "./offers.ts";
@@ -123,6 +123,7 @@ type Recorded = {
   readonly handed: bigint;
 };
 
+/** Work with a damaged order counts as waiting, so that it is not lost. */
 export function workRecords(
   db: Queries,
   nowMs: number,
@@ -132,10 +133,11 @@ export function workRecords(
       SELECT a.work_id AS id,1 AS started,0 AS handed FROM attempt AS a
       WHERE a.p='work' AND a.terminal IS NULL
       UNION ALL SELECT w.work_id,1,0 FROM work_order w WHERE w.p='work'
-        AND (w.next_due IS NOT NULL OR json_extract(w.eligibility,'$.waitingStage') IS NOT NULL)
+        AND (w.next_due IS NOT NULL OR NOT json_valid(w.eligibility)
+          OR json_extract(${ifJson(sql`w.eligibility`)},'$.waitingStage') IS NOT NULL)
         AND EXISTS (SELECT 1 FROM attempt a WHERE a.p=w.p AND a.work_id=w.work_id)
       UNION ALL SELECT c.target,1,0 FROM control_request c WHERE c.p='work'
-        AND ${controlInForce(nowMs)}
+        AND ${controlInForce(nowMs, true)}
         AND EXISTS (SELECT 1 FROM attempt a WHERE a.p=c.p AND a.work_id=c.target)
       UNION ALL SELECT o.work_id,
         EXISTS (SELECT 1 FROM attempt a WHERE a.p=o.p AND a.work_id=o.work_id),1
@@ -146,8 +148,9 @@ export function workRecords(
         WHERE w.p='work' AND w.work_id IN (SELECT work_id FROM attempt WHERE p='work' AND terminal='asked')
         AND ${askedDispatch}
       UNION ALL SELECT work_id,0,1 FROM work_order WHERE p='work'
-        AND (json_extract(eligibility,'$.waitingStage')='pickup'
-          OR json_type(eligibility,'$.pickupPosition')='integer')
+        AND (NOT json_valid(eligibility)
+          OR json_extract(${ifJson(sql`eligibility`)},'$.waitingStage')='pickup'
+          OR json_type(${ifJson(sql`eligibility`)},'$.pickupPosition')='integer')
       UNION ALL SELECT 'issue:'||substr(p,9)||':'||coalesce(json_extract(item,'$[0]'),'')||':'||
         json_extract(item,'$[1]'),0,1 FROM item_facet
       WHERE p>='tracker:' AND p<'tracker;' AND facet='issue-label'

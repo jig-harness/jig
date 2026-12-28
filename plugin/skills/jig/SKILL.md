@@ -68,7 +68,7 @@ merges.
   sub-issues and keeps its plan current, `do-item`, `work-batch`, `drive-pr`,
   `resolve-review-comments`, `resolve-conflicts`, `fix-ci`, `followup`,
   which settles what a merge still owes, `accept-epic`, which records
-  whether a finished epic delivered its designed scope.
+  whether an epic's main promise works.
 - **Review a change:** `change-areas`, `review`, `github-actions`.
 - **Understand, decide and record:** `explain`, `orchestrate`, `priorities`,
   which declares what the dispatcher's shortlist ranks first (the dispatcher

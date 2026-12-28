@@ -15,6 +15,7 @@ import {
   first,
   HubStorageError,
   type Queries,
+  sharedRecord,
   storedInteger,
 } from "./connection.ts";
 import { STOPPED, writeUnderWay } from "./lapse.ts";
@@ -222,7 +223,9 @@ function readNewestAttempt(
     number,
     row.proposal,
     nowMs,
-    storedInteger(row.generation, "authority generation", 1),
+    sharedRecord(() =>
+      storedInteger(row.generation, "authority generation", 1),
+    ),
   );
   const agentRun = agentRunOf(db, workId, number);
   const refusalHold =

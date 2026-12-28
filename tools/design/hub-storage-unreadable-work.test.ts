@@ -4,6 +4,7 @@
 // itself still ends the read.
 import { Database, type SQLiteError } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { drizzle } from "drizzle-orm/bun-sqlite";
 import { createBoundedLogger } from "../../packages/hub/src/core/logger.ts";
 import { createSystemClock } from "../../packages/hub/src/adapters/system-clock.ts";
 import { createRecoveredFeed } from "../../packages/hub/src/adapters/viewer/recovered-feed.ts";
@@ -19,7 +20,10 @@ import {
   RECOVERY_LOG_EVENTS,
   unreadableWork,
 } from "../../packages/hub/src/program/recovery.ts";
+import type { Queries } from "../../packages/hub/src/storage/connection.ts";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
+import { openedByWork } from "../../packages/hub/src/storage/publication.ts";
+import { scanWork } from "../../packages/hub/src/storage/viewer-read.ts";
 import { open, recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 
 const NOW = 1_900_000_000_000;
@@ -132,6 +136,25 @@ const report = (id: string) =>
     "UPDATE observation SET details=? WHERE work_id=? AND attempt_no=2 AND source='host'",
     id,
   ] as const;
+const opening = (column: string) => (id: string) =>
+  [
+    `UPDATE effect SET ${column}=? WHERE work_id=? AND effect_kind='forge.write'`,
+    id,
+  ] as const;
+const order = (id: string) =>
+  ["UPDATE work_order SET eligibility=? WHERE work_id=?", id] as const;
+const hold = (id: string) =>
+  ["UPDATE control_request SET arguments=? WHERE target=?", id] as const;
+const change = (id: string) =>
+  [
+    "UPDATE event_record SET body=? WHERE family='trusted-confirmation' AND entity=? AND revision=1",
+    JSON.stringify(id.split(":").slice(2)),
+  ] as const;
+const takeover = (id: string) =>
+  [
+    "UPDATE event_record SET body=? WHERE family='pull-takeover' AND entity=?",
+    `["pull",${id.split(":").at(-1)}]`,
+  ] as const;
 const presence = (id: string) =>
   [
     "UPDATE source_item SET presence=? WHERE p='tracker:github.com' AND item=?",
@@ -182,6 +205,301 @@ function reads(hub: RecoveredHubStorage) {
 const everyone: Parameters<ReturnType<typeof reads>["list"]>[0] = {
   sort: [{ field: "priority", direction: "asc" }],
 };
+
+/** Six issues that run, with holds, changes of the source and pull requests:
+ * 71 and 72 were opened by issues 1 and 2, and 73 was handed over for 3. The
+ * seventh waits at the first place of the queue. */
+function seedAll(f: Fixture) {
+  const numbers = [1, 2, 3, 4, 5, 6];
+  seed(f, [...numbers, 7]);
+  f.db
+    .query(
+      "UPDATE attempt SET terminal=NULL,expires_ms=? WHERE attempt_no=2 AND work_id<>?",
+    )
+    .run(NOW + 60_000, idOf(7));
+  f.db
+    .query(
+      "UPDATE work_order SET eligibility='{\"pickupPosition\":1}' WHERE work_id=?",
+    )
+    .run(idOf(7));
+  seedPull(f, 71, idOf(1));
+  seedPull(f, 72, idOf(2));
+  seedPull(f, 73);
+  for (const n of numbers)
+    f.db
+      .query(
+        "INSERT INTO event_record VALUES ('tracker:github.com','trusted-confirmation',?,1,'b',?,?)",
+      )
+      .run(
+        `["${SEEN.repositoryId}","${n}"]`,
+        NOW - 1_000 + n,
+        JSON.stringify({ sourceUpdatedAtMs: NOW - 1_000 + n }),
+      );
+  for (const n of [2, 4])
+    f.db
+      .query(
+        "INSERT INTO control_request VALUES ('work',?,?,'hold','person',1,'{\"args\":{}}',NULL)",
+      )
+      .run(`hold-${n}`, idOf(n));
+  f.db
+    .query(
+      "INSERT INTO event_record VALUES (?,'pull-takeover','[\"pull\",73]',1,?,?,?)",
+    )
+    .run(
+      `repo:["github.com","${SEEN.repositoryId}"]`,
+      idOf(3),
+      NOW - 5_000,
+      JSON.stringify({
+        version: 1,
+        repo: SEEN.repoId,
+        branch: "person/73",
+        baseBranch: "main",
+        issue: idOf(3),
+        actor: "person",
+      }),
+    );
+}
+
+/** Every read that shows items together. */
+const together = async (hub: RecoveredHubStorage) => {
+  const { list, page } = reads(hub);
+  return {
+    list: (await list(everyone)).items,
+    byUpdate: (
+      await list({ sort: [{ field: "updatedAtMs", direction: "asc" }] })
+    ).items,
+    queue: (await list({ filter: { group: "queue" } })).items,
+    group: (await list({ filter: { group: "active" } })).items,
+    page: (await page()).items,
+    activePage: (await page(true)).items,
+  };
+};
+
+/** What these reads show without damage, read once for all cases. */
+const undamaged = (() => {
+  let shown: ReturnType<typeof together> | undefined;
+  const read = async () => {
+    using f = recoveryFixture();
+    seedAll(f);
+    using hub = await open(f, { now: () => NOW });
+    return await together(hub);
+  };
+  return () => (shown ??= read());
+})();
+
+for (const [name, kind, id, text = BROKEN] of [
+  ["the write that opened its pull request", opening("target_body"), idOf(2)],
+  ["the proof of that write", opening("evidence"), idOf(2)],
+  ["the record that it was handed over", takeover, pullOf(73)],
+  ["its order", order, idOf(4)],
+  ["a hold on it", hold, idOf(4)],
+  ["a change of its source", change, idOf(4)],
+  ["the time of that change", change, idOf(4), '{"sourceUpdatedAtMs":"x"}'],
+  ["that time, below zero", change, idOf(4), '{"sourceUpdatedAtMs":-7}'],
+] as const)
+  test(`no list ends or changes another item for damage in ${name}`, async () => {
+    using f = recoveryFixture();
+    seedAll(f);
+    damage(f, id, kind, text);
+    using hub = await open(f, { now: () => NOW });
+    const found = await together(hub);
+    // Nobody can read from a damaged write which pull request it opened.
+    const opened = id === idOf(2) ? [pullOf(72)] : [];
+    const behind = { [idOf(2)]: idOf(2), [pullOf(73)]: idOf(3) }[id];
+    for (const [read, was] of Object.entries(await undamaged())) {
+      const is = found[read as keyof typeof found];
+      const ids = (rows: typeof is) => rows.map(({ workId }) => workId).sort();
+      // The group shows an issue that its pull request stood for until now.
+      const shown = read === "group" && behind ? [behind] : [];
+      expect([read, ids(is)]).toEqual([read, [...ids(was), ...shown].sort()]);
+      expect(is.filter(({ reason }) => reason?.includes(UNREADABLE))).toEqual(
+        is.filter(({ workId }) => workId === id),
+      );
+      const others = (rows: typeof is) =>
+        rows.filter(
+          ({ workId }) => ![id, ...opened, ...shown].includes(workId),
+        );
+      expect(others(is)).toEqual(others(was));
+    }
+    expect(found.group.map(({ workId }) => workId)).toContain(idOf(4));
+    expect(found.queue.map(({ workId }) => workId)).toEqual([idOf(7)]);
+    // A command reads the record strictly, and none is recorded.
+    expect(() => hub.workItem(id, [SEEN.repositoryId])).toThrow();
+  });
+
+test("a damaged write of an earlier attempt is told of and not lost", async () => {
+  using f = recoveryFixture();
+  seedAll(f);
+  f.db.exec("UPDATE effect SET attempt_no=1 WHERE reservation='open-72'");
+  damage(f, idOf(2), opening("evidence"));
+  using hub = await open(f, { now: () => NOW });
+  for (const rows of Object.values(await together(hub)))
+    for (const { workId, reason } of rows)
+      expect([workId, reason?.includes(UNREADABLE) ?? false]).toEqual([
+        workId,
+        workId === idOf(2),
+      ]);
+});
+
+test("damage in the parts of the change times costs no neighbour, no place and no turn", async () => {
+  // About 500 records make a part: items 1 to 12 have 200 each, so two share
+  // one, and item 13 has 1,300, so it takes three. A page takes 4 at a time.
+  const numbers = Array.from({ length: 13 }, (_, n) => n + 1);
+  const read = async (damaged: readonly (readonly [number, number])[]) => {
+    using f = recoveryFixture();
+    seed(f, numbers);
+    for (const n of numbers)
+      f.db
+        .query(
+          `WITH RECURSIVE reads(r) AS (SELECT 1 UNION ALL SELECT r+1 FROM reads WHERE r<?)
+          INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+          SELECT 'tracker:github.com','trusted-confirmation',?,r,'b',?+r,'{}' FROM reads`,
+        )
+        .run(
+          n === 13 ? 1_300 : 200,
+          `["${SEEN.repositoryId}","${n}"]`,
+          NOW - 1_000_000 + n * 2_000,
+        );
+    for (const [n, revision] of damaged)
+      expect(
+        f.db
+          .query(
+            "UPDATE event_record SET body=? WHERE family='trusted-confirmation' AND entity=? AND revision=?",
+          )
+          .run(BROKEN, `["${SEEN.repositoryId}","${n}"]`, revision).changes,
+      ).toBe(1);
+    using hub = await open(f, { now: () => NOW });
+    return await hub.readViewer(NOW, async (view, turn) => {
+      let turns = 0;
+      const shown: { workId: string; bad: boolean; changedAtMs: number }[] = [];
+      const parts: number[] = [];
+      await scanWork(
+        view,
+        async (force) => {
+          turns++;
+          await turn(force);
+        },
+        [
+          [SEEN.repositoryId],
+          100,
+          undefined,
+          undefined,
+          { linkedRepositories: [SEEN.repositoryId] },
+        ],
+        (items) => {
+          parts.push(items.length);
+          for (const { workId, unreadable, changedAtMs } of items)
+            shown.push({ workId, bad: unreadable === true, changedAtMs });
+        },
+      );
+      return { turns, shown, parts };
+    });
+  };
+  const healthy = await read([]);
+  expect(healthy.shown).toHaveLength(13);
+  expect(healthy.parts).toEqual([4, 4, 4, 1]);
+  for (const damaged of [
+    [[6, 100]],
+    // Both of one part, the first and the last of others, and the long one.
+    [
+      [1, 1],
+      [4, 200],
+      [5, 77],
+      [6, 100],
+      [12, 200],
+      [13, 700],
+    ],
+    numbers.map((n) => [n, 3]),
+  ] as const) {
+    const found = await read(damaged as readonly (readonly [number, number])[]);
+    const bad = damaged.map(([n]) => idOf(n));
+    // The same rows at the same places with the same times.
+    expect(found.shown).toEqual(
+      healthy.shown.map((row) => ({ ...row, bad: bad.includes(row.workId) })),
+    );
+    expect(found.parts).toEqual(healthy.parts);
+    expect(found.turns).toBeGreaterThan(healthy.turns);
+  }
+});
+
+test("an item whose change time is repaired can be read at the next list", async () => {
+  using f = recoveryFixture();
+  seedAll(f);
+  damage(f, idOf(4), change);
+  using hub = await open(f, { now: () => NOW });
+  const unreadable = async () =>
+    (await reads(hub).list(everyone)).items
+      .filter(({ reason }) => reason?.includes(UNREADABLE))
+      .map(({ workId }) => workId);
+  expect(await unreadable()).toEqual([idOf(4)]);
+  expect(await unreadable()).toEqual([idOf(4)]);
+  // The repair leaves the number of records and the newest one as they were.
+  damage(f, idOf(4), change, JSON.stringify({ sourceUpdatedAtMs: NOW - 996 }));
+  expect(await unreadable()).toEqual([]);
+});
+
+test("damage in a record that many items share ends the read and marks none of them", async () => {
+  using f = recoveryFixture();
+  seedAll(f);
+  // The moves of a repository's base branches belong to no single item. Every
+  // approved pull request asks for them.
+  const partition = `repo:["github.com","${SEEN.repositoryId}"]`;
+  f.db
+    .query(
+      `UPDATE source_item SET forge_decision='approved',approval_base_ref='main',approval_rev=1,
+        approval_observed_ms=?,family_revision=? WHERE p=?`,
+    )
+    .run(
+      NOW - 1,
+      JSON.stringify({
+        approvalEvidence: {
+          revision: 1,
+          trust: "trusted",
+          coverage: "complete",
+          observedAtMs: NOW - 1,
+        },
+      }),
+      partition,
+    );
+  f.db
+    .query(
+      "INSERT INTO event_record VALUES ('work','publisher-base-move',?,1,'b',1,?)",
+    )
+    .run(partition, '{"version":1,"ref":"main"}');
+  const told: unknown[] = [];
+  using hub = await open(f, {
+    now: () => NOW,
+    onUnreadableWork: (found) => told.push(found),
+  });
+  const { list, page } = reads(hub);
+  expect((await list(everyone)).items).toHaveLength(10);
+  f.db
+    .query("UPDATE event_record SET body=? WHERE family='publisher-base-move'")
+    .run(BROKEN);
+  for (const read of [() => list(everyone), page, () => page(true)])
+    await expect(read()).rejects.toMatchObject({ code: "storage-error" });
+  expect(told).toEqual([]);
+});
+
+test("only a read that is shown passes over a damaged write", () => {
+  using f = recoveryFixture();
+  seedAll(f);
+  damage(f, idOf(2), opening("evidence"));
+  const db = drizzle(f.db);
+  const plain: Queries = {
+    all: (query) => db.all(query),
+    run: (query) => db.run(query),
+  };
+  const numbers = (read: Queries) =>
+    openedByWork(read, [idOf(1), idOf(2)]).map(({ pullId }) => pullId);
+  expect(() => numbers(plain)).toThrow();
+  // A decision may be pinned to one position too. It must not take the damaged
+  // write for none.
+  expect(() => numbers({ ...plain, pinned: new Map() })).toThrow();
+  expect(
+    numbers({ ...plain, pinned: new Map(), resume: () => undefined }),
+  ).toEqual([pullOf(71)]);
+});
 
 for (const [name, kind, unreadable] of [
   ["the launch evidence of its newest attempt", launch("evidence", 2), true],
@@ -440,9 +758,12 @@ test("a failure of the store in the place of a damaged record still ends the rea
 });
 
 test("only a record that can't be decoded counts as damaged", async () => {
-  const { DamagedDatabase, HubStorageError, isUnreadableRecord } = await import(
-    "../../packages/hub/src/storage/connection.ts"
-  );
+  const {
+    DamagedDatabase,
+    DamagedSharedRecord,
+    HubStorageError,
+    isUnreadableRecord,
+  } = await import("../../packages/hub/src/storage/connection.ts");
   const { PostgresFailure } = await import(
     "../../packages/hub/src/storage/postgres/failure.ts"
   );
@@ -475,6 +796,8 @@ test("only a record that can't be decoded counts as damaged", async () => {
     expect(isUnreadableRecord(error)).toBe(true);
   for (const error of [
     new DamagedDatabase("database disk image is malformed"),
+    new DamagedSharedRecord(malformed),
+    wrapped(new DamagedSharedRecord(malformed)),
     refusal("SELECT * FROM effect"),
     refusal("SELECT json_extract('{}','a')"),
     full,

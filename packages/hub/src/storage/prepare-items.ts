@@ -22,12 +22,13 @@ import {
   type OpenedPull,
   openedByWork,
   readPullOpenings,
+  unreadWrite,
 } from "./publication.ts";
 import { SETTLEMENT_FAMILY } from "./pull-settlement.ts";
 import { TAKEOVER_FAMILY, takenPullIds } from "./pull-takeover.ts";
 import { SOURCE_INELIGIBLE_FAMILY } from "./repo-hold-labels.ts";
 import { PULL_READINESS } from "./round-waits.ts";
-import { changeColumns, changeReader } from "./source-change.ts";
+import { changeField, changeReader, type ChangeTime } from "./source-change.ts";
 import type { SourceEventFamily, StoredEvent } from "./source-events.ts";
 import { type FacetedRow, sourceItemFields } from "./source-items.ts";
 import type { AssertedEdge } from "./source-links.ts";
@@ -62,12 +63,12 @@ const keyed = (refs: readonly SourceItemRef[]) =>
   sql`(SELECT key AS n,json_extract(value,'$[0]') AS p,json_extract(value,'$[1]') AS item
     FROM ${listed(refs.map(({ partition, item }) => [partition, item]))}) AS k`;
 
-function readItems(
+function* readItems(
   db: Queries,
   facts: ItemFacts,
   refs: readonly SourceItemRef[],
   isListed: boolean,
-) {
+): Generator<void, void> {
   const asked = refs.filter(({ partition, item }) => {
     const found = facts.items.get(sourceKey(partition, item));
     // One that another item led to has not all that a list shows of its own.
@@ -77,18 +78,19 @@ function readItems(
   const rows = db.all<
     FacetedRow & {
       open: bigint;
-      changed: bigint | null;
-      stamp: string | null;
+      changed: ChangeTime;
     }
   >(
     sql`SELECT ${sourceItemFields},${isOpen} AS open,
-        ${isListed ? changeColumns(db, undefined) : sql`NULL AS changed,NULL AS stamp`}
+        ${isListed ? changeField(db, undefined) : sql`NULL AS changed`}
       FROM ${keyed(asked)} CROSS JOIN source_item AS i ON i.p=k.p AND i.item=k.item`,
   );
-  const changeOf = isListed ? changeReader(db, undefined, rows) : undefined;
+  const changeOf = isListed
+    ? yield* changeReader(db, undefined, rows)
+    : undefined;
   for (const { partition, item } of asked)
     facts.items.set(sourceKey(partition, item), null);
-  for (const { open, changed, stamp: _stamp, ...row } of rows)
+  for (const { open, changed, ...row } of rows)
     facts.items.set(sourceKey(row.p, row.item), {
       row: row as unknown as FacetedRow,
       open,
@@ -167,7 +169,8 @@ function readWork(db: Queries, facts: ItemFacts, ids: readonly string[]) {
         ${has(sql`event_record WHERE p='work' AND family='offer-decline' AND binding=k.value`)} AS decline,
         ${has(sql`control_request WHERE p='work' AND target=k.value AND action='retry'
           AND disposition IS NULL`)} AS retry,
-        ${has(sql`effect WHERE p='work' AND work_id=k.value AND effect_kind='forge.write'`)} AS "forgeWrite"
+        ${has(sql`effect WHERE p='work' AND work_id=k.value AND effect_kind='forge.write'`)} AS "forgeWrite",
+        ${has(sql`effect WHERE p='work' AND work_id=k.value AND ${unreadWrite}`)} AS "unreadWrite"
       FROM ${listed(asked)} AS k`,
   ))
     facts.work.set(
@@ -282,7 +285,7 @@ function* prepareTogether(
   const refs = ids.flatMap((id) => sourceItemOf(id) ?? []);
   const pulls = ids.filter((id) => id.startsWith("pull:"));
   const issues = ids.filter((id) => !id.startsWith("pull:"));
-  readItems(db, facts, refs, true);
+  yield* readItems(db, facts, refs, true);
   yield;
   readEvents(db, facts, refs);
   yield;
@@ -300,7 +303,7 @@ function* prepareTogether(
   readWishes(db, facts, pulls);
   yield;
   const { work, refs: others } = related(db, facts, ids, refs);
-  readItems(db, facts, others, false);
+  yield* readItems(db, facts, others, false);
   yield;
   readEvents(
     db,
