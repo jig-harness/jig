@@ -73,6 +73,13 @@ describe("epic sweep assessments", () => {
       "needs-assessment",
     );
     expect(() => readScopes({ scopes: [scope, scope] })).toThrow("Duplicate");
+    expect(
+      readScopes({ scopes: [{ ...scope, declined: [" Tidy it "] }] }).get("#10")
+        ?.declined,
+    ).toEqual(["Tidy it"]);
+    expect(() =>
+      readScopes({ scopes: [{ ...scope, declined: "Tidy it" }] }),
+    ).toThrow("declined must list proposal titles");
     expect(() =>
       readScopes({
         scopes: [{ ...scope, plan: { ...plan, path: "../plan.md" } }],

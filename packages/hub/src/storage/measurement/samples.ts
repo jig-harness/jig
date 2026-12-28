@@ -6,7 +6,12 @@ import { first, type Queries, storedInteger } from "../connection.ts";
 import { agentRunOf, allOpenedPulls } from "../publication.ts";
 import { canonicalJson } from "../records.ts";
 import { workIdOf } from "../work-id.ts";
-import { type Boundary, union, workBoundary } from "./boundary.ts";
+import {
+  type Boundary,
+  ofRepository,
+  union,
+  workBoundaries,
+} from "./boundary.ts";
 import type { StoredCharge } from "./charge-row.ts";
 import {
   contentDigest,
@@ -270,39 +275,62 @@ function launchDurationMs(tx: Queries, row: Evidence): number | null {
   return run.endedAtMs - run.startedAtMs;
 }
 
-function durationMsOf(tx: Queries, row: Evidence, other: Other): number | null {
+function durationMsOf(tx: Queries, row: Evidence, other?: Other) {
   if (isDisputed(row)) return null;
   return (
     nonNegative(fields(row.details.execution)?.durationMs) ??
-    other.durationMs ??
+    (other ?? otherOf(tx, row)).durationMs ??
     launchDurationMs(tx, row)
   );
 }
 
-function firstLaunch(
-  tx: Queries,
-  workIds: readonly string[],
-): { readonly startedAtMs: number; readonly extraBoundary: Boundary } | null {
-  let earliest: number | null = null;
-  const boundaries: Boundary[] = [];
-  for (const workId of workIds) {
-    const found = first<{ started: bigint | null }>(
-      tx,
-      sql`SELECT min(json_extract(evidence,'$.startedAtMs')) AS started
-        FROM effect
-        WHERE p='work' AND work_id=${workId} AND effect_kind='launch'
+export type LaunchMap = ReadonlyMap<
+  string,
+  { readonly startedAtMs: number; readonly boundary: Boundary }
+>;
+
+function firstLaunches(tx: Queries, workIds: Iterable<string>): LaunchMap {
+  const unique = [...new Set(workIds)];
+  if (!unique.length) return new Map();
+  const rows = tx
+    .all<{ work_id: string; started: bigint | null }>(
+      sql`SELECT work_id,min(CAST(json_extract(evidence,'$.startedAtMs') AS INTEGER)) AS started
+        FROM effect WHERE p='work' AND work_id IN ${listed(unique)} AND effect_kind='launch'
           AND json_extract(evidence,'$.startedAtMs') IS NOT NULL
-          AND json_extract(target_body,'$.workflow') IN ('pickup','conflict.resolve','review.respond','ci.repair')`,
+          AND json_extract(target_body,'$.workflow') IN ('pickup','conflict.resolve','review.respond','ci.repair')
+        GROUP BY work_id`,
+    )
+    .flatMap(({ work_id, started }) =>
+      started == null
+        ? []
+        : [[work_id, storedInteger(started, "launch start")] as const],
     );
-    if (found?.started == null) continue;
-    const ms = storedInteger(found.started, "launch start");
-    earliest = earliest === null ? ms : Math.min(earliest, ms);
-    boundaries.push(workBoundary(tx, workId));
-  }
-  return earliest === null
-    ? null
-    : { startedAtMs: earliest, extraBoundary: union(boundaries) };
+  const bounds = workBoundaries(
+    tx,
+    rows.map(([id]) => id),
+    ofRepository,
+  );
+  return new Map(
+    rows.map(([id, startedAtMs]) => [
+      id,
+      { startedAtMs, boundary: bounds.get(id) ?? [] },
+    ]),
+  );
 }
+
+export const launchesFor = (
+  tx: Queries,
+  merges: readonly Evidence[],
+  openings: Openings,
+): LaunchMap =>
+  firstLaunches(
+    tx,
+    merges.flatMap((r) => {
+      if (isDisputed(r) || r.occurredAtMs === null) return [];
+      const id = workIdOf({ partition: r.partition, item: r.binding });
+      return id ? [id, ...openings(id)] : [];
+    }),
+  );
 
 /** The work that opened a pull, by the pull's own work ID. */
 export type Openings = (pullId: string) => readonly string[];
@@ -321,20 +349,25 @@ function cycleTimeSample(
   tx: Queries,
   row: Evidence,
   openings: Openings,
+  launches?: LaunchMap,
 ): Sample {
   if (isDisputed(row) || row.occurredAtMs === null)
     return sample("cycle-time-ms", null);
   const pullId = workIdOf({ partition: row.partition, item: row.binding });
   if (!pullId) return sample("cycle-time-ms", null);
-  const launch = firstLaunch(tx, [...new Set([pullId, ...openings(pullId)])]);
-  if (launch === null) return sample("cycle-time-ms", null);
+  const ids = [...new Set([pullId, ...openings(pullId)])];
+  const map = launches ?? firstLaunches(tx, ids);
+  const found = ids.flatMap((id) => {
+    const f = map.get(id);
+    return f ? [f] : [];
+  });
+  if (!found.length) return sample("cycle-time-ms", null);
+  const startedAtMs = Math.min(...found.map((f) => f.startedAtMs));
   const value =
-    row.occurredAtMs < launch.startedAtMs
-      ? null
-      : row.occurredAtMs - launch.startedAtMs;
+    row.occurredAtMs < startedAtMs ? null : row.occurredAtMs - startedAtMs;
   return {
     ...sample("cycle-time-ms", value),
-    extraBoundary: launch.extraBoundary,
+    extraBoundary: union(found.map((f) => f.boundary)),
   };
 }
 
@@ -429,10 +462,16 @@ export function samplesOf(
   row: Evidence,
   openings: Openings,
   relatives: Relatives,
+  measure?: Measure,
+  launches?: LaunchMap,
 ): readonly Sample[] {
   switch (row.kind) {
     case "run":
-      return runSamples(tx, row, relatives);
+      return measure === "attempt-duration-ms"
+        ? row.details.resultKind === "terminal"
+          ? [sample("attempt-duration-ms", durationMsOf(tx, row))]
+          : []
+        : runSamples(tx, row, relatives);
     case "claim":
       return claimSamples(tx, row, relatives);
     case "receipt":
@@ -455,7 +494,12 @@ export function samplesOf(
     case "review":
       return eventSamples(row);
     case "merge":
-      return [counted(row, "merges"), cycleTimeSample(tx, row, openings)];
+      return measure === "merges"
+        ? [counted(row, "merges")]
+        : [
+            counted(row, "merges"),
+            cycleTimeSample(tx, row, openings, launches),
+          ];
     case "check":
       return [
         counted(row, "check-runs", outcome(row, "observation", "status")),

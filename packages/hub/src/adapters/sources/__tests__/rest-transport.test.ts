@@ -363,4 +363,45 @@ describe("a REST source through the Hub's transport", () => {
     expect(hub.sent).toHaveLength(1);
     expect(hub.transport.quotaResetAtMs()).toBeGreaterThan(hub.clock.wallMs());
   });
+
+  test("breaker-isolated reads still share the site quota hold on 429 without Retry-After unless isolateQuota is set", async () => {
+    const shared = open(() => new Response(null, { status: 429 }));
+    const deadline = startDeadline(shared.clock, { allowancesMs: [1_000] });
+    expect(
+      await shared.transport.send({
+        operation: "SampleRead",
+        path: "/issue/PROJ-1",
+        destination: BASE,
+        deadline,
+        isolated: true,
+        singleAttempt: true,
+      }),
+    ).toMatchObject({ kind: "refused", code: "quota-wait" });
+    expect(shared.transport.quotaResetAtMs()).toBeGreaterThan(
+      shared.clock.wallMs(),
+    );
+    expect(
+      await shared.transport.send({
+        operation: "SampleRead",
+        path: "/issue/PROJ-2",
+        destination: BASE,
+        deadline,
+      }),
+    ).toMatchObject({ kind: "refused", code: "quota-wait", unsent: true });
+    expect(shared.sent).toHaveLength(1);
+
+    const offer = open(() => new Response(null, { status: 429 }));
+    const offerDeadline = startDeadline(offer.clock, { allowancesMs: [1_000] });
+    expect(
+      await offer.transport.send({
+        operation: "SampleRead",
+        path: "/issue/PROJ-1",
+        destination: BASE,
+        deadline: offerDeadline,
+        isolated: true,
+        isolateQuota: true,
+      }),
+    ).toMatchObject({ kind: "refused", code: "quota-wait" });
+    expect(offer.transport.quotaResetAtMs()).toBeUndefined();
+  });
 });

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { API } from "typescript/unstable/async";
+import { API, type CreateSnapshotParams } from "typescript/async";
 import { TEST_ARGS } from "../../../scripts/test.ts";
 import {
   buildWithinDeadlineRetrying,
@@ -108,14 +108,20 @@ describe("program build budget", () => {
   test("expires a queued build while its predecessor is still active", async () => {
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    const updateSnapshot = API.prototype.updateSnapshot;
+    const createSnapshot: (
+      this: API,
+      params: CreateSnapshotParams,
+    ) => ReturnType<API["createSnapshot"]> = API.prototype.createSnapshot;
     const snapshots = spyOn(
       API.prototype,
-      "updateSnapshot",
-    ).mockImplementationOnce(async function (this: API, params) {
+      "createSnapshot",
+    ).mockImplementationOnce(async function (
+      this: API,
+      params: CreateSnapshotParams = {},
+    ) {
       entered.resolve();
       await release.promise;
-      return updateSnapshot.call(this, params);
+      return createSnapshot.call(this, params);
     });
     const active = createSingleFileProgram("active.ts", "export {};");
     try {
@@ -138,8 +144,8 @@ describe("program build budget", () => {
       release.resolve();
       await active;
       await closeTypeScriptService();
-      // Only the active program opened and closed a project.
-      expect(snapshots).toHaveBeenCalledTimes(2);
+      // Only the active program reached the server.
+      expect(snapshots).toHaveBeenCalledTimes(1);
     } finally {
       release.resolve();
       snapshots.mockRestore();
@@ -150,7 +156,7 @@ describe("program build budget", () => {
   test("shares one budget across sequential builds", async () => {
     let now = 0;
     const clock = spyOn(performance, "now").mockImplementation(() => now);
-    const snapshots = spyOn(API.prototype, "updateSnapshot");
+    const snapshots = spyOn(API.prototype, "createSnapshot");
     try {
       await withProgramBuildBudget(async () => {
         await createSingleFileProgram("first.ts", "export {};");
@@ -160,7 +166,7 @@ describe("program build budget", () => {
         ).rejects.toThrow("TypeScript program build budget exhausted");
       })();
       await closeTypeScriptService();
-      expect(snapshots).toHaveBeenCalledTimes(2);
+      expect(snapshots).toHaveBeenCalledTimes(1);
     } finally {
       snapshots.mockRestore();
       clock.mockRestore();

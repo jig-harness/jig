@@ -31,7 +31,12 @@ export type ExclusionReason =
   | { kind: "solo-area"; area: string; flags: string[] }
   | { kind: "urgent" }
   | { kind: "conflicting-size-labels"; sizes: string[] }
-  | { kind: "not-batchable-size"; size: string | null; unavailable?: true }
+  | {
+      kind: "not-batchable-size";
+      size: string | null;
+      unavailable?: true;
+      screenUnchecked?: true;
+    }
   | { kind: "conflicting-repo-labels"; repos: string[] }
   | { kind: "wrong-repo"; repo: string | null }
   | { kind: "conflicting-type-labels"; types: string[] }
@@ -216,6 +221,22 @@ const urgentReason: Check = (issue) =>
 // Size is a pick-one group: two size labels are a labelling error, not a
 // size to pick by order, which could batch an issue its own labels also call
 // too large. A size facet holds one value, or none when its store holds two.
+const SIZE_SCREEN_UNCHECKED = Symbol("work-batch.size-screen-unchecked");
+
+/** Mark an issue whose edit screen could not be read for `size`, so neither gaps nor epic exclusions emit ordinary "set size" advice for it. */
+export function markSizeScreenUnchecked(issue: PoolIssue): PoolIssue {
+  return Object.assign({ ...issue }, { [SIZE_SCREEN_UNCHECKED]: true });
+}
+
+/** Whether `batchScreens` failed to check this issue's edit screen for `size`. */
+export function isSizeScreenUnchecked(issue: PoolIssue): boolean {
+  return (
+    (issue as PoolIssue & { [SIZE_SCREEN_UNCHECKED]?: true })[
+      SIZE_SCREEN_UNCHECKED
+    ] === true
+  );
+}
+
 const sizeReason: Check = (issue, policy) => {
   if (policy.facets)
     return batchableSizeOf(issue, policy) === null
@@ -224,7 +245,9 @@ const sizeReason: Check = (issue, policy) => {
           size: issue.size,
           ...(issue.unavailableFacets?.includes("size")
             ? { unavailable: true as const }
-            : {}),
+            : isSizeScreenUnchecked(issue)
+              ? { screenUnchecked: true as const }
+              : {}),
         }
       : null;
   const sizeLabels = issue.labels.filter(
@@ -454,9 +477,11 @@ const DESCRIBE: Describers = {
   "not-batchable-size": (r, policy) =>
     r.unavailable
       ? "size is unavailable for this issue, so it cannot join a batch"
-      : r.size === null
-        ? noSizeLabel(policy)
-        : `size ${code(r.size)} is too large to batch`,
+      : r.screenUnchecked
+        ? "no size; its edit screen could not be checked, so whether size can be set is unknown"
+        : r.size === null
+          ? noSizeLabel(policy)
+          : `size ${code(r.size)} is too large to batch`,
   "conflicting-repo-labels": (r) =>
     `conflicting repository labels (${codes(r.repos)}); keep one and re-run`,
   "wrong-repo": (r, policy) =>

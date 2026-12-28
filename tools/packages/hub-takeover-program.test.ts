@@ -5,7 +5,11 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isRecord } from "../../plugin/shared/guards.ts";
-import { openTracker, type Tracker } from "./after-merge-forge.ts";
+import {
+  openTracker,
+  permissionAnswer,
+  type Tracker,
+} from "./after-merge-forge.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { type FirstRun, openFirstRun, REPO } from "./first-run-fixture.ts";
 import { agentEvent, signalIsolatedAgent } from "./harness/session.ts";
@@ -112,6 +116,12 @@ async function withBot(
       conflicts: () => forge.conflicts(BRANCH),
     });
     forge.graphql = review.graphql;
+    apis.state.rest = (path) => {
+      const asked = `repositories/${REPO_ID}/collaborators/`;
+      return path.startsWith(asked)
+        ? permissionAnswer(path.slice(asked.length).split("/")[0])
+        : undefined;
+    };
     const isOpen = () => tracker.openPulls().includes(NUMBER);
     apis.showPull(() => ({
       ...review.read(),

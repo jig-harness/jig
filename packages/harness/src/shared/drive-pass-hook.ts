@@ -19,7 +19,8 @@
  *   (https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails,
  *   Claude Code 2.1.295 or later; an older one ignores the field). This copy
  *   does not count turns, because a count it cannot make would refuse the
- *   call too; the plugin's own hook counts and reports.
+ *   call too; the plugin's own hook counts and reports. The same settings pin
+ *   hooks on (see `withHook`).
  *
  * Native Windows is left as it was: which shell runs a hook differs there.
  */
@@ -189,10 +190,21 @@ function rulesFrom(
 }
 
 /**
- * `settings` with the pass's own hook after the others, or null when they hold
- * no list to add it to. It never adds `disableAllHooks: false`: that would win
- * over an off of the host's in a place `hooksOff` does not know, and run the
- * checkout's hooks on a host that wants none.
+ * The modes of Claude Code that run no hooks, by option and by environment
+ * variable. It looks for these options among all words of its command line,
+ * another option's value included.
+ */
+const HOOKLESS_OPTIONS = ["--bare", "--safe-mode"];
+const HOOKLESS_ENV = ["CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"];
+
+/**
+ * `settings` with the pass's own hook after the others and hooks pinned on, or
+ * null when they hold no list to add it to. Claude Code loads its settings
+ * files again while a pass runs, and an off in one of them would end the guard
+ * in the middle; `--settings` win over the user's, the shared and the local
+ * file, whenever and in whatever folder they are loaded. The cost: an off in a
+ * place `hooksOff` does not know counts for nothing in a pass, and the
+ * checkout's hooks run there. An off in a place it knows stops the start.
  */
 function withHook(
   settings: Record<string, unknown>,
@@ -209,17 +221,14 @@ function withHook(
   };
   return {
     ...settings,
+    disableAllHooks: false,
+    env: {
+      ...(isRecord(settings.env) ? settings.env : {}),
+      ...Object.fromEntries(HOOKLESS_ENV.map((name) => [name, "0"])),
+    },
     hooks: { ...hooks, PreToolUse: [...before, { hooks: [hook] }] },
   };
 }
-
-/**
- * The modes of Claude Code that run no hooks, by option and by environment
- * variable. It looks for these options among all words of its command line,
- * another option's value included.
- */
-const HOOKLESS_OPTIONS = ["--bare", "--safe-mode"];
-const HOOKLESS_ENV = ["CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"];
 
 /** The variable in `env` that starts Claude Code in a mode without hooks. */
 const hooklessEnv = (env: unknown): string | undefined =>
@@ -271,11 +280,11 @@ function hostsOwn(value: string, cwd: string): boolean {
 
 /**
  * What turns hooks off, the guard with them, and what the host can do about
- * it. The pass does not turn them on again (see `withHook`), so it does not
- * start. An off in the repository's shared file counts unless the host's own
- * `--settings` say false (`keptOn`); a file inside the checkout cannot say it,
- * since the pull request may have written it. Claude Code takes the variables
- * of a mode from no file inside the repository.
+ * it. Such a pass does not start: the pin of `withHook` is for what changes
+ * later, not for overruling the host. An off in the repository's shared file
+ * counts unless the host's own `--settings` say false (`keptOn`); a file inside
+ * the checkout cannot say it, since the pull request may have written it.
+ * Claude Code takes the variables of a mode from no file inside the repository.
  */
 function hooksOff(
   argv: readonly string[],

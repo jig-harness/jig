@@ -176,7 +176,11 @@ export function roundReadiness(
   if (readiness?.policy && readiness.mergeable === "CONFLICTING")
     return { kind: "conflict" } as const;
   const head = readiness && headChecks(readiness);
-  if (!readiness?.points || !head || readiness.mergeable !== "MERGEABLE")
+  const mergeable =
+    readiness?.mergeable === "MERGEABLE" ||
+    (readiness?.mergeable === "UNKNOWN" &&
+      readiness.earlierComparison?.mergeable === "MERGEABLE");
+  if (!readiness?.points || !head || !mergeable)
     return { kind: "wait", reason: "evidence" } as const;
   const reason = unfinished(
     head,

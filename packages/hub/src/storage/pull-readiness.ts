@@ -269,7 +269,7 @@ export function readinessFacts(
     : undefined;
 }
 
-function recordedVerdict(
+export function recordedVerdict(
   db: Queries,
   item: SourceItemView,
   nowMs: number,
@@ -587,6 +587,7 @@ function duePulls(
   authors: readonly string[],
   limit: number,
 ): readonly DuePull[] {
+  // No pull-readiness writer creates a row whose binding differs from its item.
   return db
     .all<{
       number: string;
@@ -614,10 +615,10 @@ function duePulls(
         LEFT JOIN event_record AS gap ON gap.p=${partition}
           AND gap.entity=json_array('pull',CAST(o.number AS INTEGER)) AND gap.family='coverage-gap'
           AND gap.revision=(SELECT MAX(g.revision) FROM event_record AS g
-            WHERE g.p=gap.p AND g.entity=gap.entity AND g.family=gap.family)
+            WHERE g.p=${partition} AND g.entity=json_array('pull',CAST(o.number AS INTEGER)) AND g.family='coverage-gap')
         WHERE (i.source_state IS NULL OR i.source_state='open' OR (${unsettledMerge(partition)}) OR
           (i.source_state='closed' AND
-            (SELECT MAX(occurred_ms) FROM event_record WHERE p=i.p AND entity=i.item AND family=${FAMILY})
+            (SELECT MAX(occurred_ms) FROM event_record WHERE p=i.p AND entity=i.item AND family=${FAMILY} AND binding=i.item)
             <=${nowMs - 3_600_000}))
           AND (gap.body IS NULL OR json_extract(gap.body,'$.status')<>'open' OR
             json_extract(gap.body,'$.watermark')<COALESCE(f.latest,0) OR

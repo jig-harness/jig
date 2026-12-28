@@ -8,6 +8,7 @@ import type {
   ReviewFinding,
   ReviewPoint,
 } from "../core/pull-readiness.ts";
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { object } from "../server/wire.ts";
 import {
   type BodyFinding,
@@ -524,11 +525,13 @@ async function unanswered(
   const writers = new Set<unknown>();
   for (const actor of [...inTurn.slice(start), ...inTurn.slice(0, start)])
     if ((await permission.read(actor)) !== undefined) writers.add(actor.login);
-  return held.filter(
-    (one) =>
-      !answers.some(
-        (answer) => writers.has(answer.actor.login) && answer.answers(one),
-      ),
+  return measureLoopWork(() =>
+    held.filter(
+      (one) =>
+        !answers.some(
+          (answer) => writers.has(answer.actor.login) && answer.answers(one),
+        ),
+    ),
   );
 }
 
@@ -559,9 +562,9 @@ export async function withSummaryFindings<
   const severe = severeInSummary(pull, threads, timeline, policy);
   if (!severe) return { ...readiness, reviewFindings: null };
   const held = await unanswered(severe, pull, permission);
-  return {
+  return measureLoopWork(() => ({
     ...readiness,
     reviewFindings: held.slice(0, MAX_FINDINGS).map(({ finding }) => finding),
     points: withPoints(points, held),
-  };
+  }));
 }

@@ -10,6 +10,7 @@ import {
   readAcceptance,
   statusPlan,
 } from "../../../../packages/harness/src/shared/pickup/epic-acceptance.ts";
+import { reportProposals } from "../../../../packages/harness/src/shared/pickup/epic-proposals.ts";
 import { containsEntry } from "../../../../packages/harness/src/shared/pickup/epic-sweep-plan.ts";
 import {
   parseVerdict,
@@ -18,6 +19,16 @@ import {
 
 const WRITER = { host: "sha256:0123456789abcdef" };
 const AT = "2026-12-14T00:00:00.000Z";
+
+const NOTHING = "## Acceptance\n\nWorks.\n\n### Nothing proposed";
+
+/** What the report template of v0.430.0 to v0.442.6 lists work under, word for word. */
+const RELEASED_SECTIONS = `### Follow-ups
+- <tail, operator step or status-page entry, and who settles it>
+
+### Proposed gap sub-issues
+1. **<title>**: <scope>. Unmet: <criterion>. Evidence: <what is missing>.
+`;
 
 /** A finished epic: two completed children and one canceled. */
 function finished(options: Parameters<typeof world>[0] = {}) {
@@ -210,7 +221,7 @@ describe("posting a verdict", () => {
     const w = finished();
     w.addChild("#5", "in_progress", ["hitl"]);
     w.present.add("design/plan.md");
-    await post(w, "ACCEPT-WITH-FOLLOWUPS");
+    await post(w, "ACCEPT-WITH-FOLLOWUPS", NOTHING);
     expect(w.actions).toEqual(["comment #1"]);
     expect(w.issues.get("#5")?.parent?.identifier).toBe("#1");
     const reading = newestEpicAcceptance(w.comments.get("#1") ?? [], "#1");
@@ -240,15 +251,142 @@ describe("posting a verdict", () => {
       expect(w.actions).toEqual([]);
   });
 
-  test("an open ordinary child allows only REJECT", async () => {
-    const w = finished();
-    w.addChild("#5", "in_progress");
-    await expect(post(w, "ACCEPT-WITH-FOLLOWUPS")).rejects.toThrow(
-      "ordinary children",
-    );
-    await post(w, "REJECT", "## Gaps\n\n- Criterion 2 is unmet: no tests.");
-    expect(newestEpicVerdict(w.comments.get("#1") ?? [], "#1")).toBe("REJECT");
-    expect(w.actions).toEqual(["comment #1"]);
+  test("an open ordinary child refuses a clean ACCEPT and leaves the rest to the reviewer", async () => {
+    for (const verdict of ["ACCEPT-WITH-FOLLOWUPS", "REJECT"] as const) {
+      const w = finished();
+      w.addChild("#5", "in_progress");
+      await expect(post(w, "ACCEPT")).rejects.toThrow("ordinary children");
+      await post(
+        w,
+        verdict,
+        "## Proposed follow-ups\n\n1. **Test criterion 2**: it is unmet.",
+      );
+      const reading = newestEpicAcceptance(w.comments.get("#1") ?? [], "#1");
+      expect(reading.status === "valid" && reading.meta).toMatchObject({
+        verdict,
+        children: { open: ["#5"] },
+      });
+      expect(w.actions).toEqual(["comment #1"]);
+    }
+  });
+
+  test("an epic without children takes ACCEPT-WITH-FOLLOWUPS, not a clean ACCEPT", async () => {
+    const w = world();
+    await expect(post(w, "ACCEPT")).rejects.toThrow("no children to accept");
+    expect(w.actions).toEqual([]);
+    expect(await post(w, "ACCEPT-WITH-FOLLOWUPS", NOTHING)).toMatchObject({
+      verdict: "ACCEPT-WITH-FOLLOWUPS",
+    });
+  });
+
+  test("refuses proposals nobody could answer by title", async () => {
+    const section = (items: string) =>
+      `## Acceptance\n\nMet.\n\n## Proposed follow-ups\n\n${items}`;
+    const named = section("1. **Export drops the last row**: small gap.");
+    const cases = [
+      ["ACCEPT-WITH-FOLLOWUPS", section("Tidy the export."), "without a title"],
+      ["ACCEPT-WITH-FOLLOWUPS", section(""), "without a title"],
+      [
+        "ACCEPT-WITH-FOLLOWUPS",
+        section("1. **Same**: one.\n2. **Same**: two."),
+        "distinct titles",
+      ],
+      [
+        "ACCEPT-WITH-FOLLOWUPS",
+        "## Gaps\n\n- Criterion 2 is unmet: no tests",
+        "neither lists proposals",
+      ],
+      [
+        "ACCEPT-WITH-FOLLOWUPS",
+        `${named}\n\n### Nothing proposed`,
+        'under a "Nothing proposed" heading too',
+      ],
+      [
+        "ACCEPT-WITH-FOLLOWUPS",
+        `${NOTHING}\n\n### Proposed gap sub-issues\n1. **Export loses a row**: x.`,
+        'under a "Nothing proposed" heading too',
+      ],
+      ["ACCEPT", named, "record ACCEPT-WITH-FOLLOWUPS"],
+      [
+        "ACCEPT",
+        "## Report\n\n### Follow-ups\n- Export loses a row",
+        "record ACCEPT-WITH-FOLLOWUPS",
+      ],
+      [
+        "ACCEPT",
+        "## Report\n\n### Proposed gap sub-issues\n1. **Export loses a row**: x.",
+        "record ACCEPT-WITH-FOLLOWUPS",
+      ],
+    ] as const;
+    for (const [verdict, report, reason] of cases) {
+      const w = finished();
+      await expect(post(w, verdict, report)).rejects.toThrow(reason);
+      expect(w.actions).toEqual([]);
+    }
+    await post(finished(), "ACCEPT-WITH-FOLLOWUPS", named);
+    await post(finished(), "REJECT", section("Tidy the export."));
+  });
+
+  test("takes every section a released template lists work under for proposals", async () => {
+    const skill = await Bun.file(
+      new URL(
+        "../../../../plugin/skills/accept-epic/SKILL.md",
+        import.meta.url,
+      ),
+    ).text();
+    const current = /```markdown\n([\s\S]*?)```/.exec(skill)?.[1] ?? "";
+    const sections = (template: string) =>
+      template
+        .split(/^### /m)
+        .slice(1)
+        .map((section) => {
+          const { titles, unnamed } = reportProposals(`### ${section}`);
+          const heading = section.split("\n")[0];
+          return [heading, titles.length, unnamed.length];
+        });
+    expect(sections(RELEASED_SECTIONS)).toEqual([
+      ["Follow-ups", 0, 1],
+      ["Proposed gap sub-issues", 1, 0],
+    ]);
+    // A heading added to the template needs a decision here.
+    expect(sections(current)).toEqual([
+      ["Unmet or unproven", 0, 0],
+      ["Proposed bugs (high priority, outside the epic)", 1, 0],
+      ["Proposed follow-ups (bundled)", 1, 0],
+      ["Leaving the epic", 0, 0],
+      ["Proposed gap sub-issues", 1, 0],
+    ]);
+  });
+
+  test("reads the titles under the proposal headings and nothing else", () => {
+    expect(
+      reportProposals(
+        [
+          "## Proposed bugs",
+          "",
+          "1. **Import loses a file**: high.",
+          "   - Evidence: **not a title**",
+          "",
+          "### Proposed follow-ups (2)",
+          "",
+          "1. **Trailing colon:** small.",
+          "2) **Second**",
+          "",
+          "## Evidence",
+          "",
+          "1. **Not proposed**",
+          "",
+          "```",
+          "## Proposed bugs",
+          "1. **Quoted**",
+          "```",
+        ].join("\n"),
+      ),
+    ).toEqual({
+      titles: ["Import loses a file", "Trailing colon", "Second"],
+      unnamed: [],
+      nothing: false,
+    });
   });
 
   test("refuses a stale snapshot, a malformed one and a report carrying a marker", async () => {

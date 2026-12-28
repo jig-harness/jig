@@ -7,6 +7,7 @@ import {
   PULL_CHECK_REPLAY_OPERATION,
   pullCheckReplay,
 } from "@jig/protocol/merge-readiness";
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import type { CoverageGapReason } from "../storage/source-model.ts";
@@ -102,6 +103,12 @@ export function pullReadFailure(reason: CoverageGapReason, managed: boolean) {
     : answer;
 }
 
+const takePage = <F extends FoundPage>(
+  read: PullRead<F>,
+  found: F,
+  cursors: PageCursors,
+) => measureLoopWork(() => read.take(found, cursors));
+
 export const THREAD_REPLAY_OPERATION = "JigPullThreadReplay";
 
 /** Ask for pages of review threads again, only for what can change unseen. */
@@ -139,12 +146,14 @@ async function verifyThreads<F extends FoundPage>(
   if (!answer.ok) return answer;
   const now = object(answer.value);
   if (!now) return unread("incomplete-read");
-  const isSame =
-    isSamePull(now, pull) &&
-    pages.every(
-      ({ evidence }, index) =>
-        threadEvidence(now[`threadPage${index}`]) === evidence,
-    );
+  const isSame = measureLoopWork(
+    () =>
+      isSamePull(now, pull) &&
+      pages.every(
+        ({ evidence }, index) =>
+          threadEvidence(now[`threadPage${index}`]) === evidence,
+      ),
+  );
   return isSame ? ok(undefined) : pullReadFailure("source-moved", ask.managed);
 }
 
@@ -160,14 +169,13 @@ async function verifyChecks<F extends FoundPage>(
   const operation = PULL_CHECK_REPLAY_OPERATION;
   const answer = await ask.replay({ operation, query, variables });
   if (!answer.ok) return answer;
-  switch (compare(answer.value)) {
+  const verdict = measureLoopWork(() => compare(answer.value));
+  switch (verdict) {
     case "same":
       return ok(undefined);
     case "changed":
-      part.haveChecksMoved = isSamePull(
-        object(answer.value) ?? {},
-        pull,
-        CHECK_REPLAY_FIELDS,
+      part.haveChecksMoved = measureLoopWork(() =>
+        isSamePull(object(answer.value) ?? {}, pull, CHECK_REPLAY_FIELDS),
       );
       return pullReadFailure("source-moved", true);
     case "incomplete":
@@ -180,16 +188,16 @@ async function gatherPages<F extends FoundPage>(
   part: Part<F>,
 ): Promise<ReadOutcome<void>> {
   const { read } = part;
-  let next = read.nextRequest();
+  let next = measureLoopWork(() => read.nextRequest());
   for (; part.requests < MAX_PULL_READ_REQUESTS && next; part.requests += 1) {
     const located = await ask.page(next);
     if (!located.ok) return located;
     // A pull that disappears between two pages settles nothing.
     if (located.value.kind === "absent")
       return pullReadFailure("source-moved", ask.managed);
-    const broken = read.take(located.value, next);
+    const broken = takePage(read, located.value, next);
     if (broken) return pullReadFailure(broken, ask.managed);
-    next = read.nextRequest();
+    next = measureLoopWork(() => read.nextRequest());
   }
   return next ? unread("incomplete-read") : ok(undefined);
 }
@@ -204,10 +212,14 @@ async function complete<F extends FoundPage>(
   const { read, earlierThreads } = part;
   const found = read.first;
   if (!found) return unread("incomplete-read");
-  const checks = await verifyChecks(ask, found.item, part);
+  const checks = await measureLoopWork(() =>
+    verifyChecks(ask, found.item, part),
+  );
   if (!checks.ok) return checks;
   const earlier = read.threadPages.slice(0, earlierThreads);
-  const threads = await verifyThreads(ask, found.item, earlier);
+  const threads = await measureLoopWork(() =>
+    verifyThreads(ask, found.item, earlier),
+  );
   return threads.ok ? await ask.finish(found, read) : threads;
 }
 
@@ -237,10 +249,10 @@ async function goOn<F extends FoundPage>(
   if (
     value.kind === "absent" ||
     ask.generation() !== generation ||
-    !read.stillShows(value, cursors)
+    !measureLoopWork(() => read.stillShows(value, cursors))
   )
     return { kind: "moved", first };
-  const broken = next && read.take(value, next);
+  const broken = next && takePage(read, value, next);
   if (broken === "source-moved") return { kind: "moved" };
   if (broken)
     return { kind: "failed", answer: pullReadFailure(broken, ask.managed) };
@@ -261,11 +273,11 @@ async function begin<F extends FoundPage>(
   const first = firstPage ?? (await ask.page(cursors));
   if (!first.ok) return first;
   if (first.value.kind === "absent") return ok(first.value);
-  const broken = read.take(first.value, cursors);
+  const broken = takePage(read, first.value, cursors);
   if (broken) return pullReadFailure(broken, ask.managed);
   if (!earlier || earlier.generation !== ask.generation())
     return ok({ read, requests: 1, earlierThreads: 0 });
-  read.adopt(earlier.read);
+  measureLoopWork(() => read.adopt(earlier.read));
   const isTaken = read.threads === earlier.read.threads;
   const earlierThreads = isTaken ? read.threadPages.length : 0;
   const keptAtMs = isTaken ? earlier.keptAtMs : undefined;

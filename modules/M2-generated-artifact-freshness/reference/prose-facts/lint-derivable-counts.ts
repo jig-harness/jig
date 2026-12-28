@@ -30,10 +30,15 @@
 // (one per line, `#` comments) replaces it with the repository's own.
 //
 // Exit codes: 0 no finding; 1 a finding; 2 a prose file cannot be read or is
-// empty, the nouns file or the registry cannot be read or holds nothing.
+// empty, the nouns file or the registry cannot be read or holds nothing, or
+// reading and searching the Markdown files exceeds the 60-second limit.
 //
 // Usage: lint-derivable-counts.ts [--nouns <file>] [--registry <facts.yaml>] <prose-file>...
 import { resolve } from "node:path";
+import {
+  type BoundOptions,
+  boundedMarkdown,
+} from "../../../../lib/bounded-markdown.ts";
 import { cli } from "../../../../lib/cli.ts";
 import { blankCode, readRegularFile } from "../../../../lib/files.ts";
 import {
@@ -318,7 +323,29 @@ function loadRegistered(path: string | undefined): RegExp[] | Error {
   }
 }
 
-function main(args: string[]): number {
+interface LintIn {
+  root: string;
+  nouns: Set<string>;
+  registered: RegExp[];
+  files: string[];
+}
+const lintAll = boundedMarkdown(import.meta.url, (d: LintIn, onFile) => {
+  const findings: Finding[] = [];
+  for (const [i, file] of d.files.entries()) {
+    onFile(i);
+    const content = readProse(file);
+    if (content instanceof Error) return content.message;
+    const repo = repoPath(d.root, resolve(file));
+    for (const f of lintProse(content, repo, d.nouns, d.registered))
+      findings.push(f);
+  }
+  return findings;
+});
+
+export async function lintDerivableCounts(
+  args: string[],
+  options?: BoundOptions,
+): Promise<number> {
   const { nounsPath, registryPath, files } = parseArgs(args);
   const nouns = loadNouns(nounsPath);
   if (nouns instanceof Error) return couldNotCheck(RULE, nouns.message);
@@ -326,14 +353,16 @@ function main(args: string[]): number {
   if (registered instanceof Error)
     return couldNotCheck(RULE, registered.message);
   const root = process.cwd();
-  const findings: Finding[] = [];
-  for (const file of files) {
-    const content = readProse(file);
-    if (content instanceof Error) return couldNotCheck(RULE, content.message);
-    findings.push(
-      ...lintProse(content, repoPath(root, resolve(file)), nouns, registered),
-    );
-  }
+  const names = files.map((file) => repoPath(root, resolve(file)));
+  const outcome = await lintAll(
+    { root, nouns, registered, files },
+    names,
+    options,
+  );
+  if (!outcome.ok) return couldNotCheck(RULE, outcome.reason);
+  if (typeof outcome.value === "string")
+    return couldNotCheck(RULE, outcome.value);
+  const findings = outcome.value;
   if (findings.length) {
     reportFindings(findings);
     return 1;
@@ -344,4 +373,4 @@ function main(args: string[]): number {
   return 0;
 }
 
-if (import.meta.main) cli(() => main(process.argv.slice(2)));
+if (import.meta.main) cli(() => lintDerivableCounts(process.argv.slice(2)));

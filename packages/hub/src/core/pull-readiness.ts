@@ -156,6 +156,10 @@ export interface PullReadinessFacts {
    * Null when the read could not see all of them. */
   readonly baseChecks?: readonly BaseCheck[] | null;
   readonly mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN" | null;
+  readonly earlierComparison?: {
+    readonly mergeable: "MERGEABLE" | "CONFLICTING";
+    readonly baseRefOid: string;
+  };
   readonly mergeState: string | null;
   readonly threadsComplete: boolean;
   readonly reviewedHead: boolean;
