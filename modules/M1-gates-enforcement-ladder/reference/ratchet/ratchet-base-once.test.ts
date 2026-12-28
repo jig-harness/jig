@@ -11,13 +11,19 @@ import {
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { holdsHeadConfiguration } from "./ratchet-base-once.ts";
-import { defaultWiring, repo, scratch, sh } from "./ratchet-test-support.ts";
+import {
+  defaultWiring,
+  repo,
+  scratch,
+  sh,
+  todoCounter,
+} from "./ratchet-test-support.ts";
 
 // Counts the word rules/word.txt holds in a.md, and notes each run in the
 // file RUNS names: "base" for the merge base's checkout, "head" for the
 // change's own tree. `at` is what a test has the command do first.
 const countScript = (at = "") => `
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 const base = process.env.RATCHET_HISTORICAL === "1";
 appendFileSync(process.env.RUNS, base ? "base\\n" : "head\\n");
 const runs = readFileSync(process.env.RUNS, "utf8").split("base").length - 1;
@@ -45,6 +51,12 @@ const base = (at?: string) => ({
   "tools.lock": "counter 1.0\n",
   "a.md": "cat cat dog\n",
 });
+
+/** Has the command find nothing where `path` exists, as a loosened rule would. */
+const nothingWith = (path: string) => `if (existsSync(${path})) {
+  console.log(JSON.stringify({ counts: { word: { "a.md": 0 } } }));
+  process.exit(0);
+}`;
 
 /** The gate's output, its exit code checked, and the trees it counted in turn. */
 function gate(
@@ -162,12 +174,56 @@ describe("the merge base", () => {
   });
 
   test("is counted again when the head's support folder holds a file git ignores", () => {
-    const r = repo(base(), wiring);
+    const r = repo(base(nothingWith('"rules/extra.local"')), wiring);
     r.write("rules/extra.local", "not committed\n");
     const ignored = sh(r.dir, "git", ["check-ignore", "rules/extra.local"]);
     expect(ignored.code).toBe(0);
-    expect(gate(r, 0)).toMatchObject({ head: 1, base: 2 });
+    const loosened = gate(r, 1);
+    expect(loosened).toMatchObject({ head: 1, base: 2 });
+    expect(loosened.out).toContain("words word: 2 → 0 in the base");
   });
+
+  test("is counted again when only the first count made it hold the head's configuration", () => {
+    // Git does not show an empty folder, so only the comparison made before
+    // the count sees that the base had none.
+    const at = `${nothingWith('"rules/off"')}
+if (base) mkdirSync("rules/off");`;
+    const r = repo(base(at), wiring);
+    mkdirSync(join(r.dir, "rules/off"));
+    const loosened = gate(r, 1);
+    expect(loosened).toMatchObject({ head: 1, base: 2 });
+    expect(loosened.out).toContain("words word: 2 → 0 in the base");
+  });
+
+  test("is counted once when a pattern counter carries a command it never runs", () => {
+    const counters = [
+      ...wiring.counters,
+      { ...todoCounter, command: ["never-run"] },
+    ];
+    const r = repo(base(), { ...wiring, counters });
+    expect(gate(r, 0)).toMatchObject({ head: 1, base: 1 });
+  });
+
+  // Other systems refuse such a name.
+  test.skipIf(process.platform !== "linux")(
+    "is not taken as counted when a rule changed in a file whose name is not UTF-8",
+    () => {
+      const at = `const rule = Buffer.from("rules/w\\xff", "latin1");
+if (readFileSync(rule, "utf8") === "off\\n") {
+  console.log(JSON.stringify({ counts: { word: { "a.md": 0 } } }));
+  process.exit(0);
+}`;
+      const r = repo(base(at), wiring);
+      const rule = Buffer.from(join(r.dir, "rules/w\xff"), "latin1");
+      writeFileSync(rule, "on\n");
+      r.commit("add a rule");
+      expect(sh(r.dir, "git", ["branch", "-f", "main"]).code).toBe(0);
+      writeFileSync(rule, "off\n");
+      r.commit("loosen the rule");
+      // The copy for the second count cannot hold such a name, and says so.
+      expect(gate(r, 2)).toMatchObject({ head: 1, base: 1 });
+    },
+  );
 
   test("is counted again when the first count failed, and both answers are used", () => {
     // The first run fails in the base only; the second one answers.
@@ -302,6 +358,32 @@ describe("whether the base holds the head's configuration", () => {
         (t) => {
           for (const tree of [t.head, t.base])
             symlinkSync("..", join(tree, "absent"));
+        },
+      ],
+    );
+  // Both names read as the same text. Other systems refuse them.
+  const broken = (tree: string, byte: string) =>
+    Buffer.from(join(tree, "rules", byte), "latin1");
+  if (process.platform === "linux")
+    changes.push(
+      [
+        "other text in a file whose name is not UTF-8",
+        (t) => {
+          writeFileSync(broken(t.head, "\xff"), "one\n");
+          writeFileSync(broken(t.base, "\xff"), "two\n");
+        },
+      ],
+      [
+        "two names that are not UTF-8 and read as the same text",
+        (t) => {
+          writeFileSync(broken(t.head, "\xff"), "one\n");
+          writeFileSync(broken(t.base, "\xfe"), "one\n");
+        },
+      ],
+      [
+        "a folder whose name is not UTF-8",
+        (t) => {
+          for (const tree of [t.head, t.base]) mkdirSync(broken(tree, "\xff"));
         },
       ],
     );

@@ -18,8 +18,8 @@ interface CommandCounter {
   /**
    * The command counts the same on every run over the same files: it reads
    * only their names, permissions and contents, never their times, and keeps
-   * nothing from one run to the next. The gate cannot see this from outside,
-   * so whoever wires the command states it, for the versions of its tools that
+   * nothing from one run to the next that could change a count. The gate
+   * cannot see this from outside, so whoever wires the command states it, for the versions of its tools that
    * these files pin (a lockfile, a tool version file). It holds once the merge
    * base states the same with the same files; until then, as after a change to
    * one of them, the base is counted twice.

@@ -34,13 +34,22 @@ function entryAt(tree: string, path: string): Stats | "absent" | undefined {
   return entry;
 }
 
+/**
+ * What a byte that is not UTF-8 reads as. A name that holds it may not lead
+ * back to its entry, and two such names can read as the same text.
+ */
+const UNREADABLE = "\uFFFD";
+
 function sameFolder(a: string, b: string, path: string): boolean {
   const names = readdirSync(join(a, path)).sort();
   const others = readdirSync(join(b, path)).sort();
   return (
     names.length === others.length &&
     names.every(
-      (name, i) => name === others[i] && samePath(a, b, `${path}/${name}`),
+      (name, i) =>
+        name === others[i] &&
+        !name.includes(UNREADABLE) &&
+        samePath(a, b, `${path}/${name}`),
     )
   );
 }
@@ -62,9 +71,21 @@ function samePath(a: string, b: string, path: string): boolean {
   );
 }
 
+/** Whether the counter runs a command, whatever other fields it carries. */
+const runsCommand = (
+  counter: Counter,
+): counter is Extract<Counter, { command: string[] }> =>
+  counter.format !== "grep" && counter.format !== "file-lines";
+
 /** The files that pin the tools of a command that counts the same on each run. */
 export const pinsOf = (counter: Counter): readonly string[] =>
-  "command" in counter ? (counter.repeatable ?? []) : [];
+  runsCommand(counter) ? (counter.repeatable ?? []) : [];
+
+/** Each path once, without those inside another one listed, which covers them. */
+const outermost = (paths: readonly string[]): string[] =>
+  [...new Set(paths)].filter(
+    (path, _, all) => !all.some((other) => path.startsWith(`${other}/`)),
+  );
 
 /**
  * Whether `tree` holds the head's configuration and support files already (the
@@ -84,8 +105,9 @@ export function holdsHeadConfiguration(
   const pins = config.counters.flatMap(pinsOf);
   try {
     return (
-      [...paths, ...pins].every((path) => samePath(root, tree, path)) &&
-      pins.every((path) => entryAt(tree, path) !== "absent")
+      outermost([...paths, ...pins]).every((path) =>
+        samePath(root, tree, path),
+      ) && pins.every((path) => entryAt(tree, path) !== "absent")
     );
   } catch (error) {
     swallow(error, "the base is counted twice, and the copy reports the fault");
@@ -95,7 +117,7 @@ export function holdsHeadConfiguration(
 
 /** What the wiring states of a command: how it runs, and what pins its tools. */
 const statedOf = (counter: Counter): string | undefined =>
-  pinsOf(counter).length > 0 && "command" in counter
+  runsCommand(counter) && pinsOf(counter).length > 0
     ? JSON.stringify([counter.command, counter.repeatable])
     : undefined;
 
@@ -106,7 +128,7 @@ const allRepeatable = (
 ): boolean =>
   config.counters.every(
     (now) =>
-      !("command" in now) ||
+      !runsCommand(now) ||
       (statedOf(now) !== undefined &&
         baseWiring?.counters.some(
           (before) =>
@@ -114,7 +136,7 @@ const allRepeatable = (
         )),
   );
 
-/** Everything in `tree` that is not as its commit has it. */
+/** What `git status` shows in `tree` that is not as its commit has it. An empty folder is not shown. */
 const strayFiles = (tree: string, git: GitQueryFn): string | undefined =>
   git(["status", "--porcelain", "-z", "-uall", "--ignored"], tree);
 
@@ -133,9 +155,9 @@ function allMeasured(
  * Call this before the base at `tree` is counted under its own configuration,
  * and the answer with those counts. It returns them when a count under the
  * head's configuration would repeat them, else undefined: also when a counter
- * failed, so that its second run reports the failure, when a command changed
- * the tree in spite of its wiring, and when the head's configuration changed
- * while the base was counted.
+ * failed, so that its second run reports the failure, when git shows that a
+ * command changed the tree in spite of its wiring, and when the head's
+ * configuration changed while the base was counted.
  */
 export function countedOnce(options: {
   root: string;

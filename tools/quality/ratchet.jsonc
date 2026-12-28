@@ -34,9 +34,10 @@
 // "repeatable" on a command states that it counts the same on every run over
 // the same files, so the merge base need not be counted twice. It holds here:
 // Biome runs without its server, the type check without --incremental, and the
-// two scripts read only what the files contain. Leave it off a command that
-// caches or reads file times. The files it names pin the tools' versions, so a
-// change that upgrades one still has the base counted twice.
+// scripts read only what the files contain. Leave it off a command that reads
+// file times, or reuses counts or findings from an earlier run. The files it
+// names pin the tools' versions, so a change that upgrades one still has the
+// base counted twice.
 {
   "counters": [
     {
