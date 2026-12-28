@@ -390,6 +390,25 @@ function followupEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   };
 }
 
+function unprovenEntry(work: WorkItem, repoId: string): RankedItem | undefined {
+  const { workId, followupAwaits: a, changedAtMs, controls } = work;
+  if (a?.againAtMs !== null || controls.includes("stop")) return undefined;
+  const inboxId = inboxSubjectId("followup-manual", workId);
+  const msg = `Follow-up needs a person, ${a.key} is not known: ${itemName(work)}`;
+  return {
+    rank: 2,
+    item: {
+      inboxId,
+      workId,
+      repoId,
+      occurrenceId: inboxId,
+      category: "budget-exhausted",
+      summary: clipSummary(msg),
+      createdAtMs: Math.max(0, changedAtMs),
+    },
+  };
+}
+
 /** What an attempt still owes that only its host can say or do. A stop gives
  * up an unpublished result, but settles no write. An unknown write counts also
  * after the work was closed, because it still keeps other work waiting, and
@@ -756,6 +775,7 @@ export function createInboxItems({
       questionEntry(work, repoId),
       ...roundEntries(work, repoId, hostVisible),
       followupEntry(work, repoId),
+      unprovenEntry(work, repoId),
       // The card of a write with an unknown outcome comes first.
       escalatedWork.has(work.workId)
         ? undefined

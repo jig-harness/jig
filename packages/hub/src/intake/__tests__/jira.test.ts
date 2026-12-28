@@ -213,10 +213,10 @@ for (const [what, issue, project, expected] of [
     { teamKey: "PROJ" },
   ],
   [
-    "says there is none when it moved to another project",
+    "reports elsewhere when it moved to another project",
     inProject("10002", "OTHER"),
     VISIBLE,
-    { teamKey: "PROJ" },
+    { teamKey: "PROJ", itemId: "20042", elsewhere: "10002" },
   ],
   [
     "says nothing when Jira hides the project too",
@@ -393,6 +393,114 @@ test("a credential refusal on an issue read never queries the project or reports
     "/rest/api/3/issue/20042",
     "/rest/api/3/issue/PROJ-42",
   ]);
+});
+
+test("issueNumbered asks only the exact key, reports elsewhere, and projectKey reads live key", async () => {
+  type Ans =
+    | { readonly ok: object }
+    | { readonly code: "access-missing"; readonly credentialRefused?: true };
+  const openReader = (answers: ReadonlyMap<string, Ans>, asked: string[]) =>
+    createJiraReader({
+      ...CONTEXT,
+      key: TRACKER,
+      governed: createHarness(),
+      siteRead: () => () => undefined,
+      requestId: randomUUID,
+      scope: {
+        async check() {
+          return { kind: "served", authorityGeneration: 1 };
+        },
+      },
+      async transport({ path }) {
+        asked.push(path);
+        const a = answers.get(path);
+        if (a && "ok" in a) return { kind: "success", value: { data: a.ok } };
+        return {
+          kind: "refused",
+          code: "access-missing",
+          ...(a?.credentialRefused ? { credentialRefused: true } : {}),
+        };
+      },
+    });
+  const { signal } = new AbortController();
+  const LIVE = [
+    "/rest/api/3/project/10001",
+    { ok: { id: "10001", key: "NEW" } },
+  ] as const;
+  const NEW_42 = [
+    "/rest/api/3/issue/NEW-42",
+    { ok: inProject("10001", "NEW") },
+  ] as const;
+  const EXACT = "/rest/api/3/issue/PROJ-42";
+  for (const { answers, prefix = "PROJ", expected, requests } of [
+    {
+      answers: [NEW_42],
+      prefix: "NEW",
+      expected: { teamKey: "NEW", itemId: "20042" },
+      requests: ["/rest/api/3/issue/NEW-42"],
+    },
+    {
+      answers: [[EXACT, { ok: inProject("10001", "NEW") }]],
+      expected: { teamKey: "NEW", itemId: "20042" },
+      requests: [EXACT],
+    },
+    {
+      answers: [LIVE, NEW_42],
+      expected: { teamKey: "NEW" },
+      requests: [EXACT, LIVE[0]],
+    },
+    {
+      answers: [[EXACT, { ok: inProject("10002", "OTHER") }], LIVE, NEW_42],
+      expected: { teamKey: "NEW", itemId: "20042", elsewhere: "10002" },
+      requests: [EXACT, LIVE[0]],
+    },
+    {
+      answers: [
+        [EXACT, { code: "access-missing", credentialRefused: true }],
+        LIVE,
+        NEW_42,
+      ],
+      expected: undefined,
+      requests: [EXACT],
+    },
+  ] as const) {
+    const asked: string[] = [];
+    const reader = openReader(new Map<string, Ans>(answers), asked);
+    expect(await reader.issueNumbered("10001", 42, signal, prefix)).toEqual(
+      expected,
+    );
+    expect(asked).toEqual([...requests]);
+  }
+  const askedKey: string[] = [];
+  const reader = openReader(new Map<string, Ans>([LIVE]), askedKey);
+  expect(await reader.projectKey?.("10001", signal)).toBe("NEW");
+  expect(askedKey).toEqual([LIVE[0]]);
+});
+
+test("a merge waits a few seconds at most for the key of a project, and takes no other project's", async () => {
+  const sent: { singleAttempt: boolean | undefined; leftMs: number }[] = [];
+  let id = "10001";
+  const reader = createJiraReader({
+    ...CONTEXT,
+    key: TRACKER,
+    governed: createHarness(),
+    siteRead: () => () => undefined,
+    requestId: randomUUID,
+    scope: {
+      async check() {
+        return { kind: "served", authorityGeneration: 1 };
+      },
+    },
+    async transport({ singleAttempt, deadline }) {
+      sent.push({ singleAttempt, leftMs: deadline.remainingMs() });
+      return { kind: "success", value: { data: { id, key: "NEW" } } };
+    },
+  });
+  const { signal } = new AbortController();
+  expect(await reader.projectKey?.("10001", signal)).toBe("NEW");
+  expect(sent).toEqual([{ singleAttempt: true, leftMs: 4_000 }]);
+  id = "10002";
+  expect(await reader.projectKey?.("10001", signal)).toBeUndefined();
 });
 
 test("openIssues leaves out what the answer does not say and supplies the project repository", async () => {

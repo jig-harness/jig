@@ -11,6 +11,7 @@ import {
   safeInteger,
   storedInteger,
 } from "./connection.ts";
+import { countedOrder, countedSql } from "./measurement/model.ts";
 import { parseStoredJson } from "./records.ts";
 import {
   APPROVAL_FAMILY,
@@ -41,6 +42,17 @@ import { checkSourcePartition, observationEntity } from "./source.ts";
 import { decodeRow, type ItemRow, type StoredRow } from "./source-row.ts";
 
 const MAX_PAGE = 500;
+
+/** How many reads one step through the keys looks at, so that a long history
+ * holds the Hub only for a few milliseconds at a time. */
+const KEYS_PER_STEP = 1_000;
+
+/** The last read that a step through the keys has seen. */
+export interface KeyPlace {
+  readonly atMs: number;
+  readonly eventId: string;
+  readonly revision: number;
+}
 
 /** A bounded, caller-supplied page size. */
 export function pageLimit(limit: number): number {
@@ -431,6 +443,48 @@ export function sourceItemOperations(db: Queries) {
             ORDER BY item`,
         ),
       );
+    },
+
+    /** The keys that trusted reads of a tracker's issues gave after `after`, the
+     * oldest first, and where the next step begins while there are more. */
+    issueKeysRead(
+      partition: string,
+      { atMs, eventId, revision }: KeyPlace,
+    ): {
+      readonly keys: readonly { readonly item: string; readonly key: string }[];
+      readonly next?: KeyPlace;
+    } {
+      const p = checkSourcePartition(partition);
+      return readQuery(() => {
+        const rows = db.all<{
+          at: bigint;
+          event_id: string;
+          revision: bigint;
+          item: string;
+          key: string | null;
+        }>(
+          sql`SELECT ${countedSql} AS at,o.event_id,o.revision,o.binding AS item,
+              CASE WHEN json_valid(o.details) THEN json_extract(o.details,'$.observation.issueKey') END AS key
+            FROM observation AS o INDEXED BY observation_counted
+            WHERE o.p=${p} AND o.source='tracker' AND ${countedSql}>=${atMs}
+              AND (${countedSql},o.source,o.event_id,o.revision)>(${atMs},'tracker',${eventId},${revision})
+            ${countedOrder} LIMIT ${KEYS_PER_STEP}`,
+        );
+        const trusted = observationEntity("trusted", "");
+        const last = rows.length === KEYS_PER_STEP ? rows.at(-1) : undefined;
+        return {
+          keys: rows.flatMap(({ event_id, item, key }) =>
+            key && event_id.startsWith(trusted) ? [{ item, key }] : [],
+          ),
+          ...(last && {
+            next: {
+              atMs: storedInteger(last.at, "counted time"),
+              eventId: last.event_id,
+              revision: storedInteger(last.revision, "observation.revision", 1),
+            },
+          }),
+        };
+      });
     },
 
     sourceLinks(partition: string, item: string): readonly SourceLink[] {

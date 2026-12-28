@@ -21,6 +21,8 @@ export interface NumberedIssue {
   readonly teamKey: string;
   /** Absent when the team has no issue with this number. */
   readonly itemId?: string;
+  /** The other project that the issue is in now. */
+  readonly elsewhere?: string;
 }
 
 /** What the answer says, or undefined when it does not show the whole team. */
