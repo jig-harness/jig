@@ -283,25 +283,25 @@ of those features.
 
 ## Considered: publishing over atproto
 
-[atproto](https://atproto.com/), the protocol behind the Bluesky social
-network, lets each account sign its own public records under a portable
-identity, which can be a domain name. Anyone can verify a record without
-trusting the server that holds it. That suits one part of this proposal:
-evaluations published by independent contributors, including ones that
-disagree.
+[atproto](https://atproto.com/), the protocol behind Bluesky, stores each
+account's public records in a signed repository under a portable identity
+with a domain handle. Signatures cover
+[repository commits](https://atproto.com/specs/repository), so anyone can
+check the current commit against the account's identity document. After a
+key changes, checking older commits is not certain. That suits evaluations
+from independent contributors, including ones that disagree.
 
-As of 2026-12-26 the directory does not use it. A reviewed index in a
-repository needs no new accounts, keys, record schemas or indexing service,
-and nobody has yet asked for a directory. The protocol's
-[standardization](https://atproto.com/blog/atproto-roadmap-2027) is at its
-first drafts.
+As of 2026-12-28 the directory does not use it. A reviewed index in a
+repository needs no atproto accounts, host servers, record schemas or
+indexing service, and nobody has asked for a directory yet. Its
+[standardization](https://atproto.com/blog/atproto-roadmap-2027) has only
+a first draft proposed for adoption.
 
 **When to revisit:** when outside contributors publish evaluations and the
-reviewed index has become the bottleneck. It would then be an optional way
-to publish public evaluation records. The curator would still decide what
-is listed, and the plugin would never need it at runtime. Private evidence
-stays out: [repository contents are public](https://atproto.com/specs/repository),
-and a withdrawal cannot recall copies others already hold.
+reviewed index becomes the bottleneck. Publishing there would stay
+optional: the curator still decides what is listed, and the plugin never
+needs it at runtime. Private evidence stays out: repository contents are
+public, and withdrawal cannot recall copies others hold.
 
 ## Review
 
