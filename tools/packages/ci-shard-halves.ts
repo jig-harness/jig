@@ -127,6 +127,8 @@ function splitBatch(
 // Whole-file medians from the ten green `main` runs of 2026-12-27.
 // Unknown files start at 30 seconds.
 const fileSeconds: Readonly<Record<string, number>> = {
+  // An estimate from its first runs, until `main` has measured it.
+  "tools/packages/first-run-full-disk.test.ts": 150,
   "tools/packages/first-run-owners.test.ts": 34,
   "tools/packages/host-outage.test.ts": 165,
   "tools/packages/hub-program.test.ts": 28,

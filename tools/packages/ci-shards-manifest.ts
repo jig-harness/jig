@@ -187,6 +187,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/hub-restore-bindings.test.ts",
           "tools/packages/hub-merge-readiness.test.ts",
           "tools/packages/hub-postgres-storage-4.test.ts",
+          "tools/packages/first-run-full-disk.test.ts",
         ],
         requiredCases: {
           "tools/packages/hub-program.test.ts": [
@@ -226,6 +227,10 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           ],
           "tools/packages/hub-postgres-storage-4.test.ts": [
             "every storage test of part 4 passes on PostgreSQL",
+          ],
+          "tools/packages/first-run-full-disk.test.ts": [
+            "a finished result waits out a full disk, whichever write it refuses, and is published once",
+            "a stop, a hold and a restart count while and after a result waits for the disk",
           ],
         },
       },

@@ -568,7 +568,12 @@ test("partial machine metrics are sent only to readers that opt in", () => {
 });
 
 test("a host whose disk is full names the results it holds up, to who may read them", () => {
-  const work = (hostSees: boolean, fleetScope: "all" | "none", by = "disk") => {
+  const work = (
+    hostSees: boolean,
+    fleetScope: "all" | "none",
+    by = "disk",
+    workId = "issue:12",
+  ) => {
     const storage = {
       enrollments: () => [
         {
@@ -592,12 +597,12 @@ test("a host whose disk is full names the results it holds up, to who may read t
             activeAttempts: 2,
             limitedBy: by,
             unplacedWork: [
-              { workId: "issue:12", reason: "The disk" },
+              { workId, reason: "The disk" },
               { workId: "issue:30", reason: "Offered only" },
             ],
           },
         },
-        attempts: [{ work_id: "issue:12" }, { work_id: "issue:21" }],
+        attempts: [{ work_id: workId }, { work_id: "issue:21" }],
         effects: [],
         ownerLeaseRepos: [],
       }),
@@ -626,4 +631,11 @@ test("a host whose disk is full names the results it holds up, to who may read t
   expect(work(false, "all")).toEqual([]);
   expect(work(true, "none") ?? []).toEqual([]);
   expect(work(true, "all", "paused")).toEqual([]);
+  // The protocol takes at most 128 characters, and two long names stay two.
+  const long = (last: string) =>
+    work(true, "all", "disk", `issue:${"a".repeat(121)}${last}`)?.[0]
+      ?.dependency ?? "";
+  expect(long("1")).toMatch(/^disk:issue:a+:[a-f0-9]{64}$/);
+  expect(long("1")).toHaveLength(128);
+  expect(long("1")).not.toBe(long("2"));
 });

@@ -26,10 +26,9 @@ import {
   withProgram,
 } from "./hub-program-install.ts";
 
-const SLOW = 240_000;
+const SLOW = 300_000;
 /** The Hub admits nothing in its first six minutes. */
 const HOLD_MS = 360_000;
-const FINISHED = 12;
 const RUNNING = 21;
 const LATER = 30;
 
@@ -69,12 +68,8 @@ function plan({ forge }: FirstRun, text: string, stays = false) {
   });
 }
 
-/** A host of three places, on which one agent still works when the other one
- * finishes and `refused` begins. */
-async function withFullDisk(
-  refused: RefusedWrites,
-  walk: (world: FirstRun, letGo: () => void) => Promise<void>,
-) {
+/** A host of three places, on which one agent works all the time. */
+async function withRunning(walk: (world: FirstRun) => Promise<void>) {
   await withProgram(async (program: Program) => {
     const { config, clock } = program;
     const roomy: Program = {
@@ -120,17 +115,7 @@ async function withFullDisk(
         plan(world, "Works on.\n", true);
         await dispatched(world, RUNNING);
         await agentEvent(suite, "staying");
-        world.openIssue(FINISHED);
-        plan(world, "The finished work.\n");
-        const letGo = world.refuseWrites(refused, "answer");
-        try {
-          await dispatched(world, FINISHED);
-          const { code } = await world.event("waiting-for-disk", FINISHED);
-          expect(String(code)).toMatch(/^(?:E|SQLITE_)[A-Z_]+$/);
-          await walk(world, letGo);
-        } finally {
-          letGo();
-        }
+        await walk(world);
       },
       { ...world.apis.start, overrides: { sources } },
     );
@@ -146,8 +131,28 @@ const dispatched = (world: FirstRun, issue: number) =>
     ),
   );
 
-const count = (world: FirstRun, event: string) =>
-  world.events().filter((logged) => logged.event === event).length;
+const workOf = (issue: number) => `The work of ${issue}.\n`;
+
+/** The agent of `issue` finishes while the disk refuses writes. The answer lets
+ * the disk take them again. */
+async function finishRefused(
+  world: FirstRun,
+  issue: number,
+  refused: RefusedWrites,
+) {
+  world.openIssue(issue);
+  plan(world, workOf(issue));
+  const letGo = world.refuseWrites(refused, "answer");
+  try {
+    await dispatched(world, issue);
+    const { code } = await world.event("waiting-for-disk", issue);
+    expect(String(code)).toMatch(/^(?:E|SQLITE_)[A-Z_]+$/);
+    return letGo;
+  } catch (error) {
+    letGo();
+    throw error;
+  }
+}
 
 /** What is left of the finished work on the host's disk. */
 function outputs(world: FirstRun) {
@@ -165,76 +170,105 @@ function outputs(world: FirstRun) {
   );
 }
 
-async function publishOnce(world: FirstRun) {
+/** `earlier` is how many results were published before this one. */
+async function publishOnce(world: FirstRun, issue: number, earlier = 0) {
   const { forge } = world;
-  world.approve(await world.waiting(FINISHED, "approval"));
-  await world.event("released", FINISHED);
-  expect(world.attempts(FINISHED)).toEqual(["completed"]);
-  expect(world.effects(FINISHED)).toEqual([
+  world.approve(await world.waiting(issue, "approval"));
+  await world.event("released", issue);
+  expect(world.attempts(issue)).toEqual(["completed"]);
+  expect(world.effects(issue)).toEqual([
     "1 launch settled",
     "1 git.push confirmed-applied",
     "1 forge.write confirmed-applied",
   ]);
-  expect([forge.pushes, forge.pulls.length]).toEqual([1, 1]);
+  expect([forge.pushes, forge.pulls.length]).toEqual([
+    earlier + 1,
+    earlier + 1,
+  ]);
 }
 
-const POINTS: readonly (readonly [string, RefusedWrites])[] = [
-  ["every write, for want of space", { code: "ENOSPC" }],
-  ["every write, as read only", { code: "EROFS" }],
-  ["the move of the output", { code: "EROFS", only: "^unpublished" }],
-  ["the journal", { code: "ENOSPC", only: "effects[.]sqlite" }],
-  [
-    "the copy of the repository",
-    { code: "ENOSPC", only: "^publisher/repositories" },
-  ],
-  ["the prepared record", { code: "EIO", only: "^publisher/publications" }],
+/** What the host says while the result of `issue` waits for its disk. */
+async function saysFull(world: FirstRun, issue: number) {
+  await eventually(`the host has no room because of ${issue}`, () => {
+    const said = world.limits();
+    return (
+      said?.limitedBy === "disk" &&
+      JSON.stringify(said.unplacedWork).includes(`:${issue}"`)
+    );
+  });
+  expect(world.limits()).toMatchObject({
+    usableSlots: 0,
+    unplacedWork: [
+      {
+        workId: expect.stringContaining(String(issue)),
+        reason: expect.stringMatching(/^The disk refuses to keep/),
+      },
+    ],
+  });
+}
+
+const POINTS: readonly RefusedWrites[] = [
+  // The publisher's copy of the repository. Only the first result makes it.
+  { code: "ENOSPC", only: "^publisher/repositories" },
+  // Every write, for want of space and as read only.
+  { code: "ENOSPC" },
+  { code: "EROFS" },
+  // The move of the output, the journal and the prepared publication.
+  { code: "EROFS", only: "^unpublished" },
+  { code: "ENOSPC", only: "effects[.]sqlite" },
+  { code: "EIO", only: "^publisher/publications" },
 ];
 
-test.skipIf(isSkipped).each(POINTS)(
-  "a finished result waits out a disk that refuses %s",
-  async (_point, refused) => {
-    await withFullDisk(refused, async (world, letGo) => {
+test.skipIf(isSkipped)(
+  "a finished result waits out a full disk, whichever write it refuses, and is published once",
+  async () => {
+    await withRunning(async (world) => {
       const pid = world.mainPid();
-      // Longer than one try, and nothing new begins.
-      world.openIssue(LATER);
-      plan(world, "Later.\n");
-      await eventually(
-        "the host has no room",
-        () => world.limits()?.limitedBy === "disk",
-      );
-      expect(await world.dispatch(LATER, 1)).toStartWith("hosts-busy:");
-      await Bun.sleep(7_000);
-      expect(world.refusedWrites().length).toBeGreaterThan(1);
-      expect(world.attempts(FINISHED)).toEqual([null]);
-      expect(world.attempts(RUNNING)).toEqual([null]);
-      expect(world.attempts(LATER)).toEqual([]);
-      expect(isolatedAgents(suite)).toHaveLength(1);
-      expect(outputs(world)).toContain(
-        world.forge.patchOf("The finished work.\n", "main"),
-      );
-      expect(count(world, "waiting-for-disk")).toBe(1);
-      expect(world.limits()).toMatchObject({
-        limitedBy: "disk",
-        usableSlots: 0,
-        unplacedWork: [
-          {
-            workId: expect.stringContaining(String(FINISHED)),
-            reason: expect.stringMatching(/^The disk refuses to keep/),
-          },
-        ],
-      });
-
-      letGo();
-      await world.event("disk-takes-writes", FINISHED);
-      await publishOnce(world);
+      for (const [earlier, refused] of POINTS.entries()) {
+        const issue = 40 + earlier;
+        const before = world.refusedWrites().length;
+        const letGo = await finishRefused(world, issue, refused);
+        try {
+          await saysFull(world, issue);
+          if (earlier === 0) {
+            world.openIssue(LATER);
+            expect(await world.dispatch(LATER, 1)).toStartWith("hosts-busy:");
+          }
+          // Longer than one try.
+          await eventually(
+            `the writes of ${issue} are tried again`,
+            () => world.refusedWrites().length > before + 1,
+          );
+          expect(world.attempts(issue)).toEqual([null]);
+          expect(world.attempts(RUNNING)).toEqual([null]);
+          expect(isolatedAgents(suite)).toHaveLength(1);
+          expect(outputs(world)).toContain(
+            world.forge.patchOf(workOf(issue), "main"),
+          );
+        } finally {
+          letGo();
+        }
+        await world.event("disk-takes-writes", issue);
+        await publishOnce(world, issue, earlier);
+        expect(
+          world
+            .events()
+            .filter(
+              ({ event, workId }) =>
+                event === "waiting-for-disk" &&
+                String(workId).endsWith(`:${issue}`),
+            ),
+        ).toHaveLength(1);
+      }
       // The same process, and it takes work again.
       expect(world.mainPid()).toBe(pid);
+      expect(world.attempts(LATER)).toEqual([]);
+      plan(world, workOf(LATER));
       await dispatched(world, LATER);
       await world.waiting(LATER, "approval");
       expect(world.attempts(RUNNING)).toEqual([null]);
       signalIsolatedAgent(suite);
       await world.waiting(RUNNING, "approval");
-      expect(count(world, "started")).toBe(3);
       expect(world.limits()?.limitedBy).not.toBe("disk");
     });
   },
@@ -242,59 +276,48 @@ test.skipIf(isSkipped).each(POINTS)(
 );
 
 test.skipIf(isSkipped)(
-  "a result that waited for the disk outlives a restart, once the Hub has it",
+  "a stop, a hold and a restart count while and after a result waits for the disk",
   async () => {
-    await withFullDisk({ code: "ENOSPC" }, async (world, letGo) => {
-      letGo();
-      await world.waiting(FINISHED, "approval");
-      world.restartUnit();
-      await world.event("recovered", FINISHED);
-      await publishOnce(world);
-    });
-  },
-  SLOW,
-);
-
-test.skipIf(isSkipped)(
-  "a hold that comes while the disk is full keeps the result from being pushed",
-  async () => {
-    await withFullDisk({ code: "ENOSPC" }, async (world, letGo) => {
-      await world.control("hold", FINISHED);
-      letGo();
-      await world.event("disk-takes-writes", FINISHED);
+    await withRunning(async (world) => {
       const { forge } = world;
-      world.approve(await world.waiting(FINISHED, "approval"));
-      await world.waiting(FINISHED, "release");
+      const [stopped, held] = [40, 41];
+      const stoppedGo = await finishRefused(world, stopped, {
+        code: "EROFS",
+        only: "^unpublished",
+      });
+      try {
+        await world.control("stop", stopped);
+        await world.event("released", stopped);
+      } finally {
+        stoppedGo();
+      }
+      expect(world.attempts(stopped)).toEqual(["released:stopped"]);
+      const { files } = await world.event("files-kept", stopped);
+      expect(readFileSync(join(String(files), "a.patch"), "utf8")).toBe(
+        forge.patchOf(workOf(stopped), "main"),
+      );
+      expect(world.attempts(RUNNING)).toEqual([null]);
+      expect(isolatedAgents(suite)).toHaveLength(1);
+
+      const heldGo = await finishRefused(world, held, { code: "ENOSPC" });
+      try {
+        await world.control("hold", held);
+      } finally {
+        heldGo();
+      }
+      await world.event("disk-takes-writes", held);
+      const approval = await world.waiting(held, "approval");
+      world.restartUnit();
+      await world.event("recovered", held);
+      world.approve(approval);
+      await world.waiting(held, "release");
       await Bun.sleep(3_000);
       expect([forge.pushes, forge.pulls.length]).toEqual([0, 0]);
-      await world.control("release", FINISHED);
-      await world.event("released", FINISHED);
+      await world.control("release", held);
+      await world.event("released", held);
+      expect(world.attempts(held)).toEqual(["completed"]);
       expect([forge.pushes, forge.pulls.length]).toEqual([1, 1]);
-      expect(world.attempts(FINISHED)).toEqual(["completed"]);
     });
-  },
-  SLOW,
-);
-
-test.skipIf(isSkipped)(
-  "a stop that comes while the disk is full publishes nothing and keeps the files",
-  async () => {
-    await withFullDisk(
-      { code: "EROFS", only: "^unpublished" },
-      async (world, letGo) => {
-        const { forge } = world;
-        await world.control("stop", FINISHED);
-        await world.event("released", FINISHED);
-        letGo();
-        expect(world.attempts(FINISHED)).toEqual(["released:stopped"]);
-        expect(outputs(world)).toContain(
-          forge.patchOf("The finished work.\n", "main"),
-        );
-        expect([forge.pushes, forge.pulls.length]).toEqual([0, 0]);
-        expect(world.attempts(RUNNING)).toEqual([null]);
-        expect(isolatedAgents(suite)).toHaveLength(1);
-      },
-    );
   },
   SLOW,
 );

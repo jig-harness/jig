@@ -31,11 +31,14 @@ const SAID = [
   ["Input/output error", "EIO"],
 ] as const;
 
-/** The code in what git wrote to standard error. The lines that begin with
- * `remote:` tell of the other machine's disk. */
+/** The code in what git wrote to standard error. Git ends its own line with the
+ * system's words. In the middle of one, or in quotes, they are the name of a
+ * file, and a line that begins with `remote:` tells of the other machine. */
 export function gitDiskRefusal(stderr: string): string | undefined {
-  const own = stderr.split("\n").filter((line) => !line.startsWith("remote:"));
-  return SAID.find(([words]) => own.some((line) => line.includes(words)))?.[1];
+  const reasons = stderr
+    .split("\n")
+    .map((line) => /^(?:error|fatal): .*: ([^:]+)$/.exec(line.trimEnd())?.[1]);
+  return SAID.find(([words]) => reasons.includes(words))?.[1];
 }
 
 /** Write what this process also remembers. It goes on without the file when

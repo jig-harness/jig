@@ -1,4 +1,5 @@
 // Scope: host rows as seen by one viewer, shared by Health and host.capacity.
+import { createHash } from "node:crypto";
 import { measurementReader } from "./measurement-reader.ts";
 import { fleetAccess } from "../../core/viewer/access.ts";
 import type {
@@ -109,6 +110,17 @@ function runnerToolHolds(sample: Sample | undefined) {
   });
 }
 
+/** The protocol's limit for the name of a dependency. */
+const MOST_NAMED = 128;
+
+/** Name the work that a disk holds up. A long name ends with its digest. */
+function diskHold(workId: string) {
+  const name = `disk:${workId}`;
+  if (name.length <= MOST_NAMED) return name;
+  const digest = createHash("sha256").update(workId).digest("hex");
+  return `${name.slice(0, MOST_NAMED - digest.length - 1)}:${digest}`;
+}
+
 /** The attempts whose finished work a host cannot keep, because its disk
  * refuses writes. `mayRead` leaves out the work that the viewer may not see. */
 function diskHolds(
@@ -123,7 +135,7 @@ function diskHolds(
   return attempts
     .filter(({ work_id }) => named.has(work_id) && mayRead(work_id))
     .map(({ work_id }) => ({
-      dependency: `disk:${work_id}`,
+      dependency: diskHold(work_id),
       state: "open" as const,
       opensUntilAtMs: null,
     }));

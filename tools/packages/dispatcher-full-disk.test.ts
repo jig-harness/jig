@@ -110,6 +110,15 @@ test("git's words of this host's disk count, and those of the remote's do not", 
     gitDiskRefusal("remote: fatal: write error: No space left on device\n"),
   ).toBeUndefined();
   expect(gitDiskRefusal("error: patch does not apply")).toBeUndefined();
+  // An agent names its files.
+  for (const line of [
+    "error: No space left on device: does not exist in index",
+    "error: patch failed: No space left on device:1",
+    "error: a: Read-only file system: patch does not apply",
+    "fatal: invalid path 'a: No space left on device'",
+    "a: Input/output error",
+  ])
+    expect(gitDiskRefusal(line)).toBeUndefined();
 });
 
 test("a refused write is made again until the disk takes it, and is said once", async () => {
