@@ -3,10 +3,15 @@
 Pictures for the design [Analytics, what came of the work](../../analytics.md).
 They show an invented team and invented numbers. They are drawings of a page
 that doesn't exist yet, not a landed design under [the rubric](../rubric.md).
-Where they differ from the design, its text holds. Two things do: "paid" in the
-pictures is an estimate at list prices, which the page will call "billed by use,
-estimated"; and the check behind a repair, such as "storage", can be named only
-once the hub records it.
+Where they differ from the design, its text holds. These words do:
+
+| In the picture | What the page will say |
+| --- | --- |
+| "was paid by use", "Paid by use", "of it paid" | Billed by use, estimated at list prices |
+| "Paid or covered", "Subscriptions covered", "Covered by a subscription" | Estimated at list prices, on either kind of account; under a subscription |
+| "7 of them for the check", "Repair after the check" | The check that the run was given. It doesn't say that the run fixed it |
+| "less for each change" | Typically less, among the finished changes |
+| "Done: 42 and 40" | Open: what happens when one side has its number first |
 
 | Picture | Shows |
 | --- | --- |
