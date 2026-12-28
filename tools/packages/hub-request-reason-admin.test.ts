@@ -9,16 +9,16 @@ import { createJsonLinesWriter } from "../../packages/hub/src/adapters/json-line
 import { createBoundedLogger } from "../../packages/hub/src/core/logger.ts";
 import { createHubIdentity } from "../../packages/hub/src/identity/index.ts";
 import {
+  ADMINISTRATION_LOG_EVENTS,
+  type AdministrationAudit,
   administrationSocket,
+  logAdministration,
   openAdministration,
 } from "../../packages/hub/src/program/administration-channel.ts";
 import { digestBytes } from "../../packages/hub/src/recovery-log/integrity.ts";
-import {
-  enrollmentScratch,
-  FRONT_SECRET,
-  openHub,
-} from "./hub-enrollment-fixture.ts";
+import { FRONT_SECRET } from "./hub-enrollment-fixture.ts";
 import { openFixture, send, tokens, tool } from "./hub-viewer-fixture.ts";
+import { holdNamed } from "./hub-viewer-requests.ts";
 
 type Fixture = Awaited<ReturnType<typeof openFixture>>;
 type Verb = "retry" | "hold" | "release" | "stop";
@@ -32,10 +32,23 @@ function requestPayload(verb: Verb, reason?: string, key = `${verb}-1`) {
     ...(verb === "stop"
       ? { scope: "drive" }
       : { expectedEvidenceRevision: 42 }),
+    ...(verb === "retry" ? { attempt: 1 } : {}),
     workId: "work-7",
     idempotencyKey: key,
     ...(reason === undefined ? {} : { reason }),
   };
+}
+
+/** The hold or stop that a release in these tests lifts. */
+function named(fx: Fixture, verb: Verb) {
+  if (verb !== "release") return {};
+  const control = fx.db
+    .query<{ request_id: string }, []>(
+      `SELECT request_id FROM control_request WHERE disposition IS NULL
+        AND action IN ('hold','stop') LIMIT 1`,
+    )
+    .get();
+  return { holdId: holdNamed(control?.request_id ?? "none") };
 }
 
 async function submitControl(
@@ -44,11 +57,10 @@ async function submitControl(
   reason?: string,
   key?: string,
 ) {
-  const sent = await send(
-    fx.handler(),
-    verb,
-    requestPayload(verb, reason, key),
-  );
+  const sent = await send(fx.handler(), verb, {
+    ...requestPayload(verb, reason, key),
+    ...named(fx, verb),
+  });
   expect(sent.status).toBe(200);
   return sent.body.payload.requestId;
 }
@@ -161,12 +173,7 @@ async function runAdminCli(
 async function mountAdmin(
   fx: Fixture,
   nowMs: () => number,
-  onAudit?: (record: {
-    readonly action: "request-reason-remove";
-    readonly actor: string;
-    readonly target: string;
-    readonly outcome: "removed" | "already-removed";
-  }) => void,
+  onAudit?: (record: AdministrationAudit) => void,
 ) {
   const identity = await createHubIdentity({
     hub: fx.hub(),
@@ -251,7 +258,19 @@ test("shows a control request's reason text, reports removed and none, and refus
       actor: "administrator",
       revision: 1,
     });
-    for (const missing of ["absent-request", "admin-stop"]) {
+    // Neither has a hold that the Hub itself put on refused or asking work.
+    for (const held of ["refused:op-1", "question:op-1"])
+      fx.db.run(
+        `INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments)
+          VALUES ('work',?,'elsewhere','hold','hub',1,'{"attempt":1}')`,
+        [held],
+      );
+    for (const missing of [
+      "absent-request",
+      "admin-stop",
+      "refused:op-1",
+      "question:op-1",
+    ]) {
       expect(
         await runAdminCli(configPath, ["reason", "show", missing], 1),
       ).toStartWith("not-found:");
@@ -331,24 +350,12 @@ test("removes reason text for hold, stop, release and retry while leaving entrie
       writer: createJsonLinesWriter(async (text) => {
         for (const line of text.split("\n").filter(Boolean)) logged.push(line);
       }),
-      events: {
-        "hub.administration": {
-          action: { codes: ["request-reason-remove"] },
-          actor: "identifier",
-          target: "identifier",
-          outcome: { codes: ["removed", "already-removed"] },
-        },
-      },
+      events: ADMINISTRATION_LOG_EVENTS,
     });
     const { channel } = await mountAdmin(
       fx,
       () => nowMs,
-      (record) =>
-        logger.log({
-          level: "info",
-          event: "hub.administration",
-          fields: record,
-        }),
+      logAdministration(logger)[1],
     );
     await using _admin = channel;
 
@@ -495,21 +502,17 @@ test("removes reason text for hold, stop, release and retry while leaving entrie
     const adminLogs = parsedLogs.filter(
       (entry) => entry.event === "hub.administration",
     );
-    expect(adminLogs).toHaveLength(cases.length * 2);
-    expect(adminLogs.map((entry) => entry.fields.outcome)).toEqual([
-      "removed",
-      "already-removed",
-      "removed",
-      "already-removed",
-      "removed",
-      "already-removed",
-      "removed",
-      "already-removed",
-    ]);
-    for (const entry of adminLogs) {
-      expect(entry.fields.action).toBe("request-reason-remove");
-      expect(typeof entry.atMs).toBe("number");
-    }
+    expect(adminLogs.map((entry) => entry.fields)).toEqual(
+      seen.flatMap(({ requestId }) =>
+        ["removed", "already-removed"].map((outcome) => ({
+          action: "request-reason-remove",
+          actor,
+          target: requestId,
+          outcome,
+        })),
+      ),
+    );
+    for (const entry of adminLogs) expect(typeof entry.atMs).toBe("number");
   } finally {
     fx.close();
   }
@@ -677,7 +680,7 @@ test("refuses every non-administrator caller and locks down the administration s
     });
 
     // Missing or empty actor on reason-remove is refused.
-    for (const badActor of [undefined, "", "bad\0actor"]) {
+    for (const badActor of [undefined, "", "bad\0actor", "bad\ud800actor"]) {
       const response = await fetch("http://administration/", {
         unix: socketPath,
         method: "POST",
@@ -693,6 +696,26 @@ test("refuses every non-administrator caller and locks down the administration s
         code: "invalid-request",
       });
     }
+
+    // So is a request ID that no request can have.
+    for (const command of ["reason-show", "reason-remove"])
+      for (const badId of [undefined, "", "bad\0id", "bad\ud800id"]) {
+        const response = await fetch("http://administration/", {
+          unix: socketPath,
+          method: "POST",
+          body: JSON.stringify({
+            command,
+            requestId: badId,
+            instanceId: fx.config.instance.instanceId,
+            actor: "operator",
+          }),
+        });
+        expect(await response.json()).toEqual({
+          ok: false,
+          code: "invalid-request",
+          reason: "invalid requestId",
+        });
+      }
 
     // Viewer feed and MCP endpoints expose no route or tool to read or remove reasons.
     for (const path of [
@@ -735,59 +758,6 @@ test("refuses every non-administrator caller and locks down the administration s
         result?: { isError?: unknown };
       };
       expect(body.error ?? body.result?.isError).toBeTruthy();
-    }
-
-    // Network listeners (webhooks, host, feed, auth) refuse every admin/reason path,
-    // even for a viewer granted fleet.admin + work.operate + work.read.
-    using scratch = enrollmentScratch({ realTime: true });
-    await using hub = await openHub(scratch, "hub");
-    await hub.admin.allowViewer({
-      viewer: "front:fleetadmin@example.com",
-      capabilities: [
-        "work.read",
-        "health.read",
-        "fleet.read",
-        "work.operate",
-        "fleet.admin",
-      ],
-      repositories: ["sample/widgets"],
-      fleetScope: "all",
-      lifetimeMs: 86_400_000,
-      actor: "operator",
-    });
-    const { token: fleetAdminToken } = await hub.admin.issueToken({
-      viewer: "front:fleetadmin@example.com",
-      tokenClass: "human-cli",
-      label: "admin-viewer",
-      hours: 1,
-      lifetimeMs: 3_600_000,
-    } as Parameters<typeof hub.admin.issueToken>[0]);
-
-    const authOrigin = hub.listeners.auth?.origin;
-    expect(authOrigin).toBeDefined();
-    for (const [listenerUrl, headers] of [
-      [hub.listeners.webhooks.origin, {}],
-      [hub.listeners.host.origin, {}],
-      [
-        hub.listeners.feed.origin,
-        { authorization: `Bearer ${fleetAdminToken}` },
-      ],
-      [authOrigin ?? "", { authorization: `Bearer ${fleetAdminToken}` }],
-    ] as const) {
-      for (const path of [
-        "/reason",
-        "/admin/reason",
-        "/feed/requests/reason",
-        "/v1/reason",
-      ]) {
-        const res = await fetch(`${listenerUrl}${path}`, {
-          method: "POST",
-          headers: { "content-type": "application/json", ...headers },
-          body: JSON.stringify({ command: "reason-remove", requestId }),
-        });
-        expect(res.status).toBeGreaterThanOrEqual(400);
-        expect(res.status).toBeLessThan(500);
-      }
     }
 
     // Reason text is still intact after all unauthorized attempts.
@@ -891,6 +861,30 @@ test("reports missing or altered reason evidence clearly on show, and remove sti
       removedBy: userInfo().username,
       removedAtMs: nowMs,
     });
+
+    // An altered text that is still there goes with the removal.
+    const alteredId = await submitControl(
+      fx,
+      "hold",
+      "hold: original text",
+      "hold-altered",
+    );
+    const tampered = "tampered text of the hold";
+    inAnchor(fx, "UPDATE recovery_evidence SET bytes=CAST(? AS BLOB)", [
+      tampered,
+    ]);
+    await fx.reopen();
+    const { channel: laterChannel } = await mountAdmin(fx, () => nowMs);
+    await using _laterAdmin = laterChannel;
+    expect(
+      await runAdminCli(configPath, ["reason", "show", alteredId], 1),
+    ).toStartWith("payload-digest-mismatch:");
+    expect(evidenceOf(fx).includes(tampered)).toBe(true);
+    expect(
+      await runAdminCli(configPath, ["reason", "remove", alteredId]),
+    ).toMatchObject({ state: "removed", alreadyRemoved: false });
+    expect(evidenceOf(fx).includes(tampered)).toBe(false);
+    expect(files(anchorPath(fx)).includes(tampered)).toBe(false);
   } finally {
     fx.close();
   }

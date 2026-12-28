@@ -5549,7 +5549,9 @@ These operations do not check access, so the caller must decide who may read or
 remove a reason. No viewer route serves them; on the server, the Hub's account
 uses `reason hub.json show <request ID>` and `reason hub.json remove <request ID>`
 over the running Hub's administration socket, and `remove` records who removed
-what and when without the text. The PostgreSQL server can keep deleted bytes in
+what and when without the text. The Hub's log then has `hub.administration` with
+the action, the account, the request ID and whether the text was already gone.
+The PostgreSQL server can keep deleted bytes in
 its own write-ahead archives and base backups until they expire. Bound how long
 it retains them.
 

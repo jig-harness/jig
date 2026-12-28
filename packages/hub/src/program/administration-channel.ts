@@ -7,6 +7,8 @@ import { createServer, type IncomingMessage } from "node:http";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { type HostScope, isHostScope } from "@jig/protocol/contract";
+import type { LogEventRegistry } from "../core/log-record.ts";
+import type { BoundedLogger } from "../core/logger.ts";
 import { NotShown } from "../effects/administration.ts";
 import { ReasonEvidenceError } from "../identity/administration.ts";
 import type { Administration } from "../identity/index.ts";
@@ -27,12 +29,36 @@ import type { SourceBindingCommands } from "./source-binding-commands.ts";
 import type { TakeOver } from "./take-over.ts";
 import { viewerCommands } from "./viewer-commands.ts";
 
+/** What the Hub logs of a removal. Its schema has no field for the text. */
+export const ADMINISTRATION_LOG_EVENTS = {
+  "hub.administration": {
+    action: { codes: ["request-reason-remove"] },
+    actor: "identifier",
+    target: "identifier",
+    outcome: { codes: ["removed", "already-removed"] },
+  },
+} as const satisfies LogEventRegistry;
+
 export type AdministrationAudit = {
   readonly action: "request-reason-remove";
   readonly actor: string;
   readonly target: string;
   readonly outcome: "removed" | "already-removed";
 };
+
+/** How the Hub's log hears of a defect and of a removal, in the order in which
+ * `openAdministration` takes them. */
+export const logAdministration = (logger: Pick<BoundedLogger, "log">) =>
+  [
+    () =>
+      logger.log({
+        level: "error",
+        event: "hub.defect",
+        fields: { phase: "administration" },
+      }),
+    (fields: AdministrationAudit) =>
+      logger.log({ level: "info", event: "hub.administration", fields }),
+  ] as const;
 
 const MAX_BODY = 1_048_576;
 
