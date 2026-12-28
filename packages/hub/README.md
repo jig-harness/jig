@@ -3349,6 +3349,11 @@ A team shows its members nothing by itself. The entry of the group in
   either.
 - The accounts of the machines and their use, and the list of a machine's ended
   work, stay for people who see every machine.
+- The names of the machines' runners stay with them too. In Work and in the
+  Inbox a member reads no account of an attempt and not which runner was chosen
+  for it. A runner that a machine passes over is "an agent", and "[name not
+  shown]" stands where the machine named either in the reason it gave. The model
+  that ran is shown, and an agent's own words are repeated as written.
 - Whoever may read a work record still reads on which shared machine it ran, in
   a team or not.
 - Known limit: a token made for fewer repositories still lists every machine that

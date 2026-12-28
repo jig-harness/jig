@@ -14,6 +14,7 @@ import {
   DAMAGE,
   everyWay,
   LABELS,
+  NAMED,
   NORTH,
   openTeams,
   RIGHTS,
@@ -639,3 +640,85 @@ test("a device hears of a proposal that waits on a machine of the person's team"
   await scene.propose("south");
   expect(await told()).toEqual([]);
 });
+
+/** Where whoever sees every machine reads the names of accounts and runners. */
+const NAMES_TO_THE_WHOLE_FLEET = [
+  "host.capacity",
+  "viewer.changes",
+  "viewer.snapshot",
+  "work.list",
+  "work.show",
+];
+
+test.each<[string, readonly string[] | undefined]>([
+  ["one team", ["north-people"]],
+  ["both teams", ["north-people", "south-people"]],
+  ["a group in no team", ["guests"]],
+  ["nobody's group, but the trusted front", undefined],
+  ["the administrators", ["admins"]],
+])(
+  "on every operation, the accounts and runners of the machines have no name for somebody of %s, unless they see every machine",
+  async (who, groups) => {
+    using scratch = enrollmentScratch();
+    await using scene = await openTeams(scratch);
+    const { hub } = scene;
+    const north = await scene.failing("north");
+    const south = await scene.failing("south");
+    const person = await everyWay(hub, "somebody", groups);
+    const cursors = await person.cursors();
+    // The changes tell of all that is named from here on.
+    await north();
+    await south();
+    for (const side of SIDES) await scene.naming(side);
+
+    const named = new Map<string, Set<string>>();
+    const texts: string[] = [];
+    const asked = person.routes.filter(
+      ({ route }) => !OWN_DEVICE.includes(route.name),
+    );
+    const works = [WAITING.north, WAITING.south, ...scene.namedWork];
+    for (const workId of works) {
+      const { repoId } = workId.includes(`:${WIDGETS.repositoryId}:`)
+        ? WIDGETS
+        : SECRETS;
+      const names = {
+        ...ABSENT,
+        issue: workId,
+        pull: PULL,
+        repository: repoId,
+      };
+      for (const { at, payload } of questionsAbout(names, cursors, asked)) {
+        // What names no work was asked beside the first.
+        const isAsked =
+          workId === WAITING.north || JSON.stringify(payload).includes(workId);
+        if (!isAsked) continue;
+        const { body } = await person.send(at, payload);
+        texts.push(body);
+        for (const name of SIDES.flatMap((side) => Object.values(NAMED[side])))
+          if (body.includes(name)) {
+            const found = named.get(at.route.name) ?? new Set();
+            named.set(at.route.name, found.add(name));
+          }
+      }
+    }
+    if (who !== "the administrators") {
+      expect(Object.fromEntries(named)).toEqual({});
+      // Whoever sees the machine reads what became of the work all the same.
+      if (groups?.includes("north-people"))
+        for (const told of [
+          "outside-scope: account [name not shown] of [name not shown] may not write",
+          // The card of the Inbox says it too.
+          '"No attempts remain: Fix the widget","attemptDecline":"outside-scope: account [name not shown]',
+          "No agent is available for pickup. Its machine skips an agent until ",
+          "(sample-model) is running",
+        ])
+          expect(texts.some((text) => text.includes(told))).toBe(true);
+      return;
+    }
+    expect([...named.keys()].toSorted()).toEqual(NAMES_TO_THE_WHOLE_FLEET);
+    const all = SIDES.flatMap((side) => Object.values(NAMED[side]));
+    for (const route of ["viewer.snapshot", "work.list"])
+      expect([...(named.get(route) ?? [])].toSorted()).toEqual(all.toSorted());
+  },
+  60_000,
+);
