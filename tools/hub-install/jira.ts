@@ -265,12 +265,13 @@ const atHub = (hub: Installed, person?: string) =>
 /** Whether the sign-in that is here still works, once its renewal has looked. */
 function standsAlready(hub: Installed, signIn: JiraSignInConfig): boolean {
   if (!existsSync(signInFile(signIn))) return false;
-  hub.runner(hubCommand(hub, ["renew-tokens", hub.signInConfig]));
+  const ran = hub.runner(hubCommand(hub, ["renew-tokens", hub.signInConfig]));
   const { state, reason } = recordedStatus(signIn) ?? {};
-  if (state === "signed-in") return true;
+  // A run that had no turn leaves the status of an earlier one.
+  if (state === "signed-in" && ran.exitCode === 0) return true;
   if (state === "ended" || state === "refused") return false;
   throw new HubInstallError(
-    `The sign-in cannot be renewed now (${reason ?? "it has no status"}). Run this again later`,
+    `The sign-in cannot be renewed now (${reason ?? "its command failed"}). Run this again later`,
   );
 }
 
@@ -316,10 +317,11 @@ async function signInOnce(
       ...atHub(hub, person),
     ];
     if ((await hub.converse(hubCommand(hub, consent))) !== 0) {
-      if (hasNewSecret)
-        rmSync(join(folderOf(signIn), NEW_CLIENT_SECRET), { force: true });
+      const waiting = join(folderOf(signIn), NEW_CLIENT_SECRET);
+      const isRefused = existsSync(waiting);
+      rmSync(waiting, { force: true });
       throw new HubInstallError(
-        `No account was taken, for the reason above. ${hasNewSecret ? "The app's secret stays the one before. " : ""}Run this again`,
+        `No account was taken, for the reason above. ${isRefused ? "The app's secret stays the one before. " : ""}Run this again`,
       );
     }
   }

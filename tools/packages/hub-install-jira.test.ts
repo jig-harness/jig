@@ -402,6 +402,23 @@ test("a renewal keeps quiet while the account changes, and not when that was cut
   });
 }, 60_000);
 
+test("nothing counts as done while the renewal gets no turn", async () => {
+  await withJiraMachines(async (machine) => {
+    const one = machine();
+    expectDone(await one.run(["on", one.settings()]));
+    editMachine(one, { isHeld: true });
+    expectRefused(await one.run(["on"]), "cannot be renewed now");
+    const change = ["change-account", one.settings("next"), HUB_ACCOUNT];
+    const asNew = { as: NEW_ACCOUNT, client: "next" } as const;
+    expectRefused(await one.run(change, asNew), "cannot be renewed now");
+    editMachine(one, { isHeld: false });
+    const again = await one.run(change, asNew);
+    expectDone(again);
+    expect(again.hasAsked).toBe(false);
+    expect(one.jira.isLive(one.token() ?? "")).toBe(true);
+  });
+}, 60_000);
+
 test("taking Jira away names what is left, and what is another's", async () => {
   await withJiraMachines(async (machine) => {
     const set = async () => {

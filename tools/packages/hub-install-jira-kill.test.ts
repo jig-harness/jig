@@ -356,17 +356,26 @@ test("the app's secret changes only for one that Atlassian takes", async () => {
 
 for (const killed of ["installer", "consent"] as const)
   test(`a change of the app's secret goes on after a stop of the ${killed} at any step`, async () => {
+    const first = new Map<Machine, string>();
     await withJiraMachines(async (machine) => {
       await killAtEachStep(
         machine,
         async (one) => {
           await on(one);
+          first.set(one, one.signIn().refreshToken);
           one.jira.clients.read.secret = `planted-${crypto.randomUUID()}`;
         },
         (one) => [["on", one.settings()]],
         () => undefined,
         killed,
         async (one) => {
+          // Another secret than the one that the stopped run had.
+          const held = secretOf(one);
+          if (one.signIn().refreshToken !== first.get(one))
+            expect(held).toBe(one.jira.clients.read.secret);
+          const wrong = await one.run(["on", mistyped(one, "read")]);
+          expectSpawnExit(wrong, 2);
+          expect(secretOf(one)).toBe(held);
           const again = await one.run(["on", one.settings()]);
           expectSpawnExit(again, 0);
           expect(secretOf(one)).toBe(one.jira.clients.read.secret);
@@ -376,3 +385,25 @@ for (const killed of ["installer", "consent"] as const)
       );
     });
   }, 240_000);
+
+test("a change of the app's secret on a full disk keeps the secret that the sign-in needs", async () => {
+  await withJiraMachines(async (machine) => {
+    let write = 1;
+    for (let isDone = false; !isDone; write += 1) {
+      const one = machine();
+      await on(one);
+      const { refreshToken } = one.signIn();
+      one.jira.clients.read.secret = `planted-${crypto.randomUUID()}`;
+      const ran = await one.run(["on", one.settings()], {
+        env: { JIG_TEST_FULL_FROM_WRITE: String(write) },
+      });
+      isDone = ran.exitCode === 0;
+      if (one.signIn().refreshToken !== refreshToken) await expectRenews(one);
+      expectSpawnExit(await one.run(["on", one.settings()]), 0);
+      expect(secretOf(one)).toBe(one.jira.clients.read.secret);
+      await expectRenews(one);
+      rmSync(one.root, { recursive: true });
+    }
+    expect(write).toBeGreaterThan(4);
+  });
+}, 240_000);

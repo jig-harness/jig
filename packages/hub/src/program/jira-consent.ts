@@ -297,10 +297,12 @@ async function consent(
   const earlier =
     readSignIn(config, { anyClient: isChange })?.earlierAccounts ?? [];
   const earlierAccounts = isChange ? [...earlier, from] : earlier;
+  // Atlassian has taken it for this app, so the sign-in of either consent renews
+  // with it: a stop from here on leaves nothing to put right.
+  if (hasNewSecret) promoteSecret(config);
   const held = keep(config, { ...who, earlierAccounts, consentedAt }, tokens);
   recordStanding(config, held, { state: "signed-in" });
   if (isChange) finishChange(config, from);
-  else if (hasNewSecret) promoteSecret(config);
   console.log("Signed in. The renewal timer keeps it from now on.");
 }
 

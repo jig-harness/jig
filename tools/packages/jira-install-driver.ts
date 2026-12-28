@@ -32,6 +32,8 @@ interface Machine {
   /** Why the Hub does not end a binding now. */
   readonly keeps?: string;
   readonly isDown?: boolean;
+  /** Another run holds the sign-in for as long as a renewal waits. */
+  readonly isHeld?: boolean;
 }
 const file = join(root, "machine.json");
 const machine = (): Machine => JSON.parse(readFileSync(file, "utf8"));
@@ -102,6 +104,8 @@ const runner: Runner = (given, options) => {
   const at = given.findIndex((one) => one.endsWith("main.js"));
   if (given[0] === "systemctl") return systemctl(given.slice(1));
   if (given[at + 1] === "bind-source") return bindSource(given.slice(at + 3));
+  if (given[at + 1] === "renew-tokens" && machine().isHeld)
+    return failed("Another renewal of this file does not end");
   // The Hub's own part of doctor has its own tests.
   if (given[at + 1] === "doctor") return { ...done, stdout: "ok   settings\n" };
   return runCommand(withPreloads(given), { ...options, env: childEnv });
