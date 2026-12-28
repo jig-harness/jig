@@ -1,13 +1,14 @@
 /**
  * The verdict-backed closure modes of the epic sweep: `--close-accepted`
  * closes an epic on a confirmed clean `ACCEPT`, and `--settle-followups`
- * extracts the tails and records the operator steps of a confirmed
- * `ACCEPT-WITH-FOLLOWUPS` without closing it. Neither needs a sweep
+ * moves out the open children, records the operator steps and closes the epic
+ * on a confirmed `ACCEPT-WITH-FOLLOWUPS`. Neither needs a sweep
  * proposal: the acceptance verdict and its metadata are what a person
  * confirms, through a reply whose last line binds the scope input, the
  * verdict and what the mode moves.
  */
 import {
+  childWatermark,
   newestEpicAcceptance,
   type EpicAcceptanceMetaPayload,
   type EpicVerdict,
@@ -27,20 +28,28 @@ import {
   type IntegrationReader,
   readAcceptance,
   scopeDigest,
+  statusLeftovers as presentEntries,
   verdictConflicts,
 } from "../../../shared/pickup/epic-acceptance.ts";
 import {
   EpicSweepError,
   type ScopeAssessment,
 } from "../../../shared/pickup/epic-sweep-plan.ts";
+import { unsettledProposals } from "../../../shared/pickup/epic-proposals.ts";
+import { beforeOwnMoves } from "./epic-settle-resume.ts";
 import {
-  closeAcceptedEpic,
+  assertStillConfirmed,
+  moveToDone,
   prepareSweepTracker,
   readClosureConfirmation,
+  readDestination,
+  recordClosing,
+  sameEpicScope,
   validateSweepRemainder,
 } from "./epic-sweep-tracker.ts";
 import {
   type CommentFact,
+  type Issue,
   type Tracker,
   TrackerRequestError,
 } from "../../../../../../plugin/shared/tracker/port.ts";
@@ -74,8 +83,9 @@ interface VerifiedVerdict {
 
 const NEXT_FOR: Record<EpicVerdict, string> = {
   ACCEPT: "close it with --close-accepted",
-  "ACCEPT-WITH-FOLLOWUPS": "settle its follow-ups with --settle-followups",
-  REJECT: "address the unmet criteria and run /jig:accept-epic again",
+  "ACCEPT-WITH-FOLLOWUPS":
+    "settle its follow-ups and close it with --settle-followups",
+  REJECT: "make its main promise work and run /jig:accept-epic again",
 };
 
 /** The newest verdict, when it is a valid write-verified `want`; else a refusal naming the next step. */
@@ -179,38 +189,60 @@ function remainderOf(scope: ScopeAssessment) {
 
 function binding(
   mode: ClosureMode,
-  key: string,
+  { identifier, title, labels, state }: AcceptanceRead["epic"],
   verdict: VerifiedVerdict,
   scope: ScopeAssessment,
   moves: Pick<
     ClosureBinding,
-    "personTails" | "ordinaryTails" | "operatorSteps"
+    | "personTails"
+    | "ordinaryTails"
+    | "openChildren"
+    | "operatorSteps"
+    | "personChecks"
   >,
 ): ClosureBinding {
   return {
     mode,
-    epic: key,
+    epic: identifier,
     verdictUrl: verdict.url,
+    epicTitle: title,
+    epicLabels: [...labels].sort((a, b) => a.localeCompare(b)),
+    epicState: `${state.type} ${state.name}`,
     scopeDigest: scopeDigest(scope),
     personTails: [...moves.personTails].sort((a, b) => a.localeCompare(b)),
     ordinaryTails: [...moves.ordinaryTails].sort((a, b) => a.localeCompare(b)),
+    openChildren: [...moves.openChildren].sort((a, b) => a.localeCompare(b)),
     operatorSteps: moves.operatorSteps,
+    personChecks: moves.personChecks,
   };
 }
 
-/** Refuse unless the newest verdict is still the one the confirmation named. */
-function sameVerdict(key: string, want: EpicVerdict, url: string) {
+/**
+ * Refuse unless the newest verdict and the person's confirmation of it both
+ * still stand. Checked on the first comments read after the confirmation and
+ * again before every write.
+ */
+function stillAuthorized(
+  key: string,
+  verdict: VerifiedVerdict,
+  reply: CommentFact,
+  line: string,
+) {
   return (comments: CommentFact[]) => {
     const reading = newestEpicAcceptance(comments, key);
     if (
       reading.status !== "valid" ||
-      reading.verdict !== want ||
-      reading.comment.url !== url
+      reading.verdict !== verdict.verdict ||
+      reading.comment.url !== verdict.url
     )
       throw new TrackerRequestError(
         "invalid",
         `${key}'s newest acceptance verdict changed since the confirmation`,
       );
+    assertStillConfirmed(comments, reply.url, {
+      verdict: verdict.comment,
+      line,
+    });
   };
 }
 
@@ -232,12 +264,67 @@ function alreadyDone(read: AcceptanceRead): boolean {
   return type === "completed";
 }
 
+/**
+ * Close the epic on its confirmed verdict: read everything, record why it
+ * closes, read everything again, and move it to done. `check` refuses what no
+ * longer fits, on a read that `done` marks when someone else closed the epic;
+ * false when that happened. The tracker has no lock: a change between the
+ * last read of each thing and the write is not seen, and two runs at once can
+ * each write.
+ */
+async function closeOnVerdict(
+  context: AcceptedContext,
+  input: {
+    key: string;
+    verdictUrl: string;
+    replyUrl: string;
+    authorize: (comments: CommentFact[]) => void;
+    checkFollowUps: () => Promise<void>;
+    check: (again: AcceptanceRead, done: boolean) => void;
+    notes: (again: AcceptanceRead) => string[];
+  },
+): Promise<{ closed: boolean; last: AcceptanceRead }> {
+  const { tracker } = context;
+  const { key } = input;
+  const readAgain = async () => {
+    await input.checkFollowUps();
+    const last = await readFor(context, key);
+    const done = alreadyDone(last);
+    input.authorize(last.comments);
+    input.check(last, done);
+    return { last, done };
+  };
+  const first = await readAgain();
+  if (first.done) return { closed: false, last: first.last };
+  await recordClosing(tracker, first.last.comments, {
+    ...input,
+    notes: input.notes(first.last),
+  });
+  const { last, done } = await readAgain();
+  if (done) return { closed: false, last };
+  // The status pages and comments were read after the epic and its children.
+  const now = await tracker.getIssue(key);
+  if (
+    now === null ||
+    !sameEpicScope(last.epic, now) ||
+    childStates(now) !== childStates(last.epic)
+  )
+    throw new EpicSweepError(`${key} changed just before it closed`);
+  await moveToDone(tracker, key);
+  return { closed: true, last };
+}
+
+const childStates = ({ children }: Pick<Issue, "children">) =>
+  sorted(children.map((child) => `${child.identifier} ${child.state.type}`));
+
 /** Every reason a clean `ACCEPT` cannot close the epic as read now. */
 function closeProblems(
   read: AcceptanceRead,
   verdict: VerifiedVerdict,
+  scope: ScopeAssessment,
 ): string[] {
   return [
+    ...unsettledProposals("ACCEPT", verdict.comment.body, scope),
     ...staleProblems(verdict.meta, read.snapshot),
     ...uncleanMeta(verdict.meta),
     ...coveredEntries(verdict.meta, read.snapshot),
@@ -269,151 +356,292 @@ export async function closeAccepted(
     return { mode, epic, closed: false, alreadyClosed: true };
   scopeMatches(context, read);
   const verdict = requireVerdict(read, "ACCEPT");
-  refuseWith(epic, "close", closeProblems(read, verdict));
-  await validateSweepRemainder(tracker, read.epic, remainderOf(scope));
-  const bound = binding(mode, epic, verdict, scope, {
+  refuseWith(epic, "close", closeProblems(read, verdict, scope));
+  const checkFollowUps = () =>
+    validateSweepRemainder(tracker, read.epic, remainderOf(scope));
+  await checkFollowUps();
+  const bound = binding(mode, read.epic, verdict, scope, {
     personTails: [],
     ordinaryTails: [],
+    openChildren: [],
     operatorSteps: [],
+    personChecks: null,
   });
   const confirmation = confirmationLine(bound);
-  const verdictOut = { verdict: verdict.verdict, url: verdict.url };
+  const report = {
+    mode,
+    epic,
+    verdict: { verdict: verdict.verdict, url: verdict.url },
+    declined: scope.declined ?? [],
+  };
   if (replyUrl === undefined)
-    return {
-      mode,
-      epic,
-      verdict: verdictOut,
-      binding: bound,
-      confirmation,
-      closed: false,
-    };
-  await readClosureConfirmation(tracker, replyUrl, {
+    return { ...report, binding: bound, confirmation, closed: false };
+  const reply = await readClosureConfirmation(tracker, replyUrl, {
     epic,
     verdict: verdict.comment,
     line: confirmation,
   });
-  // Read everything again immediately before the write: a child added or
-  // reopened, a label added or a newer verdict since the first read refuses.
-  const again = await readFor(context, key);
-  if (alreadyDone(again))
-    return { mode, epic, closed: false, alreadyClosed: true };
-  const current = requireVerdict(again, "ACCEPT");
-  if (current.url !== verdict.url)
-    throw new EpicSweepError(
-      `${epic}'s newest acceptance verdict changed since the confirmation`,
-    );
-  refuseWith(epic, "close", closeProblems(again, current));
-  await closeAcceptedEpic(tracker, {
+  const { closed } = await closeOnVerdict(context, {
     key: epic,
     verdictUrl: verdict.url,
     replyUrl,
+    authorize: stillAuthorized(epic, verdict, reply, confirmation),
+    checkFollowUps,
+    check(again, done) {
+      if (done) return;
+      refuseWith(epic, "close", [
+        ...closeProblems(again, verdict, scope),
+        ...scopeProblems(read, again),
+      ]);
+    },
+    notes: () => [],
   });
-  return { mode, epic, verdict: verdictOut, closed: true };
+  return { ...report, closed, ...(closed ? {} : { alreadyClosed: true }) };
+}
+
+/** The status-page entries still present, as a reader finds them. */
+const leftoverNames = (snapshot: AcceptanceSnapshot) =>
+  presentEntries(snapshot).map(({ path, heading }) => `${path} "${heading}"`);
+
+/** The children that left the epic, for its closing comment. */
+function movedNotes(
+  moves: Pick<ClosureBinding, "personTails" | "ordinaryTails" | "openChildren">,
+  destination: Issue | null,
+): string[] {
+  const out = [...moves.ordinaryTails, ...moves.openChildren];
+  return [
+    ...(moves.personTails.length === 0 || destination === null
+      ? []
+      : [
+          `Moved to the standing person-checks list ${destination.identifier}: ${moves.personTails.join(", ")}.`,
+        ]),
+    ...(out.length === 0 ? [] : [`Moved out of the epic: ${out.join(", ")}.`]),
+  ];
+}
+
+/** What the closing comment says about the status pages, which never block. */
+function statusNotes(snapshot: AcceptanceSnapshot): string[] {
+  const leftovers = leftoverNames(snapshot);
+  return [
+    ...(leftovers.length === 0
+      ? []
+      : [`Status-page entries still to remove: ${leftovers.join(", ")}.`]),
+    ...(snapshot.statusSource === "ambiguous"
+      ? [
+          "The epic mentions a status page without naming its own entry, so none was checked: look for one still to remove.",
+        ]
+      : []),
+  ];
 }
 
 const sorted = (keys: readonly string[]) =>
   JSON.stringify([...keys].sort((a, b) => a.localeCompare(b)));
 
 /**
+ * What changed on the epic itself since the confirmed read. `closed` compares
+ * an epic someone else moved to done meanwhile, whose state alone may differ.
+ */
+function scopeProblems(
+  before: AcceptanceRead,
+  after: AcceptanceRead,
+  closed = false,
+): string[] {
+  const current = closed
+    ? { ...after.epic, state: before.epic.state }
+    : after.epic;
+  return sameEpicScope(before.epic, current)
+    ? []
+    : [
+        "the epic changed since the confirmation (its title, description, labels, state or a finished child)",
+      ];
+}
+
+/**
+ * What changed under the epic while its follow-ups were moved out: the
+ * children left must be exactly the reviewed ones that were not moved, so a
+ * child added, reopened or finished meanwhile sends the epic back to review.
+ */
+function movedProblems(
+  reviewed: AcceptanceSnapshot,
+  after: AcceptanceSnapshot,
+  moved: ReadonlySet<string>,
+  terminalTimestampsAvailable: boolean,
+): string[] {
+  const expected = childWatermark(
+    reviewed.childDetail.filter((child) => !moved.has(child.key)),
+    { terminalTimestampsAvailable },
+  );
+  if (!expected.ok) throw new EpicSweepError(expected.failure.reason);
+  return after.childWatermark === expected.value
+    ? []
+    : [
+        "the epic's children changed while its follow-ups were moved: run /jig:accept-epic again",
+      ];
+}
+
+/** Every reason an `ACCEPT-WITH-FOLLOWUPS` cannot settle and close the epic as read now. */
+function settleProblems(
+  { tracker, scope }: AcceptedContext,
+  epic: AcceptanceRead["epic"],
+  snapshot: AcceptanceSnapshot,
+  verdict: VerifiedVerdict,
+): string[] {
+  const problems = staleProblems(verdict.meta, snapshot);
+  const recorded = verdict.meta.children;
+  if (
+    (["personTails", "ordinaryTails", "open"] as const).some(
+      (bucket) =>
+        sorted(recorded[bucket]) !== sorted(snapshot.children[bucket]),
+    )
+  )
+    problems.push(
+      "the open children differ from the ones the verdict recorded",
+    );
+  if (snapshot.operatorChecklist === "unparsed")
+    problems.push(
+      "the epic owes an operator check its Operator Checklist cannot name",
+    );
+  if (tracker.stateName("done", epic.nativeType) === null)
+    problems.push("it has no configured done state");
+  problems.push(
+    ...unsettledProposals(verdict.verdict, verdict.comment.body, scope),
+  );
+  return problems;
+}
+
+/** The epic as the verdict saw it, whatever an interrupted run of this confirmation already moved. */
+function reviewedSnapshot(
+  { tracker }: AcceptedContext,
+  read: AcceptanceRead,
+  verdict: VerifiedVerdict,
+  replyUrl: string | undefined,
+): Promise<AcceptanceSnapshot> {
+  if (replyUrl === undefined) return Promise.resolve(read.snapshot);
+  return beforeOwnMoves(tracker, read, verdict.meta.children, replyUrl);
+}
+
+/**
  * `--settle-followups`: without `replyUrl`, verify and print the confirmation
- * a person posts; with it, extract the bound tails and record the bound
- * operator steps. The epic stays open: extraction moves its watermark, so a
- * fresh acceptance pass decides whether it closes.
+ * a person posts; with it, move out the bound children, record the bound
+ * operator steps and close the epic. The one confirmation covers both, since
+ * the verdict already says the main promise works without what moves. A run
+ * that was interrupted is finished by repeating it with the same `replyUrl`.
  */
 export async function settleFollowups(
   context: AcceptedContext,
   key: string,
   replyUrl: string | undefined,
 ): Promise<Record<string, unknown>> {
-  const { tracker, scope, vocabulary } = context;
+  const { tracker, scope, vocabulary, personChecks } = context;
   const mode: ClosureMode = "settle-followups";
   const read = await readFor(context, key);
   const epic = read.epic.identifier;
   if (alreadyDone(read))
-    return { mode, epic, settled: false, alreadyClosed: true };
+    return { mode, epic, closed: false, alreadyClosed: true };
   scopeMatches(context, read);
   const verdict = requireVerdict(read, "ACCEPT-WITH-FOLLOWUPS");
-  const { snapshot } = read;
-  const { children } = snapshot;
-  const problems = [
-    ...staleProblems(verdict.meta, snapshot),
-    ...verdictConflicts(snapshot, "ACCEPT-WITH-FOLLOWUPS"),
-  ];
-  if (
-    sorted(verdict.meta.children.personTails) !==
-      sorted(children.personTails) ||
-    sorted(verdict.meta.children.ordinaryTails) !==
-      sorted(children.ordinaryTails)
-  )
-    problems.push("the tails differ from the ones the verdict recorded");
-  if (snapshot.operatorChecklist === "unparsed")
-    problems.push(
-      "the epic owes an operator check its Operator Checklist cannot name",
-    );
-  refuseWith(epic, "settle its follow-ups", problems);
-  await validateSweepRemainder(tracker, read.epic, remainderOf(scope));
+  const snapshot = await reviewedSnapshot(context, read, verdict, replyUrl);
+  refuseWith(
+    epic,
+    "close",
+    settleProblems(context, read.epic, snapshot, verdict),
+  );
+  const followUps = remainderOf(scope);
+  const checkFollowUps = () =>
+    validateSweepRemainder(tracker, read.epic, followUps, { anyState: true });
+  await checkFollowUps();
   const moves = {
-    personTails: children.personTails,
-    ordinaryTails: children.ordinaryTails,
+    personTails: snapshot.children.personTails,
+    ordinaryTails: snapshot.children.ordinaryTails,
+    openChildren: snapshot.children.open,
     operatorSteps: snapshot.operatorSteps,
   };
-  const next =
-    "clean up the status pages, then run /jig:accept-epic again; only its clean ACCEPT closes the epic, through --close-accepted";
-  const verdictOut = { verdict: verdict.verdict, url: verdict.url };
-  if (
-    moves.personTails.length +
-      moves.ordinaryTails.length +
-      moves.operatorSteps.length ===
-    0
-  )
-    return {
-      mode,
-      epic,
-      verdict: verdictOut,
-      settled: false,
-      nothingToSettle: true,
-      next,
-    };
-  const bound = binding(mode, epic, verdict, scope, moves);
+  const destination = await readDestination(tracker, {
+    epic: read.epic,
+    personChecks,
+    ...moves,
+  });
+  const bound = binding(mode, read.epic, verdict, scope, {
+    ...moves,
+    personChecks: destination?.identifier ?? null,
+  });
   const confirmation = confirmationLine(bound);
+  const report = {
+    mode,
+    epic,
+    verdict: { verdict: verdict.verdict, url: verdict.url },
+    followUps,
+    declined: scope.declined ?? [],
+    statusSource: snapshot.statusSource,
+    statusLeftovers: leftoverNames(snapshot),
+  };
   if (replyUrl === undefined)
-    return {
-      mode,
-      epic,
-      verdict: verdictOut,
-      binding: bound,
-      confirmation,
-      settled: false,
-      next,
-    };
-  await readClosureConfirmation(tracker, replyUrl, {
+    return { ...report, binding: bound, confirmation, closed: false };
+  const reply = await readClosureConfirmation(tracker, replyUrl, {
     epic,
     verdict: verdict.comment,
     line: confirmation,
   });
+  const authorize = stillAuthorized(epic, verdict, reply, confirmation);
   const apply = await prepareSweepTracker(tracker, {
     epic: read.epic,
-    ...(context.personChecks === undefined
-      ? {}
-      : { personChecks: context.personChecks }),
+    personChecks,
     ...moves,
     replyUrl,
     close: false,
-    authorize: sameVerdict(epic, "ACCEPT-WITH-FOLLOWUPS", verdict.url),
+    authorize,
+    confirmedStates: new Map(
+      snapshot.childDetail.map(({ key: child, stateType }) => [
+        child,
+        stateType,
+      ]),
+    ),
     classifyTail(child) {
       const kind = epicChildDisposition(child, vocabulary);
       if (kind === "person-check") return "person";
       if (kind === "extractable-tail") return "ordinary";
-      return null;
+      return kind === "incomplete" ? "open" : null;
     },
   });
   await apply();
+  const moved = new Set([
+    ...moves.personTails,
+    ...moves.ordinaryTails,
+    ...moves.openChildren,
+  ]);
+  const { closed, last } = await closeOnVerdict(context, {
+    key: epic,
+    verdictUrl: verdict.url,
+    replyUrl,
+    authorize,
+    checkFollowUps,
+    check(again, done) {
+      refuseWith(
+        epic,
+        done
+          ? "be reported as settled, though someone else closed it meanwhile"
+          : "close",
+        [
+          ...movedProblems(
+            snapshot,
+            again.snapshot,
+            moved,
+            tracker.terminalTimestamps === true,
+          ),
+          ...scopeProblems(read, again, done),
+        ],
+      );
+    },
+    notes: (again) => [
+      ...movedNotes(moves, destination),
+      ...statusNotes(again.snapshot),
+    ],
+  });
   return {
-    mode,
-    epic,
-    verdict: verdictOut,
+    ...report,
+    statusLeftovers: leftoverNames(last.snapshot),
     settled: moves,
-    closed: false,
-    next,
+    closed,
+    ...(closed ? {} : { alreadyClosed: true }),
   };
 }

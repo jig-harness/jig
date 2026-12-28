@@ -4,7 +4,9 @@
 // request over and before each offer, and the host right before it writes.
 // Anybody may write such a comment. A forged drive makes the Hub wait, and never
 // makes it act, so its author is not asked for. A follow-up counts as made only
-// by the word of somebody who can write to the repository.
+// by the word of somebody who can write to the repository, by GitHub's own
+// answer to that question: an association can hide a private member, and can
+// name a member who may only read.
 
 /** What the comments say. All of it is absent when the line left nothing. */
 export interface EarlierLine {
@@ -26,11 +28,62 @@ export interface EarlierComment {
   readonly vouched: boolean;
 }
 
-const WRITERS: readonly unknown[] = ["OWNER", "MEMBER", "COLLABORATOR"];
+/** A comment and the account that wrote it, by either of GitHub's APIs. */
+export interface AuthoredComment extends Omit<EarlierComment, "vouched"> {
+  readonly author: {
+    readonly kind: unknown;
+    readonly id: unknown;
+    readonly login: unknown;
+  };
+}
 
-/** What GitHub says of the author of a comment, by either of its APIs. */
-export const isVouched = (association: unknown, kind: unknown): boolean =>
-  WRITERS.includes(association) || kind === "Bot";
+/** One reading asks for no more authors than this, so that strangers cannot
+ * spend its requests. The others do not count, and a person looks. */
+const MAX_ASKED = 8;
+const ACCOUNT = /^[1-9]\d*$/;
+const WRITES: readonly unknown[] = ["admin", "maintain", "write"];
+const ONLY_READS: readonly unknown[] = ["triage", "read", "none"];
+
+/** Whether GitHub's answer to the permission question says that this account
+ * can write, or undefined when it does not say. A login can go to somebody
+ * else after the comment, so the answer has to name the same account. */
+function writes(answer: unknown, id: string): boolean | undefined {
+  const { permission, user } = object(answer);
+  if (!ACCOUNT.test(id) || String(object(user).id) !== id) return undefined;
+  if (WRITES.includes(permission)) return true;
+  return ONLY_READS.includes(permission) ? false : undefined;
+}
+
+/** Say of each comment whether its author can write to the repository. `ask`
+ * gets GitHub's answer for a login, or undefined when it cannot be read. Only
+ * the author of a marked comment is asked for, and once. An app is not: GitHub
+ * has no answer for one, and it comments only where somebody installed it.
+ * `isUnread` says that an author who does not count may do so later. */
+export async function vouchedComments(
+  comments: readonly AuthoredComment[],
+  isMarked: (body: string) => boolean,
+  ask: (login: string) => Promise<unknown>,
+): Promise<{
+  readonly comments: readonly EarlierComment[];
+  readonly isUnread: boolean;
+}> {
+  const known = new Map<string, boolean | undefined>();
+  const judged: EarlierComment[] = [];
+  for (const { body, createdAt, author } of comments) {
+    let vouched = author.kind === "Bot";
+    if (author.kind === "User" && isMarked(body)) {
+      const id = String(author.id);
+      if (!known.has(id) && known.size < MAX_ASKED)
+        known.set(id, writes(await ask(String(author.login)), id));
+      vouched = known.get(id) === true;
+    }
+    judged.push({ body, createdAt, vouched });
+  }
+  return {
+    comments: judged,
+    isUnread: [...known.values()].includes(undefined),
+  };
+}
 
 const LEDGER = "drive-pr-ledger";
 const CLAIM = "drive-pr-takeover-claim";
@@ -101,20 +154,26 @@ function driven(body: string, createdAt: string): number | undefined {
 const isDrive = (body: string) =>
   body.startsWith(`<!-- ${LEDGER} -->`) || body.startsWith(`<!-- ${CLAIM} -->`);
 
+const opening = (body: string) => body.replaceAll("\r", "").trimStart();
+
+/** Whether a comment says that the earlier line took the follow-up. */
+export const claimsFollowup = (body: string): boolean =>
+  opening(body).startsWith(FOLLOWUP);
+
 /** Read every comment of a pull request. Only one that opens with a marker is a
  * record. A quotation further down is none. */
 export function earlierLineOf(
   comments: readonly EarlierComment[],
 ): EarlierLine {
   const records = comments.map(({ body, createdAt, vouched }) => ({
-    body: body.replaceAll("\r", "").trimStart(),
+    body: opening(body),
     createdAt,
     vouched,
   }));
   const drives = records
     .filter(({ body }) => isDrive(body))
     .map(({ body, createdAt }) => driven(body, createdAt));
-  const followups = records.filter(({ body }) => body.startsWith(FOLLOWUP));
+  const followups = records.filter(({ body }) => claimsFollowup(body));
   const until = Math.max(0, ...drives.map((end) => end ?? 0));
   return {
     ...(until > 0 ? { drivenUntilMs: until } : {}),

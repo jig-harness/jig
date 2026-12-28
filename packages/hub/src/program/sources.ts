@@ -39,7 +39,6 @@ import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
 import { createSourceBindings } from "../core/source-bindings/service.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import type { ForgeReader } from "../effects/forge-reading.ts";
-import type { GithubReader } from "../intake/github-reader.ts";
 import {
   configuredSource,
   type BindingScopeOptions,
@@ -165,7 +164,7 @@ export interface SourceIntake {
   /** Reads a repository, when a GitHub source is configured. */
   readonly forge?: ForgeReader;
   readonly releases?: ((repo: string) => Promise<unknown>) | undefined;
-  readonly followupThreads?: GithubReader["followupThreads"] | undefined;
+  readonly followupThreads?: ReturnType<typeof verifiedFollowupThreads>;
   readonly workDiff?: PullDiffReader | undefined;
   /** The operator's commands on the bindings this Hub keeps itself. */
   readonly bindings: SourceBindingCommands;
@@ -882,6 +881,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       refresher,
       GITHUB_FORGE,
       githubReader?.followupThreads,
+      nowMs,
     ),
     ...(github === undefined
       ? {}

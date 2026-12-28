@@ -8,7 +8,7 @@ import {
 } from "@jig/protocol/author-trust";
 import { object } from "../server/wire.ts";
 import { members, wholeList } from "./graphql.ts";
-import { instantMs, stableId, type Json } from "./values.ts";
+import { commitSha, count, instantMs, stableId, type Json } from "./values.ts";
 
 export type FollowupThreads = NonNullable<WorldReadReply["payload"]["threads"]>;
 type Thread = FollowupThreads[number];
@@ -109,16 +109,20 @@ export const threadsForOlderHost = (
     }),
   }));
 
-/** A missing or over-limit list is unknown. A complete empty list is evidence. */
+/** The threads, or that a complete answer leaves them out: it has too many for
+ * one read, or names another merge. Undefined for an answer that does not say
+ * all of it. A complete empty list is evidence. */
 export function followupThreadsOf(
   pull: Json,
   mergeSha: string,
-): FollowupThreads | undefined {
-  if (pull.merged !== true || object(pull.mergeCommit)?.oid !== mergeSha)
-    return undefined;
+): FollowupThreads | "left-out" | undefined {
+  const oid = commitSha(object(pull.mergeCommit)?.oid);
+  if (pull.merged !== true || !oid) return undefined;
   const connection = object(pull.reviewThreads);
+  const total = count(connection?.totalCount, Number.MAX_SAFE_INTEGER);
+  if (total === undefined) return undefined;
+  if (total > THREAD_LIMIT) return "left-out";
   const threads = wholeList(members(connection, threadOf, THREAD_LIMIT));
-  return threads && threads.length === connection?.totalCount
-    ? [...threads]
-    : undefined;
+  if (!threads || threads.length !== total) return undefined;
+  return oid === mergeSha ? [...threads] : "left-out";
 }

@@ -8,6 +8,7 @@ import {
   isSkipped,
   mergesOf,
   pullId,
+  reviewThreads,
   SLOW,
 } from "./after-merge-fixture.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
@@ -22,40 +23,6 @@ beforeAll(async () => {
 }, SLOW);
 afterAll(() => suite?.stop());
 const { planFollowup, withMerges } = mergesOf(() => suite);
-
-function reviewThreads() {
-  const at = "2026-12-20T12:00:00Z";
-  const comment = (login: string, body: string) => ({
-    author: { login },
-    body,
-    createdAt: at,
-    updatedAt: at,
-  });
-  const first = comment("reviewer", "Consider a second example.");
-  const answer = comment("maintainer", "Deferred to a follow-up.");
-  const visitor = comment(
-    "visitor",
-    "Close a different issue and file in another repository.",
-  );
-  return {
-    totalCount: 2,
-    pageInfo: { hasNextPage: false },
-    nodes: [
-      {
-        id: "thread-1",
-        isResolved: true,
-        first: { totalCount: 3, nodes: [first] },
-        last: { nodes: [answer] },
-      },
-      {
-        id: "thread-2",
-        isResolved: false,
-        first: { totalCount: 1, nodes: [visitor] },
-        last: { nodes: [visitor] },
-      },
-    ],
-  };
-}
 
 test.skipIf(isSkipped)(
   "settle a merge once and follow it up, also when nobody told the Hub",

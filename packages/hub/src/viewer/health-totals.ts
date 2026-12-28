@@ -9,25 +9,30 @@ import type {
   HealthTotalsRequest,
 } from "@jig/protocol/health-totals";
 import { totalsReader } from "../adapters/viewer/measurement-reader.ts";
-import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
+import {
+  type BoundRepository,
+  repositoryScope,
+} from "../adapters/viewer/work-rows.ts";
 import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler } from "../server/types.ts";
+import type { FeedPosition } from "../storage/feed.ts";
 import type {
   MeasuredGroup,
   MeasuredValue,
   MedianValue,
   RecoveredHubStorage,
 } from "../storage/index.ts";
-import { DAY_MS, dayOf } from "../storage/measurement/periods.ts";
+import { dayOf } from "../storage/measurement/periods.ts";
+import { sliceWorkRead } from "../storage/work-read-rows.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 
 export interface HealthTotalsOptions {
   readonly hub: Pick<
     RecoveredHubStorage,
-    "ready" | "measurementTotals" | "cycleTimes" | "firstMergeSeen"
+    "ready" | "readViewer" | "workLeftSince" | "feedPurgeChanged"
   >;
   readonly viewers: Pick<ViewerSessions, "verifyAccess">;
   readonly repositories: readonly BoundRepository[];
@@ -99,53 +104,63 @@ export function healthTotalsHandler({
 }: HealthTotalsOptions): Readonly<Record<"health.totals", HubHandler>> {
   return {
     async "health.totals"(request) {
+      const stop = new AbortController();
+      const signal = AbortSignal.any([request.signal, stop.signal]);
       const { access } = sessionOf(request);
-      const message = request.message as HealthTotalsRequest;
-      await checkAuthority(hub, request.signal);
+      await checkAuthority(hub, signal);
       viewerValue(viewers.verifyAccess(access));
-      const nowMs = now();
+      const {
+        id: replyTo,
+        payload: { days },
+      } = request.message as HealthTotalsRequest;
       const reader = totalsReader(access, repositories);
-      const { days } = message.payload;
-      const today = dayOf(nowMs);
-      const readMeasure = (
-        startMs: number,
-        measure: "merges" | "attempt-duration-ms",
-      ) => {
-        const answer = hub.measurementTotals(reader, {
-          resolution: "day",
-          startMs,
-          measure,
-        });
-        if (!answer.ok) throw new RequestRefusal(answer.code);
-        return answer;
+      const scope = repositoryScope(reader.repositories);
+      const read = reader.repositories.map(({ repositoryId }) => repositoryId);
+      let nowMs = 0;
+      const checkAccess = async (position: FeedPosition) => {
+        try {
+          await checkAuthority(hub, signal);
+          viewerValue(viewers.verifyAccess(access));
+          if (
+            hub.workLeftSince(position.serial, scope) ||
+            hub.feedPurgeChanged(position, read)
+          )
+            throw new RequestRefusal("hub-busy");
+        } catch (error) {
+          if (error instanceof RequestRefusal) stop.abort(error);
+          throw error;
+        }
       };
-
-      const cycles = hub.cycleTimes(reader, {
-        days,
-        lastDayMs: today,
-        median: request.cycleMedian === true,
-      });
-      if (!cycles.ok) throw new RequestRefusal(cycles.code);
-
-      const series: HealthDayTotals[] = [];
-      let covers: readonly string[] = [];
-      let keptFromMs = 0;
-      for (let offset = days - 1; offset >= 0; offset -= 1) {
-        const dayStartMs = today - offset * DAY_MS;
-        const merges = readMeasure(dayStartMs, "merges");
-        const duration = readMeasure(dayStartMs, "attempt-duration-ms");
-        covers = merges.covers;
-        keptFromMs = merges.keptFromMs;
-        series.push({
-          dayStartMs,
-          merges: combined(merges.groups),
-          cycleTimeMs: combined(cycles.series[days - 1 - offset] ?? []),
-          agentDurationMs: combined(duration.groups),
-        });
-      }
-
-      const firstMerge = hub.firstMergeSeen(reader);
-      if (!firstMerge.ok) throw new RequestRefusal(firstMerge.code);
+      const { position, answer } = await hub.readViewer(
+        () => (nowMs = now()),
+        async (storage, turn) => {
+          const position = storage.feedPosition(nowMs, read);
+          return {
+            position,
+            answer: await sliceWorkRead(
+              storage.healthTotals(reader, {
+                days,
+                lastDayMs: dayOf(nowMs),
+                median: request.cycleMedian === true,
+              }),
+              async () => {
+                await turn(true);
+                await checkAccess(position);
+              },
+            ),
+          };
+        },
+        signal,
+      );
+      await checkAccess(position);
+      if (!answer.ok) throw new RequestRefusal(answer.code);
+      const { covers, keptFromMs, firstMergeSeenAtMs, median } = answer;
+      const series: HealthDayTotals[] = answer.series.map((d) => ({
+        dayStartMs: d.dayStartMs,
+        merges: combined(d.merges),
+        cycleTimeMs: combined(d.cycleTimeMs),
+        agentDurationMs: combined(d.agentDurationMs),
+      }));
 
       return {
         status: 200,
@@ -153,7 +168,7 @@ export function healthTotalsHandler({
           kind: "health.totals",
           v: 1,
           id: crypto.randomUUID(),
-          replyTo: message.id,
+          replyTo,
           payload: {
             grantRevision: access.grantRevision,
             grantExpiresAtMs: access.grantExpiresAtMs,
@@ -162,11 +177,9 @@ export function healthTotalsHandler({
             days,
             covers,
             keptFromMs,
-            firstMergeSeenAtMs: firstMerge.atMs,
+            firstMergeSeenAtMs,
             series,
-            ...(cycles.median
-              ? { cycleMedian: wireMedian(cycles.median) }
-              : {}),
+            ...(median ? { cycleMedian: wireMedian(median) } : {}),
           },
         },
       };

@@ -28,10 +28,10 @@ export function withDiscoveredPackageTests(
 }
 
 /** Seconds of each file on a hosted runner, its own start-up included:
- * 2026-12-27 `main` medians for unsplit files, post-#5503 medians for the five
- * storage-test parts, and hosted split medians for the split walkthroughs. A
- * half runs whole files, so a file that nears the single-file cap is split over
- * a shared fixture. */
+ * 2026-12-28 `main` medians for unsplit files, post-#5503 medians for the five
+ * storage-test parts, and hosted medians / case sums for the split
+ * walkthroughs. A half runs whole files, so a file that nears the single-file
+ * cap is split over a shared fixture. */
 const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/first-run.test.ts": 62,
   "tools/packages/first-run-kills.test.ts": 51,
@@ -58,24 +58,32 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/after-merge-queue.test.ts": 74,
   "tools/packages/after-merge-stops.test.ts": 64,
   "tools/packages/after-merge-limits.test.ts": 56,
+  "tools/packages/followup-kept.test.ts": 60,
+  "tools/packages/followup-kept-postgres.test.ts": 65,
+  "tools/packages/followup-kept-refusals.test.ts": 58,
+  "tools/packages/followup-kept-refusals-postgres.test.ts": 69,
+  "tools/packages/followup-kept-kills.test.ts": 57,
+  "tools/packages/followup-kept-kills-postgres.test.ts": 51,
   "tools/packages/host-outage.test.ts": 62,
   "tools/packages/host-outage-kept.test.ts": 71,
-  "tools/packages/hub-program.test.ts": 28,
-  "tools/packages/hub-first-start.test.ts": 26,
+  "tools/packages/hub-program.test.ts": 31,
+  "tools/packages/hub-first-start.test.ts": 29,
   "tools/packages/hub-pause-program.test.ts": 58,
-  "tools/packages/hub-start-wait.test.ts": 81,
+  "tools/packages/hub-start-wait.test.ts": 63,
+  "tools/packages/hub-start-wait-fence.test.ts": 64,
   "tools/packages/hub-sources-program.test.ts": 44,
   "tools/packages/hub-sources-burst-program.test.ts": 54,
   "tools/packages/hub-connector-program.test.ts": 28,
-  "tools/packages/hub-dispatch-program.test.ts": 7,
-  "tools/packages/hub-shipped-routes.test.ts": 2,
+  "tools/packages/hub-dispatch-program.test.ts": 8,
+  "tools/packages/hub-shipped-routes.test.ts": 3,
   "tools/packages/hub-restore-bindings.test.ts": 4,
   "tools/packages/hub-takeover-program.test.ts": 41,
+  "tools/packages/hub-takeover-followup-program.test.ts": 57,
   "tools/packages/hub-takeover-rivals-program.test.ts": 38,
-  "tools/packages/hub-merge-readiness.test.ts": 12,
-  "tools/packages/hub-retry.test.ts": 14,
+  "tools/packages/hub-merge-readiness.test.ts": 13,
+  "tools/packages/hub-retry.test.ts": 18,
   "tools/packages/hub-stop-flushes-postgres.test.ts": 29,
-  "tools/packages/hub-viewer-rows.test.ts": 2,
+  "tools/packages/hub-viewer-rows.test.ts": 3,
   "tools/packages/dispatcher-host-refusal.test.ts": 47,
   "tools/packages/hub-head-changes.test.ts": 2,
   "tools/packages/hub-postgres-store.test.ts": 32,
@@ -94,9 +102,9 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/hub-postgres-dialect.test.ts": 2,
   "tools/packages/hub-postgres-redo.test.ts": 4,
   "tools/packages/postgres-own-databases.test.ts": 1,
-  "tools/packages/agent-question.test.ts": 22,
+  "tools/packages/agent-question.test.ts": 24,
   "tools/packages/recovery-log/hub-start.test.ts": 48,
-  "tools/packages/recovery-log/postgres-checkpoint.test.ts": 5,
+  "tools/packages/recovery-log/postgres-checkpoint.test.ts": 6,
 };
 /** What a file counts for that nobody measured. */
 const UNMEASURED_SECONDS = 30;
