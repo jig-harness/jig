@@ -45,8 +45,9 @@ Two lessons shape the trial:
   25 of the 26 changes, so those would have gone back for repair anyway.
 
 The replay has limits. Its fixing agents could not run tests. It used one
-repository and one reviewer. It reviewed the whole change after every fix, and
-the reader checked only findings rated high.
+repository and one reviewer. It reviewed the whole change after every fix, which
+the [second replay](#tested-offline) did not, and the reader checked only
+findings rated high.
 
 ## Start a repair sooner, first
 
@@ -95,9 +96,31 @@ The record lists every private finding with its outcome, also the rejected ones
 and the reason. It counts as review evidence only once it is posted for that
 exact commit.
 
-**Test this offline first.** Repeat the replay with a review that continues.
-Go on to a trial only if the review after publication opens a thread on at most
-a third of the changes. Today a first review does so on about 7 in 10.
+### Tested offline
+
+The mark for going on was set before the test: with a review that continues, at
+most a third of the changes may still have a finding open for the public
+review. A second replay of the same 32 pickups, on 2026-12-28, met it. A private
+copy of the reviewer started each later run from the record of the run before.
+[The record](https://github.com/jig-harness/jig/pull/5562#issuecomment-8166167817)
+has the figures per case.
+
+| Private corrections | Changes that would still go back |
+| --- | --- |
+| None, as today | 26 of 32 |
+| At most one | 9 of 32 |
+| At most two | 2 of 32, with a 95% interval of 2 to 20% |
+
+In four more changes the agent rejected every open finding, and no reviewer read
+that answer. If all four came back, it would be 6 of 32. The loop took a median
+of 3 minutes and $0.22 for the changes that had findings.
+
+**The code did not get better or worse for it.** A fresh review of the results
+raised 61 findings, 13 of them high, against 61 and 17 on the merged commits.
+The share is low because a later round reads only changed lines and raises only
+severe findings, as it does on a pull request today. The loop reaches the same
+place earlier. How much time that saves on real pull requests is what the trial
+would show.
 
 ## Protocol fixed before scoring
 
@@ -144,8 +167,8 @@ a third of the changes. Today a first review does so on about 7 in 10.
 
 ## What would change this design
 
-- The replay with a continued review misses its mark. Then keep the earlier
-  repair and drop the private review.
+- The earlier repair turns out to save most of what a private review could. Then
+  keep that and drop the private review.
 - Most of the remaining time turns out to be waiting for a free host. Then more
   capacity helps, and a private review makes it worse, since it keeps a host
   busy for longer.
