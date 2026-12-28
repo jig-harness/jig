@@ -93,6 +93,25 @@ export function readConfig(
   return readSecrets(input as Record<string, unknown>, config);
 }
 
+/** What asking the running Hub on its administration socket takes. Another
+ * account of this machine may ask too, such as root for the sign-ins it renews,
+ * and the Hub's secrets are its own account's alone. So this opens no file but
+ * the configuration. */
+export function readAdministration(file: string) {
+  const { instanceId, databasePath, databaseUrlFile, statePath } = Object(
+    JSON.parse(readFileSync(file, "utf8")),
+  ) as Record<string, unknown>;
+  if (!isId(instanceId)) throw new ConfigurationError("Invalid instanceId");
+  return {
+    storage: {
+      databasePath: path(
+        databaseUrlFile === undefined ? databasePath : statePath,
+      ),
+      instance: { instanceId },
+    },
+  };
+}
+
 function dashboardHosts(value: unknown): readonly string[] {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > 64 || !value.every(isId))

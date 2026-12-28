@@ -9,7 +9,7 @@ import type { BoundedLogger } from "../core/logger.ts";
 import { safeIdentifier } from "../core/redact.ts";
 import type { IntakeDefect } from "../intake/index.ts";
 import type { Config } from "./config.ts";
-import type { CredentialChange } from "./credential-refusals.ts";
+import { type CredentialChange, JIRA_SIGN_IN } from "./credential-refusals.ts";
 import { type BreakerKeyWarning, breakerRegistry } from "./source-breakers.ts";
 import { parseTarget } from "../intake/targets.ts";
 import { commitSha, stableId } from "../intake/values.ts";
@@ -44,10 +44,12 @@ export const SOURCE_LOG_EVENTS = {
     itemId: "identifier",
   },
   "hub.source-credential": {
-    source: { labels: ["github", "registry", "linear", "jira"] },
+    source: {
+      labels: ["github", "registry", "linear", "jira", "jira-sign-in"],
+    },
     ownerId: "identifier",
     state: { codes: ["refused", "answered"] },
-    action: { codes: ["replace-token"] },
+    action: { codes: ["replace-token", "read-sign-in-status"] },
     sinceMs: "finite",
   },
   "hub.source-breaker-key": {
@@ -72,7 +74,12 @@ export function sourceCredential({
       source,
       ...(ownerId === null ? {} : { ownerId }),
       state: refused ? "refused" : "answered",
-      ...(refused ? { action: "replace-token" } : {}),
+      ...(refused
+        ? {
+            action:
+              source === JIRA_SIGN_IN ? "read-sign-in-status" : "replace-token",
+          }
+        : {}),
       sinceMs,
     },
   };
