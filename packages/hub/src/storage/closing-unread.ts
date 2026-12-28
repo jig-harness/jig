@@ -26,17 +26,19 @@ const LONGEST_WAIT_MS = 3_600_000;
 
 const isPull = ({ target }: SourceTarget) => target.startsWith('["pull",');
 
-/** The newest change of the target that a trusted read confirmed, or 0. That
- * the target was gone says nothing of what it closes once it is back. */
+/** The newest change of the target that a trusted read confirmed, or 0 when
+ * that read found it gone: what it closed before says nothing of what it closes
+ * once it is back. */
 function confirmedWatermark(tx: Queries, { partition, target }: SourceTarget) {
-  const row = first<{ watermark: bigint }>(
+  const row = first<{ watermark: bigint; kind: string | null }>(
     tx,
-    sql`SELECT t.watermark FROM invalidation AS t
+    sql`SELECT t.watermark,json_extract(t.delta,'$.kind') AS kind FROM invalidation AS t
       WHERE t.p=${partition} AND t.target=${target} AND ${trustedDelta("t")}='trusted'
-        AND json_extract(t.delta,'$.kind') IS NOT 'deletion'
       ORDER BY t.watermark DESC LIMIT 1`,
   );
-  return row ? storedInteger(row.watermark, "invalidation.watermark", 1) : 0;
+  return row && row.kind !== "deletion"
+    ? storedInteger(row.watermark, "invalidation.watermark", 1)
+    : 0;
 }
 
 /** Whether something was heard of the pull after this position. A moved base
@@ -130,16 +132,16 @@ export function closingNeverRead(
 }
 
 /** A listing of the open pulls named this one. That is news of a pull that the
- * Hub holds as closed, which its own read may fail to settle or never reach.
- * Answers whether it holds it so. */
+ * Hub does not hold as open, which its own read may fail to settle or never
+ * reach. A merged one never opens again. Answers whether it is news. */
 export function closingListedOpen(
   tx: Queries,
   pull: SourceTarget,
   atMs: number,
 ): boolean {
   const { partition, target } = pull;
-  if (readRow(tx, partition, target)?.columns.source_state !== "closed")
-    return false;
+  const state = readRow(tx, partition, target)?.columns.source_state;
+  if (state === "open" || state === "merged") return false;
   addInvalidation(
     tx,
     partition,
@@ -180,7 +182,7 @@ export function keepClosingRead(
   if (lead?.kind !== "forge") return;
   const { state } = lead.observation;
   if (!isCut || state === "merged") closingKnown(tx, captured);
-  else if (state === "open") closingCut(tx, captured, atMs);
+  else if (state !== "closed") closingCut(tx, captured, atMs);
   // It cannot land now, and keeps no issue waiting until news of it comes.
   else
     keep(tx, captured, {

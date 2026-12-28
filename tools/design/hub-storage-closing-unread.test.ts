@@ -45,11 +45,11 @@ const heard = async (hub: RecoveredHubStorage, atMs: number) =>
   ).toEqual(accepted);
 
 type State = "open" | "closed" | "merged";
-const seen = (state: State, observedAtMs: number) => ({
+const seen = (state: State | undefined, observedAtMs: number) => ({
   sourceInstanceId: FORGE,
   repo: "sample/widgets",
   prNumber: 7,
-  state,
+  ...(state && { state }),
   observedAtMs,
   headSha: "a".repeat(40),
   baseSha: "b".repeat(40),
@@ -63,7 +63,7 @@ const readPull = async (
   atMs: number,
   closes: readonly number[],
   isWhole: boolean,
-  state: State = "open",
+  state: State | null = "open",
 ) =>
   expect(
     await hub.recordTrustedRead({
@@ -74,7 +74,7 @@ const readPull = async (
         {
           kind: "forge",
           repositoryId: REPOSITORY,
-          observation: seen(state, atMs),
+          observation: seen(state ?? undefined, atMs),
         },
       ],
       links: [
@@ -278,23 +278,63 @@ test("a pull request that was gone is in doubt once something is heard of it", a
   expect(why(hub, 2)).toEqual(["older-list"]);
 });
 
+/** A whole scan of the open pull requests misses it, and a read confirms it. */
+async function scannedAway(hub: RecoveredHubStorage, nowMs: number) {
+  const { partition, target: item } = PULL;
+  const scan = { partition, scanBoundaryId: "scan", grantRevision: 1, nowMs };
+  const page = { pageSeq: 1, totalPages: 1, complete: true, presentIds: [] };
+  const scope = { kind: "pulls" } as const;
+  expect(await hub.startInventoryScan({ ...scan, scope })).toEqual(accepted);
+  expect(await hub.recordInventoryPage({ ...scan, ...page })).toEqual(accepted);
+  const captured = hub.captureSourceTarget(PULL);
+  const gone = { ...scan, item, captured, verifiedAtMs: nowMs };
+  expect(await hub.confirmInventoryDeletion(gone)).toEqual(accepted);
+}
+
+const listed = (hub: RecoveredHubStorage, atMs: number) =>
+  hub.recordListedPulls(PULL.partition, [PULL.target], atMs);
+
+for (const wasRead of [false, true])
+  for (const [way, news] of Object.entries({
+    delivery: heard,
+    listing: listed,
+  }))
+    test(`a pull request ${wasRead ? "read whole and then removed" : "never seen"} is in doubt after a ${way}`, async () => {
+      using f = recoveryFixture();
+      using hub = await opened(f, () => 1_000);
+      if (wasRead) {
+        await readPull(hub, 200, [1], true);
+        await scannedAway(hub, 205);
+      }
+      await readIssue(hub, 2, 210, []);
+      expect(why(hub, 2)).toEqual([]);
+      await news(hub, 220);
+      expect(why(hub, 2)).toEqual(["older-list"]);
+    });
+
+test("a cut list of a pull request in an unknown state keeps issues waiting", async () => {
+  using f = recoveryFixture();
+  using hub = await opened(f, () => 1_000);
+  await readIssue(hub, 2, 190, []);
+  await readPull(hub, 200, [1], false, null);
+  expect(why(hub, 2)).toEqual(["older-list"]);
+});
+
 for (const isWhole of [false, true])
   test(`a closed pull request ${isWhole ? "" : "with a cut list "}that a listing shows open is news`, async () => {
     using f = recoveryFixture();
     using hub = await opened(f, () => 1_000);
-    const listed = (nowMs: number, changed: boolean) =>
-      expect(
-        hub.recordListedPulls(PULL.partition, [PULL.target], nowMs),
-      ).resolves.toEqual({ ok: true, changed });
+    const isNews = async (nowMs: number, changed: boolean) =>
+      expect(await listed(hub, nowMs)).toEqual({ ok: true, changed });
     await readPull(hub, 200, [1], isWhole, "closed");
     await readIssue(hub, 2, 210, []);
-    await listed(220, true);
+    await isNews(220, true);
     // What a whole list left out stays free; what it named may land again.
     expect(why(hub, 1)).toEqual(["closes it"]);
     expect(why(hub, 2)).toEqual(isWhole ? [] : ["older-list"]);
     expect(hub.pendingSourceRefreshes(PULL.partition, 5, 220)).toHaveLength(1);
     await readPull(hub, 240, [1], isWhole);
-    await listed(250, false);
+    await isNews(250, false);
     await readPull(hub, 260, [1], isWhole, "merged");
-    await listed(270, false);
+    await isNews(270, false);
   });
