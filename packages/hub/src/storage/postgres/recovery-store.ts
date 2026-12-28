@@ -32,6 +32,23 @@ import { standstill } from "./standstill.ts";
 export const ALONE =
   "SELECT pg_advisory_xact_lock(hashtext('jig-hub-decisions'))";
 
+/** Who holds that lock, or who has the name `known`. A process ID alone can be
+ * used again. */
+export function decidingBackend(db: Queries, known?: string) {
+  const isMeant =
+    known === undefined
+      ? sql`EXISTS (SELECT 1 FROM pg_locks AS held WHERE held.pid=a.pid AND held.granted
+          AND held.locktype='advisory' AND held.objsubid=1
+          AND held.database=(SELECT oid FROM pg_database WHERE datname=current_database())
+          AND (held.classid::bigint<<32 | held.objid::bigint)=hashtext('jig-hub-decisions')::bigint)`
+      : sql`concat_ws(' ',a.pid,extract(epoch FROM a.backend_start))=${known}`;
+  return first<{ name: string }>(
+    db,
+    sql`SELECT concat_ws(' ',a.pid,extract(epoch FROM a.backend_start)) AS name
+      FROM pg_stat_activity AS a WHERE ${isMeant} LIMIT 1`,
+  )?.name;
+}
+
 /** How long the server lets a transaction wait for its Hub. A recovery reads
  * the whole log inside its own, and a decision one answer of it. A Hub whose
  * connection ends loses its transaction at once. */

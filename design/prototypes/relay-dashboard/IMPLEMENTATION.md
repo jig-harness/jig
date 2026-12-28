@@ -100,7 +100,7 @@ showing an enabled command. Keep credentials and proofs out of diagnostics.
   Confirm actor, target and exact write. Send through the approved provider
   module directly to its secure origin. Reject redirects. Never send the
   person’s forge or tracker token through the Hub.
-- **Hub requests.** Retry, hold, release and stop require `work.operate`,
+- **Hub requests.** Retry, hold, release and stop require `work.read`, `work.operate`,
   the exact origin, the session’s cross-site request forgery protection
   token and a stable `idempotencyKey` for each intent. Bind the required
   evidence revision or stop scope. Follow `request.recorded` with

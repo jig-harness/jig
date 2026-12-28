@@ -1,12 +1,20 @@
 // The installed Hub with its recovery log in a file, and no database server.
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import {
+  chmodSync,
+  closeSync,
   copyFileSync,
   existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -197,6 +205,133 @@ test("an error escaping the Hub command is fatal and logs only its kind and plac
   });
 }, 60_000);
 
+/** Give an index of a database that nobody has open another page, as a power cut
+ * can that loses the index's own. */
+function damageIndex(database: string, header: "empty" | "unreadable") {
+  using db = new Database(database, { readonly: true });
+  using asked = db.prepare(
+    "SELECT rootpage,(SELECT page_size FROM pragma_page_size) FROM sqlite_schema WHERE name='sqlite_autoindex_partition_head_1'",
+  );
+  const [root = 0, size = 0] = (asked.values()[0] ?? []).map(Number);
+  const page = Buffer.alloc(size);
+  if (header === "empty")
+    // An index page without cells.
+    page.set([10, 0, 0, 0, 0, size >> 8, size & 255, 0]);
+  const file = openSync(database, "r+");
+  writeSync(file, page, 0, size, (root - 1) * size);
+  closeSync(file);
+}
+
+function integrity(database: string) {
+  using db = new Database(database, { readonly: true });
+  using check = db.prepare("PRAGMA integrity_check(1)");
+  return check.values()[0]?.[0];
+}
+
+test("backup refuses a database with a damaged index until the documented repair", async () => {
+  await withProgram(async (program) => {
+    const { run } = program;
+    const { database, log, in: at } = paths(program);
+    const overrides = logAt(log);
+    run("provision", overrides);
+    const whole = at("whole.sqlite");
+    copyFileSync(database, whole);
+    const backup = at("backup.sqlite");
+    for (const referred of [false, true]) {
+      if (referred) {
+        // A row that refers to one whose key the empty index lacks. Without it
+        // only the check of the finished copy finds that damage.
+        using db = new Database(whole, { readwrite: true });
+        db.run(
+          "INSERT INTO replay (caller,operation,retry_key,p,payload_digest,op_id,outcome,received_ms) VALUES ('a','b','c','work','d','e','f',0)",
+        );
+      }
+      for (const header of ["unreadable", "empty"] as const) {
+        copyFileSync(whole, database);
+        damageIndex(database, header);
+        run("backup", overrides, 'section "After the database is damaged"', [
+          backup,
+        ]);
+        expect(readdirSync(dirname(backup)).join()).not.toContain("backup");
+      }
+    }
+    expect(integrity(database)).not.toBe("ok");
+    {
+      using db = new Database(database, { readwrite: true });
+      db.run("REINDEX");
+    }
+    expect(integrity(database)).toBe("ok");
+    run("backup", overrides, undefined, [backup]);
+    expect(integrity(backup)).toBe("ok");
+  });
+}, 60_000);
+
+/** The way back to an earlier schema. */
+const schemaBack = ["--schema", "12"];
+
+test("provision --schema leaves the database of a Hub that serves alone", async () => {
+  await withProgram(async (program) => {
+    const { run, serve, enrollment, clock } = program;
+    const { database, log } = paths(program);
+    const overrides = logAt(log);
+    run("provision", overrides);
+    clock.set(-360_000);
+    await serve(
+      async ({ host, feed }) => {
+        clock.set(0);
+        await enrollment(host).join();
+        const files = [database, `${database}-wal`];
+        const before = stamps(...files);
+        expect(statSync(`${database}-wal`).size).toBeGreaterThan(0);
+        run("provision", overrides, "storage-unavailable", schemaBack);
+        expect(stamps(...files)).toEqual(before);
+        expect(await readiness(feed)).toBe(200);
+      },
+      { overrides },
+    );
+  });
+}, 60_000);
+
+// Root reads every directory.
+test.skipIf(process.getuid?.() === 0)(
+  "provision --schema changes nothing while the database's log cannot be made durable",
+  async () => {
+    await withProgram(async (program) => {
+      const { run, serve, enrollment, clock } = program;
+      const { log, in: at } = paths(program);
+      const folder = at("database");
+      mkdirSync(folder, { mode: 0o700 });
+      const database = join(folder, "hub.sqlite");
+      const overrides = { ...logAt(log), databasePath: database };
+      run("provision", overrides);
+      clock.set(-360_000);
+      await serve(
+        async ({ host }) => {
+          clock.set(0);
+          await enrollment(host).join();
+        },
+        { overrides, crash: true },
+      );
+      const files = [database, `${database}-wal`];
+      const bytes = () => files.map((file) => Bun.hash(readFileSync(file)));
+      const before = bytes();
+      expect(statSync(`${database}-wal`).size).toBeGreaterThan(0);
+      // SQLite works here, but nobody can flush the name of the log.
+      chmodSync(folder, 0o300);
+      try {
+        run("provision", overrides, "storage-unavailable", schemaBack);
+      } finally {
+        chmodSync(folder, 0o700);
+      }
+      expect(bytes()).toEqual(before);
+      run("provision", overrides, undefined, schemaBack);
+      using db = new Database(database, { readonly: true });
+      expect(db.query("PRAGMA user_version").values()).toEqual([[12]]);
+    });
+  },
+  60_000,
+);
+
 test("provision, start, decide, kill, start, back up and restore with the log in a file", async () => {
   await withProgram(async (program) => {
     const { run, serve, enrollment, clock } = program;
@@ -359,7 +494,12 @@ test("each refusal of the log says in one line what happened, where and what to 
     refused("restore", "log-missing", log, provisionAgain);
     expect(existsSync(log)).toBe(false);
     writeFileSync(`${log}-wal`, "entries of a lost log");
-    refused("provision", "log-leftovers", `${log}-wal`, provisionAgain);
+    refused(
+      "provision",
+      "log-leftovers",
+      `${log}-wal`,
+      "run the command again",
+    );
     rmSync(`${log}-wal`);
     run("provision", logAt(log));
 
@@ -501,6 +641,14 @@ test("rebuild-log makes a lost log from its copy under a new recovery epoch", as
     for (const suffix of ["", "-wal", "-shm", "-note"])
       rmSync(log + suffix, { force: true });
     expect(existsSync(log)).toBe(false);
+    writeFileSync(`${log}-note`, "leftover note");
+    const leftover = run("rebuild-log", overrides, "log-leftovers").trimEnd();
+    expect(leftover.split("\n").at(-1) ?? "").toStartWith(
+      `log-leftovers: ${log}-note: `,
+    );
+    expect(leftover).toContain("run the command again");
+    expect(leftover).not.toContain("main.js provision");
+    rmSync(`${log}-note`);
     const output = run("rebuild-log", overrides);
     const rebuilt = JSON.parse(output.trim()) as {
       rebuilt: { coordinatorFenceToken: number; recoveryEpoch: number };
@@ -595,6 +743,103 @@ test("log-behind-copy refuses start and restore and guides recovery from the cop
     );
   });
 }, 120_000);
+
+test("a damaged copy beside a whole log is made again by the steps that its refusal names", async () => {
+  await withProgram(async (program) => {
+    const { run, serve } = program;
+    const { log, in: at } = paths(program);
+    const copy = at("recovery-copy.sqlite");
+    const overrides = copyAt(log, copy);
+    run("provision", overrides);
+    const ready = async ({ feed }: { feed: string }) =>
+      expect(await readiness(feed)).toBe(200);
+    await serve(ready, { overrides });
+
+    writeFileSync(copy, "damaged ".repeat(2000));
+    noteChanged(copy);
+    for (const command of ["start", "provision", "restore"]) {
+      const refusal = run(command, overrides, "log-invalid");
+      expect(refusal).toContain(`log-invalid: ${copy}: `);
+      expect(refusal).toContain("no damage was found in the log itself");
+      expect(refusal).toContain(
+        "If recoveryCopyPath is a symbolic link, move the link away too.",
+      );
+      expect(refusal).toContain("main.js provision <configuration>");
+      expect(refusal).not.toContain("rebuild-log");
+    }
+
+    const elsewhere = copyAt(at("no-log.sqlite"), copy);
+    const refusal = run("rebuild-log", elsewhere, "log-invalid");
+    expect(refusal).toContain(`log-invalid: ${copy}: `);
+    expect(refusal).toContain("neither file can be made again from the other");
+    expect(refusal).not.toMatch(/main\.js (?:rebuild-log|provision)/);
+    expect(existsSync(at("no-log.sqlite"))).toBe(false);
+
+    for (const suffix of ["", "-wal", "-shm", "-note"])
+      rmSync(copy + suffix, { force: true });
+    run("provision", overrides);
+    await serve(ready, { overrides });
+  });
+}, 90_000);
+
+test.each([
+  ["lost a piece of evidence", "DELETE FROM recovery_evidence", "log-replaced"],
+  [
+    "holds evidence of another instance",
+    "UPDATE recovery_evidence SET instance_id='other'",
+    "log-invalid",
+  ],
+  ["no longer says which file it is", "DELETE FROM log_home", "log-invalid"],
+])(
+  "beside a whole log, a copy that %s is made again by the steps that the refusal names, and nothing is lost",
+  async (_, change, code) => {
+    await withProgram(async (program) => {
+      const { run, serve } = program;
+      const { log, in: at } = paths(program);
+      const copy = at("recovery-copy.sqlite");
+      const overrides = copyAt(log, copy);
+      run("provision", overrides);
+      const ready = async ({ feed }: { feed: string }) =>
+        expect(await readiness(feed)).toBe(200);
+      await serve(ready, { overrides });
+      const alter = (file: string, statement: string) => {
+        {
+          using db = new Database(file);
+          db.run("PRAGMA foreign_keys=OFF");
+          db.run(statement);
+          db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+        }
+        noteChanged(file);
+      };
+      const bytes = "the words of a person";
+      const digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+      for (const file of [log, copy])
+        alter(
+          file,
+          `INSERT INTO recovery_evidence VALUES ('hub','kept',1,'${digest}',CAST('${bytes}' AS BLOB))`,
+        );
+      alter(copy, change);
+
+      for (const command of ["start", "provision", "restore"]) {
+        const refusal = run(command, overrides, code);
+        expect(refusal).toContain(`${code}: ${copy}: `);
+        expect(refusal).toContain("main.js provision <configuration>");
+        expect(refusal).not.toContain("rebuild-log");
+      }
+      for (const suffix of ["", "-wal", "-shm", "-note"])
+        rmSync(copy + suffix, { force: true });
+      run("provision", overrides);
+      await serve(ready, { overrides });
+      for (const file of [log, copy]) {
+        using db = new Database(file, { readonly: true });
+        expect(
+          db.query("SELECT instance_id,digest FROM recovery_evidence").values(),
+        ).toEqual([["hub", digest]]);
+      }
+    });
+  },
+  90_000,
+);
 
 test("a Hub whose recovery copy was replaced is no longer ready and logs why", async () => {
   await withProgram(async (program) => {

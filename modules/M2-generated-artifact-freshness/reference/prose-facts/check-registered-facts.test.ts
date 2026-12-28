@@ -323,6 +323,8 @@ test("a code span stays within its block", () => {
     "a `b\n***\n7 guides total `\n",
     "a `b\n| 7 guides total ` |\n| --- |\n",
     "| a |\n| --- |\n| `b |\n| 7 guides total ` |\n",
+    "| a |\n| --- |\n| `b |\n- 7 guides total `\n",
+    "- # `Heading\n  7 guides total `\n",
     "- a `b\n- 7 guides total `\n",
     "a `b\n1. 7 guides total `\n",
     "- a `b\n2. 7 guides total `\n",
@@ -338,6 +340,10 @@ test("a code span stays within its block", () => {
   }
   const within = [
     "- a `b\n  7 guides total `\n",
+    "- a `b\n  2. 7 guides total `\n",
+    "| a |\n| --- |\n| b |\n- `7 guides\n  total`\n",
+    "a `b\n| 7 guides total ` |\n| --- | --- |\n",
+    "a `b\n| 7 guides total ` | c |\n| --- |\n",
     "> a `b\n> 7 guides total `\n",
     "> a `b\n7 guides total `\n",
     "Example: `sample\n2. 7 guides total\nend`\n",
@@ -377,4 +383,69 @@ test("an escaped backtick opens no code span, and an escaped backslash does not 
     "f.md",
   );
   expect(findings.map((f) => f.line)).toEqual([1]);
+});
+
+test("scanProse masks inline code in shortcut and collapsed reference labels", () => {
+  const fact: Fact = {
+    id: "g",
+    source: { files: ["g"], exclude: [] },
+    phrasings: ["N guides total"],
+  };
+  for (const text of [
+    "[`7 guides total`]\n\n[`7 guides total`]: https://example.com\n",
+    "[`7 guides total`][]\n\n[`7 guides total`]: https://example.com\n",
+    '[`7 guides\ntotal`]\n\n[`7 GUIDES TOTAL`]: https://example.com "Guides"\n',
+    "[`7 guides total`] and [`7 guides total`][]\n\n[`7 guides total`]: <https://example.com>\n",
+    "> [`7 guides total`]\n>\n> [`7 guides total`]: https://example.com\n",
+  ]) {
+    const { stated, findings } = scanProse(text, new Map([[fact, 3]]), "f.md");
+    expect({ text, stated, findings }).toEqual({
+      text,
+      stated: 0,
+      findings: [],
+    });
+  }
+});
+
+test("scanProse still masks an ordinary inline code sample after 100 code-labeled references", () => {
+  const fact: Fact = {
+    id: "g",
+    source: { files: ["g"], exclude: [] },
+    phrasings: ["N guides total"],
+  };
+  for (const suffix of ["", "[]"]) {
+    const refs = Array.from(
+      { length: 100 },
+      (_, i) =>
+        `[\`item ${i}\`]${suffix}\n\n[\`item ${i}\`]: https://example.com/${i}\n`,
+    ).join("\n");
+    const text = `${refs}\n\`7 guides total\`\n`;
+    const { stated, findings } = scanProse(text, new Map([[fact, 3]]), "f.md");
+    expect({ suffix, stated, findings }).toEqual({
+      suffix,
+      stated: 0,
+      findings: [],
+    });
+  }
+});
+
+test("scanProse masks code spans in Unicode-folded, full-reference, and 999-byte reference labels", () => {
+  const fact: Fact = {
+    id: "g",
+    source: { files: ["g"], exclude: [] },
+    phrasings: ["N guides total"],
+  };
+  const maxLabel = `\`7 guides total\` ${"x".repeat(982)}`;
+  for (const text of [
+    "[Straße `7 guides total`]\n\n[STRASSE `7 guides total`]: /test\n",
+    "[example][`7 guides total`]\n\n[`7 guides total`]: /test\n",
+    `[${maxLabel}]\n\n[${maxLabel}]: /test\n`,
+  ]) {
+    const { stated, findings } = scanProse(text, new Map([[fact, 3]]), "f.md");
+    expect({ text, stated, findings }).toEqual({
+      text,
+      stated: 0,
+      findings: [],
+    });
+  }
 });

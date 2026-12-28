@@ -2,11 +2,7 @@
 // (escalated writes, publications waiting for approval, handed-off rounds and
 // follow-ups, merge-ready pull requests, then remaining items), apart from
 // structured questions and answers sent from this page.
-import type {
-  ViewerDecision,
-  ViewerInboxItem,
-  ViewerRowUpdate,
-} from "@jig/protocol/contract";
+import type { ViewerDecision, ViewerInboxItem } from "@jig/protocol/contract";
 import { h, link, notice, paint, replaceWithFocus, timestamp } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
 import { asksHub, endedText, mayAnswer, stillHeld } from "./hub-question.ts";
@@ -37,12 +33,15 @@ import {
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { answerRepo, type PersonalWrites } from "./personal-write.ts";
 import { prose, revealProse } from "./prose.ts";
+import { type HubPause, pauseText } from "./pause-words.ts";
 import { QuestionPanel } from "./question-panel.ts";
 import { relayHref } from "./routes.ts";
 import { SendPanel } from "./send-panel.ts";
 import { type SentAnswer, SentAnswers } from "./sent-answers.ts";
 import { stable } from "./stable.ts";
 import { answerable, IN_WORDS, orderedOptions } from "./structured-answer.ts";
+import { behindBaseLine, decisionsLine } from "./unasked-lines.ts";
+import { unaskedWork } from "./unasked-work.ts";
 import { deviceNow } from "./wall-time.ts";
 import { hostText } from "./work-detail.ts";
 
@@ -72,6 +71,15 @@ type Pressed = {
   left?: boolean;
 };
 
+/** The Hub is paused and can store no item about it, so this stands for one. */
+const pauseCard = (pause: HubPause): HTMLElement =>
+  h(
+    "section",
+    "jig-pause",
+    h("h2", "eyebrow inbox-group", icon("warning", 15), "Jig is paused"),
+    notice(pauseText(pause)),
+  );
+
 /** What decides how the open card ends: its controls, or what became of it. */
 type Standing = {
   readonly kept: boolean;
@@ -90,62 +98,6 @@ type Group = {
   /** Whether the Hub reports such items completely, so none means zero. */
   readonly known?: boolean;
 };
-
-/** Work that waits for a decision while the Hub sends no Inbox item covering
- * that wait (approvals and handed-off rounds are covered by their Inbox items). */
-export function unasked(view: LiveState["view"]): ViewerRowUpdate[] {
-  const known = new Set(
-    [...(view?.inbox.values() ?? [])]
-      .filter(
-        ({ category }) =>
-          category === "needs-decision" ||
-          category === "review-ready" ||
-          category === "budget-exhausted",
-      )
-      .map(({ workId }) => workId),
-  );
-  return [...(view?.rows.values() ?? [])].filter(
-    ({ workId, blockerKinds }) =>
-      blockerKinds?.includes("human-decision") && !known.has(workId),
-  );
-}
-
-function unaskedLine(waiting: readonly ViewerRowUpdate[]): HTMLElement[] {
-  const [first, ...more] = waiting;
-  if (!first) return [];
-  const open = ({ workId }: ViewerRowUpdate, words: string) => {
-    const node = link(words, relayHref("work", workId));
-    node.dataset.focus = `unasked ${workId}`;
-    return node;
-  };
-  if (!more.length)
-    return [
-      h(
-        "p",
-        "inbox-unasked",
-        `“${first.title ?? first.workId}” waits for a person, and Jig sends no question for it. `,
-        open(first, "Open it in Work"),
-      ),
-    ];
-  return [
-    h(
-      "div",
-      "inbox-unasked",
-      h(
-        "p",
-        "",
-        `${waiting.length} items in Work wait for a person, and Jig sends no question for them.`,
-      ),
-      h(
-        "ul",
-        "",
-        ...waiting.map((row) =>
-          h("li", "", open(row, row.title ?? row.workId)),
-        ),
-      ),
-    ),
-  ];
-}
 
 function byUrgency(a: ViewerInboxItem, b: ViewerInboxItem): number {
   return (
@@ -475,11 +427,13 @@ export class InboxView {
   }
 
   #renderList(groups: readonly Group[], shown: string | undefined): void {
-    const { view, now } = this.#state;
+    const { view, now, pause } = this.#state;
+    const paused = pause ? [pauseCard(pause)] : [];
     if (!view) {
-      paint(this.root, [notice("Waiting for Jig.")]);
+      paint(this.root, [...paused, notice("Waiting for Jig.")]);
       return;
     }
+    const unasked = unaskedWork(view);
     const degraded = view.health.degradedSources;
     const truncated = degraded.includes(INBOX_TRUNCATED);
     const sources = degraded.filter((source) => source !== INBOX_TRUNCATED);
@@ -494,6 +448,7 @@ export class InboxView {
         : []),
     ];
     paint(this.root, [
+      ...paused,
       ...warnings,
       ...(this.#messages ? [this.#messages.root] : []),
       ...groups
@@ -521,7 +476,8 @@ export class InboxView {
                   ),
                 )
               : h("p", "muted", empty),
-            ...(id === "answers" ? unaskedLine(unasked(view)) : []),
+            ...(id === "answers" ? decisionsLine(unasked) : []),
+            ...(id === "actions" ? behindBaseLine(unasked) : []),
           ),
         ),
     ]);
@@ -567,7 +523,7 @@ export class InboxView {
     return {
       kept,
       may: forHub
-        ? mayAnswer(this.#state)
+        ? mayAnswer(this.#state, item.repoId)
         : item !== undefined && this.#mayPress(item),
       over:
         entry?.stage === "Recorded" ||
@@ -631,7 +587,7 @@ export class InboxView {
 
   #mayPress(item: ViewerInboxItem): boolean {
     const press = pressOf(item);
-    return press !== undefined && mayPress(this.#state, press);
+    return press !== undefined && mayPress(this.#state, press, item.repoId);
   }
 
   /** A ready pull request whose Merge button can't come for this person. */
@@ -639,7 +595,7 @@ export class InboxView {
     return (
       pressOf(item) === "Merge" &&
       this.#state.authority !== undefined &&
-      !mayPress(this.#state, "Merge")
+      !mayPress(this.#state, "Merge", item.repoId)
     );
   }
 

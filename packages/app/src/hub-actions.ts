@@ -23,6 +23,15 @@ import { ROUND_PRESSES } from "./round-card.ts";
 import { relayHref } from "./routes.ts";
 
 type Verb = "retry" | "hold" | "release" | "stop";
+
+/** Whether the Hub takes a request on work of this repository: from who may
+ * read and operate it there. A Hub names the repositories to act in only when
+ * they are not all that the person reads. */
+export const mayOperate = ({ authority }: LiveState, repoId: string): boolean =>
+  authority?.capabilities.includes("work.operate") === true &&
+  authority.capabilities.includes("work.read") &&
+  (authority.operateRepositories?.includes(repoId) ?? true);
+
 type StopScope = "drive" | "attempt" | "pickup" | "followup" | "steward";
 /** What settles an Inbox item: one request, or for a pull request whose rounds
  * stopped, one more round or a stop. */
@@ -386,8 +395,7 @@ export class HubActions {
     if (asked && asked.state !== "sending" && isShown(asked, row))
       this.#intents.delete(asked.key);
     this.#more.hidden = settles !== undefined;
-    this.root.hidden =
-      !row || !state.authority?.capabilities.includes("work.operate");
+    this.root.hidden = !row || !mayOperate(state, row.repoId);
     const recorded = this.#intent?.state === "recorded";
     if (
       recorded &&

@@ -182,8 +182,12 @@ function open(url: string | URL, options: PostgresOptions) {
   const db = connect();
   let closed = false;
   function diagnose(kind: "deadline" | "database-error", error?: unknown) {
-    const code =
-      error instanceof Error && "code" in error ? error.code : undefined;
+    const { code: driverCode, errno } = (error ?? {}) as Record<
+      string,
+      unknown
+    >;
+    // Only the server gives a five-character code, and it says more.
+    const code = typeof errno === "string" ? errno : driverCode;
     try {
       options.onDiagnostic?.({
         kind,
@@ -446,6 +450,8 @@ export function openPostgresRecoveryLog(
     );
   return {
     close,
+    // Each call takes a new connection when the last one broke.
+    isStopped: () => false,
     async append(input) {
       const request = { ...input };
       if (request.payload instanceof Uint8Array) {

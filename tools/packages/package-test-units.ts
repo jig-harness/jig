@@ -5,15 +5,69 @@ import { runRooted } from "./child.ts";
 export const PACKAGE_UNIT_LOG = "JIG_PACKAGE_TEST_UNITS";
 
 const FIXTURE_UNIT =
-  /^jig-(?:first-run|host-test|unit-test|effects-test)-[a-f0-9-]{36}\.service$/;
+  /^jig-(?:first-run|host-test|unit-test|effects-test)-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.service$/;
+
+/** Refuse any name that is not one exact package-test fixture unit. */
+export function assertPackageTestUnit(unit: string): void {
+  if (!FIXTURE_UNIT.test(unit))
+    throw new Defect(`Invalid package test unit: ${unit}`);
+}
 
 /** Record ownership before starting a service outside the test's process group. */
 export function registerPackageTestUnit(unit: string): void {
+  assertPackageTestUnit(unit);
   const log = process.env[PACKAGE_UNIT_LOG];
   if (!log) return;
-  if (!FIXTURE_UNIT.test(unit))
-    throw new Defect(`Invalid package test unit: ${unit}`);
   appendFileSync(log, `${unit}\n`);
+}
+
+interface RefusedAction {
+  verb: "clear" | "stop";
+  targets: string[];
+  said: string;
+}
+
+/**
+ * Take one look at the units the refused actions named, and report those that
+ * still stand: a unit can unload by itself after the listing. An unloaded unit
+ * shows as inactive too; any other answer, or none, means that it stands.
+ */
+async function reportStanding(
+  refused: RefusedAction[],
+  cwd: string,
+): Promise<string[]> {
+  const look = await runRooted(
+    [
+      ...["systemctl", "--user", "show", "--all"],
+      ...["-p", "Id", "-p", "ActiveState", "-p", "Job", "--"],
+      ...refused.flatMap(({ targets }) => targets),
+    ],
+    { cwd, timeoutSec: 10 },
+  );
+  const looked = look.reported && look.code === 0;
+  const shown = look.stdout.split(/\n{2,}/).map((block) => block.split("\n"));
+  const isHarmless = (unit: string) =>
+    looked &&
+    shown.some((lines) =>
+      [`Id=${unit}`, "ActiveState=inactive", "Job="].every((field) =>
+        lines.includes(field),
+      ),
+    );
+  const problems = refused
+    .map((action) => ({
+      ...action,
+      standing: action.targets.filter((unit) => !isHarmless(unit)),
+    }))
+    .filter(({ standing }) => standing.length > 0)
+    .map(
+      ({ verb, standing, said }) =>
+        `Could not ${verb} package test services ${standing.join(", ")}; systemctl said: ${said.trim()}`,
+    );
+  if (!looked)
+    problems.push(
+      `Could not inspect package test services: ${look.output.trim()}`,
+    );
+  return problems;
 }
 
 /** Stop this batch's remaining units and clear its failed ones even when the test could not run teardown. */
@@ -57,17 +111,16 @@ export async function stopPackageTestUnits(
   const remaining = units.filter(
     (unit) => states.has(unit) && states.get(unit) !== "failed",
   );
-  // Both run before either failure is reported, so one cannot strand the other.
-  const problems: string[] = [];
+  // Both run, with nothing between them, before anything is looked at again: a
+  // queued start among the remaining units could otherwise run meanwhile.
+  const refused: RefusedAction[] = [];
   if (failed.length > 0) {
     const cleared = await runRooted(
       [...command, "reset-failed", "--", ...failed],
       { cwd, timeoutSec: 10 },
     );
     if (!cleared.reported || cleared.code !== 0)
-      problems.push(
-        `Could not clear package test services ${failed.join(", ")}: ${cleared.output.trim()}`,
-      );
+      refused.push({ verb: "clear", targets: failed, said: cleared.output });
   }
   if (remaining.length > 0) {
     const stopped = await runRooted([...command, "stop", "--", ...remaining], {
@@ -75,9 +128,9 @@ export async function stopPackageTestUnits(
       timeoutSec: 65,
     });
     if (!stopped.reported || stopped.code !== 0)
-      problems.push(
-        `Could not stop package test services ${remaining.join(", ")}: ${stopped.output.trim()}`,
-      );
+      refused.push({ verb: "stop", targets: remaining, said: stopped.output });
   }
+  if (refused.length === 0) return;
+  const problems = await reportStanding(refused, cwd);
   if (problems.length > 0) throw new Defect(problems.join("\n"));
 }

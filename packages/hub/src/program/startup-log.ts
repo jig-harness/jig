@@ -58,10 +58,13 @@ export const STARTUP_LOG_EVENTS = {
 export interface StartupLog {
   /** Record the time a step took since it started at `startedAtMs`. */
   record(name: StartupStep, startedAtMs: number): void;
+  /** The monotonic reading when the process began this start. */
+  readonly sinceMs: number;
   /** Run one step and record its name and duration, whether it succeeds or fails. */
   step<T>(name: StartupStep, work: () => T | Promise<T>): Promise<T>;
   /** Record the whole start, from `sinceMs` to now. */
   complete(): void;
+  isComplete(): boolean;
   /** Record a synchronous block when it ends or throws. */
   span(name: StartupStep): Disposable;
 }
@@ -87,8 +90,11 @@ export function createStartupLog({
       event: "hub.start-step",
       fields: { name, milliseconds: elapsed(startedAtMs) },
     });
+  let done = false;
   return {
     record,
+    sinceMs,
+    isComplete: () => done,
     async step(name, work) {
       const startedAtMs = clock.monotonicMs();
       try {
@@ -100,6 +106,7 @@ export function createStartupLog({
       }
     },
     complete() {
+      done = true;
       log({
         level: "info",
         event: "hub.started",

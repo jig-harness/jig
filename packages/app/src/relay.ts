@@ -19,7 +19,7 @@ import { EpicView } from "./epic-view.ts";
 import { FleetHealth } from "./fleet-health.ts";
 import { isSilent } from "./health-model.ts";
 import { Frame, QuickLinks, themeControl } from "./frame.ts";
-import { InboxView, unasked } from "./inbox-view.ts";
+import { InboxView } from "./inbox-view.ts";
 import { Keyboard, LetterKeys } from "./keyboard.ts";
 import { type LiveState, LiveViewer } from "./live-viewer.ts";
 import { deviceUnlock } from "./local-unlock.ts";
@@ -42,6 +42,7 @@ import {
   notifyDashboardFeedState,
   registerDashboardServiceWorker,
 } from "./sw-register.ts";
+import { unaskedWork } from "./unasked-work.ts";
 import { onWake } from "./wake.ts";
 import { WorkActions } from "./work-actions.ts";
 import { WorkDetail } from "./work-detail.ts";
@@ -404,7 +405,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     const open = [...(state.view?.inbox.values() ?? [])].filter(
       (item) => !writes.answered(item) && !answers.settled(item),
     ).length;
-    const others = unasked(state.view);
+    const others = unaskedWork(state.view).decisions;
     return {
       open,
       total: open + others.length,

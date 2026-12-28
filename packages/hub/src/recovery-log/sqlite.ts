@@ -218,6 +218,7 @@ export function openSqliteRecoveryLog(
   const file = openLogFile(path, options);
   const { db } = file;
   return {
+    isStopped: file.isStopped,
     async append(request) {
       const invalid = validateAppend(request);
       if (invalid) return failure(invalid);

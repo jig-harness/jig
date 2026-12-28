@@ -483,6 +483,7 @@ export async function openPullWorld(
       hub: hubClient,
       slots,
       ledger: launchLedger,
+      ownIssues: async () => new Set(),
       finish: async () => {
         finished += 1;
       },

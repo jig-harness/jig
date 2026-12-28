@@ -75,7 +75,10 @@ export function bindingPayload(input: EffectSettlement) {
 /** The host's current incarnation owns the effects of its earlier ones. The
  * grant check fences retired incarnations, and each proof stays bound to the
  * incarnation that consumed the effect. */
-export function matchingEffect(tx: Queries, input: EffectSettlement) {
+export function matchingEffect(
+  tx: Queries,
+  input: Omit<EffectSettlement, "id" | "idempotencyKey">,
+) {
   const effect = storedEffect(tx, input.reservationId);
   return effect &&
     effect.work_id === input.workId &&

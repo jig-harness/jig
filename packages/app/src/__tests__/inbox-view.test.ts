@@ -799,3 +799,28 @@ test("Work links what a failed follow-up already wrote, and only web addresses",
     detail.dispose();
   }
 });
+
+test("a pause has one card on top of the Inbox, also without a view, until it ends", async () => {
+  const { state, writes } = await writesFixture();
+  const view = new InboxView(state, writes);
+  const cards = (next: Partial<LiveState>) => {
+    view.update({ ...state, ...next }, undefined, true);
+    return [...view.root.children].flatMap(({ className, textContent }) =>
+      className === "jig-pause" ? [textContent] : [],
+    );
+  };
+  const pause = {
+    sinceMs: NOW,
+    cause: "storage-error",
+    needs: "room",
+  } as const;
+  expect(cards({})).toEqual([]);
+  for (const seen of [state.view, undefined]) {
+    const [card, ...others] = cards({ view: seen, pause });
+    expect(others).toEqual([]);
+    expect(view.root.firstElementChild?.className).toBe("jig-pause");
+    expect(card).toContain("Jig is paused");
+    expect(card).toContain("Free space there");
+  }
+  expect(cards({})).toEqual([]);
+});

@@ -118,6 +118,20 @@ const ENDED = [
 export const isDisowned = (error: unknown): boolean =>
   error instanceof HubRefusal && ENDED.includes(error.code);
 
+/** What else the Hub says of the host and not of its work. A signature is asked
+ * for again first, so one that still expires means a wrong clock. */
+const ABOUT_HOST = [
+  "credential-suspended",
+  "instance-mismatch",
+  "signature-expired",
+];
+
+/** The Hub's answer about one piece of work, and not about this host. */
+export const refusesWork = (error: unknown): error is HubRefusal =>
+  error instanceof HubRefusal &&
+  !isDisowned(error) &&
+  !ABOUT_HOST.includes(error.code);
+
 /** The forms of a status to try in turn, each with whether it reports room:
  * as sampled, then with the account windows and capacity older Hubs know. */
 function statusForms(
@@ -644,17 +658,25 @@ export function hostHub(
       threadsOnly = false,
       limits?: RequestLimits,
     ): Promise<WorldReadReply["payload"]> {
-      const { payload } = await ask(
-        "/v1/read",
-        "world.read",
-        {
-          workId,
-          include: threadsOnly ? ["threads"] : ["pr", "threads", "ci"],
-        },
-        isWorldReadReply,
-        limits,
-      );
-      return payload;
+      const read = async (include: readonly string[], more: object = {}) =>
+        (
+          await ask(
+            "/v1/read",
+            "world.read",
+            { workId, include, ...more },
+            isWorldReadReply,
+            limits,
+          )
+        ).payload;
+      if (!threadsOnly) return await read(["pr", "threads", "ci"]);
+      try {
+        return await read(["threads"], { authorTrust: true });
+      } catch (error) {
+        // An older Hub refuses the field, and does not know the levels.
+        if (error instanceof HubRefusal && error.code === "invalid-request")
+          return await read(["threads"]);
+        throw error;
+      }
     },
 
     async gcCandidates(

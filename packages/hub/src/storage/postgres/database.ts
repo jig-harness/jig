@@ -22,10 +22,12 @@ import {
 import { ONE_MOMENT, READ_ONLY } from "./reading-session.ts";
 import {
   ALONE,
+  decidingBackend,
   patience,
   RECOVERY_PATIENCE,
   recoverPostgresStorage,
 } from "./recovery-store.ts";
+import { requireRoomFor, ROOM_BYTES } from "../room.ts";
 import { postgresRecoveryRows } from "./row-changes.ts";
 import { NUMBERED_TABLES, requirePostgresHub } from "./schema.ts";
 import { serverOf } from "./server.ts";
@@ -125,6 +127,15 @@ export function postgresDatabase(
     lastFence: async () => read(progress).fence,
     isLastRuns: async (recorded) =>
       isLastRun(databasePath, recorded, () => read(progress)),
+    decider: async (known) => readAny((db) => decidingBackend(db, known)),
+    async requireUndecided() {
+      const deciding = writing();
+      try {
+        deciding.begin(ALONE);
+      } finally {
+        deciding.close();
+      }
+    },
     read: async (run) => read(run),
     fill(write) {
       const deciding = writing();
@@ -162,6 +173,21 @@ export function postgresDatabase(
         };
       }),
     recover: (options) => recoverPostgresStorage(store, options),
+    requireRoom: async (others) =>
+      requireRoomFor([databasePath, ...others], () => {
+        const deciding = writing();
+        const { db } = deciding;
+        try {
+          // Its rows are too short to be compressed. This ends undone.
+          deciding.begin(ALONE);
+          db.run(sql`CREATE TEMP TABLE jig_room (filler text) ON COMMIT DROP`);
+          db.run(
+            sql`INSERT INTO jig_room SELECT repeat('x',1000) FROM generate_series(1,${Math.ceil(ROOM_BYTES / 1_000)})`,
+          );
+        } finally {
+          deciding.close();
+        }
+      }),
     snapshot: async () =>
       read((db) => {
         const root = first<{
