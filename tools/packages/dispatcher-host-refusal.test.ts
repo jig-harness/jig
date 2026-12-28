@@ -213,13 +213,6 @@ describe.skipIf(skipsIsolation("a refusal of the Hub"))(
       await world.offerFollowup(WAITING);
       await eventually("one waits for its evidence", () => waits > 0);
       await world.offerFollowup(REFUSED);
-      await eventually(
-        "the refused attempt is given back, or the dispatcher exits",
-        () =>
-          host.child.exitCode !== null ||
-          world.of(REFUSED, "released").length > 0,
-        SLOW / 2,
-      );
       return { world, host, answers };
     }
 
@@ -229,6 +222,17 @@ describe.skipIf(skipsIsolation("a refusal of the Hub"))(
       host,
       answers,
     }: Awaited<ReturnType<typeof refusedBeside>>) {
+      // Wait for the refused one's slot to leave disk, not just the `released`
+      // log line, which is written before usage reporting and slot removal.
+      await eventually(
+        "the refused attempt frees its slot, or the dispatcher exits",
+        () =>
+          host.child.exitCode !== null ||
+          world
+            .slots()
+            .every(({ offer }) => offer.workId !== workIdOf(REFUSED.item)),
+        SLOW / 2,
+      );
       assert.equal(host.child.exitCode, null, "the dispatcher ended");
       expect(world.of(WAITING, "stopping")).toEqual([]);
       // The refused one's slot is free again.
@@ -237,13 +241,13 @@ describe.skipIf(skipsIsolation("a refusal of the Hub"))(
       ]);
       answers.resolve();
       await eventually(
-        "the other one ends",
-        () => world.of(WAITING, "released").length > 0,
+        "the other one frees its slot, or the dispatcher exits",
+        () => host.child.exitCode !== null || world.slots().length === 0,
         SLOW / 2,
       );
+      assert.equal(host.child.exitCode, null, "the dispatcher ended");
       expect(world.of(WAITING, "claimed")).toHaveLength(1);
       expect(world.of(WAITING, "started")).toHaveLength(1);
-      assert.equal(host.child.exitCode, null, "the dispatcher ended");
       host.child.kill("SIGTERM");
       await host.ended(0);
     }
@@ -319,10 +323,8 @@ describe.skipIf(skipsIsolation("a refusal of the Hub"))(
         await host.event("following");
         await world.offerFollowup(WAITING);
         await eventually(
-          "the work ends, or the dispatcher exits",
-          () =>
-            host.child.exitCode !== null ||
-            world.of(WAITING, "released").length > 0,
+          "the work frees its slot, or the dispatcher exits",
+          () => host.child.exitCode !== null || world.slots().length === 0,
           SLOW / 2,
         );
         assert.equal(host.child.exitCode, null, "the dispatcher ended");
@@ -343,6 +345,11 @@ describe.skipIf(skipsIsolation("a refusal of the Hub"))(
       async (code, exitCode) => {
         const { world, host } = await refusedBeside(code, code);
         await using _ = world;
+        await eventually(
+          "the dispatcher exits",
+          () => host.child.exitCode !== null,
+          SLOW / 2,
+        );
         await host.ended(exitCode);
         expect(world.of(REFUSED, "attempt-refused")).toEqual([]);
       },
