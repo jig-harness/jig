@@ -5,9 +5,11 @@ import type { Queries } from "./connection.ts";
 export function observedQueries(
   db: Queries,
   pinned?: Queries["pinned"],
+  resume?: () => void,
 ): Queries {
   return {
     ...(pinned ? { pinned } : {}),
+    ...(resume ? { resume } : {}),
     all: <Row>(query: Parameters<Queries["all"]>[0]) =>
       measureLoopWork(() => {
         const rows = db.all<Row>(query);

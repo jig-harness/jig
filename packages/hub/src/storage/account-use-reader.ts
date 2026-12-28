@@ -1,6 +1,7 @@
 import { setImmediate } from "node:timers/promises";
 import { type AccountUse, accountUseOperations } from "./account-use.ts";
 import type { Queries } from "./connection.ts";
+import type { DamagedWork } from "./damaged-work.ts";
 import { feedOperations } from "./feed.ts";
 import { type RepairContact, repairPresence } from "./host-load.ts";
 import { observedQueries } from "./observed-queries.ts";
@@ -81,6 +82,7 @@ export function recoveredReaders(
   read: Queries,
   writer: Writer,
   contact: RepairContact,
+  damaged?: DamagedWork,
 ) {
   const presence = repairPresence(contact);
   const stopReaders = new AbortController();
@@ -92,6 +94,7 @@ export function recoveredReaders(
     writer.foldLog,
     presence,
     admitted,
+    damaged,
   );
   const use = accountUseOperations(read);
   const { readAccountUse, closeActive, waitForIdle } = coordinatedAccountUse(

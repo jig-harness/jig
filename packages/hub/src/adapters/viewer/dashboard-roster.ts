@@ -35,7 +35,7 @@ export function dashboardRows(
       }
       await sliceWorkRead(prepareFrom(storage, missing, loaded++), turn);
       await turn();
-      const work = candidates?.get(id) ?? storage.workItem(id, scoped);
+      const work = candidates?.get(id) ?? storage.listedItem(id, scoped);
       const row = work && rowOf(work, access, atMs);
       if (projected && projected.size < 128) projected.set(id, row ?? null);
       if (row) rows.push(row);

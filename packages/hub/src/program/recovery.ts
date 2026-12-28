@@ -36,6 +36,10 @@ export interface RecoveryPorts {
   readonly logPath?: string;
   /** Receives what stopped a recovery or its rehearsal, or paused the Hub. */
   readonly onFailure?: NonNullable<HubRecoveryOptions["onFailure"]>;
+  /** Told of a work item whose records can't be read, and when they can. */
+  readonly onUnreadableWork?: NonNullable<
+    HubRecoveryOptions["onUnreadableWork"]
+  >;
   /** Looks at what the recovery will leave, while it is rehearsed. */
   readonly onRehearsed?: NonNullable<HubRecoveryOptions["onRehearsed"]>;
   /** Runs after the rehearsal. What it refuses has changed nothing. */
@@ -123,6 +127,7 @@ export async function recoverAuthority(
     coordinator,
     logPath,
     onFailure,
+    onUnreadableWork,
     onRehearsed,
     beforeFence,
     onFenced,
@@ -179,6 +184,7 @@ export async function recoverAuthority(
     now: clock.wallMs,
     ...(hubDigest === undefined ? {} : { start: { hubDigest, cleanStop } }),
     ...(onFailure ? { onFailure } : {}),
+    ...(onUnreadableWork ? { onUnreadableWork } : {}),
     ...(onFenced ? { onFenced } : {}),
     ...(pushTransitionKeys ? { pushTransitionKeys } : {}),
   };
@@ -322,6 +328,22 @@ export const failures =
       fields: failureFields(error, context),
     });
 
+export const UNREADABLE_WORK_EVENT = {
+  workId: "work-id",
+  attempt: "finite",
+  readable: "flag",
+} as const;
+
+/** Names a work item with a damaged record, and never what the record has. */
+export const unreadableWork =
+  (logger: Logger): NonNullable<HubRecoveryOptions["onUnreadableWork"]> =>
+  (found) =>
+    logger.log({
+      level: found.readable ? "info" : "error",
+      event: "hub.work-unreadable",
+      fields: { ...found },
+    });
+
 /** A log in a file knows better why it refused than the recovery that failed
  * on it. */
 export function explained(error: unknown, connection: RecoveryConnection) {
@@ -381,6 +403,7 @@ export async function connectRecovery(
           meet?.(error);
           report(error, context);
         },
+        onUnreadableWork: unreadableWork(logger),
         ...(logPath === undefined ? {} : { logPath }),
         ...checks,
       },

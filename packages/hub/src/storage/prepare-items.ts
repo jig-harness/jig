@@ -3,7 +3,7 @@
 // there. A list on a database server costs one round trip for each statement,
 // so the number of statements must not follow the number of items.
 import { sql } from "drizzle-orm/sql";
-import type { Queries } from "./connection.ts";
+import { isUnreadableRecord, type Queries } from "./connection.ts";
 import {
   eventKey,
   type ItemFacts,
@@ -196,11 +196,7 @@ function readRuns(
   opened: readonly OpenedPull[],
 ) {
   if (!opened.length) return;
-  for (const { workId, attempt } of opened)
-    facts.runs.set(runKey(workId, attempt), null);
-  for (const row of db.all<
-    AgentRunRow & { work_id: string; attempt_no: bigint }
-  >(
+  const rows = db.all<AgentRunRow & { work_id: string; attempt_no: bigint }>(
     sql`SELECT work_id,attempt_no,${agentRunFields},
         json_extract(target_body,'$.route.account') AS account
       FROM (SELECT (SELECT rowid FROM effect WHERE p='work'
@@ -210,7 +206,10 @@ function readRuns(
           LIMIT 1) AS launch
         FROM ${listed(opened.map(({ workId, attempt }) => [workId, attempt]))} AS k) AS r
       CROSS JOIN effect ON effect.rowid=r.launch`,
-  ))
+  );
+  for (const { workId, attempt } of opened)
+    facts.runs.set(runKey(workId, attempt), null);
+  for (const row of rows)
     facts.runs.set(runKey(row.work_id, Number(row.attempt_no)), row);
 }
 
@@ -249,8 +248,26 @@ function related(
 }
 
 /** Read the facts of those of these items that this read has not prepared yet.
- * It pauses after each statement. A connection that may write keeps none. */
+ * One damaged record fails a statement for all of them. Then each half is read
+ * by itself, until only the item that needs the record has no facts here. */
 export function* prepareItems(
+  db: Queries,
+  workIds: readonly string[],
+): Generator<void, void> {
+  try {
+    yield* prepareTogether(db, workIds);
+  } catch (error) {
+    if (!isUnreadableRecord(error)) throw error;
+    db.resume?.();
+    if (workIds.length < 2) return;
+    const half = workIds.length >> 1;
+    yield* prepareItems(db, workIds.slice(0, half));
+    yield* prepareItems(db, workIds.slice(half));
+  }
+}
+
+/** It pauses after each statement. A connection that may write keeps none. */
+function* prepareTogether(
   db: Queries,
   workIds: readonly string[],
 ): Generator<void, void> {

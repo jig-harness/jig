@@ -70,7 +70,7 @@ const MAX_SUMMARY = 256;
 
 export type InboxStorage = Pick<
   RecoveredHubStorage,
-  | "workItem"
+  | "listedItem"
   | "prepareItems"
   | "escalatedEffects"
   | "describedEffect"
@@ -662,7 +662,7 @@ export function createInboxItems({
     workId: string,
   ): WorkItem | undefined {
     if (!works.has(workId))
-      works.set(workId, storage.workItem(workId, repositoryIds));
+      works.set(workId, storage.listedItem(workId, repositoryIds));
     return works.get(workId);
   }
 
@@ -742,6 +742,8 @@ export function createInboxItems({
     nowMs: number,
     { escalatedMerges, escalatedWork }: Escalated,
   ): RankedItem[] {
+    // Nothing asks a person to act on what can't be read.
+    if (work.unreadable) return [];
     const { attempt } = work;
     const hostVisible =
       attempt !== undefined && hostsOn(access, repoId).includes(attempt.hostId);

@@ -57,7 +57,8 @@ export type PublicationLinks = ReadonlyMap<string, readonly Link[]>;
 
 /** The takeovers of the requested issues are sought by binding in each
  * repository. Without statistics SQLite may instead build a temporary index
- * over all records, reading every one of them, so the index is named. */
+ * over all records, reading every one of them, so the index is named. A launch
+ * with damage gives no times: the row of its own work says that it is damaged. */
 export function* publicationLinks(
   readRows: WorkReadRows,
   workIds: readonly string[],
@@ -103,7 +104,8 @@ export function* publicationLinks(
         json_extract(e.target_body,'$.repo') AS repo,a.host_id,
         CASE WHEN r.kind<>'pull' THEN ${publicationBranch} END AS branch_target,
         (SELECT rowid FROM effect WHERE p=e.p AND work_id=e.work_id AND attempt_no=e.attempt_no
-          AND effect_kind='launch' AND json_extract(evidence,'$.startedAtMs') IS NOT NULL
+          AND effect_kind='launch' AND json_valid(target_body)
+          AND CASE WHEN json_valid(evidence) THEN json_extract(evidence,'$.startedAtMs') END IS NOT NULL
           ORDER BY json_extract(evidence,'$.startedAtMs') DESC,consumed_ms DESC,reservation DESC LIMIT 1) AS launch
       FROM matching AS r JOIN effect AS e ON e.rowid=r.effect_row JOIN attempt AS a
         ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no

@@ -17,6 +17,7 @@ import {
   readEndedWork,
 } from "./measurement/host-metrics.ts";
 import { prepareFrom } from "./prepare-items.ts";
+import type { DamagedWork } from "./damaged-work.ts";
 import { workItemOperations, type WorkItems } from "./work-items.ts";
 import { sliceWorkRead, type WorkReadRows } from "./work-read-rows.ts";
 
@@ -102,6 +103,7 @@ export function viewerRead(
   foldLog: () => Promise<void>,
   presence: RepairPresence,
   admitted = readerQueue(),
+  damaged?: DamagedWork,
 ) {
   // Stored facts this Hub's readers keep between reads; never shared with
   // another Hub in the same process.
@@ -132,9 +134,11 @@ export function viewerRead(
         opened.db,
         sql`SELECT generation FROM instance_root WHERE singleton=1`,
       );
+      opened.db.run(sql`SAVEPOINT reading`);
       const db = observedQueries(
         opened.db,
         new Map([[KEPT_CHANGES, keptChanges]]),
+        () => opened.db.run(sql`ROLLBACK TO reading`),
       );
       const readRows: WorkReadRows = function* <Row>(query: SQL) {
         for (const row of opened.rows<Row>(query)) {
@@ -168,7 +172,7 @@ export function viewerRead(
       await turn(true);
       return await run(
         {
-          ...workItemOperations(db, now, readRows, presence.serves),
+          ...workItemOperations(db, now, readRows, presence.serves, damaged),
           ...feed,
           ...operator,
           rowRounds,

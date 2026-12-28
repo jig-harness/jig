@@ -105,7 +105,7 @@ type ResetReason = NonNullable<Batch["scopeInvalidation"]>["reason"];
 export interface RecoveredFeedOptions extends HealthSources {
   readonly storage: Pick<
     RecoveredHubStorage,
-    | "workItem"
+    | "listedItem"
     | "openWorkItems"
     | "linkedItems"
     | "readViewer"
@@ -689,7 +689,7 @@ export function createRecoveredFeed({
     const deltas = [...changes.work]
       .map((entry) =>
         feedDelta(
-          storage.workItem,
+          storage.listedItem,
           rowOf,
           access,
           query,

@@ -81,7 +81,7 @@ export function healthReader({
 }: HealthSources &
   Pick<ReturnType<typeof workRows>, "given" | "scope"> & {
     readonly storage: Parameters<typeof accountHealth>[0] &
-      Pick<RecoveredHubStorage, "quarantine" | "escalatedWork" | "workItem">;
+      Pick<RecoveredHubStorage, "quarantine" | "escalatedWork" | "listedItem">;
     readonly now: () => number;
     readonly fleet: Pick<ReturnType<typeof createHostCapacity>, "summary">;
   }) {
@@ -148,7 +148,7 @@ export function healthReader({
       ...fleet.summary(access),
       escalatedEffects: storage
         .escalatedWork()
-        .filter((workId) => storage.workItem(workId, scope(access))).length,
+        .filter((workId) => storage.listedItem(workId, scope(access))).length,
     };
   };
 }

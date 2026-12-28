@@ -69,6 +69,14 @@ export interface BoundRepository {
   readonly issueSites?: IssueSites;
 }
 
+const UNREADABLE =
+  "Jig can't read a stored record of this item. Jig's log names it for the administrator.";
+type RowContext = [
+  access: ViewerAccess,
+  nowMs: number,
+  lastSentence?: string,
+  loadedLinks?: LinkedItems,
+];
 const MAX_REASON = 256;
 const ENDED = {
   merged: "Merged at its source.",
@@ -553,17 +561,37 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       : fleetScope !== "none";
   };
 
+  /** What the plain columns of an item with a damaged record say. */
+  const unreadableRow = (
+    repoId: string,
+    { workId, item, changedAtMs }: WorkItem,
+  ): Row => ({
+    workId,
+    repoId,
+    ...facts(item),
+    ...linkTo(workId, repoId, item, sites),
+    state: sourceEnd(item) ?? "checking",
+    checking: true,
+    reason: UNREADABLE,
+    evidenceRevision: item.evidenceRevision,
+    updatedAtMs: changedAtMs,
+  });
+
   /** The row of work that the caller found within the viewer's repositories. */
-  function rowOf(
-    work: WorkItem,
-    access: ViewerAccess,
-    nowMs: number,
-    lastSentence = "",
-    loadedLinks?: LinkedItems,
-  ): Row | undefined {
-    const { item, order, attempt } = work;
-    const repoId = nameOf(item);
+  function rowOf(work: WorkItem, ...rest: RowContext): Row | undefined {
+    const repoId = nameOf(work.item);
     if (!repoId) return undefined;
+    return work.unreadable
+      ? unreadableRow(repoId, work)
+      : readableRow(repoId, work, ...rest);
+  }
+
+  function readableRow(
+    repoId: string,
+    work: WorkItem,
+    ...[access, nowMs, lastSentence = "", loadedLinks]: RowContext
+  ): Row {
+    const { item, order, attempt } = work;
     const readable = repositoriesWith(access, "work.read");
     const askedRetry = askedRetryText(work, (pull) =>
       readable.includes(nameOf(pull) ?? ""),
@@ -590,7 +618,11 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     );
     // A request to the Hub about this work names the revision it was judged at.
     const evidenceRevision = order?.evidenceRevision ?? item.evidenceRevision;
-    const linked = loadedLinks ?? storage.linkedItems(item, scope(access));
+    const linked =
+      loadedLinks ??
+      storage.linkedItems(item, scope(access), {
+        leaveOutUnreadable: true,
+      });
     return {
       workId: work.workId,
       repoId,

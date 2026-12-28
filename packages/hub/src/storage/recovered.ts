@@ -151,6 +151,7 @@ import { namedViewerOperations } from "./issuer-names.ts";
 import { workOperations } from "./work.ts";
 import { writerPause } from "./writer-pause.ts";
 import { workItemOperations } from "./work-items.ts";
+import { damagedWork } from "./damaged-work.ts";
 import { snapshotWork } from "./snapshot-work.ts";
 
 interface MutationConfig {
@@ -699,7 +700,14 @@ export async function recoverStorage(
     const writer = coordinatorWriter(connection, options, now, cycles);
     activeWriter = writer;
     const load = hostLoadOperations(read, now);
-    const readers = recoveredReaders(store.openReader, read, writer, load);
+    const damaged = damagedWork(options.onUnreadableWork);
+    const readers = recoveredReaders(
+      store.openReader,
+      read,
+      writer,
+      load,
+      damaged,
+    );
     activeReaders = readers;
     const { feed, readViewer, serves: served } = readers;
     const held = heldSources(fence.recoveryEpoch, config.registrySources);
@@ -813,7 +821,7 @@ export async function recoverStorage(
         namedViewerOperations(writer.mutate, read, now),
       ),
       Object.assign(
-        workItemOperations(read, now, undefined, served),
+        workItemOperations(read, now, undefined, served, damaged),
         Object.assign(feed, pushReadOperations(read)),
         Object.assign(
           load,

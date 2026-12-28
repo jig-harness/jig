@@ -73,7 +73,7 @@ const couldShow = ({ views }: FeedQuery, workId: string) =>
   (views.includes("merge") && workId.startsWith("pull:"));
 
 export function feedDelta(
-  readWork: RecoveredHubStorage["workItem"],
+  readWork: RecoveredHubStorage["listedItem"],
   project: ReturnType<typeof workRows>["rowOf"],
   access: ViewerAccess,
   query: FeedQuery,
@@ -226,7 +226,7 @@ export function readChangesInSlices({
       for (const entry of changed.work) {
         await turn();
         const delta = feedDelta(
-          view.workItem,
+          view.listedItem,
           project,
           access,
           query,

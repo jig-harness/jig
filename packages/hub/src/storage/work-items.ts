@@ -9,7 +9,14 @@ import {
   isWeightedLane,
   type WeightedLane,
 } from "../core/eligibility/index.ts";
-import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
+import {
+  first,
+  isUnreadableRecord,
+  type Queries,
+  readQuery,
+  storedInteger,
+} from "./connection.ts";
+import { type DamagedWork, damagedWork } from "./damaged-work.ts";
 import { type AskedRetryView, askedRetryField } from "./asked-retries.ts";
 import { type SkippedRunner, hostWord } from "./host.ts";
 import { type RoundView, roundView } from "./drive-rounds.ts";
@@ -34,7 +41,12 @@ import { everTaken } from "./pull-takeover.ts";
 import { type RepoHoldLabels, repoHoldLabels } from "./repo-hold-labels.ts";
 import { keptEvents } from "./source-history.ts";
 import { type DeclineReason, lastDecline } from "./offer-declines.ts";
-import { sourceItemOperations } from "./source-items.ts";
+import {
+  decodeItem,
+  type FacetedRow,
+  sourceItemFields,
+  sourceItemOperations,
+} from "./source-items.ts";
 import { itemLinks } from "./source-links.ts";
 import {
   changeColumns,
@@ -87,6 +99,9 @@ export type { SettledPull } from "./work-publication.ts";
 export interface WorkItem extends PullState {
   readonly workId: string;
   readonly item: SourceItemView;
+  /** A record of it is damaged. The item then has only what its plain columns
+   * say, and nothing may be decided on it. Only a list has such an item. */
+  readonly unreadable?: true;
   /** Open at its source, or with an open attempt. */
   readonly open: boolean;
   readonly group?: WorkGroup;
@@ -187,6 +202,14 @@ export interface WorkCandidate {
   readonly pickupPosition?: number | null;
 }
 
+/** What is known of an item before any of its records is decoded. */
+interface ListedRef {
+  readonly workId: string;
+  readonly ref: SourceItemRef;
+  readonly changedAtMs: number;
+  readonly sourceOpen: boolean;
+}
+
 interface WorkListRead {
   readonly linkedRepositories: readonly WorkRepository[];
   readonly rejectOverflow?: boolean;
@@ -269,8 +292,67 @@ export function workItemOperations(
   now: () => number,
   readRows: WorkReadRows = (query) => db.all(query),
   served?: RepairServing,
+  damaged: DamagedWork = damagedWork(),
 ) {
   const { sourceItem } = sourceItemOperations(db);
+
+  /** Read records of one item. Only one that can't be decoded gives `instead`:
+   * a failure of the store ends the whole read. */
+  function readable<T>(read: () => T, instead: () => T): T {
+    try {
+      return read();
+    } catch (error) {
+      if (!isUnreadableRecord(error)) throw error;
+      db.resume?.();
+      return instead();
+    }
+  }
+
+  /** The item as a list shows it, also when one of its records is damaged. */
+  function listed(
+    by: "list" | "item",
+    { workId, ref, changedAtMs, sourceOpen }: ListedRef,
+    read: () => WorkItem | undefined,
+  ): WorkItem | undefined {
+    return readable(
+      () => {
+        const work = read();
+        damaged.read(by, workId);
+        return work;
+      },
+      () => {
+        const row = first<FacetedRow>(
+          db,
+          sql`SELECT ${sourceItemFields} FROM source_item AS i
+            WHERE i.p=${ref.partition} AND i.item=${ref.item}`,
+        );
+        if (!row) return undefined;
+        const newest = first<{
+          attempt_no: bigint;
+          granted_ms: bigint;
+          terminal: string | null;
+        }>(
+          db,
+          sql`SELECT attempt_no,granted_ms,terminal FROM attempt
+            WHERE p='work' AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
+        );
+        damaged.found(by, workId, newest && Number(newest.attempt_no));
+        return {
+          workId,
+          item: decodeItem({
+            ...row,
+            family_revision: "{}",
+            presence: "{}",
+            facets: "[]",
+          }),
+          unreadable: true,
+          open: sourceOpen || newest?.terminal === null,
+          changedAtMs: Math.max(changedAtMs, Number(newest?.granted_ms ?? 0)),
+          controls: [],
+        };
+      },
+    );
+  }
 
   function openOffer(workId: string, nowMs: number) {
     if (lacks(db, workId, "pendingOffer")) return undefined;
@@ -730,8 +812,13 @@ export function workItemOperations(
       : undefined;
     const newestRead = ({ ref, readinessExpires }: Candidate) => {
       if (readinessExpires === null || readinessExpires <= nowMs) return 0;
-      const item = sourceItem(ref.partition, ref.item);
-      return item ? (pullJudgment(db, item, nowMs)?.checkedAtMs ?? 0) : 0;
+      return readable(
+        () => {
+          const item = sourceItem(ref.partition, ref.item);
+          return item ? (pullJudgment(db, item, nowMs)?.checkedAtMs ?? 0) : 0;
+        },
+        () => 0,
+      );
     };
     const byId = new Map(
       matching.map((candidate) => [candidate.workId, candidate]),
@@ -752,7 +839,11 @@ export function workItemOperations(
       })),
     );
     return {
-      items: page.flatMap(({ workId }) => byId.get(workId) ?? []),
+      // A damaged item keeps the time that chose its place on the page.
+      items: page.flatMap(({ workId, updatedAtMs }) => {
+        const found = byId.get(workId);
+        return found ? [{ ...found, changedAtMs: updatedAtMs }] : [];
+      }),
       remaining,
     };
   }
@@ -822,15 +913,18 @@ export function workItemOperations(
       ) {
         return shown
           .slice(start, end)
-          .map(({ workId, ref, sourceChangedMs, sourceOpen }) => {
-            const work = load(
-              workId,
-              ref,
-              sourceChangedMs,
-              sourceOpen,
-              repositoryIds,
-              records,
-              managed,
+          .map((candidate) => {
+            const { workId, ref, sourceChangedMs, sourceOpen } = candidate;
+            const work = listed("list", candidate, () =>
+              load(
+                workId,
+                ref,
+                sourceChangedMs,
+                sourceOpen,
+                repositoryIds,
+                records,
+                managed,
+              ),
             );
             const group =
               sourceOpen && groups ? groups.groupOf(workId) : undefined;
@@ -839,6 +933,38 @@ export function workItemOperations(
           .filter((item) => item !== undefined);
       },
     };
+  }
+
+  /** One item while it belongs to one of these repositories, read by `as`. */
+  function single(
+    workId: string,
+    repositoryIds: readonly WorkRepository[],
+    sharedOpenings: SharedPullOpenings | undefined,
+    as: (
+      found: ListedRef,
+      read: () => WorkItem | undefined,
+    ) => WorkItem | undefined,
+  ): WorkItem | undefined {
+    const ref = sourceItemOf(workId);
+    if (!ref) return undefined;
+    return readQuery(() => {
+      const found = findItem(ref, repositoryIds);
+      if (!found) return undefined;
+      const changedAtMs = storedInteger(found.changed ?? 0, "item change");
+      const sourceOpen = found.open === 1n;
+      return as({ workId, ref, changedAtMs, sourceOpen }, () =>
+        load(
+          workId,
+          ref,
+          changedAtMs,
+          sourceOpen,
+          repositoryIds,
+          undefined,
+          undefined,
+          sharedOpenings,
+        ),
+      );
+    });
   }
 
   return {
@@ -866,29 +992,24 @@ export function workItemOperations(
     },
     /** The work IDs with an open attempt, for a reader to keep its own of. */
     runningWork: () => readQuery(() => runningWork(db, now())),
-    /** One item as work, while it belongs to one of these repositories. */
+    /** One item as work, while it belongs to one of these repositories. A
+     * damaged record is an error: whoever decides or acts on it may not guess. */
     workItem(
       workId: string,
       repositoryIds: readonly WorkRepository[],
       sharedOpenings?: SharedPullOpenings,
     ): WorkItem | undefined {
-      const ref = sourceItemOf(workId);
-      if (!ref) return undefined;
-      return readQuery(() => {
-        const found = findItem(ref, repositoryIds);
-        if (!found) return undefined;
-        return load(
-          workId,
-          ref,
-          storedInteger(found.changed ?? 0, "item change"),
-          found.open === 1n,
-          repositoryIds,
-          undefined,
-          undefined,
-          sharedOpenings,
-        );
-      });
+      return single(workId, repositoryIds, sharedOpenings, (_, read) => read());
     },
+
+    /** The same for one row among others: a damaged item is `unreadable`. */
+    listedItem: (
+      workId: string,
+      repositoryIds: readonly WorkRepository[],
+    ): WorkItem | undefined =>
+      single(workId, repositoryIds, undefined, (found, read) =>
+        listed("item", found, read),
+      ),
 
     openWorkItems(
       repositoryIds: readonly WorkRepository[],
@@ -917,16 +1038,22 @@ export function workItemOperations(
       });
     },
 
-    /** The links of an item to peers in these repositories. */
+    /** The links of an item to peers in these repositories. Only a reader that
+     * shows them and decides nothing on them may leave a damaged peer out. */
     linkedItems(
       { partition, item }: SourceItemRef,
       repositoryIds: readonly WorkRepository[],
+      { leaveOutUnreadable = false } = {},
     ): LinkedItems {
       return readQuery(() => {
+        const unlessDamaged = <T>(read: () => T) =>
+          leaveOutUnreadable ? readable(read, () => undefined) : read();
+        const peerOf = (peer: SourceItemRef) =>
+          unlessDamaged(() => sourceItem(peer.partition, peer.item));
         const links: LinkedItem[] = [];
         let unseenBlocker = false;
         for (const link of itemLinks(db, partition, item)) {
-          const peer = sourceItem(link.peer.partition, link.peer.item);
+          const peer = peerOf(link.peer);
           if (
             peer &&
             workRepositoryContains(
@@ -949,9 +1076,9 @@ export function workItemOperations(
             const agentRun =
               attempt === undefined
                 ? undefined
-                : agentRunOf(db, workId, attempt);
+                : unlessDamaged(() => agentRunOf(db, workId, attempt));
             const other = sourceItemOf(id === pullId ? workId : pullId);
-            const peer = other && sourceItem(other.partition, other.item);
+            const peer = other && peerOf(other);
             return peer &&
               workRepositoryContains(
                 repositoryIds,

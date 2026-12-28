@@ -62,7 +62,7 @@ import {
 } from "./startup-log.ts";
 import { reserveListeners } from "./ports.ts";
 import { provisionHub } from "./provision.ts";
-import { connectRecovery } from "./recovery.ts";
+import { UNREADABLE_WORK_EVENT, connectRecovery } from "./recovery.ts";
 import {
   armShutdownDeadline,
   listenerDrainMs,
@@ -935,6 +935,7 @@ export async function run(command: "start" | "provision", args: string[]) {
           attempt: "finite",
           sinceMs: "finite",
         },
+        "hub.work-unreadable": UNREADABLE_WORK_EVENT,
         ...SOURCE_LOG_EVENTS,
         "hub.source-budget-exhausted": {
           source: "identifier",

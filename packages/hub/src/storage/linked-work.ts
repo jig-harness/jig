@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm/sql";
+import { isUnreadableRecord } from "./connection.ts";
 import type { PublicationLinks } from "./publication-links.ts";
 import {
   decodeItem,
@@ -23,6 +24,16 @@ interface PeerRow {
   readonly peer_item: string;
   readonly assertion_source: string;
   readonly source_rev: string;
+}
+
+/** A damaged peer is one that nobody sees. Its own row says so. */
+function readablePeer(row: FacetedRow): SourceItemView | undefined {
+  try {
+    return decodeItem(row);
+  } catch (error) {
+    if (isUnreadableRecord(error)) return undefined;
+    throw error;
+  }
 }
 
 function linksForWork(
@@ -85,8 +96,10 @@ export function* linkedWork(
     yield;
     const ref = { partition: row.partition, item: peer_item };
     const peerKey = key(ref);
-    if (row.p !== null && !peers.has(peerKey))
-      peers.set(peerKey, decodeItem(row));
+    if (row.p !== null && !peers.has(peerKey)) {
+      const peer = readablePeer(row);
+      if (peer) peers.set(peerKey, peer);
+    }
     if (work_id !== null) {
       const edges = asserted.get(work_id) ?? [];
       edges.push({ ...row, item: peer_item });

@@ -17,7 +17,7 @@ const WAIT_FRESH_MS = 120_000;
 type Storage = Pick<
   RecoveredHubStorage,
   | "accountReports"
-  | "workItem"
+  | "listedItem"
   | "pendingOfferHosts"
   | "enrollments"
   | "evaluatedCapacityWaits"
@@ -172,8 +172,13 @@ function workWait(
     unoffered,
     nowMs,
   } = context;
-  const work = storage.workItem(workId, repositoryIds);
-  if (!work?.open || work.controls.length || work.attempt?.terminal === null)
+  const work = storage.listedItem(workId, repositoryIds);
+  if (
+    !work?.open ||
+    work.unreadable ||
+    work.controls.length ||
+    work.attempt?.terminal === null
+  )
     return undefined;
   const offers = storage.pendingOfferHosts(workId, nowMs);
   if (offers.length === 0 && !unoffered.has(workId)) return undefined;

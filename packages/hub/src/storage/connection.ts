@@ -1,3 +1,4 @@
+import { PostgresFailure } from "./postgres/failure.ts";
 import { Database, SQLiteError } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
@@ -177,6 +178,9 @@ export type Queries = Pick<ReturnType<typeof drizzle>, "all" | "run"> & {
    * a reader that is pinned to a position has it. They are stored facts and
    * carry no viewer's rights. */
   readonly pinned?: Map<string, unknown>;
+  /** Go on at the same position after a statement that failed. PostgreSQL
+   * refuses every later one of the transaction until then. */
+  readonly resume?: () => void;
 };
 
 export const changed = { ok: true, changed: true } as const satisfies Decision;
@@ -418,6 +422,30 @@ export function readQuery<T>(read: () => T): T {
   } catch (error) {
     throw storageFailure(error);
   }
+}
+
+/** PostgreSQL's codes for a stored text that is no JSON. */
+const UNPARSED: readonly string[] = ["22P02", "22P05"];
+
+/** Whether a stored record can't be decoded, and the store itself answered. A
+ * full disk, a lost connection, a damaged file or a wrong statement is none. */
+export function isUnreadableRecord(error: unknown): boolean {
+  let current = error;
+  for (let depth = 0; depth < 8 && current instanceof Error; depth++) {
+    // SQLite has the same code, 1, for a mistake in the statement.
+    if (current instanceof SQLiteError)
+      return current.errno === 1 && current.message === "malformed JSON";
+    if (current instanceof PostgresFailure)
+      return UNPARSED.includes(current.code);
+    // Its subclasses are about the whole database.
+    if (current instanceof HubStorageError && current.code !== "storage-error")
+      return (
+        current.code === "invalid-database" &&
+        current.constructor === HubStorageError
+      );
+    current = current.cause;
+  }
+  return false;
 }
 
 function databaseFailure(error: unknown): HubStorageError {
