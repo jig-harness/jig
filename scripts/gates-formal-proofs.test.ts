@@ -215,26 +215,150 @@ const FORMAL_JOB = {
   ],
 };
 
+type ShellState = {
+  quote: "'" | '"' | "$'" | null;
+  continued: boolean;
+  atWordStart: boolean;
+  uncertain: boolean;
+};
+
+const WORD_BREAK = new Set([" ", "\t", ";", "&", "|", "(", ")", "<", ">"]);
+const SIMPLE_DQ_VAR = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}/;
+const SIMPLE_UQ_VAR = /^\$\{[^"'`\\{}]+\}/;
+
+function scanDoubleQuoted(raw: string, i: number, state: ShellState): number {
+  const ch = raw[i];
+  if (ch === "\\") {
+    if (i + 1 === raw.length) state.continued = true;
+    return i + 2;
+  }
+  if (ch === "`" || (ch === "$" && raw[i + 1] === "(")) {
+    state.uncertain = true;
+    return raw.length;
+  }
+  if (ch === "$" && raw[i + 1] === "{") {
+    const simple = SIMPLE_DQ_VAR.exec(raw.slice(i));
+    if (simple) return i + simple[0].length;
+    state.uncertain = true;
+    return raw.length;
+  }
+  if (ch === '"') state.quote = null;
+  return i + 1;
+}
+
+function scanSingleQuoted(raw: string, i: number, state: ShellState): number {
+  const ch = raw[i];
+  if (state.quote === "$'" && ch === "\\") return i + 2;
+  if (ch === "'") state.quote = null;
+  return i + 1;
+}
+
+function scanDollar(raw: string, i: number, state: ShellState): number {
+  const next = raw[i + 1];
+  if (next === "'") {
+    state.quote = "$'";
+    state.atWordStart = false;
+    return i + 2;
+  }
+  if (next === "{") {
+    const simple = SIMPLE_UQ_VAR.exec(raw.slice(i));
+    if (simple) {
+      state.atWordStart = false;
+      return i + simple[0].length;
+    }
+    state.uncertain = true;
+    return raw.length;
+  }
+  if (next === "(" && raw[i + 2] === "(") {
+    state.uncertain = true;
+    return raw.length;
+  }
+  state.atWordStart = false;
+  return i + 1;
+}
+
+function scanUnquoted(raw: string, i: number, state: ShellState): number {
+  const ch = raw[i];
+  if (ch === "#" && state.atWordStart) return raw.length;
+  if (ch === "\\") {
+    if (i + 1 === raw.length) state.continued = true;
+    else state.atWordStart = false;
+    return i + 2;
+  }
+  if (ch === "'" || ch === '"') {
+    state.quote = ch;
+    state.atWordStart = false;
+    return i + 1;
+  }
+  if (ch === "$") return scanDollar(raw, i, state);
+  if (ch === "`" || (ch === "<" && raw[i + 1] === "<" && raw[i + 2] !== "<")) {
+    state.uncertain = true;
+    return raw.length;
+  }
+  state.atWordStart = ch !== undefined && WORD_BREAK.has(ch);
+  return i + 1;
+}
+
+function advanceShellLine(raw: string, state: ShellState): void {
+  if (!state.continued) state.atWordStart = true;
+  state.continued = false;
+  let i = 0;
+  while (i < raw.length && !state.uncertain) {
+    if (state.quote === '"') i = scanDoubleQuoted(raw, i, state);
+    else if (state.quote !== null) i = scanSingleQuoted(raw, i, state);
+    else i = scanUnquoted(raw, i, state);
+  }
+}
+
+/**
+ * Strip only what cannot change how bash runs a script: standalone blank lines,
+ * standalone `#` comment lines, and leading horizontal indentation at top-level
+ * word boundaries. Anything continued across a backslash, inside quotes, or not
+ * simple to decide (such as heredocs, backticks, or complex expansions) stays
+ * as written so the comparison errs toward reporting a difference rather than
+ * hiding one.
+ */
+function readableScript(run: string): string[] {
+  const out: string[] = [];
+  const state: ShellState = {
+    quote: null,
+    continued: false,
+    atWordStart: true,
+    uncertain: false,
+  };
+
+  for (const raw of run.split("\n")) {
+    if (state.uncertain || raw.includes("\r")) {
+      state.uncertain = true;
+      out.push(raw);
+      continue;
+    }
+    const trimmed = raw.replace(/^[ \t]+/, "");
+    if (
+      state.quote === null &&
+      !state.continued &&
+      (trimmed === "" || trimmed.startsWith("#"))
+    ) {
+      state.atWordStart = true;
+      continue;
+    }
+    const trimLeading =
+      state.quote === null && (!state.continued || state.atWordStart);
+    out.push(trimLeading ? trimmed : raw);
+    advanceShellLine(raw, state);
+  }
+
+  return out;
+}
+
 /** A step without what may change on its own: an action's pinned commit, and
-    the comments and indentation of a script. A line after a backslash belongs
-    to the command before it, so it stays, also when it is a comment. */
+    standalone comments and indentation of a script. */
 function readable(step: WorkflowStep) {
   const { uses, run, ...rest } = step;
   return {
     ...rest,
     ...(uses === undefined ? {} : { uses: uses.replace(/@[0-9a-f]{40}$/, "") }),
-    ...(run === undefined
-      ? {}
-      : {
-          run: run
-            .split("\n")
-            .map((line) => line.trimStart())
-            .filter(
-              (line, at, lines) =>
-                lines[at - 1]?.endsWith("\\") ||
-                (line && !line.startsWith("#")),
-            ),
-        }),
+    ...(run === undefined ? {} : { run: readableScript(run) }),
   };
 }
 
@@ -244,6 +368,156 @@ test("the formal proof job splits over one leg per check, and holds each step as
   expect({ ...formal, steps: formal?.steps?.map(readable) }).toEqual(
     FORMAL_JOB,
   );
+});
+
+type ReadableCase = {
+  name: string;
+  left: string;
+  right: string;
+  same: boolean;
+};
+
+// Every case below was checked against bash: `same: true` only when the two
+// scripts behave the same in the shell, and `same: false` whenever a comment,
+// blank line, quote, backslash or heredoc changes execution (or cannot be
+// decided simply).
+const READABLE_CASES: readonly ReadableCase[] = [
+  {
+    name: "a comment alone may differ",
+    left: "# first note\nprintf '[%s]' ok",
+    right: "# second note\nprintf '[%s]' ok",
+    same: true,
+  },
+  {
+    name: "a comment after a continued line differs",
+    left: "printf '[%s]' a \\\n# comment\nb",
+    right: "printf '[%s]' a \\\nb",
+    same: false,
+  },
+  {
+    name: "two comments after a continued line differ from the uncommented command",
+    left: "printf '[%s]' a \\\n# first\n# second\nb",
+    right: "printf '[%s]' a \\\nb",
+    same: false,
+  },
+  {
+    name: "two comments after a continued word where the first ends in a backslash differ",
+    left: "printf '[%s]' a\\\n# first \\\n# second\nb",
+    right: "printf '[%s]' a\\\n# first \\\nb",
+    same: false,
+  },
+  {
+    name: "a backslash at the end of a comment continues nothing",
+    left: "# comment ending in \\\n# second comment\nprintf '[%s]' ok",
+    right: "printf '[%s]' ok",
+    same: true,
+  },
+  {
+    name: "a line ending in two backslashes is not continued",
+    left: "printf '[%s]' \\\\\n# comment\nprintf '[%s]' ok",
+    right: "printf '[%s]' \\\\\nprintf '[%s]' ok",
+    same: true,
+  },
+  {
+    name: "a line ending in three backslashes is continued",
+    left: "printf '[%s]' \\\\\\\n# comment\nprintf '[%s]' ok",
+    right: "printf '[%s]' \\\\\\\nprintf '[%s]' ok",
+    same: false,
+  },
+  {
+    name: "a backslash followed by a space is not continued",
+    left: "printf '[%s]' a \\ \n# comment\nprintf '[%s]' ok",
+    right: "printf '[%s]' a \\ \nprintf '[%s]' ok",
+    same: true,
+  },
+  {
+    name: "a backslash followed by a space differs from a line continuation",
+    left: "printf '[%s]' a \\ \nb",
+    right: "printf '[%s]' a \\\nb",
+    same: false,
+  },
+  {
+    name: "a # inside a word stays significant",
+    left: "printf '[%s]' foo#bar",
+    right: "printf '[%s]' foo",
+    same: false,
+  },
+  {
+    name: "a # inside single-line quoted text stays significant",
+    left: "printf '[%s]' '# not a comment'",
+    right: "printf '[%s]' ''",
+    same: false,
+  },
+  {
+    name: "a # line inside single-quoted text stays significant",
+    left: "printf '[%s]' 'a\n# not a comment\nb'",
+    right: "printf '[%s]' 'a\nb'",
+    same: false,
+  },
+  {
+    name: "a # line inside double-quoted text stays significant",
+    left: "printf '[%s]' \"a\n# not a comment\nb\"",
+    right: "printf '[%s]' \"a\nb\"",
+    same: false,
+  },
+  {
+    name: "a # line inside ANSI-C quoted text after an escaped quote stays significant",
+    left: "printf '[%s]' $'it\\'s\n# not a comment\nend'",
+    right: "printf '[%s]' $'it\\'s\nend'",
+    same: false,
+  },
+  {
+    name: "a # line inside a heredoc stays significant",
+    left: "cat <<'EOF'\na\n# not a comment\nEOF",
+    right: "cat <<'EOF'\na\nEOF",
+    same: false,
+  },
+  {
+    name: "a # line inside nested quotes in a double-quoted command substitution stays significant",
+    left: "printf '[%s]' \"$(printf '%s' \"a\n# not a comment\nb\")\"",
+    right: "printf '[%s]' \"$(printf '%s' \"a\nb\")\"",
+    same: false,
+  },
+  {
+    name: "an empty line after a continued line breaks the continuation",
+    left: "printf '[%s]' a \\\n\nb",
+    right: "printf '[%s]' a \\\nb",
+    same: false,
+  },
+  {
+    name: "a whitespace-only line after a continued line breaks the continuation",
+    left: "printf '[%s]' a \\\n   \nb",
+    right: "printf '[%s]' a \\\nb",
+    same: false,
+  },
+];
+
+for (const { name, left, right, same } of READABLE_CASES) {
+  test(`readable: ${name}`, () => {
+    const a = readable({ run: left });
+    const b = readable({ run: right });
+    if (same) expect(a).toEqual(b);
+    else expect(a).not.toEqual(b);
+  });
+}
+
+test("a comment placed between a backslash-continued line and the next line fails the job comparison", async () => {
+  const formal = (await gatesJobs())["formal-proofs"];
+  const target = "curl -fsSL --proto '=https' --proto-redir '=https' \\\n";
+  let replaced = 0;
+  const mutated = formal?.steps?.map((step) => {
+    if (!step.run?.includes(target)) return step;
+    replaced++;
+    return {
+      ...step,
+      run: step.run.replace(
+        target,
+        `${target}            # comment inserted inside a continued command\n`,
+      ),
+    };
+  });
+  expect(replaced).toBe(1);
+  expect({ ...formal, steps: mutated?.map(readable) }).not.toEqual(FORMAL_JOB);
 });
 
 test("a selected formal proof job must pass, and cannot skip its Lean requirement", async () => {
