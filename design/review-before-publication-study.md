@@ -57,10 +57,10 @@ The review is usually done long before the checks. Starting as soon as it has
 findings would have saved a median of 13 minutes for each of the 31 recent
 pickups that a review sent back, about a tenth of the time they were open.
 
-The cost is a second round when a check fails as well. That happened in at
-least 6 of their 40 repairs. The rule can soften it: start early only while no
-required check has failed, and include any that fails before the host claims
-the round.
+The cost is sometimes a second round. In at least 6 of their 40 repairs a check
+failed as well. The round takes along every check that has failed by the time a
+host claims it. One that fails later needs a round of its own, unless the push
+of the first has replaced the commit by then.
 
 This effect is too small to show in a trial on open time, and the replay gives
 its size. Decide it as an ordinary change, and compare the time from review to
