@@ -40,9 +40,6 @@
   "overrides": {
     "css-select": "^7.0.0",
     "css-what": "^8.1.0",
-    "domutils": "^4.1.0",
-    "parse5": "^8.1.1",
-    "semver": "^7.8.6",
-    "ws": "^8.23.0"
+    "parse5": "^8.1.1"
   }
 }
