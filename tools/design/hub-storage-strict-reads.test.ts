@@ -42,7 +42,10 @@ import {
   keptChangeTimes,
 } from "../../packages/hub/src/storage/source-change.ts";
 import type { SourceItemRef } from "../../packages/hub/src/storage/source-model.ts";
-import { workRecords } from "../../packages/hub/src/storage/work-groups.ts";
+import {
+  readWorkGroups,
+  workRecords,
+} from "../../packages/hub/src/storage/work-groups.ts";
 import { sourceItemOf } from "../../packages/hub/src/storage/work-id.ts";
 import { workItemOperations } from "../../packages/hub/src/storage/work-items.ts";
 import { pickupPositions } from "../../packages/hub/src/storage/work-places.ts";
@@ -275,6 +278,31 @@ const shared: Record<
     (db: Queries) => workRecords(db, NOW, []),
   ],
   pickupPositions: [...queued, (db: Queries) => pickupPositions(db)],
+  "readWorkGroups, who an issue was given to": [
+    (item: string) => [
+      "UPDATE source_item SET family_revision=? WHERE p='tracker:other.test' AND item=?",
+      item,
+    ],
+    '["1001","9"]',
+    (db: Queries) => {
+      // Before a tracker's own user IDs were kept, only the event has one.
+      for (const text of [
+        `INSERT INTO source_item(p,item,source_kind,source_state,repo,issue_key,family_revision,evidence_rev,title,presence,assignee)
+          VALUES ('tracker:other.test','["1001","9"]','issue','open','1001','9','{"assignee":{"revision":1}}',1,'Nine','{}','Ann')`,
+        `INSERT INTO observation(p,source,event_id,revision,binding,observed_ms,coverage,details)
+          VALUES ('tracker:other.test','tracker','trusted:["1001","9"]',1,'["1001","9"]',1,'complete','{"observation":{"assigneeId":"ann"}}')`,
+      ])
+        db.run(`${text} ON CONFLICT DO NOTHING` as never);
+      return completeWorkRead(
+        readWorkGroups(db, rowsOf(db), NOW, scope, scope, {
+          principalId: "viewer",
+          identities: [{ source: "other.test", id: "ann" }] as never,
+          everyone: false,
+          repositoryNames: new Map([[SEEN.repositoryId, SEEN.repoId]]),
+        }),
+      );
+    },
+  ],
   "dashboardUnfinishedWork, an order": [
     ...queued,
     (db: Queries) => dashboardUnfinishedWork(db, scope, NOW),

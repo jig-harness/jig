@@ -539,7 +539,7 @@ export function* readWorkGroups(
         linkedRepositories,
         sql`${issue} AND i.assignee_id IS NULL AND i.assignee IS NOT NULL
         AND o.event_id='trusted:'||i.item
-        AND o.revision=json_extract(i.family_revision,'$.assignee.revision')`,
+        AND o.revision=json_extract(${jsonIn(isForLists(db), sql`i.family_revision`)},'$.assignee.revision')`,
         sql`observation AS o CROSS JOIN source_item AS i
         ON i.p=o.p AND i.item=o.binding AND o.p=${`tracker:${source}`} AND o.source='tracker'
         AND o.event_id LIKE 'trusted:%'
