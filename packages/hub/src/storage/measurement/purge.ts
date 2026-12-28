@@ -15,11 +15,13 @@ import {
 } from "./erased.ts";
 import {
   countedAt,
+  countedOrder,
   countedSql,
   type Evidence,
   readEvidence,
   wrote,
 } from "./model.ts";
+import { recheckOldWork } from "./old-work.ts";
 import { DAY_MS, dayOf } from "./periods.ts";
 import { nextCounted, progressOf, store } from "./publish.ts";
 import { removeCharge, removeFact } from "./retention.ts";
@@ -177,7 +179,7 @@ function removeRows(tx: Queries, purge: Purge, from: Position) {
       AND (${countedSql},o.source,o.event_id,o.revision)>(${atMs},${source},${eventId},${revision})
       AND o.source NOT IN ('tracker','forge') AND NOT (o.source='ci' AND o.binding IN (
         SELECT '["commit","' || head_sha || '"]' FROM source_item WHERE p=${partition} AND head_sha IS NOT NULL))
-      ORDER BY ${countedSql},o.source,o.event_id,o.revision LIMIT ${PAGE}`,
+      ${countedOrder} LIMIT ${PAGE}`,
   );
   const boundaries = boundaryReader(tx);
   const covered = page
@@ -191,6 +193,7 @@ function removeRows(tx: Queries, purge: Purge, from: Position) {
     rememberErasedTrackerEvent(tx, fact);
     removeFact(tx, fact);
   }
+  if (partition === "work" && covered.length > 0) recheckOldWork(tx);
   const last = covered.length === BATCH ? covered.at(-1) : page.at(-1);
   const isDone = covered.length < BATCH && page.length < PAGE;
   savePosition(tx, purge, isDone || !last ? null : positionOf(last));

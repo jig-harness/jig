@@ -198,6 +198,7 @@ test("every PostgreSQL test file under tools/packages runs in exactly one shard"
   expect(discovered.length).toBeGreaterThanOrEqual(13);
   expect(new Set(assigned).size).toBe(assigned.length);
   expect([...assigned].sort((a, b) => a.localeCompare(b))).toEqual(discovered);
+  expect(discovered).not.toContain("tools/packages/two-hosts-fixture.test.ts");
 });
 
 test("discovery catches alternate test extensions, destructuring, namespace imports, local fixtures and syntax errors, while ignoring type-only imports", () => {
@@ -635,6 +636,14 @@ const DYNAMIC_CASE_PATTERNS: ReadonlyArray<[RegExp, string]> = [
     /^recover an approved attempt after SIGKILL /,
     '"recover an approved attempt after SIGKILL %s"',
   ],
+  [
+    /^another Hub that starts during the proof keeps the Hub: (?:database|log) in PostgreSQL$/,
+    "`$" + "{TAKEN}: %s in PostgreSQL`",
+  ],
+  [
+    /^the same with the database in PostgreSQL: /,
+    '"the same with the database in PostgreSQL: %s"',
+  ],
 ];
 
 /** A test file, with the modules beside it that hold its cases. */
@@ -656,9 +665,6 @@ test("checkpoint and retry phases exist explicitly and every required case match
     [
       "tools/packages/recovery-log/postgres-checkpoint.test.ts",
       "tools/packages/recovery-log/hub-start.test.ts",
-    ],
-    [
-      "tools/packages/recovery-log/hub-start-long-log.test.ts",
       "tools/packages/hub-postgres-schema.test.ts",
       "tools/packages/hub-head-changes.test.ts",
     ],

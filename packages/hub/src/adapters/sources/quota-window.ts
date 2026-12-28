@@ -12,11 +12,17 @@ export interface QuotaWindow {
   readonly resetAtMs: () => number | undefined;
   /** The wait after a refusal that names no end. */
   readonly backoffMs: () => number;
-  /** Send unless the quota is known to be spent, and learn from the answer. */
+  /** Send unless the quota is known to be spent, and learn from the answer. A
+   * refusal that names no end holds nothing back when the request is isolated. */
   send<Value>(
     ask: () => Promise<SendResult<Value>>,
+    isolated?: boolean,
   ): Promise<SendResult<Value>>;
 }
+
+/** The end that a refusal names, unless it is over or it names none. */
+const laterEnd = (endsAtMs: number | undefined, nowMs: number) =>
+  endsAtMs !== undefined && endsAtMs > nowMs ? endsAtMs : undefined;
 
 /** `longestMs` is the length of the source's own quota window: an end that is
  * later than that is not believed. */
@@ -31,7 +37,7 @@ export function createQuotaWindow(
   return {
     resetAtMs,
     backoffMs: () => backoffMs,
-    async send(ask) {
+    async send(ask, isolated) {
       const reset = resetAtMs();
       if (reset !== undefined)
         return {
@@ -45,8 +51,9 @@ export function createQuotaWindow(
       if (answer.kind !== "refused" || answer.code !== "quota-wait")
         return answer;
       const now = clock.wallMs();
-      const named = answer.resetAtMs ?? 0;
-      const next = named > now ? named : now + backoffMs;
+      const named = laterEnd(answer.resetAtMs, now);
+      if (isolated && named === undefined) return answer;
+      const next = named ?? now + backoffMs;
       // Readers that were under way together met one refusal, not several.
       if (resetAtMs() === undefined)
         backoffMs = Math.min(backoffMs * 2, MAX_WAIT_MS);

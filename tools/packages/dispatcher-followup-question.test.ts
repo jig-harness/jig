@@ -53,7 +53,7 @@ async function followedUp(more: Pick<Offer, "mayAsk" | "answers">) {
         repository_url: `https://api.github.com/repos/${REPO}`,
         labels: [],
       },
-      "issues/12/comments?per_page=49&page=1": [],
+      "issues/12/comments?per_page=50&page=1": [],
       [`issues?state=all&sort=created&direction=desc&per_page=100&since=${mergedAt}`]:
         [],
     },

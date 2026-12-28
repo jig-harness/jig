@@ -127,7 +127,7 @@ const takenRows = (db: Queries, condition: SQL): readonly TakenRow[] =>
       WHERE h.p>='repo:' AND h.p<'repo;' AND e.p=h.p AND e.family=${FAMILY} AND ${condition}
         AND e.revision=(SELECT MAX(n.revision) FROM event_record AS n
           WHERE n.p=e.p AND n.family=e.family AND n.entity=e.entity)
-      ORDER BY e.p,e.entity`,
+      ORDER BY e.p,CAST(json_extract(e.entity,'$[1]') AS INTEGER),e.entity`,
   );
 
 /** All pull requests that were ever taken over and the work named for them, in
@@ -178,6 +178,13 @@ export const coveringPulls = (db: Queries, issue: string): readonly string[] =>
         AND source_state='closed'`,
     );
   });
+
+/** The merges of listed authors that the Hub follows up for this work. They keep
+ * nothing from starting. */
+export const adoptedMerges = (db: Queries, issue: string): readonly string[] =>
+  takenFor(db, issue)
+    .filter(({ actor }) => actor === CONFIGURED_MERGE_ACTOR)
+    .map(({ pullId }) => pullId);
 
 /** Whether the Hub must not start this work by itself, because such a pull
  * request covers it. */

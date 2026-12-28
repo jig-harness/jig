@@ -82,6 +82,18 @@ export function settledText({ settled, attempt }: WorkItem): string[] {
   ];
 }
 
+/** Why nobody follows up the merge of a listed author yet. */
+export function awaitedIssueText({ followupAwaits }: WorkItem): string[] {
+  if (!followupAwaits) return [];
+  const { key, unsure } = followupAwaits;
+  return [
+    unsure
+      ? `It names ${key}, which Jig has not read. If that is an issue of this repository, its follow-up waits for it.`
+      : `Its follow-up waits for ${key}, which Jig has not read as an issue of this repository.`,
+    "Unless Jig reads it within seven days of the merge, a person follows up.",
+  ];
+}
+
 /** Whether a pull request that ended is the newest thing that happened to this
  * work. A later attempt that ended without one says more. */
 export const isSettled = ({ settled }: WorkItem): boolean =>
@@ -100,9 +112,13 @@ export function restText(work: WorkItem): string[] {
   )
     return [];
   if (settled.granted) return ["Another attempt is available."];
+  if (settled.restWanted)
+    return [
+      "Another attempt is available.",
+      "Choose Dispatch to start it. With the pickup label it starts by itself.",
+    ];
   // A later attempt that its host gave back unspent leaves the rest open too.
-  return (isSettled(work) || (order?.remaining ?? 0) > 0) &&
-    (settled.followup === "done" || settled.followup === "person")
+  return (isSettled(work) || (order?.remaining ?? 0) > 0) && settled.restOpen
     ? ["The rest of the issue is still open."]
     : [];
 }

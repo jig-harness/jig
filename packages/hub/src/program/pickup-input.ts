@@ -62,11 +62,11 @@ export interface Answers {
 export interface PickupCandidate {
   readonly names: IssueNames;
   readonly issue: PickupIssue;
-  /** Set for Linear issues so team-binding status can be checked separately. */
+  /** Set for Linear and Jira issues so team-binding status can be checked separately. */
   readonly teamId?: string;
 }
 
-/** Whether a returned dispatch needs Linear's queue check before pickup. */
+/** Whether a returned dispatch needs the tracker's queue check before pickup. */
 export const isReturnedLinearDispatch = ({
   issue,
   teamId,
@@ -134,7 +134,7 @@ export type IssueNames = Omit<ReturnType<typeof issueNames>, "find"> & {
   ) => GithubRepository | undefined;
 };
 
-/** An issue of the configured Linear teams, by its stored name. */
+/** An issue of the configured Linear teams or Jira projects, by its stored name. */
 export function linearIssueNames(
   forgeId: string,
   {

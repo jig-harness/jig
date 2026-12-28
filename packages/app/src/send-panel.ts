@@ -30,6 +30,8 @@ export interface SendOffer {
   readonly hideWhenBlocked?: boolean;
   /** Whether a browser GitHub token is required before starting (default true). */
   readonly needsToken?: boolean;
+  /** Whether a saved outcome can still be acted on. */
+  readonly recoveryAllowed?: boolean;
 }
 
 /** The option an answer picks, in the words the person chose it by. A restored
@@ -82,6 +84,7 @@ export class SendPanel {
       offer?.subject,
       offer?.key,
       offer?.fault,
+      offer?.recoveryAllowed,
       account?.revision,
       this.#writes.sessionFault(),
     ]);
@@ -130,6 +133,17 @@ export class SendPanel {
     const label =
       attempt.kind === "dispatch" ? attempt.place.pickup?.label : undefined;
     const linear = attempt.kind === "dispatch" && attempt.place.linear;
+    const receipt = [
+      h("p", "good send-step", icon("ready", 17), "Dispatched by Jig"),
+      h(
+        "p",
+        "",
+        label
+          ? `Jig dispatched ${attempt.target}, but ${label} was not added on GitHub. ${reason}`
+          : reason,
+      ),
+    ];
+    if (offer.recoveryAllowed === false) return receipt;
     const access = !linear && offer.repo ? this.#access(offer.repo) : undefined;
     const add =
       !access && label && !labelUncertain
@@ -146,18 +160,7 @@ export class SendPanel {
           ),
         ]
       : [];
-    return [
-      h("p", "good send-step", icon("ready", 17), "Dispatched by Jig"),
-      h(
-        "p",
-        "",
-        label
-          ? `Jig dispatched ${attempt.target}, but ${label} was not added on GitHub. ${reason}`
-          : reason,
-      ),
-      ...(access ? [access] : add),
-      ...check,
-    ];
+    return [...receipt, ...(access ? [access] : add), ...check];
   }
 
   #sentHeadline(
@@ -184,11 +187,15 @@ export class SendPanel {
       return [
         h("h3", "", "Dispatch outcome unknown"),
         h("p", "", outcome.reason),
-        this.#action("Repeat the same dispatch", () =>
-          this.#task.run((signal) =>
-            this.#writes.retryHubDispatch(offer.subject, signal),
-          ),
-        ),
+        ...(offer.recoveryAllowed === false
+          ? []
+          : [
+              this.#action("Repeat the same dispatch", () =>
+                this.#task.run((signal) =>
+                  this.#writes.retryHubDispatch(offer.subject, signal),
+                ),
+              ),
+            ]),
       ];
     if (outcome.state === "unlabelled") return this.#unlabelled(offer, outcome);
     const { sender, target, kind } = outcome.attempt;

@@ -26,6 +26,8 @@ import {
 import {
   type InTurn,
   type IssueSource,
+  isTrackerReadable,
+  isWorkReadable,
   issueWork,
   pickupTerms,
   repoName,
@@ -33,6 +35,7 @@ import {
   teamRoute,
   trackerBindingMatchesRepository,
   trackerIssueWork,
+  trackerOf,
   trackerSubject,
 } from "../program/issue-offers.ts";
 import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
@@ -98,10 +101,10 @@ export function dispatchTarget(
     );
   }
   const [, workspace, teamId, issueId] = workId.split(":");
-  const linear = source.linear;
+  const linear = trackerOf(source, workspace);
   if (
     !linear ||
-    workspace !== linear.organizationId ||
+    !workspace ||
     !teamId ||
     !issueId ||
     !sourceItemOf(workId) ||
@@ -122,7 +125,7 @@ export function dispatchTarget(
       sourceInstanceId: source.forgeId,
       repositoryId: repository.repositoryId,
     }),
-    label: linear.pickupLabel,
+    label: linear.readOnly ? undefined : linear.pickupLabel,
     refusal,
     linear: {
       subject: trackerSubject(workspace, teamId),
@@ -131,6 +134,8 @@ export function dispatchTarget(
       isRouted: team.labelled !== undefined,
       labelIssue: linear.labelIssue,
       startOf: linear.startOf,
+      isReadable: () => isTrackerReadable(linear),
+      readOnly: linear.readOnly,
     },
   };
 }
@@ -224,7 +229,9 @@ export async function requireStartable(
 ) {
   if (!linear) return;
   const start = await linear.startOf?.(linear.teamId, linear.issueId, signal);
-  if (start === undefined) throw new RequestRefusal("dependency-unavailable");
+  // A tracker can answer for one issue and still refuse the Hub's other reads.
+  if (start === undefined || !linear.isReadable())
+    throw new RequestRefusal("dependency-unavailable");
   if (start !== "ready") throw new RequestRefusal(START_REFUSALS[start]);
 }
 
@@ -242,7 +249,7 @@ export async function labelLinear(
   signal: AbortSignal,
 ): Promise<"confirmed" | "unconfirmed" | undefined> {
   const { linear } = target;
-  if (!linear) return undefined;
+  if (!linear || linear.readOnly) return undefined;
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(2_000)]);
   try {
     return (await linear.labelIssue?.(
@@ -513,6 +520,8 @@ export function workDispatchActions(
             base.holdLabels,
             base.holdLabelsObservedAtMs ?? clock.wallMs(),
           );
+        if (!isWorkReadable(source, issue.work.workId))
+          throw new RequestRefusal("dependency-unavailable");
         const offerId = random(16).toString("hex");
         const decision = await hub.dispatchViewerWork(
           {

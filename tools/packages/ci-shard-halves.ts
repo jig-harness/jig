@@ -8,26 +8,30 @@ type PackageHalves = [ShardPhase[], ShardPhase[]];
 
 export function withDiscoveredPackageTests(
   shards: readonly PackageShard[],
-  discovered: readonly string[],
-): readonly PackageShard[] {
-  const declared = new Set(
+  discoveredFiles: readonly string[],
+): PackageShard[] {
+  const explicit = new Set(
     shards.flatMap((shard) => shard.phases.flatMap((phase) => phase.files)),
   );
-  const files = discovered.filter((file) => !declared.has(file));
+  const unnamed = discoveredFiles.filter((file) => !explicit.has(file));
   return shards.map((shard) => {
-    const own = files.filter((file) => shardOfUnnamed(file) === shard.name);
-    return own.length > 0
-      ? {
-          ...shard,
-          phases: [...shard.phases, { kind: "walkthrough", files: own }],
-        }
-      : shard;
+    const added = unnamed.filter((file) => shardOfUnnamed(file) === shard.name);
+    if (added.length === 0) return shard;
+    const [first, ...rest] = shard.phases;
+    return {
+      ...shard,
+      phases: first
+        ? [{ ...first, files: [...first.files, ...added] }, ...rest]
+        : [{ kind: "walkthrough", files: added }],
+    };
   });
 }
 
-/** Seconds of each file on a hosted runner, its own start-up included. A half
- * runs whole files, so a file that nears the time one test file may take is
- * split: its cases move to more files over one shared fixture. */
+/** Seconds of each file on a hosted runner, its own start-up included:
+ * 2026-12-27 `main` medians for unsplit files, post-#5503 medians for the five
+ * storage-test parts, and hosted split medians for the split walkthroughs. A
+ * half runs whole files, so a file that nears the single-file cap is split over
+ * a shared fixture. */
 const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/first-run.test.ts": 62,
   "tools/packages/first-run-kills.test.ts": 51,
@@ -36,7 +40,7 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/first-run-held.test.ts": 45,
   "tools/packages/first-run-recovery.test.ts": 68,
   "tools/packages/first-run-recovery-changes.test.ts": 54,
-  "tools/packages/first-run-owners.test.ts": 24,
+  "tools/packages/first-run-owners.test.ts": 34,
   "tools/packages/repair-rounds.test.ts": 71,
   "tools/packages/repair-rounds-browser.test.ts": 66,
   "tools/packages/repair-rounds-lapse.test.ts": 73,
@@ -56,40 +60,43 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/after-merge-limits.test.ts": 56,
   "tools/packages/host-outage.test.ts": 62,
   "tools/packages/host-outage-kept.test.ts": 71,
-  "tools/packages/hub-program.test.ts": 40,
+  "tools/packages/hub-program.test.ts": 28,
+  "tools/packages/hub-first-start.test.ts": 26,
+  "tools/packages/hub-pause-program.test.ts": 58,
+  "tools/packages/hub-start-wait.test.ts": 81,
   "tools/packages/hub-sources-program.test.ts": 44,
   "tools/packages/hub-sources-burst-program.test.ts": 54,
   "tools/packages/hub-connector-program.test.ts": 28,
-  "tools/packages/hub-dispatch-program.test.ts": 11,
-  "tools/packages/hub-shipped-routes.test.ts": 3,
+  "tools/packages/hub-dispatch-program.test.ts": 7,
+  "tools/packages/hub-shipped-routes.test.ts": 2,
   "tools/packages/hub-restore-bindings.test.ts": 4,
   "tools/packages/hub-takeover-program.test.ts": 41,
   "tools/packages/hub-takeover-rivals-program.test.ts": 38,
-  "tools/packages/hub-merge-readiness.test.ts": 14,
-  "tools/packages/hub-retry.test.ts": 28,
+  "tools/packages/hub-merge-readiness.test.ts": 12,
+  "tools/packages/hub-retry.test.ts": 14,
   "tools/packages/hub-stop-flushes-postgres.test.ts": 29,
-  "tools/packages/hub-viewer-rows.test.ts": 3,
-  "tools/packages/hub-head-changes.test.ts": 3,
-  "tools/packages/hub-postgres-store.test.ts": 30,
-  "tools/packages/hub-postgres-store-breaks.test.ts": 68,
-  "tools/packages/hub-postgres-recovery.test.ts": 28,
-  "tools/packages/hub-postgres-recovery-sessions.test.ts": 36,
-  "tools/packages/hub-postgres-storage-1.test.ts": 75,
-  "tools/packages/hub-postgres-storage-2.test.ts": 49,
-  "tools/packages/hub-postgres-storage-3.test.ts": 62,
-  "tools/packages/hub-postgres-storage-4.test.ts": 61,
-  "tools/packages/hub-postgres-storage-5.test.ts": 36,
+  "tools/packages/hub-viewer-rows.test.ts": 2,
+  "tools/packages/dispatcher-host-refusal.test.ts": 47,
+  "tools/packages/hub-head-changes.test.ts": 2,
+  "tools/packages/hub-postgres-store.test.ts": 32,
+  "tools/packages/hub-postgres-store-breaks.test.ts": 76,
+  "tools/packages/hub-postgres-recovery.test.ts": 54,
+  "tools/packages/hub-postgres-storage-1.test.ts": 96,
+  "tools/packages/hub-postgres-storage-2.test.ts": 102,
+  "tools/packages/hub-postgres-storage-3.test.ts": 90,
+  "tools/packages/hub-postgres-storage-4.test.ts": 69,
+  "tools/packages/hub-postgres-storage-5.test.ts": 52,
   "tools/packages/hub-postgres-storage-parts.test.ts": 1,
-  "tools/packages/hub-postgres-program.test.ts": 26,
-  "tools/packages/hub-postgres-schema.test.ts": 17,
+  "tools/packages/hub-postgres-program.test.ts": 20,
+  "tools/packages/hub-postgres-schema.test.ts": 16,
   "tools/packages/hub-postgres-transfer.test.ts": 13,
-  "tools/packages/hub-postgres-dialect.test.ts": 3,
-  "tools/packages/hub-postgres-redo.test.ts": 6,
+  "tools/packages/hub-postgres-unsigned-reply.test.ts": 9,
+  "tools/packages/hub-postgres-dialect.test.ts": 2,
+  "tools/packages/hub-postgres-redo.test.ts": 4,
   "tools/packages/postgres-own-databases.test.ts": 1,
-  "tools/packages/agent-question.test.ts": 26,
-  "tools/packages/recovery-log/hub-start.test.ts": 9,
-  "tools/packages/recovery-log/hub-start-long-log.test.ts": 54,
-  "tools/packages/recovery-log/postgres-checkpoint.test.ts": 6,
+  "tools/packages/agent-question.test.ts": 22,
+  "tools/packages/recovery-log/hub-start.test.ts": 48,
+  "tools/packages/recovery-log/postgres-checkpoint.test.ts": 5,
 };
 /** What a file counts for that nobody measured. */
 const UNMEASURED_SECONDS = 30;
@@ -158,7 +165,7 @@ export function validatePackageHalves(
     for (const batch of runs) {
       if (!preservesPhase(file, phase, batch))
         problems.push(
-          `${file}: the package half changed its phase or required cases`,
+          `${file}: package half does not preserve phase ${phase.kind} or its required cases`,
         );
     }
   }

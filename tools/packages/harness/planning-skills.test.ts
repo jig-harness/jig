@@ -570,6 +570,13 @@ docs: {root: docs}
         ],
         [["decide", "decision-sheet", "render", "decision.json"]],
       ],
+      CONFIG,
+      // The DOM-based tray changes this fixture's document size by 105 bytes (#311).
+      (text) =>
+        text.replace(
+          '"filename":"ENG-210-decision-sheet.html","contentType":"text/html","size":60241',
+          '"filename":"ENG-210-decision-sheet.html","contentType":"text/html","size":60346',
+        ),
     );
     expect(ran[0]?.stdout).toContain("ADR-0001");
     expect(ran[1]?.stdout).toContain("seamless");

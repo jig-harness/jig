@@ -283,11 +283,27 @@ test.each([
 
 test("a host that stops while its launch waits for a read costs no attempt", async () => {
   await using world = await openClaimWorld();
-  after(world, "claim-assign", async () => {
-    await world.announce();
-    setTimeout(() => world.host.shutdown.abort(), 500);
-  });
+  const { ledger } = world.host.ports;
+  if (!ledger) throw new Error("The host has no ledger");
+  const perform = ledger.perform.bind(ledger);
+  let waited = false;
+  using _launch = spyOn(ledger, "perform").mockImplementation(
+    async (...args) => {
+      const outcome = await perform(...args);
+      if (
+        args[1].effectKind === "launch" &&
+        outcome.state === "not-started" &&
+        outcome.code === "hub-busy"
+      ) {
+        waited = true;
+        setImmediate(() => world.host.shutdown.abort());
+      }
+      return outcome;
+    },
+  );
+  after(world, "claim-assign", () => world.announce());
   await world.host.takeNewest();
+  expect(waited).toBe(true);
   expect(world.host.agentRan()).toBe(false);
   expect(world.issue).toMatchObject({
     state: { name: "Todo" },

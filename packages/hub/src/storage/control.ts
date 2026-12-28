@@ -194,9 +194,17 @@ function readReplay(
   return { payloadDigest: stored.payload_digest, outcome };
 }
 
+/** What a request stands on when it is taken. */
+interface Standing {
+  readonly attempt: number | null;
+  /** The available attempt's predecessor, where a retry grants nothing and only
+   * says that a person wants the rest of the issue. */
+  readonly restAfterAttempt?: number;
+}
+
 function encodeControlBody(
   request: ViewerWorkRecord,
-  attempt: number | null,
+  { attempt, restAfterAttempt }: Standing,
   reasonDigest: string | null,
   nowMs: number,
 ): string {
@@ -219,6 +227,7 @@ function encodeControlBody(
     ...(request.action === "retry" && request.principalKind === "human"
       ? { byPerson: true }
       : {}),
+    ...(restAfterAttempt === undefined ? {} : { restAfterAttempt }),
     reasonDigest,
     recordedAtMs: nowMs,
     repoId: request.repoId,
@@ -242,7 +251,7 @@ function attemptFor(
   request: ViewerWorkRecord,
   moreRound: string | undefined,
   nowMs: number,
-) {
+): Extract<Decision, { ok: false }> | ({ readonly ok: true } & Standing) {
   const { action, workId, attempt } = request;
   if (moreRound !== undefined)
     return admitOneMoreRound(tx, workId, moreRound, nowMs);
@@ -285,17 +294,20 @@ function recordRequest(
   if (kept) return kept;
   const granted = attemptFor(tx, request, moreRound, nowMs);
   if (!granted.ok) return granted;
-  const body = encodeControlBody(request, granted.attempt, reasonDigest, nowMs);
+  const body = encodeControlBody(request, granted, reasonDigest, nowMs);
   tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments,disposition)
     VALUES ('work',${requestId},${workId},${action},${request.principalId},${request.requestRevision},${body},NULL)`);
   if (action === "hold" || action === "stop") endHeldWishes(tx, workId, action);
   if (action === "stop") endStoppedRounds(tx);
-  tx.run(
-    sql`UPDATE offer SET status='invalidated' WHERE p='work' AND status='pending'
-      AND (work_id=${workId} OR json_extract(payload,'$.followup.issue')=${workId})`,
-  );
-  tx.run(sql`UPDATE work_order SET evaluation=evaluation+1,next_due=${nowMs}
-    WHERE p='work' AND work_id=${workId}`);
+  // A wish for the rest changes nothing that is offered or waits to be.
+  if (granted.restAfterAttempt === undefined) {
+    tx.run(
+      sql`UPDATE offer SET status='invalidated' WHERE p='work' AND status='pending'
+        AND (work_id=${workId} OR json_extract(payload,'$.followup.issue')=${workId})`,
+    );
+    tx.run(sql`UPDATE work_order SET evaluation=evaluation+1,next_due=${nowMs}
+      WHERE p='work' AND work_id=${workId}`);
+  }
   saveReplay(
     tx,
     {

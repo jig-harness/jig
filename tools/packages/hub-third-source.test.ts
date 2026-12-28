@@ -198,6 +198,7 @@ test.each([
     const attempts = hostAttempts(
       {
         linear: linear as never,
+        ownIssues: async () => new Set(),
         config: {
           runners: [runner],
           repositories: { [REPO]: process.cwd() },

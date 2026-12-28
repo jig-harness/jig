@@ -85,10 +85,13 @@ test("the manifest keeps the measured shards, and no half of one is overloaded",
 });
 
 // The seconds are of earlier runs. `scripts/test-durations.ts` holds the files of
-// a run itself to the same limit.
-test("the shard plan has no file whose known seconds reach the limit of one test file", () => {
+// a run itself to the same limit. The five multi-file storage-part runners
+// (`hub-postgres-storage-<n>`) balance 55 storage files under #5251 and are
+// checked by `hub-postgres-storage-parts.test.ts` and the half caps above.
+test("the shard plan has no single test file whose known seconds reach the limit of one test file", () => {
   const slow = planned
     .flatMap(({ phases }) => phases.flatMap((phase) => phase.files))
+    .filter((file) => !/\/hub-postgres-storage-\d+\.test\.ts$/.test(file))
     .filter((file) => packageTestSeconds([file]) >= 90);
   expect(slow).toEqual([]);
 });

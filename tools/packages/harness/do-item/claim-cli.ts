@@ -4,6 +4,7 @@
  */
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
+import { requireUnshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { run } from "../../../../plugin/shared/proc.ts";
 import { scriptArgs } from "../skill-script.ts";
 import { TAXONOMY } from "../tracker-answers.ts";
@@ -75,7 +76,7 @@ function gitWithForge(dir: string): string {
     `#!/usr/bin/env bun
 const args = process.argv.slice(2);
 const served = args.includes("fetch") ? ["-c", ${JSON.stringify(`url...insteadOf=${REMOTE}`)}] : [];
-const child = Bun.spawnSync([${JSON.stringify(Bun.which("git"))}, ...served, ...args], {
+const child = Bun.spawnSync([${JSON.stringify(requireUnshimmedGit())}, ...served, ...args], {
   stdin: "inherit",
   stdout: "inherit",
   stderr: "inherit",

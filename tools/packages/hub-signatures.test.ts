@@ -274,6 +274,44 @@ test("the pinned client requires HTTP 200 for a signed success reply", async () 
   });
 });
 
+test("an unsigned refusal is never trusted, and names a pause of the hub", async () => {
+  let code = "recovery-paused";
+  using server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () =>
+      Response.json(
+        {
+          kind: "error",
+          v: 1,
+          id: "reply",
+          payload: { code, reason: "Trust me: \u001b[31m", retryMs: 5 },
+        },
+        { status: 503 },
+      ),
+  });
+  const client = createHubClient(
+    {
+      hubUrl: server.url.origin,
+      instanceId: "hub-test",
+      hubKeyFingerprint: keyFingerprint(wirePublicKey(hub.publicKey)),
+    },
+    { now: () => 100 },
+  );
+  const refusal = () =>
+    client.fetchEpoch().then(
+      () => undefined,
+      (error) => [error.code, error.message, error.retryMs],
+    );
+  const [kind, message, retryMs] = (await refusal()) ?? [];
+  expect([kind, retryMs]).toEqual(["unverified-reply", undefined]);
+  expect(message).toContain("the hub is paused (recovery-paused)");
+  expect(message).not.toMatch(/Trust|another key/);
+  code = "hub-busy";
+  expect((await refusal())?.[1]).toContain("it is not signed");
+  expect((await refusal())?.[1]).not.toContain("paused");
+});
+
 test.each([
   [403, "grant-stale"],
   [409, "stale-revision"],

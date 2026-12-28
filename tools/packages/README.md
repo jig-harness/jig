@@ -322,6 +322,12 @@ JIG_LOG_ROUNDS=60 JIG_LOG_ENTRIES=400000 \
 `hub-log-file-program.test.ts` runs the installed Hub on such a log, with no
 database server: it provisions, decides, is killed, starts again, backs up and
 restores, and meets each refusal that an operator can cause.
+`hub-pause-program.test.ts` fails one write of a decision under the installed
+Hub, as a full disk does, and follows it to the start that settles it. Its cases
+on PostgreSQL need `JIG_HUB_POSTGRES_TEST_URL`.
+`hub-start-wait.test.ts` starts the installed Hub while its PostgreSQL server is
+away or a cut-off session holds the lock on the decisions, also beside a second
+Hub. It needs the same variable.
 
 ## Installed Hub walkthrough on PostgreSQL
 
@@ -366,10 +372,9 @@ JIG_HUB_POSTGRES_TEST_URL=$(tools/packages/start-hub-postgres.sh) &&
 Each walkthrough provisions and drops its own database. Walkthroughs can
 share the disposable PostgreSQL pair.
 
-`recovery-log/hub-start.test.ts` and `recovery-log/hub-start-long-log.test.ts`
-run the Hub's start against the same server, and
-`recovery-log/postgres-checkpoint.test.ts` the log reads beneath it, each in
-databases that it creates and removes. They damage the log below the Hub's
+`recovery-log/hub-start.test.ts` runs the Hub's start against the same server,
+and `recovery-log/postgres-checkpoint.test.ts` the log reads beneath it, each
+in databases that it creates and removes. They damage the log below the Hub's
 checkpoint, trigger each pause and start on a log of 400,000 entries, which
 takes about 30 seconds and a gigabyte of memory. Run them after the
 walkthroughs: all of them at once can use up the server's 100 connections.

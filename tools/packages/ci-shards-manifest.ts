@@ -3,19 +3,19 @@
  *
  * A shard has a PostgreSQL pair of its own and runs its two halves at once,
  * each a list of whole files (`ci-shard-halves.ts`, which also has the seconds
- * of each file). About 450 s of files keep the job of a shard to about five
- * minutes, its setup included. A shard has its name from the walkthroughs that
- * lead it; the others fill it up:
+ * of each file). About 450-520 s of files keep the job of a shard to about
+ * five minutes, its setup included. A shard has its name from the walkthroughs
+ * that lead it; the others fill it up:
  * - `boundary`: package boundary checks with Turborepo cache (no PostgreSQL)
  * - `first-run`: an issue from its offer to one draft, also after a kill
  * - `repair-rounds`: review, checks and conflict rounds, and the store's cases
  * - `repair-base`: repairs whose base changes, and the owners' first run
- * - `after-merge`: what follows a merge
- * - `program`: the Hub's own walkthroughs, retry cases and checkpoint tests,
- *   and every other PostgreSQL test file that no shard names
- * - `hub-postgres`: outages of a host or the Hub, and the Hub's database in
- *   PostgreSQL: its start on a long log, and every `hub-postgres-*` and
- *   `postgres-*` file that no shard names
+ * - `after-merge`: what follows a merge, and the private connector walkthrough
+ * - `program`: the Hub's own walkthroughs and retry cases, and every other
+ *   PostgreSQL test file that no shard names
+ * - `hub-postgres`: outages of a host or the Hub, host refusal, pause
+ *   walkthroughs, the recovery checkpoint tests, and every `hub-postgres-*`
+ *   and `postgres-*` file that no shard names
  *
  * The storage tests' second run (`hub-postgres-storage-<number>`) keeps three
  * cores busy, so no shard has two parts of it.
@@ -110,6 +110,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/repair-rounds-conflicts.test.ts",
           "tools/packages/repair-rounds-base.test.ts",
           "tools/packages/hub-postgres-store.test.ts",
+          "tools/packages/hub-postgres-store-breaks.test.ts",
         ],
         requiredCases: {
           "tools/packages/repair-rounds.test.ts": [
@@ -138,6 +139,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           ],
           "tools/packages/hub-postgres-store.test.ts": [
             "a decision is on the server's disk before the Hub hears of it, whatever the server's default",
+          ],
+          "tools/packages/hub-postgres-store-breaks.test.ts": [
+            "a store that cannot learn what became of a decision decides and reads nothing more",
           ],
         },
       },
@@ -313,11 +317,51 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
         kind: "retry",
         files: ["tools/packages/hub-retry.test.ts"],
       },
+    ],
+  },
+  {
+    name: "hub-postgres",
+    postgres: true,
+    phases: [
+      {
+        kind: "walkthrough",
+        files: [
+          "tools/packages/host-outage.test.ts",
+          "tools/packages/host-outage-kept.test.ts",
+          "tools/packages/hub-postgres-storage-5.test.ts",
+          "tools/packages/dispatcher-host-refusal.test.ts",
+          "tools/packages/hub-pause-program.test.ts",
+        ],
+        requiredCases: {
+          "tools/packages/host-outage.test.ts": [
+            "an issue whose host is away past its lease gets one draft, from the host that took it over",
+          ],
+          "tools/packages/host-outage-kept.test.ts": [
+            "a result that the Hub knows stays with its host while that host is away",
+            "a result that ended while the Hub was killed is published by its own host, also when that one is back last",
+          ],
+          "tools/packages/hub-postgres-storage-5.test.ts": [
+            "every storage test of part 5 passes on PostgreSQL",
+          ],
+          "tools/packages/dispatcher-host-refusal.test.ts": [
+            "of one attempt's evidence does so with the recovery log on PostgreSQL",
+          ],
+          "tools/packages/hub-pause-program.test.ts": [
+            "another Hub that starts during the proof keeps the Hub: database in PostgreSQL",
+            "another Hub that starts during the proof keeps the Hub: log in PostgreSQL",
+            "the same with the database in PostgreSQL: flush recovery-log.sqlite-wal",
+            "the same with the database in PostgreSQL: commit recovery-log.sqlite",
+            "the same with the database in PostgreSQL: a commit whose answer is lost",
+          ],
+        },
+      },
       {
         kind: "checkpoint",
         files: [
           "tools/packages/recovery-log/postgres-checkpoint.test.ts",
           "tools/packages/recovery-log/hub-start.test.ts",
+          "tools/packages/hub-postgres-schema.test.ts",
+          "tools/packages/hub-head-changes.test.ts",
         ],
         requiredCases: {
           "tools/packages/recovery-log/postgres-checkpoint.test.ts": [
@@ -331,51 +375,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "a start refuses retained PostgreSQL payload damage after rehearsal",
             "a start that another start overtakes refuses before it serves",
             "every pause logs its code, partition and entry once, and nothing else",
+            "a start verifies a log of 400,000 entries over a 10 ms round trip",
             "a hole below the checkpoint stops the start before a restore would need it",
             "a Hub that serves decides nothing more once its newest entry or payload is lost or changed",
-          ],
-        },
-      },
-    ],
-  },
-  {
-    name: "hub-postgres",
-    postgres: true,
-    phases: [
-      {
-        kind: "walkthrough",
-        files: [
-          "tools/packages/host-outage.test.ts",
-          "tools/packages/host-outage-kept.test.ts",
-          "tools/packages/hub-postgres-store-breaks.test.ts",
-          "tools/packages/hub-postgres-storage-5.test.ts",
-        ],
-        requiredCases: {
-          "tools/packages/host-outage.test.ts": [
-            "an issue whose host is away past its lease gets one draft, from the host that took it over",
-          ],
-          "tools/packages/host-outage-kept.test.ts": [
-            "a result that the Hub knows stays with its host while that host is away",
-            "a result that ended while the Hub was killed is published by its own host, also when that one is back last",
-          ],
-          "tools/packages/hub-postgres-store-breaks.test.ts": [
-            "a store that cannot learn what became of a decision decides and reads nothing more",
-          ],
-          "tools/packages/hub-postgres-storage-5.test.ts": [
-            "every storage test of part 5 passes on PostgreSQL",
-          ],
-        },
-      },
-      {
-        kind: "checkpoint",
-        files: [
-          "tools/packages/recovery-log/hub-start-long-log.test.ts",
-          "tools/packages/hub-postgres-schema.test.ts",
-          "tools/packages/hub-head-changes.test.ts",
-        ],
-        requiredCases: {
-          "tools/packages/recovery-log/hub-start-long-log.test.ts": [
-            "a start verifies a log of 400,000 entries over a 10 ms round trip",
           ],
           "tools/packages/hub-postgres-schema.test.ts": [
             "every SQLite schema step has a PostgreSQL side",
