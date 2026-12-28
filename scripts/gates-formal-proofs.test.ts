@@ -219,17 +219,61 @@ type ShellState = {
   quote: "'" | '"' | "$'" | null;
   continued: boolean;
   atWordStart: boolean;
+  afterBlank: boolean;
   uncertain: boolean;
 };
 
 const WORD_BREAK = new Set([" ", "\t", ";", "&", "|", "(", ")", "<", ">"]);
+// Characters that can combine with the start of the next line across an
+// escaped newline to form a two-character shell token (`<<`, `((`, `$(`,
+// `${`, `$'`, `<(`, `>(`, `&>`, `&&`, `||`, `;;`, `>>`).
+const SPLITTABLE_PREFIX = new Set(["<", ">", "(", ")", "&", "|", ";", "$"]);
 const SIMPLE_DQ_VAR = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}/;
-const SIMPLE_UQ_VAR = /^\$\{[^"'`\\{}]+\}/;
+const SIMPLE_UQ_VAR = /^\$\{[A-Za-z_][A-Za-z0-9_]*(?:##?[A-Za-z0-9_.*:/-]+)?\}/;
+
+/**
+ * Match a simple single-line `$(...)` containing no nested parens, double
+ * quotes, expansions, backticks, backslashes, heredocs, or `#`. Returns the
+ * index after the closing `)`, or `-1` when outside this simple subset.
+ */
+function matchSimpleCommandSubst(raw: string, start: number): number {
+  let inSingle = false;
+  for (let j = start + 2; j < raw.length; j++) {
+    const c = raw[j];
+    if (inSingle) {
+      if (c === "'") inSingle = false;
+      continue;
+    }
+    if (c === "'") {
+      inSingle = true;
+      continue;
+    }
+    if (c === ")") return j + 1;
+    if (
+      c === "(" ||
+      c === '"' ||
+      c === "`" ||
+      c === "$" ||
+      c === "\\" ||
+      c === "#" ||
+      (c === "<" && raw[j + 1] === "<")
+    ) {
+      return -1;
+    }
+  }
+  return -1;
+}
 
 function scanDoubleQuoted(raw: string, i: number, state: ShellState): number {
   const ch = raw[i];
   if (ch === "\\") {
-    if (i + 1 === raw.length) state.continued = true;
+    if (i + 1 === raw.length) {
+      // A line continuation inside double quotes can split `$(` or `${` across
+      // lines; preserve the remainder verbatim.
+      state.continued = true;
+      state.uncertain = true;
+      return raw.length;
+    }
     return i + 2;
   }
   if (ch === "`" || (ch === "$" && raw[i + 1] === "(")) {
@@ -258,22 +302,31 @@ function scanDollar(raw: string, i: number, state: ShellState): number {
   if (next === "'") {
     state.quote = "$'";
     state.atWordStart = false;
+    state.afterBlank = false;
     return i + 2;
   }
   if (next === "{") {
     const simple = SIMPLE_UQ_VAR.exec(raw.slice(i));
     if (simple) {
       state.atWordStart = false;
+      state.afterBlank = false;
       return i + simple[0].length;
     }
     state.uncertain = true;
     return raw.length;
   }
-  if (next === "(" && raw[i + 2] === "(") {
+  if (next === "(") {
+    const end = raw[i + 2] === "(" ? -1 : matchSimpleCommandSubst(raw, i);
+    if (end !== -1) {
+      state.atWordStart = false;
+      state.afterBlank = false;
+      return end;
+    }
     state.uncertain = true;
     return raw.length;
   }
   state.atWordStart = false;
+  state.afterBlank = false;
   return i + 1;
 }
 
@@ -281,26 +334,53 @@ function scanUnquoted(raw: string, i: number, state: ShellState): number {
   const ch = raw[i];
   if (ch === "#" && state.atWordStart) return raw.length;
   if (ch === "\\") {
-    if (i + 1 === raw.length) state.continued = true;
-    else state.atWordStart = false;
+    if (i + 1 === raw.length) {
+      state.continued = true;
+      const prev = raw[i - 1];
+      if (prev !== undefined && SPLITTABLE_PREFIX.has(prev)) {
+        state.uncertain = true;
+        return raw.length;
+      }
+    } else {
+      state.atWordStart = false;
+      state.afterBlank = false;
+    }
     return i + 2;
   }
   if (ch === "'" || ch === '"') {
     state.quote = ch;
     state.atWordStart = false;
+    state.afterBlank = false;
     return i + 1;
   }
   if (ch === "$") return scanDollar(raw, i, state);
-  if (ch === "`" || (ch === "<" && raw[i + 1] === "<" && raw[i + 2] !== "<")) {
+  if (ch === "<" && raw[i + 1] === "<") {
+    if (raw[i + 2] === "<") {
+      state.atWordStart = true;
+      state.afterBlank = false;
+      return i + 3;
+    }
     state.uncertain = true;
     return raw.length;
   }
+  if (
+    ch === "`" ||
+    (ch === "(" && raw[i + 1] === "(") ||
+    ((ch === "<" || ch === ">") && raw[i + 1] === "(")
+  ) {
+    state.uncertain = true;
+    return raw.length;
+  }
+  state.afterBlank = ch === " " || ch === "\t";
   state.atWordStart = ch !== undefined && WORD_BREAK.has(ch);
   return i + 1;
 }
 
 function advanceShellLine(raw: string, state: ShellState): void {
-  if (!state.continued) state.atWordStart = true;
+  if (!state.continued) {
+    state.atWordStart = true;
+    state.afterBlank = true;
+  }
   state.continued = false;
   let i = 0;
   while (i < raw.length && !state.uncertain) {
@@ -311,12 +391,15 @@ function advanceShellLine(raw: string, state: ShellState): void {
 }
 
 /**
- * Strip only what cannot change how bash runs a script: standalone blank lines,
- * standalone `#` comment lines, and leading horizontal indentation at top-level
- * word boundaries. Anything continued across a backslash, inside quotes, or not
- * simple to decide (such as heredocs, backticks, or complex expansions) stays
- * as written so the comparison errs toward reporting a difference rather than
- * hiding one.
+ * Strip standalone blank lines, standalone `#` comment lines free of GitHub
+ * Actions `${{ ... }}` expressions, and leading horizontal indentation at
+ * top-level blank-separated boundaries. Assumes the compared script does not
+ * inspect source line numbers (`LINENO` / `BASH_LINENO`) as data. Anything
+ * continued across a backslash, inside quotes, bearing an Actions expression,
+ * or outside this simple subset (heredocs, backticks, arithmetic `((...))` /
+ * `$((...))`, process substitutions `<(...)` / `>(...)`, non-trivial `${...}`
+ * or `$(...)`, or operators split across `\<newline>`) stays verbatim so the
+ * comparison errs toward reporting a difference rather than hiding one.
  */
 function readableScript(run: string): string[] {
   const out: string[] = [];
@@ -324,11 +407,12 @@ function readableScript(run: string): string[] {
     quote: null,
     continued: false,
     atWordStart: true,
+    afterBlank: true,
     uncertain: false,
   };
 
   for (const raw of run.split("\n")) {
-    if (state.uncertain || raw.includes("\r")) {
+    if (state.uncertain || raw.includes("\r") || raw.includes("${{")) {
       state.uncertain = true;
       out.push(raw);
       continue;
@@ -340,10 +424,11 @@ function readableScript(run: string): string[] {
       (trimmed === "" || trimmed.startsWith("#"))
     ) {
       state.atWordStart = true;
+      state.afterBlank = true;
       continue;
     }
     const trimLeading =
-      state.quote === null && (!state.continued || state.atWordStart);
+      state.quote === null && (!state.continued || state.afterBlank);
     out.push(trimLeading ? trimmed : raw);
     advanceShellLine(raw, state);
   }
@@ -490,6 +575,54 @@ const READABLE_CASES: readonly ReadableCase[] = [
     right: "printf '[%s]' a \\\nb",
     same: false,
   },
+  {
+    name: "leading whitespace after an operator continuation stays significant",
+    left: "echo err >&2 &\\\n >/dev/null; wait",
+    right: "echo err >&2 &\\\n>/dev/null; wait",
+    same: false,
+  },
+  {
+    name: "a heredoc opener split across a line continuation stays significant",
+    left: "cat <\\\n<EOF\n# data\nEOF",
+    right: "cat <\\\n<EOF\nEOF",
+    same: false,
+  },
+  {
+    name: "a # quote attached to an unquoted command substitution stays significant",
+    left: "printf '[%s]' $(echo x)#'a\n# data\nb'",
+    right: "printf '[%s]' $(echo x)#'a\nb'",
+    same: false,
+  },
+  {
+    name: "a # quote attached to a process substitution stays significant",
+    left: "printf '[%s]' <(echo a)#'x\n# data\ny'",
+    right: "printf '[%s]' <(echo a)#'x\ny'",
+    same: false,
+  },
+  {
+    name: "a complex unquoted parameter expansion with a heredoc stays significant",
+    left: `printf '[%s]' \${v:-$(cat <<EOF # }\n# data\nEOF\n)}`,
+    right: `printf '[%s]' \${v:-$(cat <<EOF # }\nEOF\n)}`,
+    same: false,
+  },
+  {
+    name: "a # line inside bare arithmetic (( ... )) stays significant",
+    left: "(( 1 +\n# comment\n2 ))",
+    right: "(( 1 +\n2 ))",
+    same: false,
+  },
+  {
+    name: "a command substitution split across a backslash inside double quotes stays significant",
+    left: "printf '[%s]' \"$\\\n(printf '%s' \"a\n# data\nb\")\"",
+    right: "printf '[%s]' \"$\\\n(printf '%s' \"a\nb\")\"",
+    same: false,
+  },
+  {
+    name: "a here-string <<< does not hide a standalone comment after it",
+    left: "cat <<< x\n# comment\nprintf '[%s]' ok",
+    right: "cat <<< x\nprintf '[%s]' ok",
+    same: true,
+  },
 ];
 
 for (const { name, left, right, same } of READABLE_CASES) {
@@ -500,6 +633,14 @@ for (const { name, left, right, same } of READABLE_CASES) {
     else expect(a).not.toEqual(b);
   });
 }
+
+test("readable: a # comment carrying a GitHub Actions expression is preserved", () => {
+  // Actions evaluates `${{ ... }}` before bash sees the script, so a comment
+  // line bearing an expression is not inert.
+  expect(
+    readable({ run: `# \${{ github.ref }}\nprintf '[%s]' ok` }),
+  ).not.toEqual(readable({ run: "printf '[%s]' ok" }));
+});
 
 test("a comment placed between a backslash-continued line and the next line fails the job comparison", async () => {
   const formal = (await gatesJobs())["formal-proofs"];
