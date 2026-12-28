@@ -498,7 +498,7 @@ bun --no-env-file --no-install main.js backup hub.json /srv/backups/hub.sqlite
 
 A backup writes at most 100 MiB a second, so that the Hub's own writes on the
 same disk do not wait long behind it. With its checks and the rehearsal, a backup
-of 5.4 GB took about 2.5 minutes in a trial, instead of 1 at full speed. Set
+of 5 GiB took about 2.5 minutes in a trial, instead of 1 at full speed. Set
 another whole number, from 1 to 10,000, in the Hub's configuration:
 
 ```json
@@ -520,11 +520,17 @@ Its folder, whose name begins with `hub-backup-unfinished-`, stays until the nex
 backup to the same place removes it. One killed in its first or last moments can
 leave such a folder without a copy in it; delete that yourself.
 
-The copy is made page by page, so it is as large as the database file. Like that
-file, it can still hold the bytes of rows that were deleted, also by a
-[purge](#reading-measurements) or at the end of their retention, until the Hub
-uses their place again. No Hub shows them, but a program that reads the file can
-find them. For a small copy without them, let SQLite write one from the finished
+The copy is made page by page, so it is as large as the database file, and it
+holds what stands in the unused parts of that file. The Hub overwrites each row
+that it deletes, also after a [purge](#reading-measurements) or at the end of its
+retention. Three things can stay readable in the file and in its backups, for a
+program that looks for them, until the Hub uses their place again:
+
+- rows that a release from before this rule deleted;
+- old copies of rows that an upgrade of the database moved to a new table;
+- in rare cases a single index entry, such as the identifier of an event.
+
+For a small copy without any of them, let SQLite write one from the finished
 backup:
 
 ```sh
@@ -534,8 +540,8 @@ sqlite3 -readonly /srv/backups/hub.sqlite \
 ```
 
 `restore` takes the small file like the first one. Write it to another disk than
-the Hub's, because this command keeps to no rate. Then delete the first file: it
-still holds those bytes, and so does the Hub's own database.
+the Hub's, because this command keeps to no rate. Then delete the first file.
+The Hub's own database stays as it is.
 
 To restore it:
 
@@ -5174,8 +5180,7 @@ A fact goes only after the totals of its day are stored. Some stay longer,
 because they are still needed: the current report of an item, the checks on the
 current head of a pull request, the history of an open item, the newest scope of
 an issue, the charges of work that has not merged, and a run or claim that a
-younger one is counted in. As after a purge, the bytes of a row that went can stay
-in the database file and its [backups](#back-up-and-restore) for a while.
+younger one is counted in.
 
 `startMeasurementUpkeep` does this in the started Hub, a minute after the start
 and then every ten minutes. It skips a pass while the clock of the machine
@@ -5247,9 +5252,9 @@ the host.
 
 `purgeMeasurements` ends every measurement of one repository up to now. The
 purge stands in the recovery log, so a backup from before it denies the same
-facts once it is restored. The bytes of the removed rows can stay in the database
-file, and in [backups](#back-up-and-restore) made after the purge, until the Hub
-uses their place again.
+facts once it is restored. The removed rows are overwritten in the database file,
+with [few exceptions](#back-up-and-restore). A backup from before the purge still
+holds them, so delete it when they must be gone.
 
 ### Limits of the measurements
 
@@ -5281,8 +5286,9 @@ uses their place again.
 - Recording a fact that a purge covers changes nothing, as a repeated one does.
 - A proposal and a terminal report count as one run only if both name the same
   run or neither names one.
-- A purge withdraws the whole day it falls in. The recovery log keeps the
-  images of the removed rows until its own retention ends.
+- A purge withdraws the whole day it falls in. The recovery log and its
+  copy keep the images of the removed rows. Nothing removes those from the log
+  yet.
 
 The [matrix suite](../../tools/design/hub-storage-measurement.test.ts) records
 and reads back every stored fact. The

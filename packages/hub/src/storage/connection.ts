@@ -586,8 +586,10 @@ export function connect(config: ListenerStorageConfig) {
   endStatements(sqlite);
   try {
     settleLog(sqlite, path, openWaitMs);
+    // Overwrite what is deleted: a purged row would otherwise stay readable in
+    // the file, and in every backup of it, until its place is used again.
     sqlite.exec(
-      `PRAGMA busy_timeout=${openWaitMs}; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL`,
+      `PRAGMA busy_timeout=${openWaitMs}; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON`,
     );
     sqlite
       .transaction(() => {
@@ -605,7 +607,8 @@ export function connect(config: ListenerStorageConfig) {
       );
     if (
       sqlite.query("PRAGMA foreign_keys").values()[0]?.[0] !== 1n ||
-      sqlite.query("PRAGMA main.synchronous").values()[0]?.[0] !== 2n
+      sqlite.query("PRAGMA main.synchronous").values()[0]?.[0] !== 2n ||
+      sqlite.query("PRAGMA main.secure_delete").values()[0]?.[0] !== 1n
     )
       throw new HubStorageError(
         "invalid-database",
