@@ -286,9 +286,9 @@ comes with it.
 | --- | --- | --- |
 | Calls | `jig hub` calls the `feed` listener with a bearer token: work, one work item, receipts, threads, hosts, health, the live changes, and hold, stop, release and retry ([harness README](../packages/harness/README.md)) | Reading settings and teams; writing teams |
 | Token | Made by a signed-in person for themselves, or by the administrator on the server. It holds repositories and capabilities, lasts at most 24 hours, can be revoked, and does only what the person's grant allows at that moment ([`tokens.ts`](../packages/hub/src/core/viewer/tokens.ts)) | A scope for export and one for teams |
-| Usage and health | Totals, deliveries, use of accounts and review rounds have a call each | Commands for these calls. Attempts and results in bulk |
+| Usage and health | Totals, deliveries, use of accounts and review rounds have a call each, which `jig hub call` makes | Attempts and results in bulk |
 | Limits | 240 requests a minute and 24 at a time for one viewer, 128 at a time for all ([Private viewer ingress](../packages/hub/README.md#private-viewer-ingress)) | A smaller share for exports |
-| Schema | The [contract](hub-protocol/README.md) generates the client of `jig hub` and the tools for the Model Context Protocol (MCP) | A description that another program can read |
+| Schema | The [contract](hub-protocol/README.md) generates the client of `jig hub`, the tools for the Model Context Protocol (MCP) and the description that another program reads with `api.describe` | — |
 | Teams | `team` on the server lists, sets and removes them | [Setting up teams](#setting-up-teams) |
 
 Two neighbours stay apart. [#3588](https://github.com/jig-harness/jig/issues/3588) lets the Hub tell an outside
@@ -401,8 +401,8 @@ adds a person by name.
 | # | Scenario | Expected | State | Built by |
 | --- | --- | --- | --- | --- |
 | E1 | Bob's agent lists and shows work with a token of his. | It gets what Bob gets, and nothing of `acme/site`. | Holds (`hub-viewer-disclosure.test.ts`). | — |
-| E2 | Bob makes a token for an agent and does not say that it may export. Bob himself may. | The agent's export is refused. | Open. | [#5123](https://github.com/jig-harness/jig/issues/5123) |
-| E3 | Another program reads the Hub's description of its calls. | Every call a token can make is in it, and no other. | Open. | [#5123](https://github.com/jig-harness/jig/issues/5123) |
+| E2 | Bob makes a token for an agent and does not say that it may export. Bob himself may. | The agent's export is refused. | Open. | [#5124](https://github.com/jig-harness/jig/issues/5124) |
+| E3 | Another program reads the Hub's description of its calls. | Every call a token can make is in it, and no other. | Holds (`hub-agent-token.test.ts`). | — |
 | E4 | Bob's agent exports everything. | Rows of `acme/app` only. No total or refusal tells of `acme/site`. The header names what is left out. | Open. | [#5124](https://github.com/jig-harness/jig/issues/5124) |
 | E5 | Carol exports the settings. | The client secret's setting is named, without its value. | Open. | [#5124](https://github.com/jig-harness/jig/issues/5124) |
 | E6 | Carol takes `acme/app` from Bob between two pages. | The next page is refused. The copy has no closing line. | Open. | [#5124](https://github.com/jig-harness/jig/issues/5124) |
@@ -560,7 +560,7 @@ addition to choice 7.
 | The Hub signs people in through the provider, but the front passes neither the sign-in nor its session on | People come in as the private network names them | [#5037](https://github.com/jig-harness/jig/issues/5037) |
 | Tracker and GitHub accounts are typed by the administrator, without proof, and two people may be given the same one | My work can be wrong, and a merge can be asked for under a login that is not the person's. Reading and dispatch cannot widen | [#3585](https://github.com/jig-harness/jig/issues/3585) |
 | The sources state who a pull request is assigned to, but no route runs work for its assignee | All work runs on shared accounts | [#3811](https://github.com/jig-harness/jig/issues/3811) for the first seat, [#5105](https://github.com/jig-harness/jig/issues/5105) for several people |
-| No export, no team writes, and no token scope for either | An agent reads one call at a time, and an administrator sets teams on the server | [#5123](https://github.com/jig-harness/jig/issues/5123), [#5124](https://github.com/jig-harness/jig/issues/5124), [#5125](https://github.com/jig-harness/jig/issues/5125) |
+| No export, no team writes, and no token scope for either | An agent reads one call at a time, and an administrator sets teams on the server | [#5124](https://github.com/jig-harness/jig/issues/5124), [#5125](https://github.com/jig-harness/jig/issues/5125) |
 | No kept working set, and one neutral mark for all repositories without an icon | The person filters each page again | [#3849](https://github.com/jig-harness/jig/issues/3849) |
 | The payer is not recorded apart from the account, and the host goes on to the next eligible runner, by weight or in list order | The operator must list only runners whose bills may stand in for each other | [#3849](https://github.com/jig-harness/jig/issues/3849) |
 | No consent of a person, no end of it and no withdrawal | No personal account may be used | [#5105](https://github.com/jig-harness/jig/issues/5105) |

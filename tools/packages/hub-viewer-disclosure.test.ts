@@ -80,6 +80,7 @@ const UNSERVED = "404 not-found";
  * it does not serve them, or has nothing of the kind to show. */
 const TOLD: Readonly<Record<string, string>> = {
   "viewer.hello 0": "200",
+  "api.describe 0": "200",
   "health.use 0": "200",
   "health.stall 0": UNSERVED,
   "health.totals 0": "200 repository",

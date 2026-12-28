@@ -13,6 +13,7 @@ import {
   type ViewerTokenRecord,
 } from "./ports.ts";
 import { uniqueSorted } from "./sorted.ts";
+import { serviceMayHold, tokenMayHold } from "./token-rights.ts";
 
 const TOKEN = /^[A-Za-z0-9_-]{1,4096}$/;
 const encoder = new TextEncoder();
@@ -79,12 +80,6 @@ export function tokenProblem(
   return undefined;
 }
 
-/** Service viewer credentials have only read capabilities. */
-const serviceCapability = (capability: ViewerCapability): boolean =>
-  capability === "work.read" ||
-  capability === "health.read" ||
-  capability === "fleet.read";
-
 const readsHosts = (capabilities: readonly ViewerCapability[]) =>
   capabilities.includes("health.read") || capabilities.includes("fleet.read");
 
@@ -150,7 +145,7 @@ export async function effectiveScope(
   const repositories = intersect(asked.repositories, grant.repositories);
   const held = intersect(asked.capabilities, grant.capabilities);
   const capabilities =
-    grant.principalKind === "service" ? held.filter(serviceCapability) : held;
+    grant.principalKind === "service" ? held.filter(serviceMayHold) : held;
   const fleetScope = readsHosts(capabilities) ? grant.fleetScope : "none";
   // Only a provider's group puts anybody in a team.
   const teamIds: string[] = [];
@@ -238,7 +233,14 @@ export function createViewerAuthority(
         "outside-scope",
         "The viewer token is scoped to a different audience.",
       );
-    const scope = await effectiveScope(grant, token, found.value);
+    // Again at each use, for a token that was made before this was decided.
+    const asked = {
+      repositories: token.repositories,
+      capabilities: token.capabilities.filter((one) =>
+        tokenMayHold(grant.principalKind, one),
+      ),
+    };
+    const scope = await effectiveScope(grant, asked, found.value);
     return succeed({
       instanceId,
       audience,

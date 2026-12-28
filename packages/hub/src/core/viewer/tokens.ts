@@ -22,6 +22,7 @@ import {
   type ViewerTokenRecord,
   type ViewerTokenTransaction,
 } from "./ports.ts";
+import { tokenMayHold } from "./token-rights.ts";
 import { makeTokenPageCursor, readTokenPageCursor } from "./token-page.ts";
 
 const DAY = 86_400_000;
@@ -225,7 +226,9 @@ export function createViewerTokens(
             (payload.tokenClass === "service-read") !==
               (grant.principalKind === "service") ||
             capabilities.length === 0 ||
-            capabilities.includes("work.merge") ||
+            !capabilities.every((one) =>
+              tokenMayHold(grant.principalKind, one),
+            ) ||
             repos === undefined
           )
             return refuse(

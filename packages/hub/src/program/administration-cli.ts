@@ -13,6 +13,7 @@ import { type readAdministration, readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { printable } from "./finding.ts";
 import { type GiveBack, waitingLine } from "./give-back.ts";
+import { askForToken } from "./narrow-token.ts";
 import type { CarryOver } from "./registry-moves.ts";
 import { ROLLOUT_OPTIONS, rolloutMessage } from "./rollout-cli.ts";
 
@@ -70,6 +71,8 @@ function readArguments(args: string[]) {
       remove: { type: "boolean" },
       label: { type: "string", default: "administrator" },
       hours: { type: "string", default: "24" },
+      capability: { type: "string", multiple: true },
+      repository: { type: "string", multiple: true },
       applied: { type: "string" },
       "not-applied": { type: "boolean" },
       "merge-contradiction": { type: "boolean" },
@@ -169,6 +172,8 @@ const messages: Record<
       tokenClass: values.class,
       label: values.label,
       hours: Number(values.hours),
+      capabilities: values.capability,
+      repositories: values.repository,
     }),
   },
   team: {
@@ -347,6 +352,8 @@ async function answerTo(command: Command, args: string[]): Promise<Answer> {
   const { message, tokenFile } = checked("invalid-configuration", () =>
     commandMessage(command, rest),
   );
+  if (command === "token")
+    return await askForToken((asked) => askHub({ storage }, asked), message);
   const send = () => askHub({ storage }, message);
   if (command === "give-back")
     return await untilGivenBack((watched) =>

@@ -50,6 +50,8 @@ const BESIDE = new Map<string, string>([
   ["auth POST /auth/logout-all", "auth.session.manage"],
   // The registry gives this one to the feed listener alone.
   ["auth POST /feed/inbox", "inbox.post"],
+  // Only a token asks for it.
+  ["feed POST /feed/api", "api.describe"],
   ["host POST /v1/rollout/switch", "rollout.switch"],
   // The front brings the browser here after a consent at Atlassian.
   ["feed GET /sources/jira/callback", "jira.consent.callback"],

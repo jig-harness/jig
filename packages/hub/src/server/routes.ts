@@ -1,3 +1,4 @@
+import { API_DESCRIBE_PATH } from "@jig/protocol/api-describe";
 import { browser } from "@jig/protocol/bindings/browser";
 import { cli } from "@jig/protocol/bindings/cli";
 import { host } from "@jig/protocol/bindings/host";
@@ -20,23 +21,22 @@ import {
   isSentTextRequest,
   SENT_TEXT_PATH,
 } from "@jig/protocol/sent-text";
-import { HEALTH_DELIVERIES_ROUTE } from "@jig/protocol/delivered-usage";
 import {
   HEALTH_STALL_PATH,
   HEALTH_STALL_ROUTE,
 } from "@jig/protocol/health-stall";
-import { HEALTH_TOTALS_ROUTE } from "@jig/protocol/health-totals";
-import { HEALTH_USE_ROUTE } from "@jig/protocol/health-use";
 import {
   INBOX_POST_PATH,
-  INBOX_ROUTES,
   MAX_INBOX_POST_BYTES,
 } from "@jig/protocol/inbox-post";
-import { PRIORITIES_STATUS_ROUTE } from "@jig/protocol/priorities-status";
 import { WORK_DIFF_ROUTE } from "@jig/protocol/work-diff";
 import { WRITE_ROUTES } from "@jig/protocol/write-check";
-import { WORK_ROUNDS_ROUTE } from "@jig/protocol/work-rounds";
 import { ROLLOUT_STATUS_ROUTE } from "@jig/protocol/rolling-upgrade-viewer";
+import {
+  BESIDE_ROUTES,
+  TOKEN_ONLY_ROUTES,
+  tokenMay,
+} from "@jig/protocol/token-calls";
 import { PUSH_ROUTES } from "@jig/protocol/web-push";
 import { RequestRefusal } from "./refusal.ts";
 import { digestHex, isNonNegativeInteger } from "./startup.ts";
@@ -211,28 +211,9 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
     routes: { [HEALTH_STALL_ROUTE.name]: HEALTH_STALL_ROUTE },
   });
   for (const audience of ["browser", "cli"] as const) {
-    mountBinding(tables, audience, {
-      name: "health-totals",
-      routes: { [HEALTH_TOTALS_ROUTE.name]: HEALTH_TOTALS_ROUTE },
-    });
-    mountBinding(tables, audience, {
-      name: "health-deliveries",
-      routes: { [HEALTH_DELIVERIES_ROUTE.name]: HEALTH_DELIVERIES_ROUTE },
-    });
-    mountBinding(tables, audience, {
-      name: "health-use",
-      routes: { [HEALTH_USE_ROUTE.name]: HEALTH_USE_ROUTE },
-    });
-    mountBinding(tables, audience, {
-      name: "work-rounds",
-      routes: { [WORK_ROUNDS_ROUTE.name]: WORK_ROUNDS_ROUTE },
-    });
-    mountBinding(tables, audience, {
-      name: "priorities-status",
-      routes: { [PRIORITIES_STATUS_ROUTE.name]: PRIORITIES_STATUS_ROUTE },
-    });
-    mountBinding(tables, audience, { name: "inbox", routes: INBOX_ROUTES });
+    mountBinding(tables, audience, { name: "beside", routes: BESIDE_ROUTES });
   }
+  mountBinding(tables, "cli", { name: "token", routes: TOKEN_ONLY_ROUTES });
   mountBinding(tables, "browser", {
     name: "push",
     routes: PUSH_ROUTES,
@@ -343,6 +324,7 @@ export function bodyLimit(listener: HubListener, path: string): number {
     case "/feed/push/subscribe":
     case "/feed/push/unsubscribe":
       return 8 * 1024;
+    case API_DESCRIBE_PATH:
     case HEALTH_STALL_PATH:
     case "/feed/merge/withdraw":
     case "/feed/work/dispatch":
@@ -449,6 +431,11 @@ export function selectRoute(
   if (!route) throw new RequestRefusal("invalid-request");
   if (route.audience === "native") return route;
   checkContractRequest(route, message, compatibleDigests);
+  if (
+    principal.kind === "bearer" &&
+    !tokenMay(route.contract, principal.capabilities)
+  )
+    throw new RequestRefusal("outside-scope");
   const { capabilities } = route.contract;
   if (
     capabilities &&
