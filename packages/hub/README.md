@@ -1111,7 +1111,7 @@ twice.
 
 Git does not always say that a disk is full. So when a git command fails on the
 publisher's own copy of a repository, the dispatcher asks the disk itself: less
-than 64 MB of free space (more for a large repository), fewer than 1,000 free
+than 64 megabytes of free space (more for a large repository), fewer than 1,000 free
 file entries or a refused trial write count as a disk that refuses writes, and
 the result waits. When the disk is well, the dispatcher logs
 `repairing-repository-copy`, repairs the copy and prepares the result again, at
