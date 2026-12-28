@@ -8,7 +8,33 @@ const comment = (body: string) => ({
   user: { login: "reviewer[bot]" },
 });
 
+const LIVE_DECLARATION =
+  "_2 finding(s) without a diff-anchorable line are in the summary above only._";
+
 describe("sticky structure", () => {
+  it("reads the declared count as Jig's reviewer writes it", () => {
+    expect(parseDeclaredUnanchored(LIVE_DECLARATION)).toBe(2);
+    expect(
+      parseDeclaredUnanchored(
+        `> 2 findings without a diff-anchorable line\n\n${LIVE_DECLARATION}\n`,
+      ),
+    ).toBe(2);
+    expect(() =>
+      parseDeclaredUnanchored(
+        `> 1 finding without a diff-anchorable line\n\n${LIVE_DECLARATION}\n`,
+      ),
+    ).toThrow("conflict");
+  });
+
+  it.each([
+    ["in a sentence", `The reviewer writes ${LIVE_DECLARATION}`],
+    ["in a code span", `\`${LIVE_DECLARATION}\``],
+    ["in a fence", `\`\`\`md\n${LIVE_DECLARATION}\n\`\`\``],
+    ["in emphasized prose", "_Some findings without a diff-anchorable line_"],
+  ])("does not read the reviewer's words %s as a count", (_, body) => {
+    expect(parseDeclaredUnanchored(body)).toBe(0);
+  });
+
   it("masks a code span block split by a whitespace-only line", () => {
     const body =
       "`open\n \t\n> 2 findings without a diff-anchorable line\n \t\nclose`\n";

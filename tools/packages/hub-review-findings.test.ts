@@ -319,6 +319,14 @@ test.each([
     "more findings than it lists",
     ["> 2 finding(s) without a diff-anchorable line"],
   ],
+  [
+    "more findings than it lists, counted in Jig's reviewer's own words",
+    [
+      bullet({ ...HIGH, severity: "low" }),
+      "",
+      "_2 finding(s) without a diff-anchorable line are in the summary above only._",
+    ],
+  ],
   ["a severe finding in prose", ["**High**: the lock in src/a.ts stays."]],
   [
     "a severe finding in a table",
@@ -352,6 +360,17 @@ test.each([
     reasons: ["evidence"],
     unread: ["findings"],
   });
+});
+
+test("a counted finding that the summary lists breaks nothing", async () => {
+  await using on = await pullOnHub();
+  const lines = [
+    bullet({ ...HIGH, severity: "low" }),
+    "",
+    "_1 finding(s) without a diff-anchorable line are in the summary above only._",
+  ];
+  await on.read({}, reviewed([summary({ lines })]));
+  expect(judged(on)).toMatchObject(READY);
 });
 
 test("an example in a code block is no finding and breaks nothing", async () => {
