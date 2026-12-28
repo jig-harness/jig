@@ -1,17 +1,20 @@
-// The recorded time of each test file, by which CI's sharded test legs on
-// Linux are cut (.github/workflows/gates.yml).
+// The recorded time of each test file, by which a sharded run can be cut.
 //
-// `bun test --shard=k/n --timings=<map>` sorts the test files by path and cuts
-// the list into n runs of about equal recorded time, so which files a shard
-// takes depends on the map. Two shards of one run that read different maps, or
-// one that reads none, leave a file that no shard runs. Bun reads a missing
-// map as no map, without a word, so `scripts/test.ts` refuses a sharded run
-// whose map it cannot read (`readTimings`).
+// CI records the times and splits its legs by file count
+// (.github/workflows/gates.yml). `bun test --shard=k/n --timings=<map>` sorts
+// the test files by path and cuts the list into n runs of about equal recorded
+// time, so neighbouring files share a shard, and those that start many
+// processes slow each other past their time limits: the recorded time does not
+// say how many processors a file needs.
+//
+// Which files a shard takes depends on the map. Two shards of one run that read
+// different maps, or one that reads none, leave a file that no shard runs. Bun
+// reads a missing map as no map, without a word, so `scripts/test.ts` refuses a
+// sharded run whose map it cannot read (`readTimings`).
 //
 //   check <map>
-//     Before a run's legs start, one job restores the newest map and asks this
-//     whether it can be used. The job then hands it to every leg as one
-//     artifact, or to none.
+//     Whether a run can be cut by the map: asked once, before any shard
+//     starts, so that every shard reads that map or none does.
 //   refresh <map> <folder>
 //     After a full run on main, blend the times its legs wrote to `folder`
 //     (`JIG_TEST_MEASURED_TIMINGS`) into the map, and drop files that are gone.
