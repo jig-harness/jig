@@ -49,6 +49,7 @@ async function openListing(...issues: readonly Fields[]) {
   const { github } = withoutRegistry(f.dir);
   const config = readSources({ github, jira: jiraConfig(tokenFile) });
   const { hub } = stack.use(await startOutbound(f, clock));
+  let answering = 0;
   await hub.addPartition(JIRA_PARTITION);
   const intake = connectSources({
     config,
@@ -58,9 +59,15 @@ async function openListing(...issues: readonly Fields[]) {
     clock,
     async fetch(url, init) {
       const { hostname, pathname, search } = new URL(url);
-      return hostname === "api.atlassian.com"
-        ? await fetch(new URL(pathname + search, jira.url), init)
-        : new Response("{}", { status: 404 });
+      if (hostname !== "api.atlassian.com")
+        return new Response("{}", { status: 404 });
+      answering += 1;
+      try {
+        const answer = await fetch(new URL(pathname + search, jira.url), init);
+        return new Response(await answer.arrayBuffer(), answer);
+      } finally {
+        answering -= 1;
+      }
     },
     onDefect: () => undefined,
   });
@@ -79,22 +86,30 @@ async function openListing(...issues: readonly Fields[]) {
     hub.linearListingProgress(JIRA_PARTITION, PROJECT_ID).changes?.throughMs ??
     0;
   async function until(what: string, check: () => boolean) {
-    for (let second = 0; !check(); second += 1) {
-      if (second > 12 * 60) throw new Error(`no ${what} in twelve minutes`);
+    // The stand-in and the store answer in real time, so that is what ends the
+    // wait: a count of the clock's steps would run out on a slow disk.
+    const deadline = performance.now() + 30_000;
+    while (!check()) {
+      if (performance.now() > deadline)
+        throw new Error(`no ${what} in half a minute`);
       await clock.advance(1_000);
-      // The stand-in answers over the loopback, in real time.
-      await Bun.sleep(1);
+      do await Bun.sleep(1);
+      while (answering > 0);
     }
   }
   /** Two whole listings: the second begins after the first one ended. Answers
-   * with the issues that were read by themselves. */
-  async function listings(): Promise<readonly string[]> {
+   * with the issues that were read by themselves, once there are as many as
+   * `due`: a slow store may get to them after the listing. */
+  async function listings(due = 0): Promise<readonly string[]> {
     const from = jira.requests.length;
+    const read = () =>
+      jira.requests.slice(from).flatMap(({ item }) => item || []);
     for (let round = 0; round < 2; round += 1) {
       const before = checkedAt();
       await until("listing", () => checkedAt() > before);
     }
-    return jira.requests.slice(from).flatMap(({ item }) => item || []);
+    await until("read of an issue", () => read().length >= due);
+    return read();
   }
   await until("first read", () =>
     issues.every((_, index) => itemOf(index + 1) !== undefined),
@@ -123,13 +138,13 @@ test("an issue whose blocker closes in a project that the Hub does not serve is 
   expect(world.blockers()).toEqual([issueTarget("OUT", "30001")]);
 
   world.change(1, { issuelinks: [blockedBy("30001", "OUT-1", "done")] });
-  expect(await world.listings()).toEqual(["20001"]);
+  expect(await world.listings(1)).toEqual(["20001"]);
   expect(world.blockers()).toEqual([]);
   expect(await world.listings()).toEqual([]);
 
   // Opened again, it blocks again.
   world.change(1, { issuelinks: [OUTSIDE] });
-  expect(await world.listings()).toEqual(["20001"]);
+  expect(await world.listings(1)).toEqual(["20001"]);
   expect(world.blockers()).toEqual([issueTarget("OUT", "30001")]);
   expect(world.faults).toEqual([]);
 });
@@ -138,7 +153,7 @@ test("an issue gets the new key of its project though its time stays", async () 
   await using world = await openListing({});
   expect(world.itemOf(1)?.issueKey).toBe("PROJ-1");
   world.change(1, {}, { key: "NEW-1" });
-  expect(await world.listings()).toEqual(["20001"]);
+  expect(await world.listings(1)).toEqual(["20001"]);
   expect(world.itemOf(1)?.issueKey).toBe("NEW-1");
   expect(await world.listings()).toEqual([]);
   expect(world.faults).toEqual([]);
@@ -174,7 +189,7 @@ for (const [what, fields] of Object.entries({
   test(`an issue with another ${what} at the same time is read again, once`, async () => {
     await using world = await openListing({}, {});
     world.change(1, fields);
-    expect(await world.listings()).toEqual(["20001"]);
+    expect(await world.listings(1)).toEqual(["20001"]);
     expect(await world.listings()).toEqual([]);
     expect(world.faults).toEqual([]);
   });
