@@ -367,11 +367,17 @@ export function refusalProvesUncommitted(code: string): boolean {
   return PROVES_UNCOMMITTED.has(code);
 }
 
+/** What a dispatch went past. */
+export interface PastUnread {
+  /** The pull requests that Jig could not rule out, in its words. */
+  readonly unreadPulls?: string;
+}
+
 type HubDispatchStep =
   | {
       readonly ok: true;
       readonly linearLabelConfirmed?: true;
-      readonly unreadPulls?: string;
+      readonly past?: PastUnread;
     }
   | {
       readonly ok: false;
@@ -429,7 +435,7 @@ export async function runHubDispatch(
     return {
       ok: true,
       ...(linearLabelConfirmed ? { linearLabelConfirmed: true } : {}),
-      ...(unreadPulls ? { unreadPulls } : {}),
+      ...(unreadPulls ? { past: { unreadPulls } } : {}),
     };
   } catch (error) {
     return error instanceof ViewerRefusal

@@ -39,7 +39,7 @@ import { blockingControls } from "./controls-in-force.ts";
 import type { DriveRound } from "../drives/round.ts";
 import { roundHeld, roundRuns, roundStands } from "./drive-rounds.ts";
 import { type Followup, followupStands, issueControls } from "./followup.ts";
-import { linkedPullOpen } from "./linked-pulls.ts";
+import { type LinkedPull, linkedPullOpen, pullName } from "./linked-pulls.ts";
 import { takeoverInTheWay } from "./merged-rest.ts";
 import { pullRepositoryId, repoHoldLabels } from "./repo-hold-labels.ts";
 import { retrySlotObstacle } from "./retry.ts";
@@ -543,14 +543,22 @@ export function offeredScopeRefusal(
   return undefined;
 }
 
-/** Whether this is the work's newest offer, and a person made it although some
- * pull requests may close the issue. */
-const goesPastUnread = (tx: Queries, workId: string, offerId = "") =>
-  !!first(
+/** Whether this is the work's newest offer, and the person who made it was told
+ * that this pull request may close the issue. */
+function wentPast(
+  tx: Queries,
+  workId: string,
+  offerId: string | undefined,
+  pull: LinkedPull,
+): boolean {
+  const row = first<{ body: string }>(
     tx,
-    sql`SELECT 1 FROM event_record WHERE p='work' AND family='issue-offer-clock'
-      AND entity=${workId} AND binding=${offerId} AND json_extract(body,'$.pastUnread')=1`,
+    sql`SELECT body FROM event_record WHERE p='work' AND family='issue-offer-clock'
+      AND entity=${workId} AND binding=${offerId ?? ""}`,
   );
+  const kept = row && (parseStoredJson(row.body) as { pastUnread?: string[] });
+  return kept?.pastUnread?.includes(pullName(pull)) ?? false;
+}
 
 /** Whether an offer still says what its source does. One of a round is decided
  * again, so a newer read that changes nothing does not end it. One of a
@@ -597,7 +605,9 @@ export function offerStands(
   }
   return (
     !takeoverInTheWay(tx, workId, nowMs, automatic === true) &&
-    !linkedPullOpen(tx, workId, () => goesPastUnread(tx, workId, dispatchId)) &&
+    !linkedPullOpen(tx, workId, (pull) =>
+      wentPast(tx, workId, dispatchId, pull),
+    ) &&
     !pickupTypeMoved(tx, inputs, automatic) &&
     inputs.every((position) =>
       offerEvidenceMatches(tx, position, feedOffer, addedLabel),

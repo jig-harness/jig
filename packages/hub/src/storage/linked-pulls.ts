@@ -6,9 +6,9 @@ import {
   type DoubtedPull,
   doubtedPulls,
 } from "./closing-unread.ts";
-import type { Queries } from "./connection.ts";
+import { first, type Queries, storedInteger } from "./connection.ts";
 import { newestConfirmation } from "./source-events.ts";
-import { confirmedAt, latestGap, readUpToDate } from "./source-reads.ts";
+import { latestGap, readUpToDate } from "./source-reads.ts";
 import type { SourceTarget } from "./source-model.ts";
 import { sourceItemOf } from "./work-id.ts";
 
@@ -37,6 +37,25 @@ const samePull = (one: SourceTarget, other: SourceTarget) =>
 export const onlyUnread = ({ doubt }: LinkedPull): boolean =>
   doubt !== undefined && doubt !== "named";
 
+/** How an offer keeps which pull requests its dispatch went past. */
+export const pullName = ({ repositoryId, number }: LinkedPull): string =>
+  `${repositoryId}:${number}`;
+
+/** When the last read that this source revision stands for was made. */
+function shownAt(
+  tx: Queries,
+  { partition, target }: SourceTarget,
+  sourceRevision: number,
+): number {
+  const row = first<{ observed: bigint | null }>(
+    tx,
+    sql`SELECT MAX(occurred_ms) AS observed FROM event_record
+      WHERE p=${partition} AND family='trusted-confirmation' AND entity=${target}
+        AND json_extract(body,'$.sourceRevision')=${sourceRevision}`,
+  );
+  return storedInteger(row?.observed ?? 0, "event_record.occurred_ms");
+}
+
 /** A pull request that a read showed to close the issue, unless its list is
  * not known whole and the issue's own list, newer than the doubt and than the
  * read that showed the link, leaves it out. That list counts once the last read
@@ -54,7 +73,7 @@ function unlessLeftOut(
     newestConfirmation(tx, pull)?.body.sourceRevision === shownBy;
   if (isShown && !latestGap(tx, pull)?.open) return [pull];
   const { doubt, listedAtMs, issueDueAtMs } = own;
-  return doubt || listedAtMs <= confirmedAt(tx, pull, shownBy)
+  return doubt || listedAtMs <= shownAt(tx, pull, shownBy)
     ? [{ ...pull, issueDueAtMs }]
     : [];
 }
@@ -124,11 +143,11 @@ export const closersDue = (
 
 /** Whether a pull request keeps new work on this issue from starting. A
  * person's own dispatch goes past those that only may close it. */
-export function linkedPullOpen(
+export const linkedPullOpen = (
   tx: Queries,
   workId: string,
-  goesPast: () => boolean = () => false,
-): boolean {
-  const pulls = linkedPullsInTheWay(tx, workId);
-  return pulls.length > 0 && !(pulls.every(onlyUnread) && goesPast());
-}
+  goesPast: (pull: LinkedPull) => boolean = () => false,
+): boolean =>
+  linkedPullsInTheWay(tx, workId).some(
+    (pull) => !(onlyUnread(pull) && goesPast(pull)),
+  );

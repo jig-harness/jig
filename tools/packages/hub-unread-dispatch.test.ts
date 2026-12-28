@@ -56,10 +56,11 @@ const onPull = (
 };
 
 let deliveries = 0;
-const heard = async ({ hub, scratch }: Pickups) =>
+const heard = async ({ hub, scratch }: Pickups, target = PULL.target) =>
   expect(
     await hub.hub.recordWebhookDelivery({
       ...PULL,
+      target,
       authenticatedIdentity: `delivery-${++deliveries}`,
       bodyDigest: `sha256:${"d".repeat(64)}`,
       receivedAtMs: scratch.clock.now(),
@@ -143,6 +144,19 @@ test("a pull request that is announced after a dispatch still holds the claim ba
   const served = await on.feed.poll(null);
   // Nobody was told of this one.
   await heard(on);
+  expect(await claim(on, served)).toMatchObject({ code: "stale-evidence" });
+});
+
+test("a dispatch past one pull request does not go past another that is announced before the claim", async () => {
+  await using on = await openUnread();
+  await on.dispatch();
+  const served = await on.feed.poll(null);
+  // More news of the one that the person was told of changes nothing.
+  on.scratch.advance(1);
+  await heard(on);
+  expect(await on.offered()).toEqual([WORK]);
+  await heard(on, '["pull",8]');
+  expect(await on.offered()).toEqual([]);
   expect(await claim(on, served)).toMatchObject({ code: "stale-evidence" });
 });
 

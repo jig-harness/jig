@@ -960,7 +960,8 @@ nor the issue's own list of pull requests. Work that starts by itself then waits
 A person's own dispatch, by this command or from Work, reads both once more and
 then goes ahead. The answer names the pull requests that could not be read, as
 `unreadPulls` here and as a line under "Dispatched by Jig" in Work. The host can
-claim that offer unless one of them turns out to be open and to close the issue.
+claim that offer unless one of them turns out to be open and to close the issue,
+or another pull request that may close it is announced before the claim.
 If the host declines the offer, the Hub's own next one waits again.
 
 A Linear issue is named by the key that Linear shows:

@@ -662,22 +662,12 @@ export function settleAbsence(
   );
 }
 
-/** When the newest confirmed answer about a target was observed, or the one
- * that this source revision stands for. */
-export function confirmedAt(
-  tx: Queries,
-  { partition, target }: SourceTarget,
-  sourceRevision?: number,
-): number {
-  const isAsked =
-    sourceRevision === undefined
-      ? sql`1=1`
-      : sql`json_extract(body,'$.sourceRevision')=${sourceRevision}`;
+/** When the newest confirmed answer about a target was observed. */
+function confirmedAt(tx: Queries, { partition, target }: SourceTarget): number {
   const row = first<{ observed: bigint | null }>(
     tx,
     sql`SELECT MAX(occurred_ms) AS observed FROM event_record
-      WHERE p=${partition} AND family='trusted-confirmation' AND entity=${target}
-        AND ${isAsked}`,
+      WHERE p=${partition} AND family='trusted-confirmation' AND entity=${target}`,
   );
   return storedInteger(row?.observed ?? 0, "event_record.occurred_ms");
 }

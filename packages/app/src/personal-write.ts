@@ -28,6 +28,7 @@ import {
   isPlace,
   isSender,
   issuePlace,
+  type PastUnread,
   type Place,
   readDispatchRecovery,
   refusalProvesUncommitted,
@@ -110,14 +111,12 @@ export interface PreparedAnswer extends Prepared {
   readonly item: ViewerInboxItem;
   readonly pick: Pick;
 }
-export interface PreparedDispatch extends Prepared {
+export interface PreparedDispatch extends Prepared, PastUnread {
   readonly kind: "dispatch";
   readonly row: ViewerRowUpdate;
   readonly place: Place;
   readonly hosted?: true;
   readonly idempotencyKey?: string;
-  /** The pull requests that Jig could not rule out, in its words. */
-  readonly unreadPulls?: string;
 }
 export type PreparedWrite = PreparedAnswer | PreparedDispatch;
 
@@ -913,16 +912,13 @@ export class PersonalWrites {
       );
       refuse(step.reason);
     }
-    const { unreadPulls } = step;
-    const attempt = unreadPulls ? { ...pending, unreadPulls } : pending;
-    if (pending.place.linear && !step.linearLabelConfirmed) {
-      this.#record(subject, {
+    const attempt = { ...pending, ...step.past };
+    if (pending.place.linear && !step.linearLabelConfirmed)
+      return this.#record(subject, {
         state: "unlabelled",
         attempt,
         reason: LINEAR_LABEL_UNCONFIRMED,
       });
-      return;
-    }
     await this.#labelAfterHubDispatch(attempt);
   }
 

@@ -3,7 +3,11 @@ import { reviewerHold } from "./reviewer-health.ts";
 // with its place in the host's feed, and the read that serves those still open.
 import type { HostStage } from "./host-stages.ts";
 import { closedPullStep, type StartOfWork } from "./closed-pulls.ts";
-import { linkedPullOpen } from "./linked-pulls.ts";
+import {
+  linkedPullOpen,
+  linkedPullsInTheWay,
+  pullName,
+} from "./linked-pulls.ts";
 import { madeEffect } from "./publication.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import type { WorkOfferedEvent } from "@jig/protocol/contract";
@@ -295,14 +299,15 @@ export function announce(
     ...event
   }: Omit<OfferedWork, "streamSeq"> & {
     readonly offeredAtMs?: number;
-    /** The offer goes past pull requests that only may close the issue. */
-    readonly pastUnread?: boolean;
+    /** The pull requests that the offer goes past: they only may close the
+     * issue. */
+    readonly pastUnread?: readonly string[];
   },
 ) {
   if (offeredAtMs !== undefined) {
     const body = canonicalJson({
       version: 1,
-      ...(pastUnread ? { pastUnread } : {}),
+      ...(pastUnread?.length ? { pastUnread } : {}),
     });
     tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
       VALUES ('work','issue-offer-clock',${event.workId},1,${event.offerId},${offeredAtMs},${body})
@@ -389,7 +394,7 @@ function recordOffer(
     offerExpiresAtMs: expiresAtMs,
     offeredAtMs: nowMs,
     // Nothing else was let past them, and the person was told of them.
-    pastUnread: linkedPullOpen(tx, workId),
+    pastUnread: linkedPullsInTheWay(tx, workId).map(pullName),
   });
   return stored;
 }

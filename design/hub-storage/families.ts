@@ -239,7 +239,7 @@ export const EVENT_FAMILIES = {
     name: "issue-offer-clock",
     entity: "Issue work in the work partition",
     binding: "Latest offer ID",
-    body: "The row time is the time the Hub made the latest offer. pastUnread is true when a person dispatched the issue although pulls whose list is not known whole may close it",
+    body: "The row time is the time the Hub made the latest offer. pastUnread names the pulls that a person dispatched the issue past: their lists are not known whole, so they may close it",
     bodyFields: ["pastUnread"],
     writers: [],
     readers: [],
