@@ -4,6 +4,7 @@
 // any other way is stopped by that.
 
 import { IN_UNIT } from "./process.ts";
+import { SIGN_IN_VARS } from "./runners.ts";
 
 /** The exit code of a dispatcher that another process replaced. */
 export const REPLACED = 3;
@@ -32,16 +33,18 @@ export function checkUnit(
 }
 
 /** Waits for the runtime and the program, and then becomes the dispatcher, so
- * that the unit's main process is the dispatcher itself. */
+ * that the unit's main process is the dispatcher itself. The agent's sign-in
+ * is for the dispatcher alone, so `sleep` runs without it. */
 const START = [
   "program=$1; left=$2; said=; shift 2",
   "while :; do missing=",
-  '[ -x "$1" ] || missing=$1',
   '[ -r "$program" ] || missing=$program',
+  '[ -x "$1" ] || missing=$1',
   '[ -n "$missing" ] || exec "$@"',
   '[ "$left" -gt 0 ] || break',
   '[ -n "$said" ] || echo "program-missing: $missing is not there. Waiting $left seconds for it." >&2',
-  "said=1; left=$((left - 1)); sleep 1; done",
+  "said=1; left=$((left - 1))",
+  `(unset ${[...SIGN_IN_VARS].join(" ")}; exec sleep 1); done`,
   'echo "program-missing: $missing is not there, so systemd does not start this unit again. Install the dispatcher again and start the unit. If its path or the path of bun changed, print the unit again first." >&2',
   `exit ${PROGRAM_MISSING}`,
 ].join("; ");
@@ -75,6 +78,8 @@ export const hostUnit = ({
 Description=Jig dispatcher
 Wants=network-online.target
 After=network-online.target
+# A crash always starts the dispatcher again, whatever limit the host sets.
+StartLimitIntervalSec=0
 
 [Service]
 Environment=${IN_UNIT}=${UNIT_VERSION}
