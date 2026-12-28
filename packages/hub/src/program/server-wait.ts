@@ -51,7 +51,7 @@ export interface ServerWaitOptions {
    * session is there. */
   readonly decider: (known?: string) => Promise<string | undefined>;
   readonly onWait: (
-    why: "away" | "held",
+    why: "away" | "held" | "ended",
     code: Code | undefined,
     problem: string,
   ) => void;
@@ -110,8 +110,7 @@ export function serverWait({
     return { code, problem, locked };
   }
 
-  /** The session to wait for. One that let go of the lock meanwhile may belong
-   * to a Hub that serves, so nothing waits for that. */
+  /** The session to wait for, unless it let go of the lock meanwhile. */
   async function holder() {
     try {
       return { session: await decider() };
@@ -164,11 +163,17 @@ export function serverWait({
       // Another Hub can also have started while this try still ran.
       hasWaited = true;
       known = { run: requireNoOther() };
+      const hasFenced = ours !== undefined;
       ours = undefined;
       const found = ended.locked ? await holder() : "away";
       const session = found === "away" ? undefined : found.session;
-      if (found !== "away" && session === undefined) return false;
-      const why = session === undefined ? "away" : "held";
+      // One that let go of the lock may belong to a Hub that serves, so nothing
+      // waits for that. Once this try has its fence, it was a session that this
+      // start itself had just closed, or a Hub that started later. That Hub
+      // leaves its own run, which ends this start after the wait.
+      if (found !== "away" && session === undefined && !hasFenced) return false;
+      const lock = session === undefined ? "ended" : "held";
+      const why = found === "away" ? found : lock;
       if (told !== why) onWait(why, ended.code, ended.problem);
       told = why;
       for (;;) {
@@ -176,8 +181,8 @@ export function serverWait({
         const waitMs = WAITS_MS[Math.min(tries, WAITS_MS.length - 1)] ?? 0;
         tries += 1;
         await clock.sleep(Math.max(0, Math.min(leftMs, waitMs)));
-        if (leftMs <= waitMs) return false;
         requireNoOther();
+        if (leftMs <= waitMs) return false;
         if (session === undefined || !(await remains(session))) return true;
       }
     },
