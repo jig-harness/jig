@@ -2,9 +2,15 @@ import { expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Defect } from "../../../plugin/shared/outcome.ts";
+import { planIndex } from "./checks.ts";
 import { scratchRoot } from "./fixture.test-helper.ts";
 import { loadIndex, refreshIndex, writeIndex } from "./index-file.ts";
+import type { HubModelIndex } from "./index-types.ts";
 import { runModels } from "./run.ts";
+import {
+  type RuleShardSpec,
+  shardSelection,
+} from "./run-rules-shards.test-helper.ts";
 import { javaMajor } from "./server.ts";
 
 const roots: string[] = [];
@@ -28,8 +34,12 @@ export function rerecord(root: string): void {
   writeIndex(root, refreshIndex(root, index, new Map()).index);
 }
 
-export async function run(root: string, rules: string[]) {
-  const index = loadIndex(root).index;
+export async function run(
+  root: string,
+  rules: readonly string[],
+  customIndex?: HubModelIndex,
+) {
+  const index = customIndex ?? loadIndex(root).index;
   if (index === undefined) throw new Defect("index");
   return await runModels({
     root,
@@ -38,7 +48,7 @@ export async function run(root: string, rules: string[]) {
     outDir: ".context/hub-models",
     rules: new Set(rules),
     jobs: 4,
-    selection: { mode: "named", rules, reason: "test" },
+    selection: { mode: "named", rules: [...rules], reason: "test" },
   });
 }
 
@@ -62,22 +72,22 @@ if (!haveJava && required)
     );
   });
 
-/** The rules at positions `from` up to `to` of the index run for real: each
-    gives its expected answer, and the run is recorded. The last slice is
-    open-ended (`to` is infinite), so a rule added to the index is run too. */
-export async function expectRulesPass(from: number, to: number): Promise<void> {
+async function expectShardPass(spec: RuleShardSpec): Promise<void> {
   const root = fresh();
   const index = loadIndex(root).index;
   if (index === undefined) throw new Defect("index");
-  const ids = index.rules.slice(from, to).map((r) => r.id);
+  const { index: shardIndex, ids } = shardSelection(index, spec);
+  const expectedChecks = planIndex(shardIndex, new Set(ids));
   expect(ids.length).toBeGreaterThan(0);
-  const outcome = await run(root, ids);
+  expect(expectedChecks.length).toBeGreaterThan(0);
+  const outcome = await run(root, ids, shardIndex);
   expect(outcome.couldNotRun).toBeUndefined();
   const record = outcome.record;
   expect(
     record?.failed,
     JSON.stringify(record?.checks.filter((c) => c.outcome === "fail")),
   ).toBe(0);
+  expect(record?.passed).toBe(expectedChecks.length);
   expect(record?.passed).toBeGreaterThan(ids.length * 3);
   expect(
     record?.models.map((m) => m.rule).sort((a, b) => a.localeCompare(b)),
@@ -92,4 +102,30 @@ export async function expectRulesPass(from: number, to: number): Promise<void> {
       expect(check.trace).toBeDefined();
       expect(existsSync(join(root, check.trace ?? ""))).toBe(true);
     }
+}
+
+/** The rules at positions `from` up to `to` of the index run for real: each
+    gives its expected answer, and the run is recorded. The last slice is
+    open-ended (`to` is infinite), so a rule added to the index is run too. */
+export async function expectRulesPass(from: number, to: number): Promise<void> {
+  await expectShardPass({ file: "", kind: "range", from, to });
+}
+
+/** One partition of a large rule (and optionally all rules after it) runs for
+    real: every planned check in the partition gives its expected answer and
+    the run is recorded. */
+export async function expectRulePartPass(
+  ruleIndex: number,
+  part: number,
+  parts: number,
+  includeTail = false,
+): Promise<void> {
+  await expectShardPass({
+    file: "",
+    kind: "part",
+    ruleIndex,
+    part,
+    parts,
+    includeTail,
+  });
 }

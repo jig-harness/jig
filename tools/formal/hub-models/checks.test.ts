@@ -3,6 +3,8 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -20,6 +22,7 @@ import {
 } from "./checks.ts";
 import { loadIndex } from "./index-file.ts";
 import { REPO } from "./fixture.test-helper.ts";
+import { RULE_SHARDS, shardSelection } from "./run-rules-shards.test-helper.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -317,5 +320,51 @@ describe("the plan of the committed index", () => {
   test("selects the named rules only", () => {
     const plan = planIndex(index, new Set(["access"]));
     expect(new Set(plan.map((c) => c.rule))).toEqual(new Set(["access"]));
+  });
+
+  test("the run-rules shards cover every committed rule and check without loss", () => {
+    const dir = import.meta.dirname;
+    const files = readdirSync(dir)
+      .filter((name) => /^run-rules-.*\.test\.ts$/.test(name))
+      .sort((a, b) => a.localeCompare(b));
+    expect(files).toEqual(
+      RULE_SHARDS.map((s) => s.file).sort((a, b) => a.localeCompare(b)),
+    );
+
+    const byKey = new Map<string, CheckSpec>();
+    for (const shard of RULE_SHARDS) {
+      const source = readFileSync(join(dir, shard.file), "utf8");
+      if (shard.kind === "range") {
+        expect(source, shard.file).toContain(
+          `expectRulesPass(${shard.from}, ${shard.to})`,
+        );
+      } else {
+        expect(source, shard.file).toContain(
+          `expectRulePartPass(${shard.ruleIndex}, ${shard.part}, ${shard.parts}, ${shard.includeTail})`,
+        );
+      }
+      const { index: shardIndex, ids } = shardSelection(index, shard);
+      const checks = planIndex(shardIndex, new Set(ids));
+      expect(checks.length, shard.file).toBeGreaterThan(ids.length * 3);
+      for (const check of checks) byKey.set(`${check.rule}/${check.id}`, check);
+    }
+
+    const full = planIndex(index);
+    expect(byKey.size).toBe(full.length);
+    for (const expected of full) {
+      expect(byKey.get(`${expected.rule}/${expected.id}`)).toEqual(expected);
+    }
+
+    // A future rule appended to the index is automatically picked up by the tail shard.
+    const firstRule = index.rules[0];
+    if (firstRule === undefined) throw new Error("expected at least one rule");
+    const extended = {
+      ...index,
+      rules: [...index.rules, { ...firstRule, id: "synthetic-future-rule" }],
+    };
+    const coveredRules = new Set(
+      RULE_SHARDS.flatMap((shard) => shardSelection(extended, shard).ids),
+    );
+    expect(coveredRules.has("synthetic-future-rule")).toBe(true);
   });
 });
