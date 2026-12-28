@@ -17,9 +17,7 @@ import {
 } from "../recovery-log/integrity.ts";
 import type {
   AppendRecoveryEntry,
-  RecoveryFailureCode,
   RecoveryPurgeMarker,
-  RecoveryResult,
 } from "../recovery-log/port.ts";
 import {
   changed,
@@ -43,8 +41,8 @@ import { controlOperations, storedViewerRequest } from "./control.ts";
 import { directoryOperations } from "./directory.ts";
 import { effectOutcomeOperations } from "./effect-outcomes.ts";
 import { effectOperations } from "./effects.ts";
-import { evidenceOperations } from "./evidence.ts";
-import { grantStale } from "./replay.ts";
+import { effectEvidenceOperations } from "./sent-text.ts";
+import { grantStale, type Signed, signingBusy } from "./replay.ts";
 import {
   type GatheredGroup,
   type GatheredPart,
@@ -111,7 +109,7 @@ import {
   recoverDatabase,
 } from "./recover.ts";
 import { readPosition, recordDecisionTime } from "./recovery-position.ts";
-import { isPaused, unsureCommit } from "./recovery-store.ts";
+import { endRun, isPaused, unsureCommit } from "./recovery-store.ts";
 import { rolloutFileOperations } from "./rollout-files.ts";
 import { rolloutHandoverOperations } from "./rollout-handover.ts";
 import { rolloutHostOperations } from "./rollout-switch.ts";
@@ -151,6 +149,7 @@ import { repairTrackerAssignees } from "./tracker-assignees.ts";
 import { deliveryRepairOperations } from "./delivery-repair.ts";
 import { namedViewerOperations } from "./issuer-names.ts";
 import { workOperations } from "./work.ts";
+import { writerPause } from "./writer-pause.ts";
 import { workItemOperations } from "./work-items.ts";
 import { snapshotWork } from "./snapshot-work.ts";
 
@@ -190,10 +189,16 @@ function coordinatorWriter(
   let keysOf = options.pushTransitionKeys;
   const turns = writerTurns();
   let pending = 0;
-  let paused = false;
   let disposed = false;
   // Kept here, because another Hub on the same database writes its own there.
   let recorded = appliedEntry(db);
+  const { pause, pauseForGood, hasPaused, whenPaused } = writerPause({
+    now,
+    // A cause that concerns no single entry names the last decision recorded.
+    onBegan: (reason, context) =>
+      diagnose(options.onFailure, reason, context ?? recorded),
+    logStopped: () => options.log.isStopped(),
+  });
   const { close } = store;
 
   function finish() {
@@ -238,24 +243,6 @@ function coordinatorWriter(
     return position;
   }
 
-  /** Pauses for good, and reports why once: callers that find the same cause
-   * while the first one is pausing add nothing. A cause that concerns no single
-   * entry names the last decision this Hub recorded. */
-  function pause(reason?: unknown, context?: FailureContext) {
-    const first = !paused;
-    paused = true;
-    if (first && reason !== undefined)
-      diagnose(options.onFailure, reason, context ?? recorded);
-    return refuse("recovery-paused");
-  }
-
-  /** Another start moved the fence, or the log is no longer the one this run
-   * writes. An unavailable log can come back, so it pauses nothing here. */
-  function pauseForGood(code: RecoveryFailureCode) {
-    if (code === "stale-fence" || code === "invalid-anchor-evidence")
-      pause(code);
-  }
-
   function write<Result extends Decision>(
     decide: (
       position: NonNullable<ReturnType<typeof readPosition>>,
@@ -265,7 +252,7 @@ function coordinatorWriter(
     harmless?: boolean,
   ): Promise<Result | Refused> {
     return exclusively<Result | Refused>(async () => {
-      if (paused || disposed) return refuse("recovery-paused");
+      if (hasPaused() || disposed) return refuse("recovery-paused");
       let durable: { entry: FailureContext | undefined } | undefined;
       try {
         store.begin();
@@ -351,7 +338,7 @@ function coordinatorWriter(
         inspect && feedChange
           ? await transitionsAt(inspect, feedChange, atMs, entry)
           : [];
-      if (paused || disposed) return refuse("recovery-paused");
+      if (hasPaused() || disposed) return refuse("recovery-paused");
       const evidence = config?.evidence?.();
       const request: AppendRecoveryEntry = {
         ...fence,
@@ -466,16 +453,16 @@ function coordinatorWriter(
   function sign<T>(
     emit: () => T,
     host?: Omit<CheckedHost, "nowMs">,
-  ): Promise<RecoveryResult<T> | typeof grantStale> {
+  ): Promise<Signed<T>> {
     // An answer has a reader who waits, and signing it costs no flush.
     const signed = async () => {
-      if (paused || disposed) return failure("unavailable");
+      if (hasPaused() || disposed) return failure("unavailable");
       try {
         store.begin();
         if (!ownsPosition()) return failure("stale-fence");
         const frame = await options.log.withCurrentFence(fence, () => {
           if (!file.unchanged()) pause("database-replaced");
-          if (paused || disposed) return failure("unavailable");
+          if (hasPaused() || disposed) return failure("unavailable");
           if (host && !hostGrantMatches(db, "work", { ...host, nowMs: now() }))
             return grantStale;
           return measureLoopWork(() => synchronousValue(emit));
@@ -484,12 +471,11 @@ function coordinatorWriter(
         return frame.ok ? frame.value : frame;
       } catch (error) {
         diagnose(options.onFailure, error, recorded);
-        return failure("unavailable");
+        // Keep this distinct from an unavailable result returned by the log.
+        return signingBusy;
       }
     };
-    return writeFirst(() =>
-      exclusively<RecoveryResult<T> | typeof grantStale>(signed, true),
-    );
+    return writeFirst(() => exclusively<Signed<T>>(signed, true));
   }
 
   /** Whether this writer can still decide: it was not paused or disposed, its
@@ -497,7 +483,7 @@ function coordinatorWriter(
    * fence another start moved or a replaced log pauses it, so the next
    * decision is refused without a trial. */
   async function ready(): Promise<boolean> {
-    if (paused || disposed) return false;
+    if (hasPaused() || disposed) return false;
     try {
       if (!file.unchanged()) {
         pause("database-replaced");
@@ -511,7 +497,7 @@ function coordinatorWriter(
     }
     const held = await options.log.withCurrentFence(fence, () => true, "check");
     if (!held.ok) pauseForGood(held.code);
-    return held.ok && !paused && !disposed;
+    return held.ok && !hasPaused() && !disposed;
   }
 
   const purge: RecoveryPurge = (marker, settled) =>
@@ -581,7 +567,7 @@ function coordinatorWriter(
   ): Promise<PushSeedCapture | undefined> {
     if (!(await ready())) return undefined;
     return exclusively(async () => {
-      if (paused || disposed || signal?.aborted) return;
+      if (hasPaused() || disposed || signal?.aborted) return;
       try {
         store.begin();
         const position = ownsPosition();
@@ -591,7 +577,7 @@ function coordinatorWriter(
           atMs: now(),
         };
         const captured = await capture(at);
-        if (!captured || paused || disposed) return;
+        if (!captured || hasPaused() || disposed) return;
         measureLoopWork(() => writePushSeedCapture(db, captured));
         await file.commitServing();
         return captured;
@@ -608,7 +594,7 @@ function coordinatorWriter(
   /** Drop the durable capture after the companion store applied it. A start
    * after an aborted clear drops it then. */
   async function clearPushSeedBoundary(signal?: AbortSignal): Promise<void> {
-    if (paused || disposed) return;
+    if (hasPaused() || disposed) return;
     await write(async () => {
       if (signal?.aborted || !clearPushSeedCapture(db)) return unchanged;
       await file.commitServing();
@@ -631,17 +617,18 @@ function coordinatorWriter(
     await exclusively(async () => {
       // A paused run may owe the database an entry of its log, so it has no
       // clean end.
-      if (paused) return;
+      if (hasPaused()) return;
       try {
         store.begin();
         if (!ownsPosition()) return;
-        const commits = await file.commitServing();
-        const ended = await options.log.recordRun(fence, commits);
+        const ended = await endRun(file, (commits) =>
+          options.log.recordRun(fence, commits),
+        );
         if (!ended.ok) pause(ended.code);
       } catch (error) {
         pause(error);
       } finally {
-        paused = true;
+        pause();
       }
     });
     dispose();
@@ -649,9 +636,9 @@ function coordinatorWriter(
 
   /** Fold a full log while no reader of a dashboard is open. */
   async function foldLog(): Promise<void> {
-    if (paused || disposed || !file.isLogFull()) return;
+    if (hasPaused() || disposed || !file.isLogFull()) return;
     await exclusively(async () => {
-      if (!paused && !disposed) file.foldFullLog();
+      if (!hasPaused() && !disposed) file.foldFullLog();
     });
   }
 
@@ -678,7 +665,8 @@ function coordinatorWriter(
     keepPushTransitions(inspect: PushTransitionKeys) {
       keysOf = inspect;
     },
-    serving: () => !paused && !disposed,
+    serving: () => !hasPaused() && !disposed,
+    whenPaused,
     isWriting: () => pending > 0,
     ready,
     stop,
@@ -886,13 +874,14 @@ export async function recoverStorage(
         effectOutcomeOperations(writer.mutate, now),
         operatorOperations(writer.mutate, read, now),
       ),
-      evidenceOperations(
+      effectEvidenceOperations(
         writer.mutate,
         read,
         options.log,
         fence,
         writer.purge,
         writer.serving,
+        now,
       ),
       Object.assign(
         requestReasonOperations(
@@ -968,6 +957,7 @@ export async function recoverStorage(
             },
             addPartition: writer.addPartition,
             serving: writer.serving,
+            whenPaused: writer.whenPaused,
             isWriting: writer.isWriting,
             partitionHead: (partition: string) => readHead(read, partition),
             /** The committed quarantine state at the storage clock. */

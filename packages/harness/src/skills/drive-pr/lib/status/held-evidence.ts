@@ -7,6 +7,16 @@ export interface HeldEvidence {
   reviewRound: number | null;
 }
 
+/** A thread hold whose recorded `round` is not the round `claim-held` checks against. */
+export interface StaleHold {
+  key: string;
+  kind: "thread";
+  /** The round recorded on the hold; `-1` for an unconfirmed hold. */
+  round: number;
+  /** The current round `claim-held` checks the hold against. */
+  currentRound: number;
+}
+
 export async function readHeldEvidence(
   script: string,
   pr: string,
@@ -99,4 +109,69 @@ export function isFindingHoldCurrent(
     evidence.reviewRound !== null &&
     hold.round === evidence.reviewRound
   );
+}
+
+/**
+ * The thread holds whose recorded round is not the current one — an earlier
+ * round's hold, or an unconfirmed hold still at `-1`. `null` when the held
+ * set or its round could not be read (not measured, not an empty list).
+ * Finding holds are excluded: `claim-held --kind finding` checks `verifiedSha`
+ * rather than `round`, `hold --kind finding` forbids `--unconfirmed`, and
+ * undispatched finding holds are reported in `summaryHeldUndispatchedKeys`.
+ */
+export async function readStaleHolds(pr: string): Promise<StaleHold[] | null> {
+  const snapshot = await readDriveStateSnapshot(pr);
+  if (!snapshot?.ok) return null;
+  // Read after the gate has counted its round, using the same persisted value
+  // as claim-held. A non-counting gate leaves this round alone.
+  const { held, rounds: currentRound } = snapshot.state;
+  return held
+    .filter(({ kind, round }) => kind === "thread" && round !== currentRound)
+    .map(
+      ({ key, round }): StaleHold => ({
+        key,
+        kind: "thread",
+        round,
+        currentRound,
+      }),
+    )
+    .sort((a, b) => a.key.localeCompare(b.key));
+}
+
+/** The held fields `evaluate` copies into the status report. */
+export interface HeldReportFields {
+  summaryHeldKeys: string[] | null;
+  summaryHeldUndispatchedKeys: string[] | null;
+}
+
+/**
+ * Report which unaddressed summary findings have a held disposition and which
+ * of those holds still need a `verifiedSha` push stamp.
+ */
+export function heldReportFields(
+  evidence: HeldEvidence,
+  summaryUnaddressed: readonly { fingerprint: string }[],
+): HeldReportFields {
+  const summaryHeldKeys =
+    evidence.reviewRound === null
+      ? null
+      : summaryUnaddressed
+          .filter(
+            (finding) =>
+              evidence.byKey.get(finding.fingerprint)?.kind === "finding",
+          )
+          .map((finding) => finding.fingerprint)
+          .sort((a, b) => a.localeCompare(b));
+  return {
+    summaryHeldKeys,
+    summaryHeldUndispatchedKeys:
+      summaryHeldKeys === null
+        ? null
+        : summaryHeldKeys.filter((fingerprint) => {
+            const held = evidence.byKey.get(fingerprint);
+            return (
+              typeof held?.verifiedSha !== "string" || held.verifiedSha === ""
+            );
+          }),
+  };
 }

@@ -26,6 +26,8 @@ import {
 import {
   type InTurn,
   type IssueSource,
+  isTrackerReadable,
+  isWorkReadable,
   issueWork,
   pickupTerms,
   repoName,
@@ -33,6 +35,7 @@ import {
   teamRoute,
   trackerBindingMatchesRepository,
   trackerIssueWork,
+  trackerOf,
   trackerSubject,
 } from "../program/issue-offers.ts";
 import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
@@ -41,6 +44,7 @@ import {
   forViewer,
   obstacleOf,
   offerObstacleAfterReading,
+  type OfferHub,
   pullReaderOf,
   type RefusalReader,
 } from "./linked-pulls.ts";
@@ -97,10 +101,10 @@ export function dispatchTarget(
     );
   }
   const [, workspace, teamId, issueId] = workId.split(":");
-  const linear = source.linear;
+  const linear = trackerOf(source, workspace);
   if (
     !linear ||
-    workspace !== linear.organizationId ||
+    !workspace ||
     !teamId ||
     !issueId ||
     !sourceItemOf(workId) ||
@@ -121,7 +125,7 @@ export function dispatchTarget(
       sourceInstanceId: source.forgeId,
       repositoryId: repository.repositoryId,
     }),
-    label: linear.pickupLabel,
+    label: linear.readOnly ? undefined : linear.pickupLabel,
     refusal,
     linear: {
       subject: trackerSubject(workspace, teamId),
@@ -130,6 +134,8 @@ export function dispatchTarget(
       isRouted: team.labelled !== undefined,
       labelIssue: linear.labelIssue,
       startOf: linear.startOf,
+      isReadable: () => isTrackerReadable(linear),
+      readOnly: linear.readOnly,
     },
   };
 }
@@ -149,10 +155,7 @@ const routeRefused = (refusal: RouteRefusal) =>
  * `requireVisible` refuses a repository that the reader may not see, before
  * anything is said of the labels that lead there. */
 export async function routedTarget(
-  hub: Pick<
-    RecoveredHubStorage,
-    "offerObstacle" | "readUpToDate" | "sourceItem" | "linkedPullsInTheWay"
-  >,
+  hub: OfferHub & Pick<RecoveredHubStorage, "readUpToDate" | "sourceItem">,
   source: IssueSource,
   target: DispatchTarget,
   reader: RefusalReader,
@@ -226,7 +229,9 @@ export async function requireStartable(
 ) {
   if (!linear) return;
   const start = await linear.startOf?.(linear.teamId, linear.issueId, signal);
-  if (start === undefined) throw new RequestRefusal("dependency-unavailable");
+  // A tracker can answer for one issue and still refuse the Hub's other reads.
+  if (start === undefined || !linear.isReadable())
+    throw new RequestRefusal("dependency-unavailable");
   if (start !== "ready") throw new RequestRefusal(START_REFUSALS[start]);
 }
 
@@ -244,7 +249,7 @@ export async function labelLinear(
   signal: AbortSignal,
 ): Promise<"confirmed" | "unconfirmed" | undefined> {
   const { linear } = target;
-  if (!linear) return undefined;
+  if (!linear || linear.readOnly) return undefined;
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(2_000)]);
   try {
     return (await linear.labelIssue?.(
@@ -294,7 +299,13 @@ export function mapDispatchRefusal(
   code: string,
   reason?: string,
 ): RequestRefusal {
-  if (code === "busy") return new RequestRefusal("hub-busy", 1_000);
+  if (code === "busy")
+    return new RequestRefusal(
+      "hub-busy",
+      1_000,
+      undefined,
+      reason && asSentence(reason),
+    );
   return new RequestRefusal(
     DISPATCH_REFUSALS[code] ?? "dependency-unavailable",
     undefined,
@@ -509,6 +520,8 @@ export function workDispatchActions(
             base.holdLabels,
             base.holdLabelsObservedAtMs ?? clock.wallMs(),
           );
+        if (!isWorkReadable(source, issue.work.workId))
+          throw new RequestRefusal("dependency-unavailable");
         const offerId = random(16).toString("hex");
         const decision = await hub.dispatchViewerWork(
           {

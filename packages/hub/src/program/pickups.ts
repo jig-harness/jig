@@ -2,7 +2,7 @@ import { reviewerHoldMessage } from "../storage/reviewer-health.ts";
 import { observeLoopPass } from "../adapters/loop-stalls.ts";
 // Scope: offers made without a command. After a decision that could matter, and
 // when a stored deadline passes, the Hub evaluates every open issue with the
-// pickup label (GitHub and Linear), offers each eligible one to a host that may
+// pickup label (of every configured tracker), offers each eligible one to a host that may
 // take it, and keeps why each of the others waits. Nothing else starts an
 // evaluation.
 import {
@@ -38,11 +38,14 @@ import {
 import {
   type InTurn,
   type IssueSource,
+  isWorkReadable,
   pickupTerms,
   repoName,
+  trackerSources,
 } from "./issue-offers.ts";
 import type { Priorities, PriorityOrder } from "./priorities.ts";
 import { BINDING_WAIT_MS, createPickupBindings } from "./pickup-bindings.ts";
+import { createPickupConfirmation } from "./pickup-confirmation.ts";
 import {
   type Answers,
   eligibilityInput,
@@ -135,8 +138,8 @@ interface UnboundCandidate {
   readonly refusal?: RouteRefusal;
 }
 
-/** Split candidates into those eligible for evaluation and Linear items whose
- * team is unbound, or whose labels choose no confirmed repository. */
+/** Split candidates into those eligible for evaluation and tracker items whose
+ * team or project is unbound, or whose labels choose no confirmed repository. */
 function partitionByTeam(
   candidates: readonly PickupCandidate[],
   servedTeams: ReadonlyMap<string, ReadonlySet<string>>,
@@ -208,15 +211,16 @@ export function createPickups(options: PickupOptions) {
     clock,
     waitMs: bindingWaitMs,
   });
-  const { repositories, linear } = source;
+  const confirmation = createPickupConfirmation({
+    storage,
+    source,
+    clock,
+    retryMs: RETRY_MS,
+  });
+  const { repositories } = source;
   const githubLabel = options.label;
   let lastOfferedRepo: string | undefined;
-  const linearLabel =
-    linear && linear.teams.length > 0 ? linear.pickupLabel : undefined;
   const githubNames = issueNames(source);
-  const linearNames = linear
-    ? linearIssueNames(source.forgeId, linear)
-    : undefined;
   const githubQuery =
     repositories.length > 0
       ? {
@@ -226,36 +230,43 @@ export function createPickups(options: PickupOptions) {
           workIdOf: githubNames.workIdOf,
         }
       : undefined;
-  const linearQuery =
-    linear && linearNames && linear.teams.length > 0
-      ? {
-          partition: linearNames.partition,
-          repositoryIds: linear.teams.map(({ teamId }) => teamId),
-          ...(linearLabel === undefined ? {} : { label: linearLabel }),
-          workIdOf: linearNames.workIdOf,
-        }
-      : undefined;
+  const trackers = trackerSources(source).flatMap((tracker) => {
+    const { teams, pickupLabel: label } = tracker;
+    if (teams.length === 0) return [];
+    const names = linearIssueNames(source.forgeId, tracker);
+    const query: PickupQuery = {
+      partition: names.partition,
+      repositoryIds: teams.map(({ teamId }) => teamId),
+      ...(label === undefined ? {} : { label }),
+      workIdOf: names.workIdOf,
+    };
+    return [{ names, query }];
+  });
 
   /** The marked issues, and whether any host may be offered work now. */
   function look(choice: HostChoices): Looked {
     const github = githubQuery && storage.pickupWork(githubQuery);
-    const linearWork = linearQuery && storage.pickupWork(linearQuery);
+    const tracked = trackers.map(({ names, query }) => ({
+      names,
+      work: storage.pickupWork(query),
+    }));
     const base = github ??
-      linearWork ?? {
+      tracked[0]?.work ?? {
         nowMs: clock.wallMs(),
         quarantine: storage.quarantine(),
       };
     const githubIssues = github?.issues ?? [];
-    const linearIssues = linearWork?.issues ?? [];
     const candidates: PickupCandidate[] = [
       ...githubIssues.map((issue) => ({ names: githubNames, issue })),
-      ...(linearNames
-        ? linearIssues.map((issue) => ({
-            names: linearNames,
-            issue,
-            teamId: linearNames.nameOf(issue.item.item).repositoryId,
-          }))
-        : []),
+      ...tracked.flatMap(({ names, work }) =>
+        work.issues.map((issue) => ({
+          names,
+          issue: confirmation.waits(issue.workId)
+            ? { ...issue, current: false }
+            : issue,
+          teamId: names.nameOf(issue.item.item).repositoryId,
+        })),
+      ),
     ];
     return {
       meta: {
@@ -302,11 +313,15 @@ export function createPickups(options: PickupOptions) {
    * issue that was closed before the Hub knew its repository or team. */
   async function readBlockers(signal: AbortSignal): Promise<void> {
     const github = githubQuery && storage.unreadPickupBlockers(githubQuery);
-    const tracker = linearQuery && storage.unreadPickupBlockers(linearQuery);
+    const tracked = trackers.map(({ names, query }) => ({
+      names,
+      query,
+      unread: storage.unreadPickupBlockers(query),
+    }));
     if (github && githubQuery)
       await readPartitionBlockers(githubNames, githubQuery, github, signal);
-    if (tracker && linearQuery && linearNames)
-      await readPartitionBlockers(linearNames, linearQuery, tracker, signal);
+    for (const { names, query, unread } of tracked)
+      await readPartitionBlockers(names, query, unread, signal);
   }
 
   async function persistBaseHolds(
@@ -364,11 +379,14 @@ export function createPickups(options: PickupOptions) {
         allowedProviders: base.allowedProviders,
         testPostgres: base.testPostgres,
       },
-      (host, lifetimeMs) =>
-        storage.offerWork({
+      async (host, lifetimeMs) => {
+        const watermark = await confirmation.confirm(own.source, issue);
+        if (watermark === undefined || !isWorkReadable(source, issue.workId))
+          return { ok: false };
+        const offered = await storage.offerWork({
           ...pickupTerms(own, host, {
             offerId: random(16).toString("hex"),
-            watermark: issue.watermark,
+            watermark,
             repo,
             number,
             ...base,
@@ -382,7 +400,10 @@ export function createPickups(options: PickupOptions) {
             ...(pickupPosition === undefined ? {} : { pickupPosition }),
             ...(wait ? { wait } : {}),
           },
-        }),
+        });
+        if (offered.ok) confirmation.offered(issue.workId);
+        return offered;
+      },
       retries,
     );
   }
@@ -446,7 +467,7 @@ export function createPickups(options: PickupOptions) {
     const repositoryOf = ({ names, issue }: PickupCandidate) =>
       names.resolve(issue.item).repository;
     let failed = false;
-    for (const offer of offers) {
+    for (const offer of confirmation.inOrder(offers)) {
       const { workId, target } = offer;
       const candidate = byWorkId.get(workId);
       if (!candidate || target.targetKind !== "pickup") continue;
@@ -532,6 +553,7 @@ export function createPickups(options: PickupOptions) {
    * is decided until then. */
   async function evaluate(signal: AbortSignal): Promise<number | null> {
     retries?.begins("pickups");
+    confirmation.begins(signal);
     const choice = hostChoice(storage, clock.wallMs());
     await readBlockers(signal);
     const looked = look(choice);
@@ -583,7 +605,7 @@ export function createPickups(options: PickupOptions) {
       unsure || pending || failed || choice.awaited
         ? clock.wallMs() + (pending ? bindingWaitMs : RETRY_MS)
         : null;
-    return earlier(dueAtMs, again);
+    return earlier(earlier(dueAtMs, again), confirmation.retryAtMs());
   }
 
   return { evaluate };

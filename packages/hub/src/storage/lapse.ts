@@ -25,11 +25,6 @@ export const LAPSE_GRACE_MS = 60_000;
  * is told of an unpublished one, and an attempt whose pull request is open
  * ends. A shorter absence is a restart or a lost network. */
 export const RESULT_AWAY_MS = 60 * 60_000;
-/** When the hosts of unpublished results will have been away that long. */
-export const resultAwayDeadlinesAfter = (fromMs: number) =>
-  sql`SELECT expires_ms+${RESULT_AWAY_MS} AS at FROM attempt
-    WHERE p='work' AND terminal IS NULL AND proposal IS NOT NULL
-      AND expires_ms>${fromMs - RESULT_AWAY_MS}`;
 /** How an attempt ended that its host never gave back. */
 export const LAPSED = "released:lease-lapsed";
 /** How an attempt on an issue ended whose host opened its pull request and went
@@ -47,7 +42,22 @@ export const holdsWork = sql.raw(`${UNSETTLED} AND NOT (effect_kind='launch'
     AND lapsed.work_id=effect.work_id AND lapsed.attempt_no=effect.attempt_no
     AND lapsed.terminal IN ('${LAPSED}','${PUBLISHED}')))`);
 /** How a stopped attempt ends, also when its host gives it back itself. */
-const STOPPED = "released:stopped";
+export const STOPPED = "released:stopped";
+/** The results that may still need their host: of every open attempt, and of a
+ * stopped one while a write of it is under way, which no stop settles. The
+ * second part starts from the few unsettled effects, by their index. */
+export const resultsOwedByHosts = sql`SELECT work_id,expires_ms FROM attempt
+    WHERE p='work' AND terminal IS NULL AND proposal IS NOT NULL
+  UNION SELECT a.work_id,a.expires_ms FROM effect AS unsettled
+    JOIN attempt AS a ON a.p=unsettled.p AND a.work_id=unsettled.work_id
+      AND a.attempt_no=unsettled.attempt_no
+    WHERE unsettled.p='work' AND unsettled.effect_kind<>'launch'
+      AND unsettled.${sql.raw(UNSETTLED)}
+      AND a.terminal=${STOPPED} AND a.proposal IS NOT NULL`;
+/** When the hosts of these results will have been away for an hour. */
+export const resultAwayDeadlinesAfter = (fromMs: number) =>
+  sql`SELECT expires_ms+${RESULT_AWAY_MS} AS at FROM (${resultsOwedByHosts}) AS owed
+    WHERE expires_ms>${fromMs - RESULT_AWAY_MS}`;
 /** The most attempts ended in one decision. */
 const BATCH = 50;
 

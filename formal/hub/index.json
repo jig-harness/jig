@@ -3,7 +3,7 @@
   "version": 1,
   "tools": {
     "quint": "0.35.0",
-    "apalache": "0.62.4",
+    "apalache": "0.63.0",
     "java": "21"
   },
   "timeoutMs": 120000,
@@ -1692,10 +1692,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "bca34c061e0a2ad21b3141b857d46119ee9f65298673c2c279e0fb651bc58859",
+      "specSha256": "16e72123b3199843e366f0f6a6e54535fff5f64a03b61a1df9e645a903535bd6",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "The existing escalation is unchanged. The section only stops naming the server command as the one way to an operator decision, and the model has no escalated state."
+      "unchangedReason": "Clarifies effect.sent-text coded failure mode wording to match the HTTP handler (reconciliation-proof-invalid for settled effects or invocationId mismatch, not-found for unknown or unowned reservations, never lease-lost); OP-EFF-09 behavior and models are unchanged."
     },
     {
       "id": "OP-EFF-10",
@@ -2012,10 +2012,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "2a9673019de24944f14887cd54eff209ae1a4f919bcf64afbdb58126285e5acd",
+      "specSha256": "80d03b3769794ed54762649c1b51cc451919a2d5d39a25f83817ba265f3c6d12",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "The section now says how a change request with a text of its own is listed among the threads. The models read the answer as one value under its grant and its key, and have no threads."
+      "unchangedReason": "The section now says how a change request with a text of its own is listed among the threads, and that a host can ask for the level of trust of each comment author. The models read the answer as one value under its grant and its key, and have no threads; the level is data in that value and grants nothing."
     },
     {
       "id": "OP-HOST-09",
@@ -2402,10 +2402,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "3541457d059858654beda5d187e8582175784389fc96277ea66b968c531b43b8",
+      "specSha256": "b5707bc9ffe151b4402c46a9ab4df2377b3c6e5fb59b086c4576e0733852c3fb",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "The greeting names the optional work.list filters a reader of the whole fleet may ask for. It reads the same grant and adds no transition."
+      "unchangedReason": "The hello may also name, to a page that asks, the repositories where its person both reads and operates. It is read from the grant and changes nothing; the modelled transitions and guards do not name viewer rights and stay as they are"
     },
     {
       "id": "OP-VIEW-02",
@@ -2487,10 +2487,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "b6d8c9a4cb14d2e1727411ea01992d98b0a6ebdee1507cb471c721cc105518d8",
+      "specSha256": "b623c4c77f4232e8354ab157e894f0c1d0c3786d84d32c4fc0bc841175e3ef22",
       "disposition": "modeled",
       "rules": ["scheduling"],
-      "unchangedReason": "The request names what its caller was shown and the writer compares the name in the same transaction, so it only refuses more; the modelled transitions and guards stay as they are"
+      "unchangedReason": "The caller now needs work.read beside work.operate in the repository, checked before the request is decided. It only refuses more, and a refused request changes nothing; the modelled transitions and guards do not name viewer rights and stay as they are"
     },
     {
       "id": "OP-VIEW-10",
@@ -2498,9 +2498,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "ea1392f4608e0d7b2c4670fff8df474915e21c7475eb626642056289bd2dabc4",
+      "specSha256": "914690eec2536408b66de2115a02902860c87b9c109d911200a2d58cb9f2f130",
       "disposition": "modeled",
-      "rules": ["scheduling"]
+      "rules": ["scheduling"],
+      "unchangedReason": "The caller now needs work.read beside work.operate in the repository, checked before the request is decided. It only refuses more, and a refused request changes nothing; the modelled transitions and guards do not name viewer rights and stay as they are"
     },
     {
       "id": "OP-VIEW-11",
@@ -2508,10 +2509,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "fef8ed8e6ad489845bd9075a32b1744dc153551d4a6035e0dfcc85787cc5eed7",
+      "specSha256": "0ebe15cf0cceda5d054ce0a23fa1d2cf72adedece5de6efb9a87ad1cc00f1e3e",
       "disposition": "modeled",
       "rules": ["scheduling"],
-      "unchangedReason": "The request names what its caller was shown and the writer compares the name in the same transaction, so it only refuses more; the modelled transitions and guards stay as they are"
+      "unchangedReason": "The caller now needs work.read beside work.operate in the repository, checked before the request is decided. It only refuses more, and a refused request changes nothing; the modelled transitions and guards do not name viewer rights and stay as they are"
     },
     {
       "id": "OP-VIEW-12",
@@ -2519,12 +2520,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "f5d296f32cfab9382b1de49b2a4ba08722ba1857436166410205696767e2b3aa",
+      "specSha256": "a4b584a3eddf99649029829aa56622f1961ef65b4900b79f93ddf41689e6f606",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
-      "unchangedReason": "The request names what its caller was shown and the writer compares the name in the same transaction, so it only refuses more; the modelled transitions and guards stay as they are"
+      "unchangedReason": "The caller now needs work.read beside work.operate in the repository, checked before the request is decided. It only refuses more, and a refused request changes nothing; the modelled transitions and guards do not name viewer rights and stay as they are"
     },
     {
       "id": "OP-VIEW-13",
@@ -2653,11 +2654,11 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "bbecdd8b338f4fcfdbc8a3f4e53a940fc606d0b241fe809de9512c493579b791",
+      "specSha256": "7db5a28e40351d8b7460e40b4978d11a404c9c08a85367c6b7af6e1f18bf5940",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Local boundary, telemetry or removed route: no multi-step authority; the matrix requires subprocess and hostile-input tests, not a model.",
-      "unchangedReason": "The request and the reply can say that an agent may ask a person, on an issue or in a follow-up. This is a local read of the harness with no authority."
+      "unchangedReason": "The request and the reply can say that an agent may ask a person, on an issue or in a follow-up, and whether the harness takes a snapshot with levels of trust. This is a local read of the harness with no authority."
     },
     {
       "id": "OP-WORK-02",

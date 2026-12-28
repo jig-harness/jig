@@ -70,6 +70,7 @@ import {
 } from "./work-groups.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 import {
+  trackerKeysOf,
   type WorkRepository,
   within,
   workRepositoryContains,
@@ -134,8 +135,6 @@ export interface WorkItem extends PullState {
   readonly holdLabel?: string;
   /** True when the repository's `.config/jig.yaml` hold policy was observed invalid. */
   readonly holdPolicyInvalid?: true;
-  /** The newest pull request that an attempt opened, once it has ended: this
-   * item itself, or the one this issue led to. */
   readonly settled?: SettledPull;
   /** Only for a pull request that the Hub's own work opened. */
   readonly repair?: RoundView;
@@ -521,6 +520,7 @@ export function workItemOperations(
     ref: SourceItemRef,
     sourceChangedMs: number,
     sourceOpen: boolean,
+    repositoryIds: readonly WorkRepository[],
     records?: RecordedWork,
     managed?: PublicationLinks,
     sharedOpenings?: SharedPullOpenings,
@@ -561,7 +561,11 @@ export function workItemOperations(
         managed,
         sharedOpenings,
         judgment,
-        newest?.grantedAtMs,
+        {
+          grantedAtMs: newest?.grantedAtMs,
+          remaining: ordered?.order.remaining,
+        },
+        trackerKeysOf(item, repositoryIds),
       ),
       ...(repair ? { repair } : {}),
       ...(ordered ? { order: ordered.order } : {}),
@@ -824,6 +828,7 @@ export function workItemOperations(
               ref,
               sourceChangedMs,
               sourceOpen,
+              repositoryIds,
               records,
               managed,
             );
@@ -871,17 +876,16 @@ export function workItemOperations(
       if (!ref) return undefined;
       return readQuery(() => {
         const found = findItem(ref, repositoryIds);
-        return (
-          found &&
-          load(
-            workId,
-            ref,
-            storedInteger(found.changed ?? 0, "item change"),
-            found.open === 1n,
-            undefined,
-            undefined,
-            sharedOpenings,
-          )
+        if (!found) return undefined;
+        return load(
+          workId,
+          ref,
+          storedInteger(found.changed ?? 0, "item change"),
+          found.open === 1n,
+          repositoryIds,
+          undefined,
+          undefined,
+          sharedOpenings,
         );
       });
     },

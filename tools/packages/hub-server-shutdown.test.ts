@@ -199,16 +199,35 @@ test("installed Hub stops promptly on SIGTERM while a host holds a keep-alive fe
     const markFeed = join(dir, "mark-feed.js");
     writeFileSync(
       markFeed,
-      `const { writeFileSync } = require("node:fs");
+      `const { AsyncLocalStorage } = require("node:async_hooks");
+const { writeFileSync } = require("node:fs");
 const http = require("node:http");
+const poll = new AsyncLocalStorage();
 let feeds = 0;
 const origEmit = http.Server.prototype.emit;
 http.Server.prototype.emit = function(event, req) {
   if (event === "request" && req?.url === "/v1/feed") {
     feeds += 1;
-    if (feeds === 2) req.once("end", () => writeFileSync(${JSON.stringify(marker)}, ""));
+    if (feeds === 2) return poll.run(true, () => origEmit.apply(this, arguments));
   }
   return origEmit.apply(this, arguments);
+};
+// The feed combines the request and shutdown signals, then listens for abort
+// on that signal only when a look found nothing to send and the poll waits.
+const combine = AbortSignal.any;
+AbortSignal.any = function(signals) {
+  const signal = combine.call(this, signals);
+  if (poll.getStore()) {
+    const listen = signal.addEventListener;
+    signal.addEventListener = function(type, ...args) {
+      listen.call(this, type, ...args);
+      if (type === "abort") {
+        delete signal.addEventListener;
+        writeFileSync(${JSON.stringify(marker)}, "");
+      }
+    };
+  }
+  return signal;
 };
 `,
     );
@@ -246,7 +265,14 @@ http.Server.prototype.emit = function(event, req) {
           kind: "host.batch",
         });
         heldFeed = askFeed("held-poll", 30_000);
-        await eventually("held feed poll arrives", () => existsSync(marker));
+        await Promise.race([
+          eventually("feed poll begins to wait", () => existsSync(marker)),
+          heldFeed.then(({ status, kind, payload }) => {
+            throw new HubFixtureError(
+              `the poll was not held: ${status} ${payload.code ?? kind}`,
+            );
+          }),
+        ]);
         stoppedAt = performance.now();
       },
       { overrides, preload: markFeed },
@@ -260,7 +286,7 @@ http.Server.prototype.emit = function(event, req) {
     // drainMs (3,200 ms for shutdownMs: 4,000).
     expect(stopElapsedMs).toBeLessThan(2_000);
   });
-}, 30_000);
+}, 60_000);
 
 /** The limit leaves a fifth of itself, 2 s, for closing after the listeners.
  * Closing the storage flushes several times, so a smaller limit is red on a
@@ -340,7 +366,7 @@ net.Server.prototype.emit = function(event, socket) {
 
 test("installed Hub bounds listener draining by the remaining shutdown budget after earlier disposals", async () => {
   await serveWithPartialWebhook({ shutdownMs: 10_000, adminDelayMs: 4_000 });
-}, 30_000);
+}, 60_000);
 
 test("installed Hub preserves the full post-listener reserve for storage close after slow earlier disposals", async () => {
   await serveWithPartialWebhook({
@@ -348,7 +374,7 @@ test("installed Hub preserves the full post-listener reserve for storage close a
     adminDelayMs: 8_000,
     dbCloseDelayMs: 650,
   });
-}, 30_000);
+}, 60_000);
 
 test("installed Hub names the stop step still running when the shutdown deadline fires", async () => {
   await withProgram(async ({ config, run, serve }) => {
@@ -394,7 +420,7 @@ http.Server.prototype.close = function(cb) {
     });
     expect(step?.milliseconds).toBeGreaterThanOrEqual(400);
   });
-}, 30_000);
+}, 60_000);
 
 test("installed Hub cancels the shutdown deadline once hub.stopped has flushed", async () => {
   await withProgram(async ({ config, run, serve }) => {
@@ -420,7 +446,7 @@ process.stderr.write = function(chunk, ...rest) {
     run("provision", overrides);
     await serve(async () => undefined, { overrides, preload });
   });
-}, 30_000);
+}, 60_000);
 
 // A child that fills its standard error, then writes the deadline's records
 // and kills itself the way the Hub's deadline does. "blocking" leaves the

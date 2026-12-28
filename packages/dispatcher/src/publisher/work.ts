@@ -8,6 +8,7 @@ import type {
 } from "./effects.ts";
 import { comparisonMoved } from "./prepare-round.ts";
 import { rateRefusal } from "../effects/ledger.ts";
+import { signatureRetries } from "../host/hub.ts";
 import {
   GitHubRateLimited,
   person,
@@ -44,6 +45,12 @@ const PASSING = new Set([
   "deadline-passed",
   // The host renews the lease of a proposal after any outage, or stops it.
   "lease-expired",
+]);
+/** What a request that changed nothing also waits out. */
+const UNDECIDED = new Set([
+  ...PASSING,
+  "internal-defect",
+  "stale-recovery-epoch",
 ]);
 /** The ledger's own words for a try that the hub never admitted. */
 const UNHEARD = new Set([
@@ -85,7 +92,7 @@ function causeOf(error: unknown): Cause | undefined {
   if (error instanceof Unanswered || error instanceof SettingsProblem)
     return { for: "forge", reason: error.message };
   const code = codeOf(error);
-  return PASSING.has(code) ? { for: "hub", reason: code } : undefined;
+  return UNDECIDED.has(code) ? { for: "hub", reason: code } : undefined;
 }
 
 const HELD: Record<"hold" | "hub", Cause> = {
@@ -234,6 +241,7 @@ export function createPauses(
     goOn,
     /** Repeat what changes nothing until it is answered. */
     async answered<T>(ask: () => Promise<T>): Promise<T> {
+      const signatures = signatureRetries();
       for (let hasWaited = false; ; hasWaited = true) {
         if (signal.aborted) throw new Interrupted();
         try {
@@ -241,7 +249,9 @@ export function createPauses(
           if (hasWaited) goOn();
           return answer;
         } catch (error) {
-          const cause = causeOf(error);
+          const cause: Cause | undefined = signatures.allows(error)
+            ? { for: "hub", reason: codeOf(error) }
+            : causeOf(error);
           if (!cause) throw error;
           await wait(cause, tokenUse.pace(error), undefined, limitWait(error));
         }

@@ -8,6 +8,7 @@ import { databaseOf, type HubDatabase } from "../storage/database.ts";
 import type { ProvisionConfig } from "./config.ts";
 import { checked, checkedAsync, Refusal } from "./failure.ts";
 import { openLogFile } from "./recovery-connection.ts";
+import { explainingCutOff } from "./unfinished-start.ts";
 
 async function ensureRecoveryFiles(
   database: HubDatabase,
@@ -36,14 +37,13 @@ async function ensureRecoveryFiles(
 /** Make what this Hub still misses: its database, and its recovery log when
  * that is a file. What exists is only checked. An administrator provisions a
  * log in PostgreSQL. */
-export async function provisionHub({
-  storage,
-  recoveryLogPath,
-  recoveryCopyPath,
-}: ProvisionConfig) {
+export async function provisionHub(config: ProvisionConfig) {
+  const { storage, recoveryLogPath, recoveryCopyPath } = config;
   // First the database, which refuses a wrong instance.
   const database = checked("storage-unavailable", () => databaseOf(storage));
-  await checkedAsync("storage-unavailable", database.provision);
+  await explainingCutOff(config, () =>
+    checkedAsync("storage-unavailable", database.provision),
+  );
   if (recoveryLogPath === undefined) return;
   const { instance } = storage;
   await ensureRecoveryFiles(

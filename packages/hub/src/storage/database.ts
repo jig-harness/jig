@@ -12,6 +12,7 @@ import {
   verifyStored,
 } from "./connection.ts";
 import { inspectDatabase, sameDatabase } from "./origin.ts";
+import { requireRoomFor } from "./room.ts";
 import { postgresDatabase } from "./postgres/database.ts";
 import {
   isProvisioned,
@@ -41,6 +42,11 @@ export interface HubDatabase {
   lastFence(): Promise<number>;
   /** Whether the last run of the log wrote this very database. */
   isLastRuns(recorded: RecordedRun | undefined): Promise<boolean>;
+  /** The session of a server that holds the lock on the decisions, or `known`
+   * while that session is there. A file has none. */
+  decider(known?: string): Promise<string | undefined>;
+  /** Refuse while a transaction of another session decides. */
+  requireUndecided(): Promise<void>;
   /** Read at one moment. */
   read<Result>(read: (db: Queries) => Result): Promise<Result>;
   /** Write a whole database's rows in one transaction, all or nothing. */
@@ -48,6 +54,9 @@ export interface HubDatabase {
   rehearse(options: HubRecoveryOptions): Promise<RecoveryResult<Rehearsed>>;
   recover(options: HubRecoveryOptions): ReturnType<typeof recoverHubStorage>;
   snapshot(): Promise<ReturnType<typeof startupSnapshot>>;
+  /** Throw unless its disk takes what the first writes of a start need, while
+   * the room beside `others` stands too. This leaves nothing behind. */
+  requireRoom(others: readonly string[]): Promise<void>;
 }
 
 const sqliteDatabase = (config: ListenerStorageConfig): HubDatabase => {
@@ -66,6 +75,8 @@ const sqliteDatabase = (config: ListenerStorageConfig): HubDatabase => {
       inspectDatabase(databasePath, openWaitMs).progress.fence,
     isLastRuns: async (recorded) =>
       sameDatabase(databasePath, recorded, openWaitMs),
+    decider: async () => undefined,
+    requireUndecided: async () => undefined,
     read: async (read) => readStored(config, read),
     fill(write) {
       const { sqlite } = connect(config);
@@ -94,6 +105,7 @@ const sqliteDatabase = (config: ListenerStorageConfig): HubDatabase => {
         sqlite.close();
       }
     },
+    requireRoom: async (others) => requireRoomFor([databasePath, ...others]),
   };
 };
 

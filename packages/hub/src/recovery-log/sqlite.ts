@@ -218,6 +218,7 @@ export function openSqliteRecoveryLog(
   const file = openLogFile(path, options);
   const { db } = file;
   return {
+    isStopped: file.isStopped,
     async append(request) {
       const invalid = validateAppend(request);
       if (invalid) return failure(invalid);
@@ -269,14 +270,15 @@ export function openSqliteRecoveryLog(
         (!Number.isSafeInteger(stoppedCommits) || stoppedCommits < 0)
       )
         return failure("invalid-input");
-      return file.write(expected, () => {
+      const record = () => {
         db.run(
           `INSERT INTO recovery_run VALUES (?,?,?) ON CONFLICT(instance_id) DO UPDATE
             SET coordinator_fence_token=excluded.coordinator_fence_token,stopped_commits=excluded.stopped_commits`,
           [expected.instanceId, expected.coordinatorFenceToken, stoppedCommits],
         );
         return success(undefined);
-      });
+      };
+      return file.write(expected, record, stoppedCommits !== null);
     },
     async withCurrentFence(expected, emit, purpose) {
       const run = () => synchronousValue(emit);

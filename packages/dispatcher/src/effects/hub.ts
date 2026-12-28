@@ -22,6 +22,11 @@ import {
 } from "@jig/protocol/contract";
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import {
+  isSentTextReply,
+  SENT_TEXT_PATH,
+  type SentTextRequest,
+} from "@jig/protocol/sent-text";
+import {
   type HostSigner,
   type HubClient,
   randomId,
@@ -48,8 +53,13 @@ export interface EffectHub {
   reconcile(
     payload: EffectReconcileRequest["payload"],
   ): Promise<EffectReconciledReply["payload"]>;
+  /** Hand over the text of a write that is about to be escalated. */
+  sentText(payload: SentTextRequest["payload"]): Promise<void>;
   escalate(payload: EffectEscalateRequest["payload"]): Promise<void>;
 }
+
+/** A person can do without the text, so the escalation does not wait long. */
+const SENT_TEXT_MS = 3_000;
 
 /** `signer` is asked for each request, because a rotation replaces the key. */
 export function hubEffects(
@@ -88,6 +98,16 @@ export function hubEffects(
     reconcile: (payload) => ask("reconcile", payload, isEffectReconciledReply),
     async abandon(payload, signal) {
       await ask("abandon", payload, isEffectAbandonReply, signal);
+    },
+    async sentText(payload) {
+      const message = { kind: "effect.sent-text", v: 1, id: randomId() };
+      await client.signed(
+        SENT_TEXT_PATH,
+        Object.assign(message, { payload }),
+        signer(),
+        isSentTextReply,
+        { deadlineMs: SENT_TEXT_MS },
+      );
     },
     async escalate(payload) {
       await ask("escalate", payload, isEffectEscalateReply);

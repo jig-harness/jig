@@ -9,7 +9,15 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eventually } from "./dispatcher-host-fixture.ts";
-import { dealt, runFiles, storageParts } from "./hub-postgres-storage-parts.ts";
+import {
+  dealt,
+  runFiles,
+  secondsOf,
+  slowWarnings,
+  storageParts,
+  summaryOf,
+  timingSummary,
+} from "./hub-postgres-storage-parts.ts";
 
 const design = join(import.meta.dir, "../design");
 const storageTests = readdirSync(design)
@@ -76,7 +84,9 @@ test.skip("left out", () => {});
     expect(unstarted).toContain(waits);
     expect(failures).toContain(`${fails}: expected exit 0, got 1`);
     expect(failures).toContain("this one");
-    expect(problems).not.toContain("137");
+    // The exit code of a killed child, where it is said. The digits alone are
+    // also in a run time like "137.00ms".
+    expect(problems).not.toContain("got 137");
     expect(problems).not.toContain(passes);
 
     const rows = times.split("\n");
@@ -86,6 +96,50 @@ test.skip("left out", () => {});
     expect(times).toContain(`${passes} (1 pass, 1 skip)`);
     expect(times).toContain(`${hangs} (still running)`);
     expect(rows.at(-1)).toContain(`${waits} (not started)`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test("a file that ends well without a closing summary or with no tests fails, while an all-skipped file passes", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-storage-parts-"));
+  try {
+    const made = (name: string, body: string) => {
+      const file = join(dir, `${name}.test.ts`);
+      writeFileSync(file, body);
+      return file;
+    };
+    const hookExit = made(
+      "hook-exit",
+      `import { beforeAll, test } from "bun:test";\nbeforeAll(() => process.exit(0));\ntest("never", () => {});\n`,
+    );
+    const afterAllExit = made(
+      "after-all-exit",
+      `import { afterAll, expect, test } from "bun:test";\nafterAll(() => process.exit(0));\ntest("runs", () => expect(1).toBe(1));\n`,
+    );
+    const spoofExit = made(
+      "spoof-exit",
+      `import { test } from "bun:test";\ntest("made up", () => { console.log(" 1 pass"); process.exit(0); });\n`,
+    );
+    const empty = made("empty", "// no tests\n");
+    const allSkipped = made(
+      "all-skipped",
+      `import { test } from "bun:test";\ntest.skipIf(true)("left out", () => {});\n`,
+    );
+    const { times, problems } = await runFiles(
+      [hookExit, afterAllExit, spoofExit, empty, allSkipped],
+      new AbortController().signal,
+      5,
+    );
+    expect(problems).toMatch(/^4 files failed:/);
+    for (const silent of [hookExit, afterAllExit, spoofExit]) {
+      expect(problems).toContain(`${silent} did not say how many tests it ran`);
+      expect(times).toContain(`${silent} (failed)`);
+    }
+    expect(problems).toContain(`${empty} ran no tests`);
+    expect(times).toContain(`${empty} (failed)`);
+    expect(problems).not.toContain(allSkipped);
+    expect(times).toContain(`${allSkipped} (1 skip)`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -109,6 +163,230 @@ test("made up", () => Bun.sleep(300));
     expect(problems).toMatch(/^1 file failed:/);
     expect(times).toContain(`${slow} (1 pass)`);
     expect(times).toContain("such.test.ts (failed)");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test("summaryOf reads ANSI-coloured summaries, ignores earlier count-like lines, and tolerates trailing output", () => {
+  const esc = String.fromCharCode(27);
+  const colouredPass = [
+    `${esc}[0m${esc}[32m 2 pass${esc}[0m`,
+    `${esc}[0m${esc}[2m 0 fail${esc}[0m`,
+    " 2 expect() calls",
+    `Ran 2 tests across 1 file. ${esc}[0m${esc}[2m[${esc}[1m2.00ms${esc}[0m${esc}[2m]${esc}[0m`,
+  ].join("\n");
+  expect(summaryOf("coloured.test.ts", colouredPass)).toEqual({
+    tests: "2 pass",
+    problem: "",
+  });
+
+  const colouredSkip = [
+    `${esc}[0m${esc}[2m 0 pass${esc}[0m`,
+    `${esc}[0m${esc}[33m 1 skip${esc}[0m`,
+    `${esc}[0m${esc}[2m 0 fail${esc}[0m`,
+    "Ran 1 test across 1 file. [3.00ms]",
+  ].join("\r\n");
+  expect(summaryOf("skipped.test.ts", colouredSkip)).toEqual({
+    tests: "1 skip",
+    problem: "",
+  });
+
+  const noisyPass = [
+    " 1 pass",
+    "(pass) ok [0.05ms]",
+    "",
+    " 2 pass",
+    " 0 fail",
+    "Ran 2 tests across 1 file. [3.00ms]",
+  ].join("\n");
+  expect(summaryOf("noisy.test.ts", noisyPass)).toEqual({
+    tests: "2 pass",
+    problem: "",
+  });
+
+  const trailingOutput = [
+    " 2 pass",
+    " 0 fail",
+    "Ran 2 tests across 1 file. [3.00ms]",
+    "late descendant log line",
+    " 99 fail",
+  ].join("\n");
+  expect(summaryOf("trailing.test.ts", trailingOutput)).toEqual({
+    tests: "2 pass",
+    problem: "",
+  });
+});
+
+test("summaryOf rejects failures, errors, todo-only and incomplete closing summaries", () => {
+  const withFail = " 1 pass\n 1 fail\nRan 2 tests across 1 file. [3.00ms]\n";
+  expect(summaryOf("failed.test.ts", withFail)).toEqual({
+    tests: "1 pass, 1 fail",
+    problem: `failed.test.ts reported failures despite exiting 0\n${withFail}`,
+  });
+
+  const withError =
+    " 1 pass\n 0 fail\n 1 error\nRan 1 test across 1 file. [3.00ms]\n";
+  expect(summaryOf("errored.test.ts", withError)).toEqual({
+    tests: "1 pass",
+    problem: `errored.test.ts reported failures despite exiting 0\n${withError}`,
+  });
+
+  const withErrors =
+    " 1 pass\n 0 fail\n 2 errors\nRan 1 test across 1 file. [3.00ms]\n";
+  expect(summaryOf("errored2.test.ts", withErrors)).toEqual({
+    tests: "1 pass",
+    problem: `errored2.test.ts reported failures despite exiting 0\n${withErrors}`,
+  });
+
+  const todoOnly =
+    " 0 pass\n 1 todo\n 0 fail\nRan 1 test across 1 file. [3.00ms]\n";
+  expect(summaryOf("todo.test.ts", todoOnly)).toEqual({
+    tests: "",
+    problem: `todo.test.ts ran no tests\n${todoOnly}`,
+  });
+
+  const incomplete = "Ran 1 test across 1 file. [3.00ms]\n";
+  expect(summaryOf("incomplete.test.ts", incomplete)).toEqual({
+    tests: "",
+    problem: `incomplete.test.ts did not say how many tests it ran\n${incomplete}`,
+  });
+
+  const incompleteWithTrailing =
+    "Ran 1 test across 1 file. [3.00ms]\nlate descendant log line\n";
+  expect(
+    summaryOf("incomplete-trailing.test.ts", incompleteWithTrailing),
+  ).toEqual({
+    tests: "",
+    problem: `incomplete-trailing.test.ts did not say how many tests it ran\n${incompleteWithTrailing}`,
+  });
+});
+
+test("slowWarnings flags files over 3x their expected seconds and over 30 s, and ignores boundaries", () => {
+  const unknown = "tools/design/hub-storage-added.test.ts";
+  const ownerDuty = "tools/design/hub-storage-owner-duty.test.ts";
+  const firstStart = "tools/design/hub-storage-first-start.test.ts";
+  const portions = "tools/design/hub-storage-measurement-portions.test.ts";
+
+  expect(secondsOf(unknown)).toBe(6);
+  expect(secondsOf(ownerDuty)).toBe(15);
+  expect(secondsOf(firstStart)).toBe(1);
+  expect(secondsOf(portions)).toBe(92);
+
+  // Exact boundaries and fast files below the 30 s floor stay quiet.
+  expect(
+    slowWarnings([
+      { file: unknown, seconds: 30.0 },
+      { file: ownerDuty, seconds: 45.0 },
+      { file: firstStart, seconds: 29.9 },
+      { file: portions, seconds: 92.2 },
+    ]),
+  ).toEqual([]);
+
+  // Crossing both > 3x and > 30 s emits warnings, slowest first.
+  expect(
+    slowWarnings([
+      { file: unknown, seconds: 30.1 },
+      { file: ownerDuty, seconds: 45.1 },
+    ]),
+  ).toEqual([
+    `warning: ${ownerDuty} took 45.1 s (expected 15 s; update SECONDS in tools/packages/hub-postgres-storage-parts.ts)`,
+    `warning: ${unknown} took 30.1 s (expected 6 s; update SECONDS in tools/packages/hub-postgres-storage-parts.ts)`,
+  ]);
+
+  // A stale/wrong entry for an otherwise passing file surfaces immediately.
+  const wrongEntry = () => 6;
+  expect(
+    slowWarnings(
+      [{ file: "tools/design/hub-storage-jira-keys.test.ts", seconds: 50.9 }],
+      wrongEntry,
+    ),
+  ).toEqual([
+    "warning: tools/design/hub-storage-jira-keys.test.ts took 50.9 s (expected 6 s; update SECONDS in tools/packages/hub-postgres-storage-parts.ts)",
+  ]);
+});
+
+test("runFiles reports a warning for a wrong table entry without failing the run", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-storage-parts-"));
+  try {
+    const slow = join(dir, "wrong-entry.test.ts");
+    writeFileSync(
+      slow,
+      `import { expect, test } from "bun:test";
+test("passes slowly", async () => {
+  await Bun.sleep(250);
+  expect(1).toBe(1);
+});
+`,
+    );
+    const { times, warnings, problems } = await runFiles(
+      [slow],
+      new AbortController().signal,
+      1,
+      { expected: () => 0.05, floor: 0.1 },
+    );
+    expect(problems).toBe("");
+    expect(times).toContain(`${slow} (1 pass)`);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(
+      /^warning: .*wrong-entry\.test\.ts took \d+\.\d s \(expected 0\.05 s; update SECONDS in tools\/packages\/hub-postgres-storage-parts\.ts\)$/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test("dealt accounts for the 1.4x part 5 runner factor while keeping five parts and every file once", () => {
+  const synthetic = Array.from(
+    { length: 20 },
+    (_, i) => `tools/design/hub-storage-synthetic-${i}.test.ts`,
+  );
+  const parts = dealt(synthetic, 5);
+  expect(parts).toHaveLength(5);
+  expect(parts.flat().sort()).toEqual(synthetic.toSorted());
+  expect(parts.map((part) => part.length)).toEqual([5, 4, 4, 4, 3]);
+
+  const rawSums = storageParts.map((part) =>
+    part.reduce((sum, file) => sum + secondsOf(file), 0),
+  );
+  expect(rawSums).toHaveLength(5);
+  for (const sum of rawSums.slice(0, 4)) expect(rawSums[4]).toBeLessThan(sum);
+});
+
+test("timingSummary reports expected and real seconds with any part multiplier", async () => {
+  const runs = [
+    { file: "tools/design/hub-storage-outbound.test.ts", seconds: 80.5 },
+    { file: "tools/design/hub-storage-clock.test.ts", seconds: 46.9 },
+  ];
+  expect(timingSummary(runs, 81.2, { part: 1 })).toBe(
+    "Part 1: expected 91.0 s, real 127.4 s (1.40x; wall 81.2 s)",
+  );
+  expect(timingSummary(runs, 81.2, { part: 5 })).toBe(
+    "Part 5: expected 127.4 s (91.0 s x 1.4), real 127.4 s (1.40x; wall 81.2 s)",
+  );
+  expect(timingSummary([], 0)).toBe(
+    "Total: expected 0.0 s, real 0.0 s (wall 0.0 s)",
+  );
+
+  const dir = mkdtempSync(join(tmpdir(), "jig-storage-parts-"));
+  try {
+    const file = join(dir, "timed.test.ts");
+    writeFileSync(
+      file,
+      `import { expect, test } from "bun:test";
+test("ok", () => expect(1).toBe(1));
+`,
+    );
+    const { summary, problems } = await runFiles(
+      [file],
+      new AbortController().signal,
+      1,
+      { expected: () => 1, part: 5 },
+    );
+    expect(problems).toBe("");
+    expect(summary).toMatch(
+      /^Part 5: expected 1\.4 s \(1\.0 s x 1\.4\), real \d+\.\d s \(\d+\.\d\dx; wall \d+\.\d s\)$/,
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

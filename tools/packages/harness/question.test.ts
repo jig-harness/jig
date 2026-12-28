@@ -345,10 +345,11 @@ describe.skipIf(skipsIsolation("an agent's question"))(
       expect(answered?.input).toContain(ANSWERED);
     });
 
-    test("the handshake speaks of questions only to a dispatcher that asks", async () => {
+    test("the handshake speaks of questions and trust only to a dispatcher that asks", async () => {
       const replies = [];
       const both = { questions: true, followupQuestions: true };
-      for (const edit of [{}, { questions: true }, both]) {
+      const trust = { authorTrust: true };
+      for (const edit of [{}, { questions: true }, both, trust]) {
         const { root } = newAttempt(suite, `greets-${replies.length}`);
         const session = new Dispatcher(suite, home, root);
         await session.send(handshake(home, false, edit));
@@ -361,6 +362,8 @@ describe.skipIf(skipsIsolation("an agent's question"))(
       expect(replies[1]).toMatchObject({ ready: true, questions: true });
       expect(replies[1]).not.toHaveProperty("followupQuestions");
       expect(replies[2]).toMatchObject({ ready: true, ...both });
+      expect(replies[2]).not.toHaveProperty("authorTrust");
+      expect(replies[3]).toMatchObject({ ready: true, ...trust });
     });
   },
 );

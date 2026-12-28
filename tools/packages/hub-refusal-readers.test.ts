@@ -31,6 +31,7 @@ import { as, helloFrame, openDirectDispatch } from "./hub-dispatch-fixture.ts";
 import { claim, REPO, TARGET, WORK_ID } from "./hub-offers-fixture.ts";
 import { baseAnswer, REPOSITORY } from "./hub-read-fixture.ts";
 import { frame, terms } from "./hub-viewer-requests.ts";
+import { askWhileCarryHangs } from "./hub-slow-carry.ts";
 import { storeWork } from "./hub-work-fixture.ts";
 
 const OTHER = {
@@ -70,6 +71,7 @@ async function readsPull(
     repo = OTHER_REPO,
     number = NUMBER,
     closes = GITHUB,
+    isCarried = true,
   } = {},
 ) {
   const pull = pullTarget(repositoryId, number);
@@ -107,6 +109,7 @@ async function readsPull(
     ],
   });
   expect(read).toMatchObject({ ok: true });
+  if (!isCarried) return;
   const nowMs = env.scratch.clock.now;
   expect(
     await drainSourceInvalidations(env.hub.hub, pull.partition, { nowMs }),
@@ -453,6 +456,28 @@ test("a refused retry says no more than its reader may see", async () => {
   await changed(on.env);
   expect(await on.both.retry()).toContain(`${NAMED} is open.`);
 });
+
+test.each(["dispatch", "retry"] as const)(
+  "a %s right after a pull request elsewhere closed is accepted, and one that waits too long tells nobody of it",
+  async (verb) => {
+    await using on = await openReaders();
+    if (verb === "retry") await on.failOnce();
+    await readsPull(on.env);
+    await readsPull(on.env, { state: "closed", isCarried: false });
+    nextRead(on.env, async () => {
+      throw new Error("GitHub was asked");
+    });
+    const reply = await askWhileCarryHangs(on.env.hub.hub, on.one[verb]);
+    expect(JSON.parse(reply)).toMatchObject({
+      payload: {
+        code: "hub-busy",
+        reason:
+          "The Hub is still recording the last change to this work; try again in a moment.",
+      },
+    });
+    expect(await on.one[verb]()).toContain("request.recorded");
+  },
+);
 
 test("a retry refused a second time says no more than its reader may see", async () => {
   await using on = await openReaders();

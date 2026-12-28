@@ -143,12 +143,17 @@ export const snapshotKey = (
   access: ViewerAccess,
   query: Query,
   workRounds = false,
+  trackerStamp?: string,
 ): SnapshotKey => ({
   principalId: access.principalId,
   grantRevision: access.grantRevision,
   scopeDigest: access.scopeDigest,
   audience: access.audience,
-  queryDigest: JSON.stringify(workRounds ? { ...query, workRounds } : query),
+  queryDigest: JSON.stringify({
+    ...query,
+    ...(workRounds ? { workRounds } : {}),
+    trackerStamp,
+  }),
 });
 
 const wantsIcons = (

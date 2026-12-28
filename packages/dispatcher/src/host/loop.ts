@@ -10,6 +10,7 @@ import { SettingsProblem } from "../publisher/settings.ts";
 import type { Decline } from "./attempt-refusal.ts";
 import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
+import { cutOffEnd } from "./cut-off.ts";
 import { pickupRefusalRelease } from "./finished.ts";
 import {
   type CancelReason,
@@ -29,6 +30,7 @@ import { keepLease, pause, untilAnswered } from "./lease.ts";
 import { keepOwnerLeases } from "./owner-chores.ts";
 import { endLeftover } from "./process.ts";
 import type { ResumePublication } from "./publication.ts";
+import { inputSweep } from "./failures.ts";
 import { type MemoryReading, memoryRoom, readMemory } from "./memory.ts";
 import { reloadedRunners } from "./runner-reload.ts";
 import { openRunners } from "./runners.ts";
@@ -82,14 +84,11 @@ type EndingAttempt = Exclude<Held, { phase: "claiming" | "cleanup" }>;
 
 const reasonOf = (held: EndingAttempt) => {
   if (held.phase === "ending") return held.reason;
-  if (held.phase === "launched")
-    return (
-      (held.refused && releaseRefusal(held.offer, held.refused)) ??
-      "host-shutdown"
-    );
-  return held.grant.workId.startsWith("issue:")
-    ? "source-ineligible"
-    : "refused-before-launch";
+  const refused = held.phase === "launched" ? held.refused : undefined;
+  return (
+    (refused && releaseRefusal(held.offer, refused)) ??
+    cutOffEnd(held, held.grant)
+  );
 };
 
 const releaseRefusal = (offer: Offer, refusal: Refused) =>
@@ -505,6 +504,7 @@ export async function runHost(
     else unreadOffers = true;
   }
 
+  const sweepInputs = inputSweep(ports);
   let nextRecovery = clock.now() + RECOVER_MS;
   let recovering: Promise<void> | undefined;
   /** Look for the end of every open effect now and then. The feed goes on
@@ -512,6 +512,7 @@ export async function runHost(
   function recoverNowAndThen() {
     if (recovering || clock.now() < nextRecovery) return;
     recovering = Promise.resolve()
+      .then(sweepInputs)
       .then(() => ports.ledger?.recover())
       .then(() => attempts.sweepCleanup())
       .then(() => undefined, fail)

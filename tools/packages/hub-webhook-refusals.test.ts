@@ -163,6 +163,9 @@ test("complete deliveries that wait for a slow disk are kept although their send
     }),
   );
   await entered.promise;
+  // Time for the listener to read ten small deliveries from loopback. No
+  // flush comes before them: `release` stands for the disk here, so a slow
+  // one can't shorten this.
   await Bun.sleep(200);
   for (const socket of sockets) socket.destroy();
   await eventually("ten reports", () => hub.refusals.length === 10);

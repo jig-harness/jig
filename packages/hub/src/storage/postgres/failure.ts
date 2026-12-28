@@ -15,6 +15,8 @@ export class PostgresFailure extends Error {
 /** What became of the last decision can't be found out, so nothing more is
  * decided or read here. */
 export class PostgresPaused extends Error {
+  readonly code = "paused";
+
   constructor() {
     super("Hub PostgreSQL connection is paused after a lost answer");
     this.name = "PostgresPaused";

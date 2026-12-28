@@ -350,6 +350,143 @@ test("a press gets the refusals of a viewer command and the same limits on its e
   }
 });
 
+test("a press takes both rights in the repository, and groups never add them up", async () => {
+  const { fx, grants, press } = await openBridge();
+  try {
+    await press("bob", "placed", hold);
+    const [placed] = fx.db
+      .query<{ id: string }, []>("SELECT request_id AS id FROM control_request")
+      .all();
+    const release = {
+      ...onWork("work.release"),
+      holdId: holdNamed(placed?.id ?? ""),
+    };
+    const grant = grants.get("alice");
+    if (grant === undefined) throw new Error("Missing grant.");
+    const part = (
+      repository: string,
+      capabilities: LiveViewerGrant["capabilities"],
+    ) => ({
+      repositories: [repository],
+      capabilities,
+      fleetScope: "none" as const,
+      visibleHostIds: [],
+      expiresAtMs: grant.expiresAtMs,
+    });
+    const both = ["sample/widgets", "sample/other"];
+    const cases: [string, LiveViewerGrant, string][] = [
+      ["acts", { ...grant, capabilities: ["work.operate"] }, "outside-scope"],
+      [
+        "reads elsewhere",
+        {
+          ...grant,
+          repositories: both,
+          parts: [
+            part("sample/widgets", ["work.operate"]),
+            part("sample/other", ["work.read"]),
+          ],
+        },
+        "not-found",
+      ],
+      [
+        "acts elsewhere",
+        {
+          ...grant,
+          repositories: both,
+          parts: [
+            part("sample/widgets", ["work.read"]),
+            part("sample/other", ["work.operate"]),
+          ],
+        },
+        "not-found",
+      ],
+    ];
+    const told: string[] = [];
+    const expected: string[] = [];
+    for (const [name, changed, code] of cases) {
+      grants.set("alice", changed);
+      for (const action of [retry, hold, release, stop]) {
+        const key = `${name}-${action.kind}`.replace(" ", "-");
+        const real = await press("alice", key, action);
+        const absent = await press("alice", `${key}-absent`, {
+          ...action,
+          workId: "work-order",
+        });
+        told.push(`${key}: ${real.code} ${real.reply === absent.reply}`);
+        expected.push(`${key}: ${code} true`);
+      }
+    }
+    expect(told).toEqual(expected);
+    expect(workRequestLogCount(fx.entries)).toBe(1);
+    // Two groups that give one right each in this repository give both.
+    grants.set("alice", {
+      ...grant,
+      parts: [
+        part("sample/widgets", ["work.read"]),
+        part("sample/widgets", ["work.operate"]),
+      ],
+    });
+    expect((await press("alice", "joined", stop)).code).toBe("recorded");
+  } finally {
+    fx.close();
+  }
+});
+
+test("the repeat of a settled press takes both rights, and says no more than for absent work", async () => {
+  const { fx, grants, press } = await openBridge();
+  try {
+    const grant = grants.get("alice");
+    if (grant === undefined) throw new Error("Missing grant.");
+    const recorded = await press("alice", "recorded", hold);
+    expect(recorded.code).toBe("recorded");
+    // Held work is not tried again, which only a reader of the work is told.
+    const turnedDown = await press("alice", "turned-down", retry);
+    expect(turnedDown.code).toBe("work-stopped");
+    const part = (
+      repository: string,
+      capabilities: LiveViewerGrant["capabilities"],
+    ) => ({
+      repositories: [repository],
+      capabilities,
+      fleetScope: "none" as const,
+      visibleHostIds: [],
+      expiresAtMs: grant.expiresAtMs,
+    });
+    const cases: [string, LiveViewerGrant, string][] = [
+      ["acts", { ...grant, capabilities: ["work.operate"] }, "outside-scope"],
+      [
+        "reads-elsewhere",
+        {
+          ...grant,
+          repositories: ["sample/widgets", "sample/other"],
+          parts: [
+            part("sample/widgets", ["work.operate"]),
+            part("sample/other", ["work.read"]),
+          ],
+        },
+        "not-found",
+      ],
+    ];
+    for (const [name, changed, code] of cases) {
+      grants.set("alice", changed);
+      const absent = await press("alice", `${name}-absent`, {
+        ...hold,
+        workId: "work-order",
+      });
+      expect(absent.code).toBe(code);
+      expect(await press("alice", "recorded", hold)).toEqual(absent);
+      expect(await press("alice", "turned-down", retry)).toEqual(absent);
+    }
+    // The receipt is kept, and comes again with the rights.
+    grants.set("alice", grant);
+    expect(await press("alice", "recorded", hold)).toEqual(recorded);
+    expect(await press("alice", "turned-down", retry)).toEqual(turnedDown);
+    expect(workRequestLogCount(fx.entries)).toBe(1);
+  } finally {
+    fx.close();
+  }
+});
+
 test("a grant that ends before or during the press records nothing", async () => {
   const { fx, grants, press, onDecision } = await openBridge();
   try {

@@ -589,12 +589,20 @@ test("only a decision or a deadline starts an evaluation", async () => {
   await using pickups = await openPickups();
   const { hub, options, scratch, source } = pickups;
   let looks = 0;
+  // How often the loop asked for the decision count since its last look. It
+  // asks only between evaluations.
+  let asks = 0;
   const work = hub.hub.pickupWork;
   const defects: string[] = [];
   const storage = {
     ...hub.hub,
+    decisions: () => {
+      asks += 1;
+      return hub.hub.decisions();
+    },
     pickupWork: (query: Parameters<typeof work>[0]) => {
       looks += 1;
+      asks = 0;
       return work(query);
     },
   };
@@ -605,12 +613,12 @@ test("only a decision or a deadline starts an evaluation", async () => {
       await Bun.sleep(1);
     }
   };
+  // Settled: the loop asked twice since its last look, so the evaluation that
+  // the first ask could start is over, and no write is under way. On a slow
+  // disk an evaluation reads and writes for a while before it looks, so a
+  // pause of the looks alone is no proof.
   const settled = async () => {
-    let last = -1;
-    while (last !== looks) {
-      last = looks;
-      await Bun.sleep(50);
-    }
+    while (asks < 2 || hub.hub.isWriting()) await Bun.sleep(1);
     return looks;
   };
   await using running = startPickups({
@@ -623,6 +631,7 @@ test("only a decision or a deadline starts an evaluation", async () => {
   await pickups.change(12);
   await until("no offer", () => pickups.stored(12).offer !== undefined);
   const quiet = await settled();
+  // Nothing is under way now, so a look in this moment came from nothing.
   await Bun.sleep(50);
   expect(looks).toBe(quiet);
 
@@ -635,6 +644,8 @@ test("only a decision or a deadline starts an evaluation", async () => {
   await running?.[Symbol.asyncDispose]();
   const ended = looks;
   await pickups.change(12);
+  // The loop is over (its end waited for it), so no slow write can bring a
+  // look here; the wait gives one that was not stopped room to show.
   await Bun.sleep(20);
   expect(looks).toBe(ended);
   // Without a label nothing is offered unasked.

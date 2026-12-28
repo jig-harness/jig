@@ -110,17 +110,29 @@ export function programCheck(tool: InstalledTool): DoctorCheck {
   return check(id, "pass", tool.program);
 }
 
+/** What asks Claude Code to open no connection of its own while it lists its plugins, or undefined when it may. */
+export const claudeAsked = (
+  offline: boolean,
+): Readonly<Record<string, string>> | undefined =>
+  offline ? { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" } : undefined;
+
 /** The copy the tool loads, asked of the recorded program itself. */
-function loadedCopy(tool: InstalledTool): LoadedCopy | null | "unasked" {
+function loadedCopy(
+  tool: InstalledTool,
+  offline: boolean,
+): LoadedCopy | null | "unasked" {
   if (tool.id === "antigravity" || tool.id === "opencode") return "unasked";
-  const list = json(tool.program, ["plugin", "list", "--json"]);
-  return tool.id === "claude-code" ? claudeLoaded(list) : codexLoaded(list);
+  const args = ["plugin", "list", "--json"];
+  return tool.id === "claude-code"
+    ? claudeLoaded(json(tool.program, args, claudeAsked(offline)))
+    : codexLoaded(json(tool.program, args));
 }
 
 /** The recorded plugin: the manifest's tree, and the copy the tool loads and has enabled. */
 export function pluginCheck(
   tool: InstalledTool,
   installed: Installed,
+  offline: boolean,
 ): DoctorCheck {
   const id = `plugin:${tool.id}`;
   const drift = toolDrift(installed.manifest, tool);
@@ -128,7 +140,7 @@ export function pluginCheck(
     return check(id, "fail", drift.reason, REINSTALL_FIX);
   let loaded: ReturnType<typeof loadedCopy>;
   try {
-    loaded = loadedCopy(tool);
+    loaded = loadedCopy(tool, offline);
   } catch (error) {
     return check(
       id,
