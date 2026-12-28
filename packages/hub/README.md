@@ -1092,6 +1092,19 @@ After a dispatcher restart, resuming a pickup requires the Hub to have already
 recorded its proposal. The saved files remain available in either case if the
 attempt ends before publication.
 
+When the disk refuses a write that a finished attempt needs, because it is full,
+read only or failing, the dispatcher keeps the attempt, its workspace and its
+lease, and makes the same write again, at most 30 seconds later each time. It logs
+`waiting-for-disk` with the attempt and the disk's error code, and
+`disk-takes-writes` when it goes on. Meanwhile the other agents work on, the host
+takes no new work, and its card in Health says that the disk refuses writes and
+which results wait for it. A hold, a stop or a lost lease counts as at any other
+time. Free some space, and the result is published without a second run. Until
+then, do not restart the dispatcher: a result that the disk never took is known
+to this process alone. After a restart its attempt is spent, what the agent left
+stays in `attempts/<lease>/output` or `unpublished/<lease>`, and the log names
+that directory in `files-kept`.
+
 Every 30 seconds the Hub ends each
 attempt whose lease ran out more than a minute ago and that has no result
 waiting for its owner, as `released:lease-lapsed`, and logs

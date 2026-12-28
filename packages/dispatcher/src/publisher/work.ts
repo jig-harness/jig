@@ -204,7 +204,7 @@ export interface PauseOptions {
 /** The pauses of one publication: longer each time while the same thing is
  * missing, and written down for its owner. */
 export function createPauses(
-  { claim, signal }: Pick<ResumeRequest, "claim" | "signal">,
+  { claim, signal, noted }: Pick<ResumeRequest, "claim" | "signal" | "noted">,
   publication: Publication,
   options: PauseOptions,
 ): Work["pause"] {
@@ -226,6 +226,7 @@ export function createPauses(
     if (current?.for !== cause.for || current.reason !== cause.reason) {
       publication.wait({ ...cause, sinceMs: options.now() });
       options.waits?.(claim, cause);
+      noted?.();
       current = cause;
       nextMs = RETRY_MS;
     }

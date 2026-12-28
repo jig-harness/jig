@@ -600,6 +600,7 @@ export function hostEffects(
         obstacle,
         recheck,
         leaseWake,
+        noted,
       } = finished;
       const { workId, attempt } = claim;
       const told = {
@@ -607,6 +608,7 @@ export function hostEffects(
         signal,
         ...(executionMeta ? { executionMeta } : {}),
         measured,
+        noted,
       };
       if (answer.kind === "asked") {
         const ended = await publisher.questions.tell(told, answer.question);
@@ -627,6 +629,7 @@ export function hostEffects(
               recheck,
               ...(leaseWake ? { leaseWake } : {}),
               signal,
+              noted,
             })
           : await publisher.fail(told, endOf(claim, answer));
       if (ended?.state === "published")

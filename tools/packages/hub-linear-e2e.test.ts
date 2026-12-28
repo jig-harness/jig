@@ -37,6 +37,7 @@ import {
 } from "../../packages/dispatcher/src/publisher/settings.ts";
 import { isWorkerSnapshotFile } from "../../packages/protocol/src/worker-files.ts";
 import { sourceItemOf } from "../../packages/hub/src/storage/work-id.ts";
+import { openDisk } from "./dispatcher-loop-fixture.ts";
 import {
   DEFAULT_STATES,
   LINEAR_WRITE_KEY_A,
@@ -624,6 +625,7 @@ describe("Linear end-to-end host lifecycle", () => {
     const refusalHost = hostAttempts(
       {
         ...effects,
+        disk: openDisk(),
         config: {
           ...rawHostCfg,
           state: probeState,

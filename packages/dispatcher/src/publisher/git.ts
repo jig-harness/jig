@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { isSourceHookExemption } from "@jig/protocol/protected-paths";
+import { DiskRefused, gitDiskRefusal } from "../disk-refusal.ts";
 import { person, PublicationProblem, Unanswered } from "./problem.ts";
 import type { PublisherSettings } from "./settings.ts";
 
@@ -155,11 +156,24 @@ export function gitRepository(
       const { stdout } = await running;
       return { code: 0, stdout };
     } catch (error) {
-      const { code, stdout } = error as { code?: unknown; stdout?: string };
+      const { code, stdout, stderr } = error as {
+        code?: unknown;
+        stdout?: string;
+        stderr?: string;
+      };
       // A command that git itself ended has a number. Anything else, such as
       // a timeout, says nothing about what happened.
       if (typeof code !== "number")
         throw new Unanswered(`git ${args[0]} did not finish`);
+      // Else a full disk would read as a patch that does not apply. What a push
+      // did, only the remote says.
+      const refused =
+        args[0] === "push" ? undefined : gitDiskRefusal(stderr ?? "");
+      if (refused)
+        throw new DiskRefused(
+          refused,
+          `This host's disk refused git ${args[0]} a write (${refused})`,
+        );
       return { code, stdout: stdout ?? "" };
     }
   }

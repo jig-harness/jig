@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -90,6 +91,75 @@ export const cutsOf = (
   ]
     .flatMap((cut): Cut[] => [cut, { ...cut, after: true }])
     .toSpliced(0, 0, ...(admission === "reserve" ? [{ path: ANSWER }] : []));
+
+/** Writes below the host's state directory that the dispatcher is refused, as
+ * by a full disk. A program that it starts, such as git, is not refused. */
+export interface RefusedWrites {
+  /** What the system says of them. */
+  readonly code: "ENOSPC" | "EROFS" | "EIO";
+  /** Which files and directories, as a pattern of their path below the state
+   * directory. Without one, all, and the journal of effects too. */
+  readonly only?: string;
+}
+
+/** The part of the dispatcher's preload that refuses writes while `file` holds
+ * a `RefusedWrites`. One that lies in `<file>.armed` begins with the line in
+ * which the harness hands over the agent's result. */
+const refusingWrites = (file: string, state: string) => `
+const refusedAt = ${JSON.stringify(file)};
+const refusedBelow = ${JSON.stringify(`${state}/`)};
+const armRefusal = () => {
+  if (existsSync(refusedAt + ".armed")) renameSync(refusedAt + ".armed", refusedAt);
+};
+{
+  const fs = require("node:fs");
+  const { Database } = require("bun:sqlite");
+  const own = { appendFileSync, existsSync, readFileSync };
+  const read = JSON.parse;
+  const refuse = (what, path) => {
+    if (!own.existsSync(refusedAt) || !String(path).startsWith(refusedBelow)) return;
+    const { code, only } = read(own.readFileSync(refusedAt, "utf8"));
+    const name = String(path).slice(refusedBelow.length);
+    if (only !== undefined && !new RegExp(only).test(name)) return;
+    // A full disk still renames.
+    if (what === "rename" && code === "ENOSPC") return;
+    own.appendFileSync(refusedAt + ".log", what + " " + name + "\\n");
+    const said = what === "sqlite"
+      ? { ENOSPC: "SQLITE_FULL", EROFS: "SQLITE_READONLY", EIO: "SQLITE_IOERR_WRITE" }[code]
+      : code;
+    throw Object.assign(new Error(said + ": refused by the test, " + what), { code: said });
+  };
+  const { openSync, mkdirSync, renameSync: rename } = fs;
+  fs.openSync = (path, flags, ...rest) => {
+    if (/[wa+]/.test(String(flags ?? "r"))) refuse("open", path);
+    return openSync(path, flags, ...rest);
+  };
+  fs.mkdirSync = (path, ...rest) => {
+    if (!own.existsSync(path)) refuse("mkdir", path);
+    return mkdirSync(path, ...rest);
+  };
+  fs.renameSync = (from, to) => {
+    refuse("rename", to);
+    return rename(from, to);
+  };
+  require("node:module").syncBuiltinESMExports();
+  const { query } = Database.prototype;
+  const guarded = new WeakSet();
+  Database.prototype.query = function (sql) {
+    const statement = query.call(this, sql);
+    if (/^\\s*(INSERT|UPDATE|DELETE)/i.test(sql) && !guarded.has(statement)) {
+      guarded.add(statement);
+      const run = statement.run;
+      const { filename } = this;
+      statement.run = (...values) => {
+        refuse("sqlite", filename);
+        return run.apply(statement, values);
+      };
+    }
+    return statement;
+  };
+}
+`;
 
 /** `publisher` is what its owner sets beside the least. */
 export async function openFirstRun(
@@ -192,6 +262,7 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
   const cutsFile = at("cuts.json");
   const restartGate = at("restart-gate");
   const exitReport = at("exit-report");
+  const refusedWrites = at("refused-writes.json");
   const heldReads = at("held-hub-reads");
   writeFileSync(
     clock,
@@ -202,9 +273,11 @@ const restartGate = ${JSON.stringify(restartGate)};
 const restartBy = performance.now() + 20_000;
 while (existsSync(restartGate) && performance.now() < restartBy) await Bun.sleep(20);
 const parse = JSON.parse;
+${refusingWrites(refusedWrites, state)}
 const cutsAt = ${JSON.stringify(cutsFile)};
 JSON.parse = (text, ...rest) => {
   const value = parse(text, ...rest);
+  if (/^[a-z]+[.][a-z.]*proposed$/.test(value?.kind)) armRefusal();
   if (/^[a-z]+[.][a-z.]*proposed$/.test(value?.kind) && existsSync(cutsAt)) {
     const [cut, ...later] = parse(readFileSync(cutsAt, "utf8"));
     if (cut?.path === ${JSON.stringify(ANSWER)})
@@ -504,6 +577,23 @@ globalThis.setTimeout = Object.assign(
           )
           .values(),
       ).flat(),
+    /** What the host said last of its room. */
+    limits: () => {
+      const [details] = readHub(config.databasePath, (db) =>
+        db
+          .query(
+            "SELECT details FROM observation WHERE source='host-status' ORDER BY observed_ms DESC,revision DESC LIMIT 1",
+          )
+          .values(),
+      ).flat();
+      return details === undefined
+        ? undefined
+        : (JSON.parse(String(details)).payload as {
+            readonly limitedBy?: string;
+            readonly usableSlots?: number;
+            readonly unplacedWork?: readonly object[];
+          });
+    },
     /** Every attempt of an issue, by how it ended. */
     attempts: (issue: Item) =>
       readHub(config.databasePath, (db) =>
@@ -569,6 +659,25 @@ globalThis.setTimeout = Object.assign(
         [Symbol.dispose]: () => rmSync(heldReads, { force: true }),
       };
     },
+    /** Refuse the dispatcher's writes from now on, or from the next result that
+     * a harness hands over, until the answer is called. */
+    refuseWrites(refused: RefusedWrites, from: "now" | "answer" = "now") {
+      const armed = `${refusedWrites}.armed`;
+      writeFileSync(`${refusedWrites}.next`, JSON.stringify(refused));
+      renameSync(
+        `${refusedWrites}.next`,
+        from === "now" ? refusedWrites : armed,
+      );
+      return () => {
+        rmSync(armed, { force: true });
+        rmSync(refusedWrites, { force: true });
+      };
+    },
+    /** Every write that was refused so far. */
+    refusedWrites: () =>
+      existsSync(`${refusedWrites}.log`)
+        ? readFileSync(`${refusedWrites}.log`, "utf8").trim().split("\n")
+        : [],
     killRoundPushBefore: (step: "consume" | "reconcile" | "work/result") =>
       writeFileSync(killPushAt, step),
     /** Kill the dispatcher at each of these, one after the other. */

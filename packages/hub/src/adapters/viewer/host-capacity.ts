@@ -109,6 +109,26 @@ function runnerToolHolds(sample: Sample | undefined) {
   });
 }
 
+/** The attempts whose finished work a host cannot keep, because its disk
+ * refuses writes. `mayRead` leaves out the work that the viewer may not see. */
+function diskHolds(
+  sample: Sample | undefined,
+  attempts: readonly { readonly work_id: string }[],
+  mayRead: (workId: string) => boolean,
+) {
+  if (sample?.report.limitedBy !== "disk") return [];
+  const named = new Set(
+    (sample.report.unplacedWork ?? []).map(({ workId }) => workId),
+  );
+  return attempts
+    .filter(({ work_id }) => named.has(work_id) && mayRead(work_id))
+    .map(({ work_id }) => ({
+      dependency: `disk:${work_id}`,
+      state: "open" as const,
+      opensUntilAtMs: null,
+    }));
+}
+
 /** How long a host's last day is kept. It moves slowly and takes a read of every
  * attempt in it, while a health summary is built for each page of a snapshot. */
 const METRICS_MS = 60_000;
@@ -231,7 +251,14 @@ export function createHostCapacity({
         ...capacityReason(boot, sample),
         ...(metrics24h ? { metrics24h } : {}),
         accountWalls: fleetSample?.report.accountWalls ?? [],
-        circuitBreakerStates: runnerToolHolds(fleetSample),
+        circuitBreakerStates: [
+          ...diskHolds(
+            fleetSample,
+            attempts,
+            (workId) => storage.workItem(workId, repoIds) !== undefined,
+          ),
+          ...runnerToolHolds(fleetSample),
+        ].slice(0, 32),
         activeAttemptCount,
         unresolvedEffectCount: Math.min(
           1000,

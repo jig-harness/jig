@@ -24,6 +24,7 @@ import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
 import { openRunners } from "../../packages/dispatcher/src/host/runners.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
+import { openDisk } from "./dispatcher-loop-fixture.ts";
 import { openForge } from "./first-run-forge.ts";
 import { openHost, request, scope } from "./hub-enrollment-fixture.ts";
 import { REPO_ID } from "./hub-intake-fixture.ts";
@@ -248,6 +249,7 @@ async function openDispatcherWorld(options?: {
         },
         clock,
         log,
+        disk: openDisk(),
       },
       seats,
       runners,
