@@ -957,13 +957,14 @@ every GitHub and Linear suite passes unchanged.
 A month later nobody can say what a finished change took, what it cost, or
 whether a new rule made the next ones better: the Hub forgets most of it after
 28 days. [design/analytics.md](analytics.md) has how it works: one row kept
-for each finished change, a page in Health that says in a few sentences what
+for each run and later one for each finished change, a page in Health that says in a few sentences what
 came of a week and opens the changes behind each number, a month for the
 person who pays, trials that deal starts out by chance so that "it helped" can
 be said, a right of its own for costs, and no list, order or total by
 person. It waits for the decisions at the design's end
-([#3589](https://github.com/jig-harness/jig/issues/3589)). The kept row comes
-first, because what is not kept can't be had again. One pull request per step,
+([#3589](https://github.com/jig-harness/jig/issues/3589)). Recording comes
+first and shows nothing yet, because what is not kept can't be had again; the
+readers follow. One pull request per step,
 in the design's order.
 
 Done when a person opens the week on a phone and reads which finished changes

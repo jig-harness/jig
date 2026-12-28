@@ -3,6 +3,10 @@
 Pictures for the design [Analytics, what came of the work](../../analytics.md).
 They show an invented team and invented numbers. They are drawings of a page
 that doesn't exist yet, not a landed design under [the rubric](../rubric.md).
+Where they differ from the design, its text holds. Two things do: "paid" in the
+pictures is an estimate at list prices, which the page will call "billed by use,
+estimated"; and the check behind a repair, such as "storage", can be named only
+once the hub records it.
 
 | Picture | Shows |
 | --- | --- |

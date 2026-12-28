@@ -17,7 +17,8 @@ differ, this design wins once it is accepted. Nothing of it is built. What
 exists already is under [What the hub records today](#what-the-hub-records-today).
 
 In this text a *change* is one pull request that Jig opened or took over, from
-the first start of an agent to its merge or close. *Scaffolding* is everything
+the first start of an agent to its merge or close, or an item on which an agent
+worked without ever opening one. *Scaffolding* is everything
 that guides the agents: instructions, skills, rules, checks and settings. *Use*
 is what the tokens of a change cost at list prices, whoever pays.
 
@@ -36,9 +37,9 @@ reading it.
 | 6 | Which model, at which effort, for which kind of work? | Lead | When a model or a price changes | Change the runner that serves a kind of work |
 | 7 | Did the last repair of the scaffolding help? | Lead | Some weeks after it | Keep it, take it back, or try it elsewhere |
 
-Left for later: *how much may merge without a person reading it?* So few merged
-changes come back that one area needs a year before the figure means anything.
-The facts for it are kept from the start.
+Left for later: *how much may merge without a person reading it?* Few merged
+changes are known to come back, and how long one area needs before the figure
+means anything isn't measured.
 
 Left out, because no answer would change what anyone does: lines of code,
 commits, tokens as an achievement, the share of code written by agents,
@@ -65,43 +66,57 @@ commits, tokens as an achievement, the share of code written by agents,
 ## What the hub records today
 
 This is read from the code, field by field. The [fact matrix](hub-storage/fact-matrix.md)
-says "Stored" for several facts that have a place in the database and no code
-that fills it.
+says "Stored" for several facts that have a place in the database, and code that
+would write them, while no host or reader of ours sends them today.
+
+*28 days* means 28 days after the end of the day (UTC) on which the fact is
+counted. It can be longer: nothing goes before the totals of its day are stored,
+and a fact stays while a later one rests on it. *Stays* means that nothing in
+the hub removes it by age.
 
 | Fact | State today | For decisions |
 | --- | --- | --- |
-| Which runner, model, effort and tier were chosen, at the launch | Kept for good | 6, 7 |
-| When a run started and ended | Kept for good | 1, 3, 4 |
-| Tokens by model, for each run | Kept 28 days **from the run**. A change that took five weeks loses its first and often largest run before it is merged. The daily totals after that name no change | 1, 2, 4, 5, 6 |
-| Merge time | Exact for 28 days. After that the pull request's row still has it | all |
-| Repair runs and their cause | Kept for good, as launches. A run that answers a review and failed checks at once counts as review only | 2, 4 |
-| Reviews and threads | Older ones can go as soon as the pull request closes. No severity, no outcome | 2 |
-| Checks | The state at each read, kept; start and end only for open pull requests that Jig manages | 2, 3 |
-| Type, size, area and priority of the item | Only the present labels. An earlier value is overwritten | 4, 6 |
-| Questions to a person, holds, approvals | Start and end, kept for good, with who answered | 3 |
-| Waits for a free place or a red base | Only the start. The record is deleted when the wait ends | 3 |
-| What was in force: versions of Jig on the host and on the hub | Only the present ones | 7 |
-| The repository's instructions in force | Yes, through the commit that the run started from | 7 |
+| Which runner, model, effort and tier were chosen, at the launch | Stays, where the host stated them | 6, 7 |
+| When a run started and ended | Stays, where the host proved it | 1, 3, 4 |
+| Tokens by model, for each run | 28 days **from the run**. A change that took five weeks can lose its first and often largest run before it is merged. Daily totals stay 400 days and monthly ones 24 months; neither names a change | 1, 2, 4, 5, 6 |
+| Merge time | The event goes after 28 days. The pull request's row still has the time, if the forge stated it | all |
+| When a pull request was opened | Read from the forge for one purpose, and not kept | 1 |
+| Repair runs and their cause | Stay, as launches. A run that answers a review and failed checks at once counts as review only. **Which** check it was for isn't kept with it, only how many had failed | 2, 4 |
+| Reviews and threads | Kept while the pull request is open. Once it is closed, those older than 28 days can go. That a thread is resolved doesn't say that its finding was fixed. A severity is kept only for some severe findings, on pull requests that Jig manages | 2 |
+| Checks | The state at each read. After 28 days only the newest one stays, and only for the last commit of a pull request. Start and end only for pull requests that Jig manages | 2, 3 |
+| Type, size, area and priority of the item | Only the present ones. An earlier value is overwritten | 4, 6 |
+| Questions to a person, holds, approvals | Start and end stay, with who answered. They show these acts, not every minute in which somebody was waited for | 3 |
+| Waits for a free place, a check or a red base | Only the start. The record is deleted when the wait ends | 3 |
+| What was in force: the packages on a host, and the hub's release | Written only once a rollout has begun, and then only the present ones | 7 |
+| The repository's instructions in force | Not kept, but they can be read from the commit that the run started from, while the repository has it | 7 |
 | Money | An estimate, only for accounts with a daily cap | 5 |
 | Whether an account is billed by use | Every host reports "unknown". Only accounts marked as metered are known | 5 |
-| What became of a finding: fixed, rejected, deferred | The host knows and doesn't tell the hub | 2 |
+| What became of a finding: fixed, rejected, deferred | The host knows and doesn't tell the hub. The hub has code to store it that nothing calls | 2 |
 | A merged change that was reverted or caused a later bug | Nowhere | 7 |
-| Charges, estimates of effort, tracker history, applied bundles | A place in the database, never filled | none |
+| Charges and applied bundles | The hub would store them. No host sends them | none |
+| Tracker history | The hub stores it when a connector sends it. None of ours does | none |
+| Estimates of effort | No source | none |
 
-So the choice is kept for good, and the use it must be judged by is lost after
-28 days. That loss is the first thing to end.
+So the choice stays, and the use it must be judged by is lost after about 28
+days. That loss is the first thing to end.
 
-### Record these now, before any view
+**One mapping to repair before reuse.** An ordinary end is stored as
+`completed`. Today's comparison of models asks for `released:completed`, so it
+can count a completed run as "outcome unknown". Whatever is built here reads
+both.
+
+### Record these now, before any reader
 
 These can't be had again later. The [build order](#build-order) starts with
-them.
+them, and each is recorded without anything that shows it.
 
 | Fact | What it costs to record |
 | --- | --- |
-| **One small row for each run**, written when its report arrives: tokens by model, minutes, stage, causes, and its pull request | A table, and one more insert beside a write that happens anyway |
-| **What was in force at each start**: the versions on the host and the hub, and the item's type, size, area and priority | The hub copies what it knows at the claim. No change on a host |
-| **The end of a wait** for a free place or a red base | One closed record in place of the deletion |
-| **What became of each finding**, as counts for each automatic reviewer | One optional field in the host's result |
+| **One small row for each run**, written when its report arrives: tokens by model, how long it took, its outcome | One read and one write more, in the decision that stores the report |
+| **What was in force at each start**: the hub's release, the packages of the host's process, and the item's type, size, area and priority | A host names its packages when its process first speaks to the hub, and the hub keeps them for that process. The claim names the process, and keeps the hub's release and the item's facts. No change on a host |
+| **The end of a wait** for a free place, a check or a red base | One closed record in place of the deletion |
+| **Which checks a repair was for** | Their names, beside the number that the offer of a repair already states |
+| **What became of each finding** | One optional field in the host's result: the thread and its outcome, without text |
 
 These can wait, because the [forge](../GLOSSARY.md) still has them: when a
 pull request was opened, the check times of older pull requests, reverts.
@@ -114,59 +129,96 @@ turns on them.
 
 ### The kept row
 
-The hub keeps one [row](../GLOSSARY.md#kept-row) for each run, and builds from
-them one for each change when it ends.
+The hub keeps one [row](../GLOSSARY.md#kept-row) for each run, and later builds
+from them one for each change when it ends.
+
+**The row of a run** comes first and needs nothing else:
+
+- **It is written in the same decision that stores the run's report**, so both
+  are there or neither is. Nothing in it can refuse a report: what can't be read
+  is a gap in the row.
+- **It is found by the item of work and the number of the attempt.** An attempt
+  has up to two reports, its proposal and its end. Both go into one row, each
+  as its own entry, so a run is never counted twice. The end's figures count,
+  and the proposal's only where the end has none. The same report again changes
+  nothing. A report that contradicts an earlier one is marked, and the first
+  stands. A late one is added.
+- **It doesn't name a pull request.** Usually none exists yet when the report
+  arrives, and some runs never open one. The launch and the publication are
+  found later by the same item and attempt; they stay.
+- **It copies only what would go.** Runner, model, start and end stay anyway.
+- **What was in force** is kept beside it at the claim and is bound to the
+  process of the host. A process that never named its packages, or did so before
+  this was built, is "unknown". So is a size that a tracker keeps where the hub
+  doesn't read it.
+- **A purge of a repository takes the run rows and the claim facts with it**,
+  for every repository that the work rests on, also after a restore.
+- **The way back.** The rows go into a table that exists, as new kinds of
+  record. The release before opens the same store and leaves them alone.
+  Reports that come in under it are added later if they are at most 28 days
+  old; claims made under it stay unknown, and purges made under it are carried
+  out on the rows at the next start.
+
+**The row of a change** holds:
 
 - **Identity:** the pull request, the item, the repositories it rests on.
 - **What it was:** kind, size and area, as they were at the first start.
 - **What was in force:** tier, runner, model, effort, versions, the side of a
   [trial](#did-it-help).
 - **What it took:** days and durations, runs, repair rounds by cause, tokens by
-  model and stage, the paid part, and where the time went.
+  model and stage, the part billed by use, and where the time went.
 - **What came of it:** merged or closed, whether it came back, and for each
   check and each automatic reviewer that the repository has configured: its
-  findings and their outcomes, its failures and false alarms. Reviews by
-  people are one number without names.
+  findings and their outcomes, its failures and how often it wasn't steady.
+  Reviews by people are one number without names.
 - **What is not known,** by name. A missing value is never a zero.
 
-It holds no title, no text, no path, no clock time, and no name or account of a
-person. It is personal data all the same, because the pull request leads to its
-author. [Who may see what](#who-may-see-what) treats it so.
+Neither row holds a title, a text, a path, or a name or account of a person. The
+row of a run says when its reports were completed; the row of a change has no
+clock time. Both are personal data all the same, because the pull request leads
+to its author. [Who may see what](#who-may-see-what) treats it so.
 
-A row is written when the change ends, and settled 28 days after the merge. A
+The row of a change is written when it ends, and settled 28 days after the merge. A
 late report is added to it for as long as the row names its pull request. **A
 value that is known is never replaced by an unknown one**, even when its raw
 facts are gone. This answers the open question of
 [#3589](https://github.com/jig-harness/jig/issues/3589) on defects that show up
 late: the raw facts keep their 28 days, and the settled row keeps the result.
 What is learned after day 28 is added as *found later* and leaves the 28-day
-figure alone.
+figure alone. The group that a defect rate is computed from is thereby fixed,
+but for a purge: it takes the change out of both sides of the rate, and the
+answer says how many went.
 
-**Rows are thinned before they go.** After 180 days a row loses its pull
-request, its item and its day; only the month stays. From then on it is closed:
-a report or a revert that comes later finds no row, is counted as "came too
-late", and changes no figure. The decisions need the changes themselves for
+**Rows are thinned before they go.** After 180 days a row of either kind loses
+its pull request, its item, its attempt and its day; only the month stays. The
+facts of the claim go with it. A total of such a month says that its changes
+can no longer be opened. From then on the row is closed: a report or a revert
+that comes later finds none, is counted as "came too late", and changes no
+figure. The decisions need the changes themselves for
 weeks, and a year only for comparing months. After 400 days it goes, like the
-daily totals.
+daily totals. This thins the rows, not the hub: the attempts and launches that
+it keeps today still name their item and pull request.
 
 ### Definitions
 
 Every measure counts changes by the day on which the hub learned that they
 **ended**, in whole weeks from Monday or whole months, in Coordinated Universal
-Time (UTC). A past week therefore never changes its count. *Typical* means the
-median: half took less, half took more.
+Time (UTC). A past week changes its count only if a pull request is opened
+again, if a second one of the same item takes its place, or by a purge. The page
+then says that the week was corrected. *Typical* means the median: half took
+less, half took more.
 
 | Measure | Definition | Unit |
 | --- | --- | --- |
 | Finished | Changes merged in the window | changes |
 | Given up | Pull requests closed without a merge, and items whose agent stopped without a pull request and had no new start for 14 days | changes |
-| Time on the line | First start of an agent to the merge, less the time in which only a person was waited for | typical, hours |
+| Time on the line | First start of an agent to the merge, less the time in which only a person was waited for, as far as a [question, hold or approval](#waiting-for-people) shows it | typical, hours |
 | Where the time went | The time on the line in four parts: an agent works, a check runs, no free place, not known. Each minute counts once, for the first of these that holds | hours |
-| Repair rounds | Repair runs after the pull request opened, by cause: review, check, both, conflict | typical, rounds |
+| Repair rounds | Repair runs after the pull request opened, by cause: review, check, conflict. "Both", and the name of a check, only for runs from when these are recorded | typical, rounds |
 | Use of a finished change | The use of all changes that ended in the window, given-up ones included, divided by the finished ones | mean, money |
-| Paid by use | The part of the use that a provider bills, and how much of it went into given-up changes | sum, money |
+| Billed by use, estimated | The part of the use on accounts that a provider bills by use, at list prices, and how much of it went into given-up changes | sum, money |
 | Findings acted on | Of the findings of an automatic reviewer or a check, the share that led to a change. Rejected and deferred ones are shown beside it | share |
-| False alarms of a check | Runs that failed and then passed on the same commit and the same base | runs |
+| Unsteady checks | Runs that failed and then passed on the same commit and the same base. This shows that the check gave two answers, not which one was wrong | runs |
 | Came back | Merged changes that were reverted, or that a later fix names as its cause, within 28 days | share |
 | Waited for people | Hours in which only a person was waited for, and how many changes needed one. [Off until it is turned on](#waiting-for-people) | hours, changes |
 
@@ -175,18 +227,25 @@ Times and rounds use the median, because one change that hangs for four days
 would otherwise speak for the week.
 
 **Use is not the bill.** Use makes two changes comparable, whichever account
-they ran on. Of it, *paid by use* is the part on accounts that are billed by
-use: money that left. Another part was *covered by a subscription*. An account
-of which nobody said how it is billed is *not stated*, and never counted as
-covered. The page never calls use "spent", and says "at list prices" until a
-provider's bill can be read. A change with a run that didn't report its tokens
-shows "at least".
+they ran on. Of it, *billed by use* is the part on accounts that are billed by
+use, **estimated** at list prices. Another part ran *under a subscription*: what
+it would have cost, not what was saved. An account of which nobody said how it
+is billed is *not stated*, and never counted as under a subscription. The page never calls use "spent" or "paid", and says "estimated, at list
+prices" until a provider's bill can be read. A change with a run that didn't
+report its tokens shows "at least".
+
+**A price** names its source, its currency, the day from which it holds, and its
+own rates for input, output, and reading and writing the cache. A run is priced
+by the list of its day. An owner's own price replaces the list for the days it
+names, and past figures then say that they were computed anew. Two currencies
+are never added.
 
 **Came back needs a sign, not a guess.** Only a revert, or a fix whose pull
 request names the change that caused the bug, counts. That two changes touched
 the same file proves nothing. When Jig fixes a bug, its agent looks for the
 change that caused it and names it if it finds it. The page always says for how
-many fixes a cause was named.
+many fixes a cause was named. A cause that is named is a report, not a proof,
+and 28 days without a sign don't show that a change has no defect.
 
 ### Cases that would be counted wrongly
 
@@ -197,7 +256,7 @@ many fixes a cause was named.
 | One pull request settles several items | One change. Its kind is "several" if the items differ |
 | Jig took over a pull request that a person began | It counts in the use and in what came back. It is left out of times and comparisons |
 | A run works for two changes | Its use counts for the one it was started for |
-| Somebody merges without Jig | Finished like any other |
+| A person merges a change of Jig's by hand | Finished like any other |
 | Two agents, or an agent and a check, at the same time | The minute counts for the agent |
 | Neither agent, check, place nor person can be shown for a minute | Not known |
 
@@ -224,11 +283,13 @@ changes have the value.
 | 20 or more on **both** sides | A comparison with its margin, or "no difference to be seen" |
 
 Below six cases no 95% interval for a median exists at all. With 20 on each
-side, a doubling is found about four times in five, and a difference of a half
-about every second time.
+side, in simulations on the hours of this repository's own pull requests, a
+doubling was found about four times in five, and a difference of 1.5 times
+between a third and a half of the time.
 
-A comparison gives the ratio of the two groups with a 90% interval from ranks
-(Hodges–Lehmann). It says "less" or "more" only if the whole interval lies on
+A comparison gives the typical ratio between one change of each group, with a
+90% interval from ranks (Hodges–Lehmann). It covers the changes that finished,
+and says for how many that is. It says "less" or "more" only if the whole interval lies on
 one side. Otherwise it says what it could have seen: "No difference to be seen.
 With 24 and 27 changes, only one of about 1.7 times would show."
 
@@ -240,7 +301,9 @@ By chance alone, one figure leaves it in two weeks of nine, and at least one of
 four figures in about two weeks of three. So the page says "above usual" only
 when this week and the last both lie outside the range of the eight weeks before
 them, on the same side. By chance that happens to one figure in 2 weeks of 45,
-and to at least one of four in about one week of six.
+and to at least one of four in about one week of six. These rates are computed
+for weeks that are alike and figures that don't move together. Real weeks differ
+and real figures do move together, so the real rate is not known.
 
 For a month, usual is the range of the six months before. The page draws that
 range and never calls a single month "above usual".
@@ -249,9 +312,9 @@ range and never calls a single month "above usual".
 
 The earlier text weights each group to the same
 [workload mix](../GLOSSARY.md#workload-mix) and withholds what can't be matched.
-That is right in principle and empty in practice. In this repository's own
-history, one of the busiest cases to expect, the groups formed by kind, size
-and area hold one change a week in the middle.
+That is right in principle and mostly empty in practice. In this repository's own
+month, one of the busiest cases to expect, the 417 groups formed by week, kind,
+size and area hold one change in the middle, and 10 of them hold 20 or more.
 
 So there is no weighting. A comparison shows both groups' changes as dots, with
 the mix of kinds beside them. If the share of any kind differs by more than 20
@@ -259,20 +322,37 @@ points, no verdict is given for the whole; it is given for the largest kind
 that has 20 changes on both sides, if there is one.
 
 A before-and-after has a worse fault than an unequal mix: everything else
-changed too. The same history shows it, on the hours of fixes and features:
+changed too. The same history shows it, on the hours of fixes and features from
+opening the pull request to its merge:
 
 | Method | Changes on each side | Says "different" when nothing was singled out | Finds a difference of 1.5 times |
 | --- | ---: | ---: | ---: |
-| The weeks before against the weeks after | 20 | 34% | — |
+| One stretch of merges against the next | 20 | 34% | — |
 | The same | 40 | 48% | — |
-| Chance decides which change gets the new setting | 20 | 10% | 54% |
+| Of each two neighbours, chance picks one | 20 | 10% | 54% |
 | The same | 40 | 7% | 72% |
 
-(1,454 merged pull requests, 28 November to 27 December 2026. Merge time less
-opening time, drawn 400 times.)
+(1,454 merged pull requests, 28 November to 27 December 2026, of which 1,067 are
+fixes or features. Each row is 400 draws.)
+
+**What this shows, and what not.** It shows how much time alone moves such a
+comparison, and that dealing within the same stretch removes most of it. It
+isn't a test of the trial below:
+
+- It is one repository in one month. More than half of the merges fall into the
+  last week, and they went to two base branches.
+- It pairs neighbours. The trial deals each item for itself.
+- It measures from the opening to the merge. The trial measures from the first
+  start of an agent, or by use, and counts what was given up.
+- The difference of 1.5 times is the same for every change. A real setting helps
+  some and harms others.
+
+**That evidence is still owed.** The simulation is run again with the trial's own
+way of dealing and its own outcome, given-up items included, before the first
+trial deals real work (step 15).
 
 A before-and-after is therefore allowed to say "different" and never "helped".
-To say "helped", Jig uses what no tool that only watches can do: it starts the
+To say "helped", Jig uses what a tool that only watches can't do: it starts the
 work itself, so it can deal the settings out.
 
 ### Did it help?
@@ -290,12 +370,20 @@ item of a kind.
   answer without asking each other. If the runner of that side has no room, the
   item waits; it doesn't change sides. Otherwise the old setting would get the
   busy hours.
+- **Who belongs to it is fixed when an item is dealt,** and recorded then, not
+  when it finishes. An item keeps its side through every retry, on every host
+  and for a second pull request. Dealing ends when each side has its number.
 - **Repairs stay on the side of their item.** The hub names the item in the
   offer of a repair, which it doesn't today.
 - **What is fixed before it starts:** the one measure that decides, use or
-  time on the line; the kind of work; and the number of changes on each side,
-  40 unless a person says otherwise. Jig says how long that takes: with 29
-  changes of a kind in a month, about twelve weeks.
+  time on the line; the kind of work; the number of items on each side, 40
+  unless a person says otherwise; and the day by which an item must have ended,
+  28 days after it was dealt unless a person says otherwise. Jig says how long
+  that takes: with 29 items of a kind in a month, about twelve weeks to deal
+  them, and then up to four more until the last has ended.
+- **An item that never started or hasn't ended by its day** counts as given up.
+  **One whose report is missing** is counted once as the best and once as the
+  worst. There is a verdict only if both say the same.
 - **While it runs,** the page shows how many are done and gives no verdict.
   Looking after each change and stopping at a good moment turns one false
   alarm in twenty into [about one in four](https://www.evanmiller.org/how-not-to-run-an-ab-test.html).
@@ -305,11 +393,19 @@ item of a kind.
   **a given-up one counts as worse than every finished one.** If given-up
   changes were left out, a setting that fails at the hard ones would look
   cheap: when one side of 40 loses its eight hardest changes, "less" comes out
-  falsely in 4 of 10 trials. By this rule it stays below 1 in 10.
+  falsely in 4 of 10 trials. By this rule it stays below 1 in 10. Both figures
+  come from invented times, drawn by one formula, not from real work. "Worst" is only a
+  place in the order: no time and no amount is made up for it. So the verdict
+  rests on the order of all items, and the ratio beside it speaks of the
+  finished ones only.
 - **What else moved** stands beside the verdict without one of its own: the
   other measure, given-up changes, and what came back. A cheaper setting that
   sends work back is no gain. What came back is complete 28 days after the last
   change, and until then the page says for how many it is known.
+- **What "helped" means:** for these items, by the measure chosen before, with
+  the mix of work and the free places of those weeks. With the new setting on
+  everything, waiting can change, and the effect with it. A trial that finds no
+  difference says "no difference to be seen", not "the same".
 - **At the end** a person decides. Nothing changes by itself.
 
 A trial is an entry in the host's dispatch file, the same on each host that
@@ -327,7 +423,10 @@ Results are the week, the month, the changes and the trials.
 
 The pictures show an invented team, drawn with the frame and styles of the app.
 All of them, in light and dark, are in
-[prototypes/analytics/](prototypes/analytics/README.md).
+[prototypes/analytics/](prototypes/analytics/README.md). Where a picture and
+this text differ, the text holds: they say "paid" where the page will say
+"billed by use, estimated", and the name of the check behind a repair is not
+recorded yet.
 
 ### The week
 
@@ -348,14 +447,14 @@ the page says so in one line.
 
 ### The month
 
-For the person who pays, and for the one who decides what to hand over: what was
-paid by use and what a subscription covered; and by repository and by kind of
-work, how much finished, how much was given up, and how many rounds it took.
+For the person who pays, and for the one who decides what to hand over: the use on
+accounts billed by use and under a subscription, both estimated at list prices;
+and by repository and by kind of work, how much finished, how much was given up, and how many rounds it took.
 
-![The month on a desk: four sentences about money, then finished and given-up changes, rounds, paid and covered use by repository and by kind of work](prototypes/analytics/pictures/month-desk-light.webp)
+![The month on a desk: four sentences about money, then finished and given-up changes, rounds, use billed and under a subscription by repository and by kind of work](prototypes/analytics/pictures/month-desk-light.webp)
 
-> *What a person says:* "We paid 212 dollars, 31 of them for work that led
-> nowhere. That is fine, and the subscription stays. But one feature in ten is
+> *What a person says:* "About 212 dollars at list prices, 31 of them for work
+> that led nowhere. That is fine, and the subscription stays. But one feature in ten is
 > given up and the others take three rounds. We'll write those issues better."
 
 ### The changes
@@ -412,7 +511,13 @@ Rights are applied before anything is read, joined, counted or sorted.
   count as costs, because anyone can multiply them by a public price.
 - **It holds everywhere.** The use that Health shows for merged changes today,
   and the `usage` part of the planned export, come under the same right.
-  Otherwise the right would only hide what the next page shows.
+  Otherwise the right would only hide what the next page shows. Health shows
+  that use to whoever holds `health.read` or `fleet.read`, for the repositories
+  they may read. Without the new right they lose it, so the release says so, and
+  the owner sees beforehand whom it concerns. Seeing the whole fleet doesn't
+  include it.
+- **It is asked for every repository that a run rests on,** before anything is
+  sorted or added up. That a reader may see the pull request isn't enough.
 - **With the right for some repositories,** a figure about use counts those and
   names them. An order by use has the others at its end, by number.
 - Model, time and rounds still allow a rough guess. That is accepted, and the
@@ -454,10 +559,17 @@ says so openly, and does what can be done:
 **Waiting for people** speaks of people most directly, and it is also where work
 often stands still. So it is separate from everything else:
 
-- It is **off** for every hub until its owner turns it on. Until then the hub
-  takes this time out of the time on the line and keeps nothing of it.
-- When on, it is one total for each repository and week. It is never shown or
-  stored for one change.
+- It is **off** for every hub until its owner turns it on. It is one switch for
+  the whole hub: nobody can turn it on for themselves alone.
+- When a change ends, the hub reads the questions, holds and approvals that it
+  keeps anyway and takes their time out of the time on the line. The row keeps
+  only what is left. A wait that left no such record is "not known". While the
+  switch is off, nothing is added up.
+- Off doesn't mean that nothing exists: those records stay, with who answered,
+  and show in Work as today.
+- When on, that time is added to one total for each repository and week. It is
+  never shown or stored for one change. So a purge of one pull request can't
+  take its part out, and removes the total of that week instead.
 - Turning it on is dated, visible to everyone who can open Results, and starts
   on that day. It never fills in earlier weeks. Turning it off erases the
   totals.
@@ -513,78 +625,125 @@ These ways were compared.
 | Way | For | Against |
 | --- | --- | --- |
 | A. On request, from the raw records | Nothing new to store | Reaches back 28 days, and less for a long change. Slowest, and slower with each review and check |
-| B. **On request, from kept rows** | Every number opens its rows. Any filter and any median works. Small | Two tables more |
+| B. **On request, from kept rows** | Every number opens its rows. Any filter and any median works. Small | More to write and to purge. At 500 hosts a wide window needs care, as measured below |
 | C. Daily totals by kind, size, area and model | Reads are smallest | No median, no filter that wasn't foreseen, no way to the changes. With one change in most groups, it is nearly as large as the rows |
 
-B is chosen. Measured on made-up changes, 400 days of them, with SQLite in Bun
-on a shared 32-core machine at low priority, on 28 December 2026. "Holds" is the
-longest time that one step kept the thread from serving others.
+B is chosen.
 
-| Hosts | Changes a day | Kept rows | On disk, megabytes | A, four weeks | B, four weeks | B holds |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 12 | 4,800 | 6 | 6 ms | under 1 ms | 1 ms |
-| 50 | 500 | 200,000 | 229 | 213 ms | 19 ms | 4 ms |
-| 500 | 5,000 | 2,000,000 | 2,307 | not measured | 155 ms | 19 ms |
+### What was measured
 
-PostgreSQL 18, with the same number of rows in memory, needed about 7 ms for the
-four weeks at 50 hosts and 82 to 113 ms at 500. There the database counts, and
-the hub's own thread stays free.
+On made-up rows of changes, 400 days of them, with SQLite in Bun on a shared
+32-core machine at low priority, on 28 December 2026. The load was about 50 for
+50 hosts and 37 for 500. The time is the middle one of seven repeats; "holds" is
+the longest single step in all seven, in which the thread served nobody else.
 
-At 500 hosts on SQLite the measurement also showed limits. Sorting 140,000
-values for a median held the thread for 19 ms, so that step must be done in
-parts too. And a whole year took two seconds. The usual range of a month needs
-half a year, about one second, so the page shows the month first and adds the
-range when it is ready. Nothing on a page reads more than that. Whoever wants
-the year takes the export, which is read in pages.
+| Hosts | Changes kept | On disk, megabytes | Window | Changes read | Time | Holds |
+| ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| 50 | 200,000 | 229 | Four weeks | 14,000 | 19 ms | 4 ms |
+| 500 | 2,000,000 | 2,307 | One week | 35,000 | 46 ms | 6 ms |
+| 500 | 2,000,000 | 2,307 | Four weeks, three repositories | 1,311 | 1 ms | 2 ms |
+| 500 | 2,000,000 | 2,307 | Four weeks | 140,000 | 155 ms | **19 ms** |
+| 500 | 2,000,000 | 2,307 | A year | 1,825,000 | 2,006 ms | **293 ms** |
 
-**It must never slow the serving loop.** The hub serves hosts and pages from one
-thread, and today's daily totals have held it for seconds. So:
+Way A took 213 ms for the four weeks at 50 hosts. It wasn't measured at 500.
 
-- The row of a run is one more insert in the write that takes in its report. It
-  carries its pull request, with an index. Today, finding the runs of a pull
-  request reads every launch there ever was.
+**The 19 ms are over the limit of 10 ms, and their cause isn't measured.** The
+rows were read in parts, and then all values were sorted for a median and grouped
+in steps that weren't divided. The longest step is probably one of these, but no
+step was timed by itself. Smaller parts in the reading alone would not divide
+them.
+
+**PostgreSQL is not shown to be fast enough.** With as many rows in memory, the
+query took about 7 ms at 50 hosts and 82 to 113 ms at 500. But it returned only
+the number of groups, so the database was free to leave out the medians that
+nobody read. So the figures may be too low. A measurement that counts returns the
+values and keeps the query's plan.
+
+**Not measured at all:** the row of a run and what it adds to a report; reports,
+claims and renewals at the same time; the way through rights to the finished
+answer; and the disk that run rows and claim facts need. The disk above is that
+of the changes and their index. The programs were for one use and aren't in the
+repository, so steps 1, 8 and 10 bring their own measurement with the load test.
+
+### The present window first
+
+- **A page first reads only the window that is asked for,** the present week or
+  month: by repository that the reader may read, by the time of the end, and by a
+  fixed last key, so that the next part goes on exactly there. Each part has a
+  limit in rows, which also holds for one busy repository.
+- It reads only the few numbers that the totals need. The changes themselves
+  come by page, when they are opened.
+- **The median must be exact and must not hold the thread.** It is computed in
+  bounded steps or away from the serving thread. Which one, step 10 decides by
+  measuring.
+- **The range before comes afterwards.** The page stands with its own window, and
+  the usual range is added when it is ready. For a month that is half a year of
+  rows, at 500 hosts about one second on SQLite. That second is reckoned from the
+  year above, not measured. Nothing on a page reads more. Whoever wants the year
+  takes the export, which is read in pages.
+- All parts of one answer read the same state of the store.
+
+### It must never slow the serving loop
+
+The hub serves hosts and pages from one thread, and today's daily totals have
+held it for seconds. So:
+
+- The row of a run is one read and one write more in the decision that stores
+  its report, with no flush of its own. It takes time there, and a renewal can
+  wait behind it as behind any report. Step 1 measures how much and sets the
+  limit.
 - The row of a change is written by the upkeep that runs every ten minutes,
   **before** that upkeep removes old facts, one change in each step.
 - Such a step starts only when nobody waits for the writer. Today's upkeep only
   gives way between its steps, and its writes can't be passed. That is part of
   the work, not a given.
-- A read takes its rows in parts and gives way after each. No part may hold the
-  thread for more than 10 ms on the load test, and the whole answer for four
-  weeks stays under 300 ms, the limit for other pages.
+- A read gives way after each part. No part may hold the thread for more than
+  10 ms on the load test, and the whole answer for four weeks stays under 300 ms,
+  the limit for other pages. What was measured doesn't meet the first limit yet.
 - An answer is kept for a minute for readers with the same rights. A change of
   rights ends it at once.
 - One such read runs at a time for a viewer and two for the hub. Renewals,
   claims and webhooks go first.
-- Once the kept rows are there, the 7 and 14 days that Health shows are read
-  from them, and the daily totals that nothing else reads are removed. This
-  takes away work that is done every night.
+- Once the kept rows are there, the 7 and 14 days that Health shows can be read
+  from them. The daily totals go only after a list of everything that reads them,
+  and proof that both ways give the same. Today they also feed the monthly totals
+  and the times in Health, and old facts are removed only once the totals of
+  their day are stored.
 
 ## Build order
 
-Each step is one pull request that is useful alone. S is under 200 lines of
-product code, M under 600, L more.
+**Facts first, readers after.** Steps 1 to 4 only record. They show nothing to
+anybody, change no page and can go ahead before the rest is decided: each week
+without them is lost. Each brings its purge of a repository and its way back to
+the release before. No reader comes before step 5.
+
+Each step is one pull request. S is under 200 lines of product code, M under
+600, L more.
 
 | # | Step | Answers | Size | Needs |
 | ---: | --- | --- | --- | --- |
-| 1 | **The use of each run, kept**, with its pull request, and `jig hub results changes`: runs, rounds by cause, tokens and result of each change. Tokens only for who sees the whole fleet | Which changes took most, and in what? (1, 2) | M | — |
-| 2 | **What was in force at a start**, copied at the claim | — | S | — |
-| 3 | **The end of a wait** for a place or a red base | — | S | — |
-| 4 | **What became of each finding**, as counts in the host's result, kept with the run | — | M | — |
-| 5 | **The right to costs**, on what Health shows today too, and how each account is billed | — | M | decision 3 |
-| 6 | **The row of a change**: its time in parts, its end, the cases above | Where does work stand still? (3) | M | 1 to 4 |
-| 7 | **The list as a page** on desk and phone, *Worth a look*, *Still open*, *What it took* | 1, 2 on a phone | M | 6 |
-| 8 | **Use and money**: a dated price list, paid apart from covered | What did it take, and what is on the bill? (5) | M | 5, decision 2 |
-| 9 | **The week and the month** | 1 to 5 | M | 7, 8 |
-| 10 | **Findings acted on**, and the false alarms of a check | Which review or check is worth its time? (2) | M | 6 |
-| 11 | **Came back**: reverts, and fixes that name their cause | — | M | 6 |
-| 12 | **Dealing a trial**: the entry in the dispatch file, the side at the choice of a runner, the item in the offer of a repair | — | M | 2, decision 4 |
-| 13 | **The verdict**, for trials and for before and after | "Helped?", "Different?" (6, 7) | M | 7, 11, 12 |
-| 14 | **Waiting for people**, off until turned on | Where does work wait for us? (3) | S | 9, decision 5 |
-| 15 | **The export** and the spreadsheet, the purge of one pull request, the page to hand over | — | M | 5, 6, #5124 |
-| 16 | **Health's 7 and 14 days from the kept rows**, and the unused daily totals removed | — | M | 6 |
+| 1 | **The row of a run**, in the decision that stores its report | — | M | — |
+| 2 | **What was in force at a start**: the packages of the host's process, and at the claim the hub's release and the item's facts | — | M | — |
+| 3 | **The end of a wait**, and which checks a repair was for | — | S | — |
+| 4 | **What became of each finding**, in the host's result. A hub that doesn't know the field must not refuse the result. A finding that comes up in several rounds counts once, by its last outcome | — | M | — |
+| 5 | **Thinning and removal by age** of what steps 1 to 4 keep, and the purge of one pull request | — | M | 1, 2 |
+| 6 | **The first reader**, `jig hub results changes`: runs, rounds by cause, tokens and result of each change, joined from what is there. Only for who sees the whole fleet, until step 7 | Which changes took most, and in what? (1, 2) | M | 1, 5 |
+| 7 | **The right to costs**, on what Health shows today too | — | M | decision 3 |
+| 8 | **The row of a change**, for merged ones only | — | M | 1, 2, 5 |
+| 9 | **The other ends**: given up, opened again, a second pull request; and the time in parts | Where does work stand still? (3) | M | 3, 8 |
+| 10 | **The list as a page** on desk and phone: *Worth a look* and *What it took* from the finished rows, and *Still open* by a read of its own, because an open change has no row yet | 1, 2 on a phone | M | 7, 9 |
+| 11 | **Use and money**: how each account is billed, and a dated price list | What did it take, and on which kind of account? (5) | M | 7, 8, decision 2 |
+| 12 | **The week and the month** | 1 to 5 | M | 10, 11 |
+| 13 | **Findings acted on**, and unsteady checks | Which review or check is worth its time? (2) | M | 4, 8 |
+| 14 | **Came back**: reverts, and fixes that name their cause | — | M | 8 |
+| 15 | **Dealing a trial**: first the written rule of who belongs to it and what counts, with the simulation that is owed; then the entry in the dispatch file, the side at the choice of a runner, the item in the offer of a repair | — | M | 2, decision 4 |
+| 16 | **The verdict**, for trials and for before and after | "Helped?", "Different?" (6, 7) | M | 9, 11, 14, 15 |
+| 17 | **Waiting for people**, off until turned on | Where does work wait for us? (3) | S | 12, decision 5 |
+| 18 | **The export** and the spreadsheet | — | M | 5, 7, 8, #5124 |
+| 19 | **The page to hand over** to a works council or a data protection officer | — | S | 18 |
+| 20 | **Health's 7 and 14 days from the kept rows**, then the daily totals that nothing reads any more | — | M | 9 |
 
-Step 1 is the smallest piece that answers a real question, and it ends the loss.
-Steps 2 to 4 add no view, but each week without them is lost. After step 7 the
+Step 6 is the smallest piece that answers a real question. After step 10 the
 order can change with what is missed most.
 
 What every step's tests show, on both databases:
@@ -601,10 +760,15 @@ What every step's tests show, on both databases:
   that he may not read, or tells a reader without `costs.read` of a cost. A
   right that ends between two pages ends the answer.
 - **Purge.** After a purge, neither a row nor an answer kept in memory has the
-  repository or the pull request.
-- **Speed.** The load test's store, with claims, renewals and webhooks running:
-  no part of a read holds the thread for more than 10 ms, and no renewal waits
-  behind a kept row.
+  repository or the pull request, also after a restore.
+- **The way back.** The release before opens the store and works, and the next
+  one goes on from there.
+- **Speed.** The load test's store, with reports, claims, renewals and webhooks
+  running, on both databases and with the answer's real values returned: no part
+  of a read holds the thread for more than 10 ms, four weeks take under 300 ms,
+  and a report and a renewal stay within the limits that step 1 sets.
+- **Nothing refused.** A damaged row or a missing fact never refuses a claim or a
+  report, and both stay within their present number of statements.
 - **The rules for small numbers** at 0, 5, 6, 19 and 20 changes. Trials of two
   equal settings, drawn 2,000 times from a fixed seed with 40 changes on each
   side, say "less" or "more" in at most 12 of 100, and "less" in at most 7 of
@@ -643,15 +807,24 @@ What every step's tests show, on both databases:
 
 ## Open decisions
 
-A person decides these before the steps that name them.
+A person decides these before the steps that name them. Steps 1 to 4 need none
+of them.
 
-1. Whether this plan replaces the earlier text, with the order above.
+1. Whether this plan replaces the earlier text, in its direction and with facts
+   before readers. That includes the export: one that can change while it is read
+   and says how many rows did, in place of one bound to a fixed set of revisions.
+   The order after step 6 is a proposal, to be looked at again when the first
+   facts are there.
 2. Where a price comes from: a dated list shipped with Jig that an owner can
-   overrule, or only prices that the owner enters.
+   overrule, or only prices that the owner enters. Either gives an estimate, not
+   a bill.
 3. Whether costs get a right of their own, which also covers what Health shows
-   today, or stay with `work.read`.
-4. Whether Jig may deal out settings by chance for a trial.
-5. Whether waiting for people is off until an owner turns it on.
+   today, or stay with the rights that show Health.
+4. Whether Jig may deal out settings by chance for a trial, once the rule of step
+   15 and its simulation are there. A trial speaks for its own items and weeks,
+   and can end without an answer.
+5. Whether waiting for people is off, for the whole hub, until an owner turns it
+   on.
 
 ## Review
 
@@ -662,3 +835,9 @@ data protection officer. The lead read the claims against the code at
 the host and not at the claim, a row for each run ends the loss that a late
 summary would have kept, given-up changes count as the worst result, and
 waiting for people is separate and off.
+
+On the same day a third reader checked the text against the code at `5fd6cada93`
+and the measurements against their output, and found it wrong in places. Settled
+above: what the hub keeps today and what merely has a place, facts before
+readers, what the 19 ms and the PostgreSQL figures do and don't show, and that
+the history is no test of the trial.
