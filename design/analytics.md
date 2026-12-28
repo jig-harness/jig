@@ -140,7 +140,8 @@ from them one for each change when it ends.
 - **It is found by the item of work and the number of the attempt.** In it each
   report is an entry, known by its kind (proposal or end) and the name of its
   run. Jig's host gives an attempt one run name in all its reports. Another name
-  is another run. A row takes eight entries and says if there were more.
+  is another run. A row takes eight entries. If there were more it says so, and
+  its use counts as "at least".
 - **A run counts once.** As in today's totals, the end's tokens count, and the
   proposal's only where the end states none. The same report again changes
   nothing, nor does a proposal sent anew because the setting for approvals
@@ -410,7 +411,8 @@ item of a kind.
   when one side has its number before the other.
 - **What else moved** stands beside the verdict without one of its own: the
   other measure, given-up changes, and what came back. A cheaper setting that
-  sends work back is no gain.
+  sends work back is no gain. What came back is complete 28 days after the last
+  change, and until then the page says for how many it is known.
 - **What "helped" means:** for these items, by the measure chosen before, with
   the mix of work and the free places of those weeks. With the new setting on
   everything, waiting can change, and the effect with it. A trial that finds no
@@ -622,6 +624,7 @@ and the same rights.
 [export](hub-two-people.md#the-export) that is planned already
 ([#5124](https://github.com/jig-harness/jig/issues/5124)), with its rights,
 limits and closing line. `--format csv` writes the same rows for a spreadsheet.
+A value that a spreadsheet would run as a formula is written as text.
 
 ## Where it is computed
 
@@ -770,7 +773,7 @@ What every step's tests show, on both databases:
   of a read holds the thread for more than 10 ms, four weeks take under 300 ms,
   and a report and a renewal stay within the limits that step 1 sets.
 - **Nothing refused.** A damaged row or a missing fact never refuses a claim or a
-  report, and both stay within their present number of statements.
+  report, and both stay within a fixed number of statements.
 - **The rules for small numbers** at 0, 5, 6, 19 and 20 changes. Trials of two
   equal settings, drawn 2,000 times from a fixed seed with 40 changes on each
   side, say "less" or "more" in at most 12 of 100, and "less" in at most 7 of
@@ -837,6 +840,4 @@ row, given-up changes count as the worst result, and waiting for people is
 separate and off.
 
 On the same day a third reader checked the text twice against the code, last at
-`f084536480`, and the measurements against their output. Settled above: what the
-hub keeps today, facts before readers and costs behind their right, which report
-counts, what the measurements do and don't show, and what the trial still owes.
+`f084536480`, and the measurements against their output.

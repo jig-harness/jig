@@ -10,7 +10,7 @@ Where they differ from the design, its text holds. These words do:
 | "was paid by use", "Paid by use", "of it paid" | Billed by use, estimated at list prices |
 | "Paid or covered", "Subscriptions covered", "Covered by a subscription" | Estimated at list prices, on either kind of account; under a subscription |
 | "7 of them for the check", "Repair after the check" | The check that the run was given. It doesn't say that the run fixed it |
-| "less for each change" | Typically less, among the finished changes |
+| "less for each change" | Typically less. Given-up items count as the worst; how they enter the range is still to be settled |
 | "Done: 42 and 40" | Open: what happens when one side has its number first |
 
 | Picture | Shows |
