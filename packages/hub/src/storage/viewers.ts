@@ -499,10 +499,18 @@ interface GroupSource {
   readonly groupClaim: string;
 }
 
-/** End every open session that the company's provider opened. */
+/** End every open session that the company's provider opened, and the tokens made
+ * in them. A token that an administrator made on the server stays. One that
+ * cannot be read ends too: nothing says any more who made it, and it must not
+ * stop the start. Returns whether any was open. */
 function endProviderSessions(tx: Queries, nowMs: number) {
-  tx.run(sql`UPDATE credential SET revoked_ms=${nowMs} WHERE p='directory'
-    AND kind='viewer-session' AND subject LIKE 'oidc:%' AND revoked_ms IS NULL`);
+  const ended = tx.all(sql`UPDATE credential SET revoked_ms=${nowMs}
+    WHERE p='directory' AND subject LIKE 'oidc:%' AND revoked_ms IS NULL
+      AND (kind='viewer-session' OR (kind='viewer-token'
+        AND (NOT json_valid(scope_body) OR CASE WHEN json_valid(scope_body)
+          THEN json_extract(scope_body,'$.sessionHash') END IS NOT NULL)))
+    RETURNING credential_id`);
+  return ended.length > 0;
 }
 
 /** The people with an open session whose groups give less now. */
@@ -523,6 +531,20 @@ function narrowedPeople(
       return narrows(before, after, groups) ? [subject] : [];
     }),
   );
+}
+
+/** Give each of these people a new revision. */
+function raiseNarrowed(
+  tx: Queries,
+  before: readonly GroupGrant[],
+  after: readonly GroupGrant[],
+  nowMs: number,
+) {
+  for (const person of narrowedPeople(tx, before, after, nowMs)) {
+    const viewer = readViewer(tx, person);
+    if (viewer?.status === "active")
+      moveRecord(tx, viewer, {}, SETTINGS, nowMs);
+  }
 }
 
 function grantOperations(mutate: RecoveryMutation, clock: () => number) {
@@ -586,7 +608,8 @@ function mappingDecisions(mutate: RecoveryMutation, clock: () => number) {
      * revision of every person it narrows, so nothing prepared under the wider
      * one is admitted. The caller carries the revisions before it serves. A
      * change of where the groups come from ends the provider's sessions, whose
-     * groups the mapping no longer speaks of. */
+     * groups the mapping no longer speaks of, and the tokens made in them. So
+     * does a start without a provider: its return opens none again. */
     adoptGroupGrants(grants: readonly GroupGrant[], asked?: GroupSource) {
       const sorted = [...grants].sort((a, b) => (a.group < b.group ? -1 : 1));
       const digest = digestBytes(
@@ -601,9 +624,11 @@ function mappingDecisions(mutate: RecoveryMutation, clock: () => number) {
         };
         const moved =
           !!source && (!held || canonicalJson(source) !== canonicalJson(held));
-        if (!moved && (prior?.record.digest ?? EMPTY_MAPPING) === digest)
-          return unchanged;
         const nowMs = clock();
+        if (!moved && (prior?.record.digest ?? EMPTY_MAPPING) === digest)
+          return !source && endProviderSessions(tx, nowMs)
+            ? changed
+            : unchanged;
         const from = source ?? held;
         const revision = (prior?.revision ?? 0) + 1;
         const body: StoredMapping = {
@@ -621,13 +646,8 @@ function mappingDecisions(mutate: RecoveryMutation, clock: () => number) {
           nowMs,
           body,
         );
-        const before = prior?.record.grants ?? [];
-        for (const person of narrowedPeople(tx, before, sorted, nowMs)) {
-          const viewer = readViewer(tx, person);
-          if (viewer?.status === "active")
-            moveRecord(tx, viewer, {}, SETTINGS, nowMs);
-        }
-        if (moved) endProviderSessions(tx, nowMs);
+        raiseNarrowed(tx, prior?.record.grants ?? [], sorted, nowMs);
+        if (moved || !source) endProviderSessions(tx, nowMs);
         return changed;
       });
     },
