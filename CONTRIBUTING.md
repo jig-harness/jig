@@ -609,10 +609,10 @@ status. A new area,
 or a new directory of tests, declares its profile and own tests in the same change, or
 its code runs the whole gate set.
 
-Every shard takes its files by count. Each full run on `main` whose test legs
-all pass also blends the time every file took into one map
-([`scripts/test-timings.ts`](scripts/test-timings.ts)), which lives in GitHub's
-cache, never in the repository. No CI shard is cut by it: Bun cuts by time in
+Every shard takes its files by count. A run on `main` whose gate-set and
+drive-pr legs all pass also blends the times those legs kept of their files
+into one map ([`scripts/test-timings.ts`](scripts/test-timings.ts)), which lives
+in GitHub's cache, never in the repository. No CI shard is cut by it: Bun cuts by time in
 the order of the file paths, so a shard gets neighbouring files, and those that
 start many processes slow each other past their time limits. A split by time has
 to keep such files apart. To see what the map would give a shard, set

@@ -8,7 +8,7 @@
 // say how many processors a file needs.
 //
 // Which files a shard takes depends on the map. Two shards of one run that read
-// different maps, or one that reads none, leave a file that no shard runs. Bun
+// different maps, or one that reads none, can leave a file that no shard runs. Bun
 // reads a missing map as no map, without a word, so `scripts/test.ts` refuses a
 // sharded run whose map it cannot read (`readTimings`).
 //

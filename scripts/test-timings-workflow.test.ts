@@ -74,10 +74,11 @@ const runsShard = (job: Job, step: Step) =>
     { ...job.env, ...step.env }.JIG_GATES_TEST_SHARD !== undefined);
 
 test("no workflow cuts a shard by recorded times", () => {
+  // The parsed file: a comment may name them, and a quoted key is read as is.
   for (const file of readdirSync(WORKFLOWS))
-    expect(readFileSync(join(WORKFLOWS, file), "utf8")).not.toMatch(
-      /--timings|JIG_TEST_TIMINGS/,
-    );
+    expect(
+      JSON.stringify(load(readFileSync(join(WORKFLOWS, file), "utf8"))),
+    ).not.toMatch(/--timings|JIG_TEST_TIMINGS/);
 });
 
 /** Each job with sharded legs: what tells them from its other legs, and the name its times go by. */
