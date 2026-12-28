@@ -2,7 +2,16 @@ import { expect } from "bun:test";
 import { SQL } from "bun";
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,11 +25,15 @@ import {
 import { installEnv } from "./artifact-check.ts";
 import { buildPackage } from "./build-package.ts";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
-import { readProgramLine, waitForProgramOutput } from "./hub-program-output.ts";
+import {
+  collectProgramStderr,
+  killProgram,
+  readProgramLine,
+  waitForProgramExit,
+  waitForProgramOutput,
+} from "./hub-program-output.ts";
 import { signInInside } from "./hub-program-sign-in.ts";
-import { HubFixtureError } from "./hub-server-data.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
-import { within } from "./hub-server-inbox.ts";
 import { disposableDatabase } from "./postgres-test-database.ts";
 import { documentedGrants } from "./recovery-log/documented-grants.ts";
 
@@ -189,11 +202,71 @@ export async function openHostForwarder() {
   };
 }
 
-export async function withProgram(check: (hub: Program) => Promise<void>) {
+type CheckProgram = (hub: Program) => Promise<void>;
+
+async function buildPrograms(cwd: string) {
+  await prepareProtocol();
+  const [relay, hub, dispatcher] = await Promise.all([
+    buildPackage(root, "packages/app", join(cwd, "relay")),
+    buildPackage(root, "packages/hub", join(cwd, "hub")),
+    buildPackage(root, "packages/dispatcher", join(cwd, "dispatcher")),
+  ]);
+  return { relay, hub, dispatcher };
+}
+
+async function snapshotPrograms() {
+  const cwd = mkdtempSync(join(tmpdir(), "jig-hub-program-build-"));
+  try {
+    const builds = await buildPrograms(cwd);
+    const files = Object.entries(builds).map(([directory, build]) => ({
+      directory,
+      files: build.files.map((file) => {
+        const path = join(cwd, directory, file);
+        return {
+          file,
+          bytes: readFileSync(path),
+          mode: statSync(path).mode & 0o777,
+        };
+      }),
+    }));
+    return { builds, files };
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+let sharedSnapshot: ReturnType<typeof snapshotPrograms> | undefined;
+
+/** Reuse the built bytes across cases in this test process. Each case still
+ * installs its own copies with original modes so it can mutate its program or
+ * relay without affecting any other test. Databases, signing keys, clocks,
+ * listeners and subprocesses are created afresh by withProgram. */
+async function installSharedPrograms(cwd: string) {
+  sharedSnapshot ??= snapshotPrograms().catch((error) => {
+    sharedSnapshot = undefined;
+    throw error;
+  });
+  const { builds, files } = await sharedSnapshot;
+  for (const { directory, files: artifacts } of files) {
+    const destination = join(cwd, directory);
+    mkdirSync(destination);
+    for (const { file, bytes, mode } of artifacts) {
+      const path = join(destination, file);
+      writeFileSync(path, bytes);
+      chmodSync(path, mode);
+    }
+  }
+  return builds;
+}
+
+export async function withProgram(
+  check: CheckProgram,
+  prepare = installSharedPrograms,
+) {
   const cwd = mkdtempSync(join(tmpdir(), "jig-hub-program-"));
   try {
     await using forwarder = await openHostForwarder();
-    await check(await install(cwd, forwarder));
+    await check(await install(cwd, forwarder, await prepare(cwd)));
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -237,17 +310,9 @@ export type Program = Awaited<ReturnType<typeof install>>;
 async function install(
   cwd: string,
   forwarder: Awaited<ReturnType<typeof openHostForwarder>>,
+  { relay, hub, dispatcher }: Awaited<ReturnType<typeof buildPrograms>>,
 ) {
-  await prepareProtocol();
   const relayPath = join(cwd, "relay");
-  const installed = join(cwd, "hub");
-  const relay = await buildPackage(root, "packages/app", relayPath);
-  const hub = await buildPackage(root, "packages/hub", installed);
-  const dispatcher = await buildPackage(
-    root,
-    "packages/dispatcher",
-    join(cwd, "dispatcher"),
-  );
   const config = {
     instanceId: "hub",
     generation: 1,
@@ -419,7 +484,7 @@ Object.defineProperty(performance, "now", { value: () => {
       stdout: "pipe",
       stderr: "pipe",
     });
-    const errors = child.stderr.text();
+    const errors = collectProgramStderr(child.stderr);
     try {
       const stdout = await waitForProgramOutput(
         child,
@@ -439,23 +504,25 @@ Object.defineProperty(performance, "now", { value: () => {
       using _listeners = primary ? exposeListeners(listeners) : undefined;
       await walk(listeners);
       if (options.fault) {
-        await options.fault(child, errors);
+        await options.fault(child, errors.text);
         return [];
       }
       if (options.crash) {
         child.kill("SIGKILL");
         await child.exited;
-        return logRows(await errors);
+        return logRows(await errors.text);
       }
       child.kill("SIGTERM");
-      // The child enforces its shutdown budget after receiving SIGTERM.
-      // A 2.2 s scheduling stall reproduced a false timeout. Allow the
-      // parent another 3 s to observe delivery and exit on a busy runner.
+      // The child enforces its own shutdown budget after receiving SIGTERM.
+      // The parent waits for its exit; this guard only bounds a hang.
       const { shutdownMs } = { ...config, ...overrides };
-      const exitCode = await within(child.exited, shutdownMs + 3_000);
-      if (exitCode === undefined)
-        throw new HubFixtureError("Hub shutdown exceeded its deadline");
-      const stderr = await errors;
+      const exitCode = await waitForProgramExit(
+        child,
+        errors,
+        "Hub shutdown exceeded its deadline",
+        shutdownMs + 15_000,
+      );
+      const stderr = await errors.text;
       expectSpawnExit({ exitCode, stdout, stderr }, 0, "stop");
       expect(stderr + stdout).not.toMatch(/PRIVATE KEY|postgres:\/\//);
       const logs = logRows(stderr);
@@ -471,10 +538,7 @@ Object.defineProperty(performance, "now", { value: () => {
       }
       return logs;
     } finally {
-      if (child.exitCode === null && child.signalCode === null)
-        child.kill("SIGKILL");
-      await child.exited;
-      await errors;
+      await killProgram(child, errors);
     }
   }
   /** The installed programs of one host that trusts this Hub's key. */

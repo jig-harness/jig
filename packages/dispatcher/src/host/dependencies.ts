@@ -25,6 +25,7 @@ import {
   RELAY,
 } from "./registry-gateway.ts";
 import { registriesOf, type Setup } from "./setup.ts";
+import type { PacedGroup } from "./write-pace.ts";
 
 const HOME = "setup-home";
 /** Where an isolated agent finds programs too, so both use the same ones. */
@@ -57,6 +58,8 @@ export interface Allowed {
   readonly programs?: readonly string[];
   /** Registries the host's owner added, as `host:port`. */
   readonly registries?: readonly string[];
+  /** Holds back how fast the commands write. */
+  readonly pace?: PacedGroup | undefined;
   /** The host's environment, where mise keeps the installation of its user. */
   readonly env?: HostEnvironment;
 }
@@ -138,9 +141,15 @@ async function runIsolated(
   args: readonly string[],
   signal: AbortSignal,
   onStdout?: (chunk: Buffer) => void,
+  pace?: PacedGroup,
 ) {
   if (signal.aborted) return { code: null, said: "" };
-  const child = spawn("/usr/bin/bwrap", args, {
+  const bwrap = "/usr/bin/bwrap";
+  const [program = bwrap, ...rest] = pace?.within(bwrap, args) ?? [
+    bwrap,
+    ...args,
+  ];
+  const child = spawn(program, rest, {
     // What is inside can read the variables bubblewrap itself started with.
     env: {},
     stdio: ["ignore", "pipe", "pipe"],
@@ -213,6 +222,12 @@ function refusedRegistriesNote(refused: readonly string[]): string {
   return `; the registry gateway refused ${refused.join(", ")}${hint}`;
 }
 
+/** Why a setup may have met its time limit on a host that names a rate. */
+const pacedNote = (mibPerSecond: number | undefined): string =>
+  mibPerSecond === undefined
+    ? ""
+    : `; this host holds what its preparations write to about ${mibPerSecond} MiB each second (preparationMiBPerSecond in host.json), and the stops for that count`;
+
 /** Format the diagnostic for a setup step that did not succeed. */
 export function setupFailureMessage(failure: {
   readonly name: string;
@@ -221,12 +236,14 @@ export function setupFailureMessage(failure: {
   readonly programs: readonly string[];
   readonly refused: readonly string[];
   readonly timedOutMinutes?: number;
+  /** The rate the step was held to, when it was. */
+  readonly mibPerSecond?: number | undefined;
 }): string {
   const { name, code, said, programs, refused, timedOutMinutes } = failure;
   const lines = said && `\n${said}`;
   const blocked = refusedRegistriesNote(refused);
   if (timedOutMinutes !== undefined)
-    return `${name} still ran when the ${timedOutMinutes} minutes for the setup were over${blocked}${lines}`;
+    return `${name} still ran when the ${timedOutMinutes} minutes for the setup were over${pacedNote(failure.mibPerSecond)}${blocked}${lines}`;
   const missing = code === SHELL_NOT_FOUND && missingProgram(said);
   // A path is the repository's own, not a program of this host.
   const where = missing && !missing.includes("/");
@@ -246,6 +263,7 @@ export async function prepareWorkspace(
     programs = PROGRAMS,
     registries: added = [],
     env = process.env,
+    pace,
   }: Allowed = {},
 ): Promise<void> {
   const pinned =
@@ -278,6 +296,8 @@ export async function prepareWorkspace(
           pinned.provided,
         ),
         ended,
+        undefined,
+        pace,
       );
       // Only what this step asked for: an earlier one may have got past a 403.
       const refused = gateway.takeRefused();
@@ -291,6 +311,7 @@ export async function prepareWorkspace(
             programs,
             refused,
             timedOutMinutes: setup.minutes,
+            mibPerSecond: pace?.mibPerSecond,
           }),
         );
       if (code === 0) continue;

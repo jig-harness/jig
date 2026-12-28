@@ -278,27 +278,124 @@ console.log(JSON.stringify(await passReachChecks(${JSON.stringify(record)}, ${JS
       expect(network?.detail).toStartWith("could not be tested: 127.0.0.1");
     });
 
-    test("Codex's own sandbox leaves what the account reaches untested, until the host turns it off", async () => {
+    test("Codex's own sandbox leaves what the account reaches untested, until the host turns it off with no codex_pass_args", async () => {
       const ids = ["pass:codex:places", "pass:codex:network"];
       const tools = ["codex"];
       const kept = await reach(homeWith("sandboxed"), { tools });
+      const keptEmpty = await reach(
+        homeWith("sandboxed-empty", "drive: { codex_pass_args: [] }\n"),
+        { tools },
+      );
       const unread = await reach(
         homeWith("unread", `drive: { codex_bypass: ${PLANTED} }\n`),
+        { tools },
+      );
+      const unreadArgs = await reach(
+        homeWith(
+          "unread-args",
+          `drive: { codex_pass_args: ["--", "${PLANTED}"] }\n`,
+        ),
         { tools },
       );
       const bypassed = await reach(
         homeWith("bypassed", "drive: { codex_bypass: true }\n"),
         { tools },
       );
+      const bypassedEmpty = await reach(
+        homeWith(
+          "bypassed-empty",
+          "drive: { codex_bypass: true, codex_pass_args: [] }\n",
+        ),
+        { tools },
+      );
       for (const id of ids) {
-        for (const of of [kept, unread]) {
+        for (const of of [kept, keptEmpty, unread, unreadArgs]) {
           expect(of(id)?.status).toBe("skip");
           expect(of(id)?.detail).toStartWith("could not be tested: ");
           expect(of(id)?.detail).not.toContain("denied");
         }
+        expect(kept(id)?.detail).toContain("Codex's own configuration decides");
+        expect(keptEmpty(id)?.detail).toContain(
+          "Codex's own configuration decides",
+        );
+        expect(unread(id)?.detail).toContain("drive's settings do not read");
+        expect(unreadArgs(id)?.detail).toContain(
+          "drive's settings do not read",
+        );
         expect(bypassed(id)?.status).toBe("warn");
+        expect(bypassedEmpty(id)?.status).toBe("warn");
       }
     });
+
+    test.each([
+      [
+        "sandbox-with-invalid",
+        {
+          codex_pass_args: [
+            "--sandbox",
+            "danger-full-access",
+            "--jig-fixture-invalid-option",
+          ],
+        },
+        ["--sandbox", "danger-full-access", "--jig-fixture-invalid-option"],
+      ],
+      [
+        "sandbox-only",
+        { codex_pass_args: ["--sandbox=danger-full-access"] },
+        ["--sandbox", "danger-full-access"],
+      ],
+      [
+        "value-looks-like-sandbox",
+        {
+          codex_pass_args: [
+            "-o",
+            "--sandbox=danger-full-access",
+            "-c",
+            `fixture_key=${PLANTED}`,
+          ],
+        },
+        ["--sandbox", "danger-full-access", "fixture_key", PLANTED],
+      ],
+      [
+        "bypass-with-hook-trust",
+        {
+          codex_bypass: true,
+          codex_pass_args: ["--dangerously-bypass-hook-trust"],
+        },
+        ["--dangerously-bypass-hook-trust"],
+      ],
+      [
+        "bypass-with-invalid-and-value",
+        {
+          codex_bypass: true,
+          codex_pass_args: [
+            "--jig-fixture-invalid-option",
+            "-c",
+            `fixture_key=${PLANTED}`,
+          ],
+        },
+        ["--jig-fixture-invalid-option", "fixture_key", PLANTED],
+      ],
+    ] as const)(
+      "any drive.codex_pass_args leaves Codex reach untested without printing values: %s",
+      async (name, drive, forbidden) => {
+        const of = await reach(
+          homeWith(name, `drive: ${JSON.stringify(drive)}\n`),
+          { tools: ["codex"] },
+        );
+        for (const id of ["pass:codex:places", "pass:codex:network"]) {
+          const entry = of(id);
+          expect(entry?.status).toBe("skip");
+          expect(entry?.detail).toStartWith("could not be tested: ");
+          expect(entry?.detail).toContain(
+            "drive.codex_pass_args was not tried against Codex",
+          );
+          expect(entry?.detail).not.toContain("denied");
+          for (const secret of forbidden)
+            expect(entry?.detail).not.toContain(secret);
+        }
+      },
+    );
 
     test("a platform without a probe is skipped with its reason", async () => {
       const of = await reach(homeWith("elsewhere"), { platform: "win32" });
@@ -445,5 +542,72 @@ describe.skipIf(
     );
     expect(help.stdout).toContain("opens one connection to 1.1.1.1:443");
     expect(help.stdout).toContain("--offline");
+    expect(help.stdout).toContain("ask Claude Code not to");
+    expect(help.stdout).not.toContain("ask the tools it starts not to");
   }, 240_000);
+
+  test.each([
+    [
+      "sandbox-with-invalid",
+      {
+        codex_pass_args: [
+          "--sandbox",
+          "danger-full-access",
+          "--jig-fixture-invalid-option",
+        ],
+      },
+      ["--sandbox", "danger-full-access", "--jig-fixture-invalid-option"],
+    ],
+    [
+      "value-looks-like-sandbox",
+      { codex_pass_args: ["-o", "--sandbox=danger-full-access"] },
+      ["--sandbox=danger-full-access"],
+    ],
+    [
+      "bypass-with-config",
+      {
+        codex_bypass: true,
+        codex_pass_args: ["-c", `fixture_key=${PLANTED}`],
+      },
+      ["fixture_key", PLANTED],
+    ],
+  ] as const)(
+    "reports untested Codex place reach independently of credential names: %s",
+    async (label, drive, forbidden) => {
+      const m = makeMachine(suite, `pass-reach-${label}`);
+      await installMachine(suite, m, suite.release);
+      mkdirSync(join(m.home, ".ssh"));
+      const doctor = () =>
+        runAs(
+          suite,
+          m,
+          programOf(m),
+          ["doctor", "--offline", "--json"],
+          { EXAMPLE_API_TOKEN: PLANTED },
+          m.work,
+        );
+      const before = await doctor();
+      writeFileSync(
+        join(m.jigHome, "jig.yaml"),
+        `drive: ${JSON.stringify(drive)}\n`,
+      );
+      const untried = await doctor();
+      expectSpawnExit(untried, before.exitCode, `doctor with ${label}`);
+      for (const secret of [...forbidden, PLANTED])
+        expect(untried.stdout + untried.stderr).not.toContain(secret);
+      const { checks } = JSON.parse(untried.stdout) as { checks: Check[] };
+      const of = (id: string) => checks.find((check) => check.id === id);
+      expect(of("pass:codex:places")).toMatchObject({
+        status: "skip",
+        detail: expect.stringMatching(
+          /^could not be tested: .*drive\.codex_pass_args was not tried against Codex/,
+        ),
+      });
+      expect(of("pass:codex:environment")).toMatchObject({
+        status: "warn",
+        detail: "reachable: EXAMPLE_API_TOKEN",
+      });
+    },
+    240_000,
+  );
 });

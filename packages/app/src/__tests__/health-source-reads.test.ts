@@ -31,6 +31,13 @@ test("Health shows whether each source's reads work, how old they are and what d
           readAtMs: null,
           reason: null,
         },
+        {
+          source: "jira",
+          name: "example/app",
+          state: "ok",
+          readAtMs: NOW - minute,
+          reason: "3 issues could not be read. The Hub tries again by itself.",
+        },
       ],
     },
   });
@@ -49,6 +56,10 @@ test("Health shows whether each source's reads work, how old they are and what d
       "othertracker · issues of no repository · Not read yet",
     );
     expect(text).toContain("Never read whole");
+    expect(text).toContain("Jira · example/app · Reads work");
+    expect(text).toContain(
+      "3 issues could not be read. The Hub tries again by itself.",
+    );
     const alerts = () =>
       view.fleet.root.querySelector(".health-alerts")?.textContent ?? "";
     expect(alerts()).toContain("Linear refuses the key.");

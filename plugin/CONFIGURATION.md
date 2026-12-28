@@ -920,9 +920,16 @@ pass for. Three checks per tool, `pass:<tool>:places`, `:network` and
   sandbox around a pass's commands (Codex without `drive.codex_bypass`), which
   the doctor cannot look into.
 
+For Codex, the places and network checks report an account-reachable target as
+reachable by a pass only when `drive.codex_bypass: true` and
+`drive.codex_pass_args` is empty. With any `drive.codex_pass_args`, these
+targets are reported as "could not be tested" because the doctor has not tried
+the arguments against Codex. The environment check warns when a variable named
+like a credential is set, regardless of either setting.
+
 To ask about the network, each run opens one connection to `1.1.1.1`, port 443,
 sends nothing and closes it. With `jig doctor --offline`, Jig opens no
-connection of its own and asks the tools it starts not to; the network check
+connection of its own and asks Claude Code not to; the network check
 then says "could not be tested (switched off)", never "denied". Without it,
 Claude Code can go online when the doctor has it list its plugins.
 

@@ -1,5 +1,7 @@
 // Scope: what a loop asks before it reads a pull request again. The turns
 // themselves are in first-reads.ts.
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
+
 export interface FirstReadTurn {
   /** The targets of the asking partition that were read. */
   readonly read: readonly string[];
@@ -25,7 +27,9 @@ export async function readAllFirst(
   const all: string[] = [];
   while (readFirst && !signal?.aborted) {
     const { read, more } = await readFirst(partition, signal);
-    all.push(...read);
+    measureLoopWork(() => {
+      all.push(...read);
+    });
     if (!more) break;
   }
   return all;

@@ -2,6 +2,7 @@
 // trusted reader and committed against the fence taken before the read, so an
 // answer older than the newest delivery is never kept. A read that gives no
 // facts leaves a coverage gap instead of silence.
+import { measureLoopWork, observeLoopPass } from "../adapters/loop-stalls.ts";
 import type {
   CapturedTarget,
   CoverageGapReason,
@@ -91,6 +92,7 @@ export interface SourceRefresher {
       targets: readonly SourceTarget[],
     ) => Promise<readonly ReadOutcome<TargetAnswer>[]>,
     signal?: AbortSignal,
+    readPass?: string,
   ): Promise<readonly RefreshResult[]>;
   /** Account for due pulls the poll skipped after a shared refusal. */
   recordSkippedReadiness(
@@ -218,6 +220,11 @@ export function createSourceRefresher(
       : build(storage);
   /** Failed reads in a row of each pull. A restart starts them anew. */
   const failures = new Map<string, number>();
+  const cover = (captured: CapturedTarget) =>
+    measureLoopWork(() => {
+      failures.delete(keyOf(captured));
+      options.onCovered?.(captured);
+    });
 
   /** Leave the gap of a read. One that names the fence it was captured at is
    * refused as `stale-evidence` once a newer delivery has moved it, because the
@@ -264,8 +271,7 @@ export function createSourceRefresher(
       verifiedAtMs: nowMs(),
     });
     if (decision.ok) {
-      failures.delete(keyOf(captured));
-      options.onCovered?.(captured);
+      cover(captured);
       return { kind: "absent" };
     }
     if (decision.code === "stale-evidence") return undefined;
@@ -332,8 +338,7 @@ export function createSourceRefresher(
         : { readinessRequestAtMs }),
     });
     if (decision.ok) {
-      failures.delete(keyOf(captured));
-      options.onCovered?.(captured);
+      cover(captured);
       await keepHoldLabels(answer.value);
       return { kind: "refreshed" };
     }
@@ -365,6 +370,7 @@ export function createSourceRefresher(
     signal: AbortSignal | undefined,
     began: (captured: CapturedTarget) => void,
     priority?: "pickup" | "repair",
+    readPass?: string,
   ): Promise<RefreshResult> {
     const reader = readerOf(target);
     if (!reader) {
@@ -380,7 +386,9 @@ export function createSourceRefresher(
         target: target.target,
       });
       began(captured);
-      const answer = await reader.read(target, signal, priority);
+      const answer = await (readPass
+        ? observeLoopPass(readPass, () => reader.read(target, signal, priority))
+        : reader.read(target, signal, priority));
       lastRequest = answer.readinessRequestAtMs;
       if (!answer.ok && answer.failure.code === "source-moved") {
         moved = "source-moved";
@@ -397,7 +405,7 @@ export function createSourceRefresher(
         readAt = captured;
         continue;
       }
-      const result = await settle(captured, answer);
+      const result = await measureLoopWork(() => settle(captured, answer));
       if (result) return result;
       moved = "stale-evidence";
       readAt = target;
@@ -539,6 +547,7 @@ export function createSourceRefresher(
     targets: readonly SourceTarget[],
     read: Parameters<SourceRefresher["refreshBatch"]>[1],
     signal?: AbortSignal,
+    readPass?: string,
   ) {
     const idle = targets.filter((target) => !inFlight.has(keyOf(target)));
     if (idle.length === 0) return [];
@@ -556,14 +565,16 @@ export function createSourceRefresher(
     const keys = idle.map(keyOf);
     const settled = Promise.all([captured, answers]).then(
       ([known, { atMs, outcomes }]) =>
-        together((writes) =>
-          keys.map((key, index) => {
-            const capture = known[index];
-            const answer = outcomes[index];
-            return capture && answer && keys.indexOf(key) === index
-              ? settleBackground(capture, answer, atMs, writes)
-              : undefined;
-          }),
+        measureLoopWork(() =>
+          together((writes) =>
+            keys.map((key, index) => {
+              const capture = known[index];
+              const answer = outcomes[index];
+              return capture && answer && keys.indexOf(key) === index
+                ? settleBackground(capture, answer, atMs, writes)
+                : undefined;
+            }),
+          ),
         ),
     );
     void settled.catch(() => undefined);
@@ -583,9 +594,10 @@ export function createSourceRefresher(
               signal,
               began,
               laneOf(target).priority,
+              readPass,
             );
           if (result.kind === "unread" && result.reason === "source-moved")
-            return readAndSettle(target, signal, began);
+            return readAndSettle(target, signal, began, undefined, readPass);
           return result;
         }),
       ),
@@ -643,15 +655,17 @@ export function createSourceRefresher(
           ),
         ),
       );
-      for (const [index, { partition }] of captures.entries()) {
-        const decision = recorded[index];
-        if (decision && !decision.ok && decision.code !== "stale-evidence")
-          options.onDefect?.({
-            stage: "refresh",
-            partition,
-            cause: decision.code,
-          });
-      }
+      measureLoopWork(() => {
+        for (const [index, { partition }] of captures.entries()) {
+          const decision = recorded[index];
+          if (decision && !decision.ok && decision.code !== "stale-evidence")
+            options.onDefect?.({
+              stage: "refresh",
+              partition,
+              cause: decision.code,
+            });
+        }
+      });
     },
     refreshUnmoved: (captured, signal, priority) =>
       attempt(captured, () => readUnmoved(captured, signal, priority)),

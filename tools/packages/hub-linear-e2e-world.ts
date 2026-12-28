@@ -152,15 +152,19 @@ export async function openE2eWorld(
   approval: boolean,
   tellAtMs: readonly number[] = [],
 ) {
-  const scratch = enrollmentScratch({ realTime: true });
+  await using setup = new AsyncDisposableStack();
+  const scratch = setup.use(enrollmentScratch({ realTime: true }));
   const stateDir = join(scratch.directory, "host");
   const trace = openTrace(stateDir);
-  const told = trace.tellAt(...tellAtMs);
+  using reportsDuringSetup = new DisposableStack();
+  reportsDuringSetup.use(trace.tellAt(...tellAtMs));
   const dir = mkdtempSync(join(tmpdir(), "jig-linear-full-"));
-  const linear = startStandInLinearServer();
+  setup.defer(() => rmSync(dir, { recursive: true, force: true }));
+  const linear = setup.use(startStandInLinearServer());
   const forge = openForge(join(dir, "forge"), REPO, GH_TOKEN);
+  setup.defer(() => forge.stop());
   const tracker = openTracker(forge, REPO);
-  const apis = await openSources(INSTANCE);
+  const apis = setup.use(await openSources(INSTANCE));
   apis.showPulls(tracker.read, tracker.openPulls);
   apis.state.base = forge.baseSha;
   apis.state.branches = { main: forge.baseSha };
@@ -181,11 +185,13 @@ export async function openE2eWorld(
   });
   const secrets = readSourceSecrets(parsedSources);
 
-  const hub = await openHub(scratch, INSTANCE, {
-    watched: trace.watched,
-    repositories: [{ repositoryId: REPO_ID, repoId: REPO }],
-    pickupLabels: ["ready-for-hub"],
-  });
+  const hub = setup.use(
+    await openHub(scratch, INSTANCE, {
+      watched: trace.watched,
+      repositories: [{ repositoryId: REPO_ID, repoId: REPO }],
+      pickupLabels: ["ready-for-hub"],
+    }),
+  );
   const storage = hub.hub as unknown as RecoveredHubStorage;
   const clock = createScriptedClock({ wallMs: scratch.clock.now() });
 
@@ -406,6 +412,8 @@ export async function openE2eWorld(
   }
 
   trace.enter("the test starts");
+  const reports = reportsDuringSetup.move();
+  const resources = setup.move();
   return {
     dir,
     linear,
@@ -440,13 +448,8 @@ export async function openE2eWorld(
       ]);
     },
     async [Symbol.asyncDispose]() {
-      told[Symbol.dispose]();
-      await linear[Symbol.asyncDispose]();
-      forge.stop();
-      await apis[Symbol.asyncDispose]();
-      await hub[Symbol.asyncDispose]();
-      scratch[Symbol.dispose]();
-      rmSync(dir, { recursive: true, force: true });
+      reports.dispose();
+      await resources.disposeAsync();
     },
   };
 }

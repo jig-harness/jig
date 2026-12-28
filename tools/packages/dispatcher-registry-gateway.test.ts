@@ -293,6 +293,25 @@ describe("registry gateway", () => {
     );
   });
 
+  test("a setup that ran out of time names the rate its writes were held to", () => {
+    const message = (mibPerSecond?: number) =>
+      setupFailureMessage({
+        name: 'Setup command 1 of 1, "make",',
+        code: null,
+        said: "building",
+        programs: ["/usr/bin"],
+        refused: [],
+        timedOutMinutes: 5,
+        mibPerSecond,
+      });
+    expect(message()).toBe(
+      'Setup command 1 of 1, "make", still ran when the 5 minutes for the setup were over\nbuilding',
+    );
+    expect(message(60)).toBe(
+      'Setup command 1 of 1, "make", still ran when the 5 minutes for the setup were over; this host holds what its preparations write to about 60 MiB each second (preparationMiBPerSecond in host.json), and the stops for that count\nbuilding',
+    );
+  });
+
   test("failed setup diagnostic is unchanged when nothing was refused", () => {
     expect(
       setupFailureMessage({

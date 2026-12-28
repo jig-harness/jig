@@ -589,9 +589,9 @@ async function runIssueAnchor(
     };
     // No gap read: the children are read whatever their size, so one with
     // no size is held back in `excluded`, naming the size to set.
-    const children = await tracker.openChildren(key);
-    const checked = await batchScreens(tracker, policy, children, allowance);
-    return buildProposal(anchor, checked, policy, opts, warnings, []);
+    const kids = await tracker.openChildren(key);
+    const checked = batchScreens(tracker, policy, kids, allowance, warnings);
+    return buildProposal(anchor, await checked, policy, opts, warnings, []);
   }
 
   const poolLabels = seedPoolLabels(key, seed, policy, opts);

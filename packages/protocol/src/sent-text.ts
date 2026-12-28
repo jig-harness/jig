@@ -11,6 +11,7 @@ import {
   literal,
   nullable,
   type ReadShape,
+  type ShapeReader,
   safeInt,
   text,
 } from "./rolling-upgrade/shape.ts";
@@ -22,10 +23,18 @@ export const SENT_TEXT_LENGTH = 2_000;
 const id = text(IDENTIFIER_PATTERN);
 const reservationId = text(/^[0-9a-f]{32}$/);
 
+const wellFormed = (min: number, max: number): ShapeReader<string> => {
+  const bounded = boundedString(min, max);
+  return (value, at) => {
+    const read = bounded(value, at);
+    return read.ok && read.value.isWellFormed() ? read : { ok: false, at };
+  };
+};
+
 export const SENT_TEXT = closed({
   /** The title of a pull request. A reply has none. */
-  title: nullable(boundedString(1, SENT_TITLE_LENGTH)),
-  text: boundedString(0, SENT_TEXT_LENGTH),
+  title: nullable(wellFormed(1, SENT_TITLE_LENGTH)),
+  text: wellFormed(0, SENT_TEXT_LENGTH),
   /** Whether the title or the text went on. */
   cut: bool,
 });
@@ -59,7 +68,9 @@ export const isSentTextReply = (value: unknown): value is SentTextReply =>
 
 /** The first `length` characters, without half of a character at the end. */
 const start = (value: string, length: number) =>
-  value.slice(0, length).replace(/[\uD800-\uDBFF]$/, "");
+  value.length <= length
+    ? value
+    : value.slice(0, length).replace(/[\uD800-\uDBFF]$/, "");
 
 /** What of a title and a text a host hands over. */
 export function excerptOf(title: string | null, body: string): SentText {
