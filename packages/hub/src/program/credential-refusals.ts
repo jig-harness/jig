@@ -8,9 +8,13 @@
 import type { SourceKind } from "@jig/protocol/source-kind";
 import type { CredentialVerdict } from "../adapters/sources/http.ts";
 
+/** The sign-ins at Jira that this machine keeps. They are no source that is
+ * read: a renewal that works says nothing about the key a site refuses. */
+export const JIRA_SIGN_IN = "jira-sign-in";
+
 /** GitHub reads, the registry read for one owner or for all of them through a
- * shared token, or a tracker's one key. */
-export type CredentialSource = SourceKind | "registry";
+ * shared token, a tracker's one key, or the Jira sign-ins. */
+export type CredentialSource = SourceKind | "registry" | typeof JIRA_SIGN_IN;
 
 /** A credential's refusal began or ended. It names no token or file. */
 export interface CredentialChange {
@@ -34,7 +38,8 @@ export interface CredentialRefusals {
   /** Whether GitHub has answered both the owner's reads and its registry
    * token since the start: either may be the one refused. */
   githubKnown(ownerId: string): boolean;
-  /** Since when a tracker of this kind refuses the Hub's one key for it. */
+  /** Since when a tracker of this kind refuses the Hub's one key for it, or the
+   * Jira sign-ins need a person. */
   trackerSince(kind: SourceKind): number | undefined;
   /** Whether that tracker has answered since the start. */
   trackerKnown(kind: SourceKind): boolean;

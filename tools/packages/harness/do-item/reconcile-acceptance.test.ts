@@ -107,10 +107,9 @@ describe.each(EPIC_FORMS)(
         "ACCEPT-WITH-FOLLOWUPS",
         "followups_required",
         [
+          "its main promise works",
           "epic-sweep.ts --settle-followups",
-          "status-page entries",
-          "fresh /jig:accept-epic",
-          "epic-sweep.ts --close-accepted",
+          "closes the epic on their confirmation",
         ],
       ],
     ] as const)("after a newest verdict of %s", (newest, outcome, says) => {
@@ -280,13 +279,25 @@ describe("the other outcomes ignore the acceptance", () => {
     },
   );
 
-  it("points the tails' reason at /jig:accept-epic and does not let ACCEPT-WITH-FOLLOWUPS close the epic", () => {
+  it("points the tails' reason at /jig:accept-epic and the sweep that closes on its verdict", () => {
     const r = reconcileParentStatus(finished({ children: [DONE, tail] }));
     expect(r.reason).toContain("/jig:accept-epic");
     expect(r.reason).toContain("epic-sweep.ts --settle-followups");
-    expect(r.reason).toContain("epic-sweep.ts --close-accepted");
+    expect(r.reason).toContain("Now: leave the epic open.");
     expect(r.reason).toContain("--accept");
-    expect(r.reason).not.toContain("and close the epic");
+  });
+
+  it("mentions the settlement an epic with open work may take on its verdict", () => {
+    const reason = (acceptance: EpicAcceptanceFact, child = active) =>
+      reconcileParentStatus(finished({ children: [DONE, child], acceptance }))
+        .reason;
+    const followups = fact("ACCEPT-WITH-FOLLOWUPS");
+    expect(reason(followups)).toContain("epic-sweep.ts --settle-followups");
+    expect(reason(followups, parked)).toContain("--settle-followups");
+    expect(reason(fact("REJECT"))).not.toContain("--settle-followups");
+    expect(reason({ ...followups, unread: true })).not.toContain(
+      "--settle-followups",
+    );
   });
 
   it("keeps the manual-ops and post-merge sentences of the tails' reason", () => {

@@ -246,6 +246,16 @@ function openingProofChanged({ before, after }: RowWrite) {
   );
 }
 
+export const changedOpeningWork = (w: RowWrite): string | undefined => {
+  const row = w.after ?? w.before;
+  if (!row) return undefined;
+  const hit =
+    w.table === "effect"
+      ? openingProofChanged(w)
+      : openingLinkChanged(w.table, w.before, w.after);
+  return hit ? String(row.work_id) : undefined;
+};
+
 function forgetExpiredDays(sweep: Sweep, dailyMs: number) {
   if (sweep.retained >= dailyMs) return;
   sweep.retained = dailyMs;

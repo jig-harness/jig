@@ -4,6 +4,7 @@
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import type { GroupGrant } from "../../packages/hub/src/core/viewer/group-access.ts";
+import { adoptProvider } from "../../packages/hub/src/program/adopt-provider.ts";
 import type {
   MergeStatusReply,
   ViewerSnapshotReply,
@@ -34,6 +35,7 @@ import {
 import {
   ask,
   bearer,
+  browser,
   DAY,
   frame,
   HOUR,
@@ -283,7 +285,7 @@ test("the measurement reads check the session of a group's part again themselves
 /** A Hub whose push service keeps what it was sent. */
 async function openPush(
   scratch: ReturnType<typeof enrollmentScratch>,
-  oidc: ReturnType<typeof oidcSettings>["oidc"],
+  oidc: () => ReturnType<typeof oidcSettings>["settings"] | undefined,
 ) {
   const device = makeDevice();
   const sent: string[] = [];
@@ -304,7 +306,7 @@ async function openPush(
   return {
     hub,
     kinds,
-    subscribe: async (browser: SignedIn, name: string) =>
+    subscribe: async (browser: Pick<SignedIn, "read">, name: string) =>
       expect(
         await browser.read("/feed/push/subscribe", "push.subscribe", {
           endpoint: `https://fcm.googleapis.com/${name}`,
@@ -364,6 +366,53 @@ test("a device hears no more of a group that the mapping dropped", async () => {
   await hub.restart();
   await ready(32);
   expect(await told()).toEqual([]);
+});
+
+test("a device hears nothing once company sign-in is turned off, whatever its person was allowed, and the owner's goes on", async () => {
+  using scratch = enrollmentScratch();
+  const { settings } = oidcSettings(READERS);
+  let on = true;
+  const { hub, subscribe, told, ready } = await openPush(scratch, () =>
+    on ? settings : undefined,
+  );
+  await using _ = hub;
+  await hub.admin.allowViewer({ ...terms, viewer: nameOf("one") });
+  await subscribe(await signedIn(hub, "one", ["readers"]), "laptop");
+  const owner = await browser(hub);
+  await subscribe(
+    {
+      read: (path, kind, payload = {}) =>
+        ask(hub, "feed", path, owner, frame(kind, payload)),
+    },
+    "owner",
+  );
+  await told();
+  await ready(41);
+  expect(await told()).toEqual(["laptop", "owner"]);
+  on = false;
+  await hub.restart();
+  expect(pushOf(hub).store.countForViewer(nameOf("one"))).toBe(0);
+  await ready(42);
+  expect(await told()).toEqual(["owner"]);
+  on = true;
+  await hub.restart();
+  await ready(43);
+  expect(await told()).toEqual(["owner"]);
+});
+
+test("a start that could not record the end of company sign-in forgets no device", async () => {
+  using scratch = enrollmentScratch();
+  const { oidc } = oidcSettings(READERS);
+  const { hub, subscribe } = await openPush(scratch, oidc);
+  await using _ = hub;
+  await subscribe(await signedIn(hub, "one", ["readers"]), "laptop");
+  const { store } = pushOf(hub);
+  const refusal = { ok: false, code: "grant-unavailable" } as const;
+  const adoptGroupGrants = () => Promise.resolve(refusal);
+  expect(await adoptProvider({ adoptGroupGrants }, undefined, store)).toEqual(
+    refusal,
+  );
+  expect(store.countForViewer(nameOf("one"))).toBe(1);
 });
 
 test("a proposal on a host is told only where one group gives the repository and the host", async () => {
