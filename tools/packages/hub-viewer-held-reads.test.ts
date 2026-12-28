@@ -129,6 +129,20 @@ function effectWalks(hub: TestHub, runs: ReadonlyMap<string, number>) {
     .reduce((sum, [, count]) => sum + count, 0);
 }
 
+/** How each run that looks for the unsettled effects finds them. */
+function unsettledSeeks(hub: TestHub, runs: ReadonlyMap<string, number>) {
+  using db = new Database(hub.config.databasePath, { readonly: true });
+  return [...runs]
+    .filter(([text]) => text.includes("effect AS unsettled"))
+    .flatMap(([text, count]) =>
+      db
+        .query<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${text}`)
+        .all()
+        .filter(({ detail }) => / unsettled\b/.test(detail))
+        .flatMap(({ detail }) => Array<string>(count).fill(detail)),
+    );
+}
+
 async function openDashboard(scratch: ReturnType<typeof enrollmentScratch>) {
   const hub = await openWork(scratch);
   seedWorkList(hub, true);
@@ -192,6 +206,10 @@ test("reading what changed walks the effects a fixed number of times, not per re
   // One walk each finds the openings, the managed pulls and the links of the
   // work, for both repositories together.
   expect(effectWalks(hub, counted.runs)).toBeLessThanOrEqual(3);
+  // The Inbox and its next deadline each look for writes under way. The index
+  // leads to those few, so the settled ones are not read.
+  const seek = "SEARCH unsettled USING INDEX expiry_due (p=? AND status=?)";
+  expect(unsettledSeeks(hub, counted.runs)).toEqual([seek, seek]);
 }, 60_000);
 
 test("a Work list read again reads the history only of what changed since", async () => {

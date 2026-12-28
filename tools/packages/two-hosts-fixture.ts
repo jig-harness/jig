@@ -5,7 +5,7 @@ import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { openFirstRun, REPO, type FirstRun } from "./first-run-fixture.ts";
-import { openHostUnit } from "./first-run-host.ts";
+import { openHostUnit, type Item, workIdOf } from "./first-run-host.ts";
 import { homeEnv, installInto, type Suite } from "./harness/suite.ts";
 import {
   openHostForwarder,
@@ -13,6 +13,11 @@ import {
   provisionAnchor,
   withProgram,
 } from "./hub-program-install.ts";
+import {
+  clockEffects,
+  hasEffectInFlight,
+  stepWhileIdle,
+} from "./two-hosts-clock.ts";
 
 /** The Hub admits nothing in its first six minutes. */
 const HOLD_MS = 360_000;
@@ -91,9 +96,13 @@ export interface TwoHosts {
   readonly advance: (ms: number) => void;
   readonly now: () => number;
   /** Wait while a few minutes pass, so that what is tried again only after a
-   * minute is. They are fewer than a lease has. No minute passes between a
-   * claim and its result: it would end the deadlines of the agent's start. */
-  readonly inMinutes: <T>(awaited: Promise<T>) => Promise<T>;
+   * minute is. Each step stays below a reservation and offer TTL. Use
+   * `reconciling` when the forge accepted a write before the host lost its
+   * connection to the Hub and needs time to retry reporting it. */
+  readonly inMinutes: <T>(
+    awaited: Promise<T>,
+    options?: { readonly reconciling: Item },
+  ) => Promise<T>;
   /** Run the Hub on its stored data during `walk`, then stop or kill it. */
   readonly serve: (
     walk: () => Promise<void>,
@@ -139,21 +148,27 @@ export const withTwoHosts = (
       },
       advance,
       now: clock.now,
-      async inMinutes(awaited) {
-        let isOver = false;
-        const over = awaited.finally(() => {
-          isOver = true;
+      inMinutes: (awaited, options) => {
+        // Exempt only the already-sent writes of the named issue. A later
+        // admission, including one for the same issue, still holds the clock.
+        const reconciling = options && workIdOf(options.reconciling);
+        const existing =
+          reconciling === undefined
+            ? undefined
+            : new Set(
+                clockEffects(config.databasePath, clock.now())
+                  .filter(
+                    ({ workId, status }) =>
+                      workId === reconciling && status === "possibly-sent",
+                  )
+                  .map(({ reservation }) => reservation),
+              );
+        return stepWhileIdle(awaited, {
+          isBusy: () =>
+            hosts.some(isAtWork) ||
+            hasEffectInFlight(config.databasePath, clock.now(), existing),
+          advance,
         });
-        for (let minutes = 0; minutes < 4; ) {
-          // Time for a host to ask for its feed again: the Hub offers nothing
-          // to one that it has not heard for two minutes.
-          await Promise.race([over, Bun.sleep(8_000)]);
-          if (isOver) break;
-          if (hosts.some(isAtWork)) continue;
-          advance(60_000);
-          minutes += 1;
-        }
-        return await over;
       },
       serve: (walk, options) =>
         program.serve(

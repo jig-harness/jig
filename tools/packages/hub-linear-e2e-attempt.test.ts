@@ -403,6 +403,7 @@ describe("Linear production hostAttempts integration", () => {
     const acts: [Partial<StandInLinearIssue>, string][] = [
       [{ assignee: person }, "assigned to someone else"],
       [{ labels: ["ready-for-hub", "jig:hold"] }, "has the label jig:hold"],
+      [{ labels: ["ready-for-hub", "Jig:Hold"] }, "has the label Jig:Hold"],
       [
         { state: review as StandInLinearIssue["state"] },
         "already in In Review",

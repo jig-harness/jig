@@ -4,14 +4,19 @@
 // host's user is in reach, and a command that fails says what it said last.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
+  closeSync,
+  constants,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
+  watch,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -27,6 +32,7 @@ import {
   type PreparationTurns,
   WORKSPACE,
 } from "../../packages/dispatcher/src/host/workspace.ts";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { unshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
 import { atMost } from "../../packages/dispatcher/src/turns.ts";
 import { git } from "../plugin/artifact.ts";
@@ -342,6 +348,195 @@ describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
   );
 
   test(
+    "is checked out while another one waits for a fetch in the same clone",
+    async () => {
+      const origin = repository();
+      const here = origin.commit(configured(["touch done"]));
+      const clone = join(scratch, "slow-origin");
+      git(scratch, ["clone", "-q", `file://${origin.clone}`, clone]);
+      const [asked, answer] = [join(scratch, "asked"), join(scratch, "answer")];
+      git(origin.clone, ["config", "uploadpack.allowAnySHA1InWant", "true"]);
+      git(clone, [
+        ...["config", "remote.origin.uploadpack"],
+        `touch '${asked}'; while [ ! -e '${answer}' ]; do sleep 0.05; done; git-upload-pack`,
+      ]);
+      const missing = origin.commit(configured(["touch late"]));
+      const turns = atMost(1);
+      const waiting = attempt(clone, [], turns);
+      const fetched = waiting.create({ sha: missing, base: missing }, never);
+      try {
+        while (!existsSync(asked)) await Bun.sleep(20);
+        const other = attempt(clone, [], turns);
+        await other.create(
+          { sha: here, base: here },
+          AbortSignal.timeout(20_000),
+        );
+        expect(other.read("done")).toBe("");
+      } finally {
+        writeFileSync(answer, "");
+        await fetched;
+      }
+      expect(waiting.read("late")).toBe("");
+    },
+    SLOW,
+  );
+
+  /** Wait for `name` to appear in `dir` via filesystem events, bounded by `timeoutMs`. */
+  function waitForFile(dir: string, name: string, timeoutMs: number) {
+    const target = join(dir, name);
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    let settled = false;
+    let watcher: ReturnType<typeof watch> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (outcome: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      watcher?.close();
+      outcome();
+    };
+    if (existsSync(target)) {
+      settled = true;
+      resolve();
+    } else {
+      watcher = watch(dir, (_event, filename) => {
+        if (filename === name || existsSync(target)) finish(resolve);
+      });
+      watcher.on("error", (error) => finish(() => reject(error)));
+      timer = setTimeout(
+        () => finish(() => reject(new Error(`Timed out waiting for ${name}`))),
+        timeoutMs,
+      );
+      if (existsSync(target)) finish(resolve);
+    }
+    return { promise, close: () => finish(resolve) };
+  }
+
+  test(
+    "fetches in one clone while a fetch in another clone hangs",
+    async () => {
+      const firstOrigin = repository();
+      firstOrigin.commit(configured(["touch base"]));
+      const firstClone = join(scratch, "hanging-clone");
+      git(scratch, ["clone", "-q", `file://${firstOrigin.clone}`, firstClone]);
+      const handshake = mkdtempSync(join(scratch, "clone-fetch-"));
+      const askedName = "asked";
+      const asked = join(handshake, askedName);
+      const answer = join(handshake, "answer");
+      expectSpawnExit(
+        Bun.spawnSync(["mkfifo", answer], { stdout: "pipe", stderr: "pipe" }),
+        0,
+        "mkfifo",
+      );
+      const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+      const uploadPack = join(handshake, "upload-pack");
+      writeFileSync(
+        uploadPack,
+        [
+          "#!/bin/sh",
+          'for repo in "$@"; do :; done',
+          'if [ -e "$repo/.git" ] || [ -f "$repo/HEAD" ]; then',
+          `  : > ${quote(asked)}`,
+          `  IFS= read -r _ < ${quote(answer)}`,
+          "fi",
+          'exec git-upload-pack "$@"',
+          "",
+        ].join("\n"),
+        { mode: 0o755 },
+      );
+      git(firstOrigin.clone, [
+        "config",
+        "uploadpack.allowAnySHA1InWant",
+        "true",
+      ]);
+      git(firstClone, [
+        "config",
+        "remote.origin.uploadpack",
+        quote(uploadPack),
+      ]);
+      const firstMissing = firstOrigin.commit(configured(["touch first"]));
+
+      const secondOrigin = repository();
+      secondOrigin.commit(configured(["touch base"]));
+      const secondClone = join(scratch, "free-clone");
+      git(scratch, [
+        "clone",
+        "-q",
+        `file://${secondOrigin.clone}`,
+        secondClone,
+      ]);
+      git(secondOrigin.clone, [
+        "config",
+        "uploadpack.allowAnySHA1InWant",
+        "true",
+      ]);
+      const secondMissing = secondOrigin.commit(configured(["touch second"]));
+
+      // Keep the FIFO open read-write so releasing it in finally never blocks
+      // even if the first fetch fails before upload-pack opens it for reading.
+      const release = openSync(answer, constants.O_RDWR | constants.O_NONBLOCK);
+      const firstStop = new AbortController();
+      let firstDone = false;
+      let sawAsked = false;
+      let hanging:
+        | Promise<
+            | { readonly ok: true }
+            | { readonly ok: false; readonly error: unknown }
+          >
+        | undefined;
+      let hangingOutcome:
+        | { readonly ok: true }
+        | { readonly ok: false; readonly error: unknown }
+        | undefined;
+      try {
+        const askedWait = waitForFile(handshake, askedName, 20_000);
+        try {
+          hanging = attempt(firstClone)
+            .create({ sha: firstMissing, base: firstMissing }, firstStop.signal)
+            .then(
+              () => {
+                firstDone = true;
+                return { ok: true as const };
+              },
+              (error: unknown) => ({ ok: false as const, error }),
+            );
+          const arrived = await Promise.race([
+            askedWait.promise.then(() => ({ kind: "asked" as const })),
+            hanging.then((outcome) => ({ kind: "ended" as const, outcome })),
+          ]);
+          if (arrived.kind === "ended") {
+            if (!arrived.outcome.ok) throw arrived.outcome.error;
+            throw new Error(
+              "The first fetch ended before upload-pack marked its request",
+            );
+          }
+          sawAsked = true;
+        } finally {
+          askedWait.close();
+        }
+        const other = attempt(secondClone);
+        await other.create(
+          { sha: secondMissing, base: secondMissing },
+          AbortSignal.timeout(10_000),
+        );
+        expect(other.read("second")).toBe("");
+        expect(firstDone).toBe(false);
+      } finally {
+        try {
+          writeSync(release, "\n");
+          if (!sawAsked) firstStop.abort();
+          if (hanging) hangingOutcome = await hanging;
+        } finally {
+          closeSync(release);
+        }
+      }
+      if (hangingOutcome && !hangingOutcome.ok) throw hangingOutcome.error;
+      expect(firstDone).toBe(true);
+    },
+    SLOW,
+  );
+
+  test(
     "finds nothing of the host's user and cannot move its repository",
     async () => {
       const secret = join(scratch, "token");
@@ -529,6 +724,26 @@ describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
         /^Setup command 2 of 2, .* still ran when .* were over\nbegun$/,
       );
       expect(readdirSync(root)).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "names the host's rate when a setup held to it takes longer than it may",
+    async () => {
+      const root = mkdtempSync(join(scratch, "held-"));
+      const setup = { commands: ["sleep 30"], minutes: 1 / 60, lockfiles: [] };
+      const pace = {
+        within: (program: string, args: readonly string[]) => [
+          program,
+          ...args,
+        ],
+        mibPerSecond: 60,
+        [Symbol.dispose]: () => undefined,
+      };
+      await expect(
+        prepareWorkspace(root, root, setup, never, { pace }),
+      ).rejects.toThrow(/ were over; .* about 60 MiB each second .* count$/);
     },
     SLOW,
   );

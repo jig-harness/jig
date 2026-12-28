@@ -1,7 +1,9 @@
 // Scope: a person's stop of an issue reaches the same work under another ID:
 // the repair round and the follow-up of a pull request that was handed over for
-// it. SQLite and PostgreSQL decide the same.
+// it. A stop of the pull request itself outlives a restore. SQLite and
+// PostgreSQL decide the same.
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import type { PullReadinessFacts } from "../../packages/hub/src/core/pull-readiness.ts";
 import {
   type RecoveredHubStorage,
@@ -167,7 +169,8 @@ async function handedOver(f: Fixture) {
         ? hub.roundsToOffer("forge", "repository")
         : hub.followupsToOffer("forge", "repository"),
     controls: () => hub.workItem(PULL, ["repository"])?.controls,
-    holds: () => hub.workItem(ISSUE, ["repository"])?.holds ?? [],
+    holds: (workId = ISSUE) =>
+      hub.workItem(workId, ["repository"])?.holds ?? [],
     async offer(kind: "round" | "followup") {
       offers += 1;
       const terms = {
@@ -202,10 +205,11 @@ async function handedOver(f: Fixture) {
         expiresAtMs: nowMs + MINUTE,
       });
     },
-    /** What a person asks for the issue in Work. */
+    /** What a person asks for the issue, or for other work, in Work. */
     async ask(
       action: "hold" | "stop" | "release",
       args: Readonly<Record<string, unknown>>,
+      workId = ISSUE,
     ) {
       requests += 1;
       const requestId = `request-${requests}`;
@@ -219,7 +223,7 @@ async function handedOver(f: Fixture) {
             payloadDigest: "digest",
             requestId,
             requestRevision: 1,
-            workId: ISSUE,
+            workId,
             repoId: REPO,
             attempt: null,
             arguments: args,
@@ -234,6 +238,19 @@ async function handedOver(f: Fixture) {
       const { fence } = hub;
       hub[Symbol.dispose]();
       hub = await open(configured, { now, expectedFence: fence });
+    },
+    /** Take a backup, and go on with the Hub that is restored from it. */
+    async restoreBackup() {
+      const databasePath = join(f.dir, "backup.sqlite");
+      f.db.query("VACUUM INTO ?").run(databasePath);
+      const { fence } = hub;
+      hub[Symbol.dispose]();
+      hub = await open(
+        { ...configured, config: { ...configured.config, databasePath } },
+        { now, expectedFence: fence, reason: "restore" },
+      );
+      // Past the minutes in which a restored Hub offers nothing at all.
+      nowMs += 10 * MINUTE;
     },
     [Symbol.dispose]: () => hub[Symbol.dispose](),
   };
@@ -273,6 +290,29 @@ test.each([
     expect(await on.claim()).toMatchObject({ ok: true });
   },
 );
+
+test("a person's stop of a pull request is in its backup, and stands after the restore until its release", async () => {
+  using f = recoveryFixture();
+  using on = await handedOver(f);
+  expect(on.due("round")).toEqual([PULL]);
+  await on.ask("stop", { scope: "drive" }, PULL);
+  const placed = on.holds(PULL);
+  expect(placed).toMatchObject([{ kind: "stop", placedBy: "viewer" }]);
+
+  await on.restoreBackup();
+  await on.readPull();
+  expect(on.holds(PULL)).toEqual(placed);
+  expect(on.controls()).toEqual(["stop"]);
+  expect(on.due("round")).toEqual([]);
+  expect(await on.offer("round")).toEqual(refused);
+
+  await on.ask("release", { holdId: placed[0]?.holdId }, PULL);
+  expect(on.holds(PULL)).toEqual([]);
+  expect(on.controls()).toEqual([]);
+  // Nothing but the stop held the round back.
+  expect(on.due("round")).toEqual([PULL]);
+  expect(await on.offer("round")).toMatchObject({ ok: true, changed: true });
+});
 
 test("Work can show since when a hold and a stop stand, and when the hold ends", async () => {
   using f = recoveryFixture();

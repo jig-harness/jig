@@ -167,7 +167,7 @@ const texts: Readonly<
   "away-write": {
     label: "Machine away",
     ask: (name) => `Wait for the machine that worked on ${name}?`,
-    why: "This machine opened the pull request, but Jig could not confirm whether another write of it succeeded. Its lease on the work ended over an hour ago. The pull request gets no repair until that write is settled.",
+    why: "Jig could not confirm whether a write of this machine succeeded, and its lease on the work ended over an hour ago. Until that write is settled, Jig starts nothing more for this work, and its pull request gets no repair.",
     next: "Bring the machine back. If it never returns, ask whoever runs the hub to revoke the machine and then resolve the write with resolve-effect. Stop does not settle the write.",
   },
   "followup-manual": {

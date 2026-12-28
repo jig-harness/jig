@@ -671,6 +671,7 @@ test("a second command for the issue does not end the first one's offer", async 
     return baseAnswer();
   });
   const both = [dispatch(), dispatch()];
+  // Room to overtake; no write precedes a base read, so no slow disk takes it.
   await Bun.sleep(50);
   late.resolve();
   const [first, second] = await Promise.allSettled(both);

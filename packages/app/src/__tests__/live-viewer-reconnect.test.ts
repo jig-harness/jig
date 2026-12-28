@@ -137,6 +137,75 @@ test("a busy Hub is called busy, and its feed goes on from the same cursor", asy
   viewer.dispose();
 });
 
+test("a paused Hub is said to try again only while it does", async () => {
+  const pausedSinceMs = Date.UTC(2026, 0, 2, 3, 4);
+  const asked = (pauseNeeds?: string) => ({
+    code: "recovery-paused",
+    reason: "Paused",
+    retryMs: 20,
+    ...(pauseNeeds && {
+      details: { pausedSinceMs, pausedBy: "storage-error", pauseNeeds },
+    }),
+  });
+  const needs = [
+    undefined,
+    "nothing",
+    "room",
+    "repair",
+    "restart",
+    "unheard-of",
+  ];
+  let refusals = 0;
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", hello);
+      if (message.kind === "viewer.snapshot")
+        return respond(message, "viewer.snapshot", snapshot);
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      if (!message.payload.waitMs)
+        return respond(message, "viewer.batch", heartbeat);
+      return refusals < needs.length
+        ? respond(message, "error", asked(needs[refusals++]), 503)
+        : pending(signal);
+    }),
+  );
+  const said: LiveState[] = [];
+  viewer.subscribe((state) => {
+    if (state.phase === "busy" && state.problem !== said.at(-1)?.problem)
+      said.push(state);
+  });
+  viewer.setActive(true);
+  await until(
+    viewer,
+    (state) => state.phase === "live" && refusals === needs.length,
+    10_000,
+  );
+  expect(said.map(({ pause }) => pause?.needs)).toEqual([
+    undefined,
+    undefined,
+    "room",
+    "repair",
+    "restart",
+  ]);
+  const [unsaid, itself, room, repair, restart] = said.map(
+    ({ problem }) => problem,
+  );
+  // A Hub of an earlier release stays paused until somebody restarts it.
+  expect(unsaid).toContain("Jig is paused or recovering.");
+  expect(itself).toContain("Trying again automatically");
+  expect(room).toContain("since 2026-01-02 03:04");
+  expect(room).toContain("Free space there. Jig then goes on by itself.");
+  expect(repair).toContain("For more than an hour");
+  expect(repair).toContain("(storage-error)");
+  expect(repair).toContain("repair that. Jig then goes on by itself.");
+  expect(restart).toContain("(storage-error)");
+  expect(restart).toContain("read its log and restart it");
+  expect(`${unsaid}${room}${repair}${restart}`).not.toContain("automatically");
+  expect(viewer.state.pause).toBeUndefined();
+  viewer.dispose();
+});
+
 test("a session that the Hub refuses again and again is not opened without a pause", async () => {
   let hellos = 0;
   const viewer = new LiveViewer(

@@ -941,3 +941,20 @@ test("machine cards omit the Fleet ownership badge and keep meaningful ownership
     view.fleet.dispose();
   }
 });
+
+test("Health says since when Jig is paused, why, and what ends it", async () => {
+  using health = setup();
+  await health.settled();
+  expect(health.text()).not.toContain("paused");
+  const pause = {
+    sinceMs: NOW,
+    cause: "stale-fence",
+    needs: "restart",
+  } as const;
+  health.change({ phase: "busy", current: false, pause });
+  expect(health.text()).toContain("Jig has been paused since");
+  expect(health.text()).toContain("(stale-fence)");
+  expect(health.text()).toContain("restart it");
+  health.change({ phase: "live", current: true, pause: undefined });
+  expect(health.text()).not.toContain("paused");
+});

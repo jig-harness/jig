@@ -1,7 +1,8 @@
-import { Database } from "bun:sqlite";
+import { Database, SQLiteError } from "bun:sqlite";
 import {
   closeSync,
   constants,
+  existsSync,
   fsyncSync,
   openSync,
   readFileSync,
@@ -133,7 +134,7 @@ export function inspectDatabase(
 
 /** The count beside the database. A file that cannot be read proves nothing,
  * just as a missing one. */
-function readRun(databasePath: string): Progress | undefined {
+export function readRun(databasePath: string): Progress | undefined {
   const text = attempt(() => readFileSync(runFile(databasePath), "utf8"));
   if ("error" in text) return undefined;
   const [, fence, commits] = /^(\d+) (\d+) *\n$/.exec(text.value) ?? [];
@@ -161,7 +162,14 @@ export function isLastRun(
   if (fence < last) return false;
   if (!recorded) return true;
   if (recorded.stoppedCommits !== null)
-    return commits === recorded.stoppedCommits;
+    // A power cut during a stop can keep its number in the log and lose the
+    // empty commit it counts. The file has that number only after the commit.
+    return (
+      commits === recorded.stoppedCommits ||
+      (commits === recorded.stoppedCommits - 1 &&
+        before?.fence === fence &&
+        before.commits === commits)
+    );
   // A Hub that still serves may commit between these reads.
   const after = readRun(databasePath);
   return (
@@ -184,6 +192,46 @@ export const sameDatabase = (
     );
     return main && !foreignLog ? progress : undefined;
   });
+
+/** SQLITE_READONLY_ROLLBACK: a transaction that a kill or a power failure cut
+ * off stands beside the file, and only a writer can undo it. */
+const cutOff = (error: unknown) =>
+  error instanceof SQLiteError && error.errno === 776;
+
+/** Whether a transaction was cut off in a database that no Hub ever served
+ * from, as far as the files here can tell. Only provisioning and the first
+ * start use such transactions: a Hub that serves keeps a write-ahead log and
+ * the count of its commits. Whatever speaks for a used database, or for a copy
+ * of one put beside an old journal, says no. This changes nothing. */
+export function isCutOffUnused(databasePath: string): boolean {
+  const whole = attempt(() => {
+    using db = openToRead(databasePath);
+    return db.query("SELECT 1 FROM main.sqlite_schema").get();
+  });
+  if (!("error" in whole) || !cutOff(whole.error)) return false;
+  if (
+    existsSync(runFile(databasePath)) ||
+    (statSync(`${databasePath}-wal`, { throwIfNoEntry: false })?.size ?? 0) > 0
+  )
+    return false;
+  const used = attempt(() =>
+    readAlone(databasePath, (db) => {
+      const id = Number(db.query("PRAGMA application_id").values()[0]?.[0]);
+      if (id === BACKUP_APPLICATION_ID) return true;
+      if (readOrigin(db).progress.fence > 0) return true;
+      const heads = db
+        .query("SELECT 1 FROM main.sqlite_schema WHERE name='partition_head'")
+        .get();
+      return Boolean(
+        heads &&
+          db.query("SELECT 1 FROM partition_head WHERE applied_seq>0").get(),
+      );
+    }),
+  );
+  // Pages that do not fit each other yet are what provisioning leaves. Any
+  // other error, such as one of the disk, proves nothing.
+  return "error" in used ? unreadable(used.error) : !used.value;
+}
 
 /** Make the main file of a copy a database of its own. The caller holds a new
  * recovery epoch, so a stop after this still leaves a copy to restore. A
@@ -314,10 +362,11 @@ export function runCommits(
     /** Commit while the Hub serves. Readers see the commit when `committed`
      * runs, in the caller's turn. The promise keeps the order of the flushes,
      * the database and then the run file, and whoever asked for the decision
-     * hears of it only after both. The caller starts no other commit before. */
-    async commitServing(committed?: () => void) {
+     * hears of it only after both. The caller starts no other commit before.
+     * The commit that ends a run leaves a full log to the next start. */
+    async commitServing(committed?: (commits: number) => void, ends = false) {
       const next = observeLoopPass("storage.local-commit", commitCounted);
-      committed?.();
+      committed?.(next.commits);
       await wal.flush("storage.local-flush");
       try {
         await overwriteFlushed(
@@ -329,7 +378,7 @@ export function runCommits(
         // The commit stands, and at worst the start after a crash asks for a
         // restore.
       }
-      foldFull(next);
+      if (!ends) foldFull(next);
       return next.commits;
     },
     /** Fold a full log between two commits. */

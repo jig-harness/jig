@@ -237,13 +237,16 @@ describe.skipIf(
   skipsOnWindows("file-system", "the stand-in agent tool is a POSIX script"),
 )("Claude Code's project- and local-scope installs", () => {
   let scratch: string;
+  /** What each call of the stand-in found in the variable that keeps it quiet. */
+  let asked: string;
   beforeAll(() => {
     scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-scopes-")));
+    asked = join(scratch, "asked");
   });
   afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
   /** The check over a Claude Code that lists `scoped` beside a user-scope 2.0.0. */
-  function check(scoped: readonly Record<string, unknown>[]) {
+  function check(scoped: readonly Record<string, unknown>[], offline = false) {
     const list = join(scratch, "list.json");
     const user = {
       id: "jig@jig",
@@ -253,10 +256,13 @@ describe.skipIf(
     };
     writeFileSync(list, JSON.stringify([user, ...scoped]));
     const program = join(scratch, "claude");
-    writeFileSync(program, `#!/bin/sh\ncat '${list}'\n`);
+    writeFileSync(
+      program,
+      `#!/bin/sh\necho "\${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC-unset}" >> '${asked}'\ncat '${list}'\n`,
+    );
     chmodSync(program, 0o755);
     const tools = [{ id: "claude-code", program, pluginRoot: scratch }];
-    return scopesCheck({ tools } as unknown as InstallationRecord);
+    return scopesCheck({ tools } as unknown as InstallationRecord, offline);
   }
   const project = (projectPath: string, version: string) => ({
     id: "jig@jig",
@@ -269,6 +275,23 @@ describe.skipIf(
   test("none passes, and so does one at the user-scope version", () => {
     expect(check([]).status).toBe("pass");
     expect(check([project(scratch, "2.0.0")]).status).toBe("pass");
+  });
+
+  test("offline, each listing asks Claude Code to leave out its own traffic, and otherwise none does", () => {
+    const set = process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC;
+    delete process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC;
+    try {
+      const asks = (offline: boolean) => {
+        rmSync(asked, { force: true });
+        expect(check([project(scratch, "2.0.0")], offline).status).toBe("pass");
+        return readFileSync(asked, "utf8");
+      };
+      expect(asks(true)).toBe("1\n1\n");
+      expect(asks(false)).toBe("unset\nunset\n");
+    } finally {
+      if (set !== undefined)
+        process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = set;
+    }
   });
 
   test("a stale one and one whose directory is gone fail, each with the command that removes it", () => {
