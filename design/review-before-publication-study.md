@@ -115,12 +115,16 @@ In four more changes the agent rejected every open finding, and no reviewer read
 that answer. If all four came back, it would be 6 of 32. The loop took a median
 of 3 minutes and $0.22 for the changes that had findings.
 
-**The code did not get better or worse for it.** A fresh review of the results
-raised 61 findings, 13 of them high, against 61 and 17 on the merged commits.
+**No difference in the code showed.** A fresh review of the 26 results that the
+first replay also has raised 61 findings, 13 of them high, against 61 and 17 on
+the merged commits. The 95% interval for high findings per change runs from
+0.42 fewer to 0.12 more. Counts that nobody checked cannot show that the code is
+equally good, which is why the trial keeps its quality guard.
+
 The share is low because a later round reads only changed lines and raises only
-severe findings, as it does on a pull request today. The loop reaches the same
-place earlier. How much time that saves on real pull requests is what the trial
-would show.
+severe findings, as it does on a pull request today. So the loop should reach a
+similar place earlier. How much time that saves on real pull requests is what the
+trial would show.
 
 ## Protocol fixed before scoring
 
