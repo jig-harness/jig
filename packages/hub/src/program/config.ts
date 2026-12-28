@@ -107,6 +107,16 @@ function agentQuestionsOption(value: unknown): boolean {
   return value;
 }
 
+const DEFAULT_BACKUP_MIB = 100;
+
+/** How much a backup writes in a second, so that the Hub's own writes do not
+ * wait long behind it. */
+function backupRate(value: unknown = DEFAULT_BACKUP_MIB): number {
+  if (!isNonNegativeInteger(value) || value < 1 || value > 10_000)
+    throw new ConfigurationError("Invalid backupMiBPerSecond");
+  return value * 1024 * 1024;
+}
+
 function serviceWorkerOption(value: unknown): boolean {
   if (value === undefined) return true;
   if (typeof value !== "boolean")
@@ -146,6 +156,25 @@ function readRollout(value: unknown): RolloutTrust | undefined {
   return { roots, revocationMaxAgeMs: hours * HOUR };
 }
 
+/** Which fields name the database and the recovery log. */
+function fileFields(input: Record<string, unknown>) {
+  // The database is one file, or in PostgreSQL. The Hub then still keeps some
+  // files of its own.
+  const databaseFields =
+    "databaseUrlFile" in input
+      ? ["databaseUrlFile", "statePath"]
+      : ["databasePath"];
+  // The log is one file, or a PostgreSQL database that two roles connect to.
+  const recoveryFields =
+    "recoveryLogPath" in input
+      ? [
+          "recoveryLogPath",
+          ...("recoveryCopyPath" in input ? ["recoveryCopyPath"] : []),
+        ]
+      : ["recoveryUrlFile", "recoveryOperatorUrlFile"];
+  return { databaseFields, recoveryFields };
+}
+
 /** The fields that only some Hubs have, apart from those every Hub needs. */
 function splitFields(value: unknown) {
   if (!value || typeof value !== "object")
@@ -163,6 +192,7 @@ function splitFields(value: unknown) {
     sourceInstanceClaimKeys,
     spendCaps,
     runOutWarning,
+    backupMiBPerSecond,
     oidc,
     ...input
   } = value as Record<string, unknown>;
@@ -171,26 +201,11 @@ function splitFields(value: unknown) {
   if (sources) breakerRegistry(sources);
   // Only a Hub that trusts a front needs the secret that proves it.
   const trustsFront = "authMode" in input && input.authMode !== "hub";
-  // The database is one file, or in PostgreSQL. The Hub then still keeps some
-  // files of its own.
-  const databaseFields =
-    "databaseUrlFile" in input
-      ? ["databaseUrlFile", "statePath"]
-      : ["databasePath"];
-  // The log is one file, or a PostgreSQL database that two roles connect to.
-  const recoveryFields =
-    "recoveryLogPath" in input
-      ? [
-          "recoveryLogPath",
-          ...("recoveryCopyPath" in input ? ["recoveryCopyPath"] : []),
-        ]
-      : ["recoveryUrlFile", "recoveryOperatorUrlFile"];
   return {
     sources,
     connectors: readConnectors(connectors, readRepositories(sources)),
     input,
-    databaseFields,
-    recoveryFields,
+    ...fileFields(input),
     dashboardApprovalHosts: dashboardHosts(dashboardApprovalHosts),
     agentQuestions: agentQuestionsOption(agentQuestions),
     serviceWorker: serviceWorkerOption(serviceWorker),
@@ -202,6 +217,7 @@ function splitFields(value: unknown) {
     ),
     spendCaps: readSpendCaps(spendCaps),
     runOutLeads: readRunOutLeads(runOutWarning),
+    backupBytesPerSecond: backupRate(backupMiBPerSecond),
     oidc: readOidc(oidc, input),
     trustsFront,
   };
@@ -252,6 +268,7 @@ function readBase(value: unknown) {
     sourceInstanceClaimKeys,
     spendCaps,
     runOutLeads,
+    backupBytesPerSecond,
     oidc,
   } = splitFields(value);
   exact(input, [
@@ -330,6 +347,7 @@ function readBase(value: unknown) {
     agentQuestions,
     pushFrontTermDays,
     runOutLeads,
+    backupBytesPerSecond,
     rollout,
     oidc,
     connectors,

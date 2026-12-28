@@ -10,6 +10,7 @@ import {
   type DamagedDatabase,
   ForeignInstance,
 } from "../storage/connection.ts";
+import type { ShortDisk } from "../storage/copy.ts";
 
 export type Code =
   | HubStartupFailureCode
@@ -111,6 +112,13 @@ export class Refusal extends Error {
   }
   static busy(cause?: unknown, detail = busyHint) {
     return new Refusal("hub-busy", cause, detail);
+  }
+  static shortDisk(folder: string, cause: ShortDisk) {
+    return new Refusal(
+      "storage-unavailable",
+      cause,
+      `${folder}: this disk has too little room, so no backup was written and nothing of it is left. It needs twice the size of the database and 256 MiB. Free that much or name a file on another disk, and run this again`,
+    );
   }
   static damaged(path: string, cause: DamagedDatabase) {
     return new Refusal(

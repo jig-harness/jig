@@ -496,6 +496,25 @@ The backup does not contain the recovery log, and cannot be restored without it.
 bun --no-env-file --no-install main.js backup hub.json /srv/backups/hub.sqlite
 ```
 
+A backup writes at most 100 MiB a second, so that the Hub's own writes on the
+same disk do not wait long behind it: about a minute for 5 GiB. Set another whole
+number, from 1 to 10,000, in the Hub's configuration:
+
+```json
+"backupMiBPerSecond": 100
+```
+
+A release from before this setting refuses a configuration that has it, so take
+it out before you return to one. The Hub cannot shorten the file that ends in
+`-wal` while the copy is made, so a slower backup lets that file grow for longer.
+
+The disk of the backup needs room for the database twice, since the rehearsal
+works on a copy of its own, and 256 MiB that stay free. With less, `backup`
+refuses as `storage-unavailable`, names the folder and leaves nothing there. A
+backup that is killed never leaves a file under the name you gave. Its folder,
+whose name begins with `hub-backup-unfinished-`, stays until the next backup to
+the same place removes it.
+
 To restore it:
 
 1. Stop the Hub, keep it from starting again by itself, and verify the Hub
