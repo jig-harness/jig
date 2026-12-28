@@ -73,9 +73,12 @@ interface AskedRound {
   readonly isStopped: boolean;
 }
 
+/** The newest of them after `sinceMs`. A pinned reader reads those of every
+ * pull request at once, so it leaves out what is too old to be shown. */
 export const newestAskedRound = (
   db: Queries,
   workId: string,
+  sinceMs: number,
 ): AskedRound | undefined =>
   once(
     db,
@@ -95,6 +98,7 @@ export const newestAskedRound = (
                 CAST(json_extract(r.arguments,'$.recordedAtMs') AS INTEGER) AS at,
                 r.disposition IS NOT NULL AS stopped
               FROM control_request AS r WHERE ${asksRound}
+                AND CAST(json_extract(r.arguments,'$.recordedAtMs') AS INTEGER)>${sinceMs}
               ${db.pinned ? sql`` : sql`AND r.target=${workId}`} ORDER BY at,r.request_id`,
           )
           .map(({ work, named, attempt, at, stopped }) => [

@@ -776,7 +776,7 @@ function askedRoundOf(
   nowMs: number,
 ): AskedRoundView | undefined {
   const { facts, rounds } = found;
-  const asked = newestAskedRound(db, workId);
+  const asked = newestAskedRound(db, workId, nowMs - DAY_MS);
   if (!asked || !facts.isOpen || nowMs - asked.atMs >= DAY_MS) return undefined;
   const { atMs } = asked;
   const isFor = (headSha: string) =>

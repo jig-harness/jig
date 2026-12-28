@@ -17,8 +17,9 @@ export const HELD_BACK_LENGTH = 120;
 const askOr = (mayAsk: boolean, other: string) =>
   mayAsk ? `ask for one more or ${other}` : other;
 
-/** A reason that is new here also needs its row in "What a repair round can
- * wait for" of the Hub's README. */
+/** A reason that is new here also needs its row in the Hub's README: in "What a
+ * repair round can wait for" when a decision names it, else in "What else can
+ * hold a repair round back". */
 export const HELD_BACK: Readonly<
   Record<HeldReason, (since: string, mayAsk: boolean) => string>
 > = {
