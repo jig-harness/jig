@@ -348,6 +348,74 @@ for (const [doubt, own] of [
     expect(hub.closersDue(workId(2), Number.MAX_SAFE_INTEGER)).toBe(false);
   });
 
+test("a pull request that showed the issue and can't be read any more frees it by the issue's own newer list", async () => {
+  using f = recoveryFixture();
+  let nowMs = 10;
+  using hub = await opened(f, () => nowMs);
+  await readPull(hub, 10, [2], false);
+  await readIssue(hub, 2, 11, []);
+  // The last read succeeded: what it showed outweighs the issue's own list.
+  expect(why(hub, 2)).toEqual(["closes it"]);
+  expect(hub.closersDue(workId(2), Number.MAX_SAFE_INTEGER)).toBe(false);
+  nowMs = 20;
+  await heard(hub, 20);
+  await failed(hub, 30);
+  await readIssue(hub, 2, 20, []);
+  expect(why(hub, 2)).toEqual(["closes it"]);
+  // Still open and named, then with a list of the issue that is cut.
+  for (const [minutes, own] of [
+    [1, [[REPOSITORY, 7]]],
+    [1, null],
+    [2, null],
+    [4, null],
+  ] as const) {
+    nowMs += minutes * 60_000;
+    expect(hub.closersDue(workId(2), nowMs - 1)).toBe(false);
+    expect(hub.closersDue(workId(2), nowMs)).toBe(true);
+    await readIssue(hub, 2, nowMs, own);
+    expect(why(hub, 2)).toEqual(["closes it"]);
+  }
+  await readIssue(hub, 2, ++nowMs, []);
+  expect(why(hub, 2)).toEqual([]);
+  expect(hub.closersDue(workId(2), Number.MAX_SAFE_INTEGER)).toBe(false);
+  // Open again: a new doubt, which only a still newer list ends.
+  await heard(hub, ++nowMs);
+  expect(why(hub, 2)).toEqual(["closes it"]);
+  await readIssue(hub, 2, ++nowMs, []);
+  expect(why(hub, 2)).toEqual([]);
+  // A later read that shows the issue outweighs that list, also once the next
+  // one fails.
+  await readPull(hub, ++nowMs, [2], false);
+  expect(why(hub, 2)).toEqual(["closes it"]);
+  await failed(hub, ++nowMs);
+  expect(why(hub, 2)).toEqual(["closes it"]);
+  await readIssue(hub, 2, ++nowMs, []);
+  expect(why(hub, 2)).toEqual([]);
+});
+
+test("a closed pull request with a cut list that can't be read again frees the issue it showed the same way", async () => {
+  using f = recoveryFixture();
+  let nowMs = 10;
+  using hub = await opened(f, () => nowMs);
+  await readPull(hub, 10, [2], false, "closed");
+  // The work side takes the read over in two writes.
+  const read = hub.captureSourceTarget(PULL);
+  expect(await hub.applySourceInvalidation(read)).toEqual(accepted);
+  expect(await hub.confirmSourceInvalidation(read, 10)).toEqual(accepted);
+  expect(why(hub, 2)).toEqual([]);
+  // Nothing was heard of it, so no other issue waits.
+  await failed(hub, 20);
+  expect([why(hub, 2), why(hub, 3)]).toEqual([["closes it"], []]);
+  expect(hub.closersDue(workId(2), 60_010)).toBe(true);
+  await readIssue(hub, 2, 10, []);
+  expect(why(hub, 2)).toEqual(["closes it"]);
+  await readIssue(hub, 2, 30, []);
+  expect(why(hub, 2)).toEqual([]);
+  nowMs = 40;
+  await heard(hub, 40);
+  expect([why(hub, 2), why(hub, 3)]).toEqual([["closes it"], ["older-list"]]);
+});
+
 test("a cut list of a pull request in an unknown state keeps issues waiting", async () => {
   using f = recoveryFixture();
   using hub = await opened(f, () => 1_000);

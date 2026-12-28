@@ -469,3 +469,46 @@ for (const [how, own] of Object.entries({
     expect(await on.offered()).toEqual([workId(12)]);
     expect(issueReads() - before).toBe(4);
   });
+
+test("an issue that a cut list showed starts after its pull request closed and can't be read any more", async () => {
+  await using on = await openPickups();
+  expect((await on.hub.hub.addPartition(PULL.partition)).ok).toBe(true);
+  on.reads.answer("JigPull", () => pullAnswer(CUT));
+  on.reads.answer("JigPullClosing", () => refused("invalid-reply"));
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  on.scratch.advance(1);
+  await on.change(12, closedBy());
+  on.reads.answer("JigPull", () => refused("access-missing"));
+  const passes = async (minutes: number) => {
+    for (let minute = 0; minute < minutes; minute++) {
+      on.scratch.advance(60_000);
+      await on.offered();
+      await on.reads.refresher.refreshPending(PULL.partition, { limit: 5 });
+      await on.evaluate();
+    }
+  };
+  await passes(10);
+  expect(await on.offered()).toEqual([]);
+  on.set(12, closedBy("CLOSED"));
+  await passes(20);
+  expect(await on.offered()).toEqual([workId(12)]);
+});
+
+test("a person's dispatch asks the issue about a pull request that showed it and can't be read any more", async () => {
+  await using on = await openTakeover();
+  on.reads.answer("JigPull", () => pullAnswer(CUT));
+  on.reads.answer("JigPullClosing", () => refused("invalid-reply"));
+  expect(await readPull(on)).toEqual(REFRESHED);
+  on.scratch.advance(1);
+  issueSays(on, closedBy());
+  await on.seedIssue();
+  await heard(on, "closed");
+  on.reads.answer("JigPull", () => refused("access-missing"));
+  on.reads.answer("JigPullReadiness", () => refused("access-missing"));
+  await readPull(on);
+  on.scratch.advance(1);
+  await expect(on.dispatch()).rejects.toEqual(refusal("pull-open"));
+  issueSays(on, closedBy("CLOSED"));
+  on.scratch.advance(1);
+  expect(await on.dispatch()).toMatchObject({ workId: ISSUE_WORK });
+});

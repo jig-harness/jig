@@ -217,6 +217,9 @@ export const cutLists = (partition: string, openGap: SQL) =>
 
 interface UnreadPull extends SourceTarget {
   readonly sinceAtMs: number;
+  /** It was closed when it was read, and nothing was heard of it since. Then
+   * it keeps an issue waiting only if a read showed the issue. */
+  readonly isDormant: boolean;
 }
 
 /** The unread pulls of one forge, whose repositories lie side by side. */
@@ -224,15 +227,17 @@ function unreadPulls(db: Queries, forgeId: string): readonly UnreadPull[] {
   const forge = `repo:[${JSON.stringify(forgeId)}`;
   return once(db, [FAMILY, forgeId], () =>
     db
-      .all<{ partition: string; target: string; since: bigint }>(
-        sql`SELECT e.p AS partition,e.entity AS target,e.occurred_ms AS since
+      .all<SourceTarget & { since: bigint; status: string }>(
+        sql`SELECT e.p AS partition,e.entity AS target,e.occurred_ms AS since,
+            json_extract(e.body,'$.status') AS status
           FROM partition_head AS h CROSS JOIN event_record AS e
             ON e.p=h.p AND e.family=${FAMILY}
           WHERE h.p>=${`${forge},`} AND h.p<${`${forge}-`}
-            AND json_extract(e.body,'$.status')='open' ORDER BY e.p,e.entity`,
+          ORDER BY e.p,e.entity`,
       )
-      .map(({ since, ...pull }) => ({
+      .map(({ since, status, ...pull }) => ({
         ...pull,
+        isDormant: status !== "open",
         sinceAtMs: storedInteger(since, "closing list time"),
       })),
   );
@@ -270,7 +275,10 @@ export type ClosingDoubt = "named" | "older-list" | "cut-list";
 export interface DoubtedPull extends UnreadPull {
   readonly repositoryId: string;
   readonly number: number;
-  readonly doubt: ClosingDoubt;
+  /** Nothing once the issue's own newer list leaves the pull out. */
+  readonly doubt: ClosingDoubt | undefined;
+  /** When the read of the issue began that brought its own list. */
+  readonly listedAtMs: number;
   /** When a newer read of the issue may end the doubt. */
   readonly issueDueAtMs: number;
 }
@@ -284,8 +292,8 @@ function issueDueAt(sinceAtMs: number, readAtMs = 0) {
   return Math.max(sinceAtMs, readAtMs) + Math.min(LONGEST_WAIT_MS, waitMs);
 }
 
-/** The unread pulls of the issue's forge that may close it. A list read in the
- * same millisecond in which the doubt began does not settle it. */
+/** The unread pulls of the issue's forge, and why each may close it. A list
+ * read in the same millisecond in which the doubt began does not settle it. */
 export function doubtedPulls(
   db: Queries,
   issue: SourceTarget,
@@ -293,6 +301,7 @@ export function doubtedPulls(
   const unread = unreadPulls(db, issue.partition.slice("tracker:".length));
   if (unread.length === 0) return [];
   const own = ownList(db, issue);
+  const listedAtMs = own?.atMs ?? 0;
   const named = new Set(
     own?.pulls?.map(([repositoryId, number]) => `${repositoryId}:${number}`),
   );
@@ -301,15 +310,13 @@ export function doubtedPulls(
     if (!own || own.atMs <= sinceAtMs) return "older-list";
     return own.pulls ? undefined : "cut-list";
   };
-  return unread.flatMap((pull) => {
+  return unread.map((pull) => {
     const [, repositoryId] = parseStoredJson(
       pull.partition.slice("repo:".length),
     ) as [string, string];
     const [, number] = parseStoredJson(pull.target) as [string, number];
     const doubt = doubtOf(pull.sinceAtMs, `${repositoryId}:${number}`);
     const issueDueAtMs = issueDueAt(pull.sinceAtMs, own?.atMs);
-    return doubt
-      ? [{ ...pull, repositoryId, number, doubt, issueDueAtMs }]
-      : [];
+    return { ...pull, repositoryId, number, doubt, listedAtMs, issueDueAtMs };
   });
 }

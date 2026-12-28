@@ -4509,7 +4509,7 @@ cut list again after one minute, then after two, four and so on up to an hour,
 and a whole list ends the wait at once. It reads an issue that it would
 otherwise start again after the same growing times, to get a newer list. So a
 closed pull request frees the issue even if the Hub can no longer read the
-pull request's repository.
+pull request's repository, also when an earlier read had shown the issue.
 
 Linear links a pull request by its web address, so give `createLinearReader`
 the forge and the stable IDs of its repositories. If it cannot name every pull

@@ -663,7 +663,10 @@ export function settleAbsence(
 }
 
 /** When the newest confirmed answer about a target was observed. */
-function confirmedAt(tx: Queries, { partition, target }: SourceTarget): number {
+export function confirmedAt(
+  tx: Queries,
+  { partition, target }: SourceTarget,
+): number {
   const row = first<{ observed: bigint | null }>(
     tx,
     sql`SELECT MAX(occurred_ms) AS observed FROM event_record

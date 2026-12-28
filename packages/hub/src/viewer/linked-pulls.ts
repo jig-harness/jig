@@ -124,10 +124,10 @@ export async function pullsAfterReading(
     0,
     refresher ? MAX_READS : 0,
   );
-  const issue =
-    !issueIsReadNext && inTheWay.some(({ doubt }) => doubt)
-      ? sourceItemOf(workId)
-      : undefined;
+  // A link that a read showed is not left to the issue's next read.
+  const isAsked = ({ doubt, issueDueAtMs }: LinkedPull) =>
+    issueDueAtMs !== undefined && !(issueIsReadNext && doubt);
+  const issue = inTheWay.some(isAsked) ? sourceItemOf(workId) : undefined;
   const issueRead =
     issue &&
     refresher?.refresh(

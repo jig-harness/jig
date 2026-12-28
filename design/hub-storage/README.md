@@ -562,7 +562,10 @@ could not be read since something was heard of the pull never proves that an
 issue is free. Keep the links that the list did show, and since when the rest
 is not known. An issue then waits only while its own list of closing pulls,
 which comes with a read of that one issue but not with a listing, names that pull, is not newer than that
-time, or is not whole itself. Both times are the Hub's own: when the read of
+time, or is not whole itself. A link that a read did show outweighs the issue's
+own list, unless the pull has a `closing-unread` record, open or closed, its
+last read failed, and the issue's list is whole, newer than that record and
+than the read that showed the link, and leaves the pull out. Both times are the Hub's own: when the read of
 the issue began, and when the Hub kept the news. A connector's clock and its
 `sourceRevision` compare with neither.
 

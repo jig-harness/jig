@@ -1,9 +1,14 @@
 // Scope: the pull requests that a forge says close an issue, as something that
 // keeps new work on the issue from starting while one of them may still land.
 import { sql } from "drizzle-orm/sql";
-import { type ClosingDoubt, doubtedPulls } from "./closing-unread.ts";
+import {
+  type ClosingDoubt,
+  type DoubtedPull,
+  doubtedPulls,
+} from "./closing-unread.ts";
 import type { Queries } from "./connection.ts";
-import { readUpToDate } from "./source-reads.ts";
+import { confirmedAt, latestGap, readUpToDate } from "./source-reads.ts";
+import type { SourceTarget } from "./source-model.ts";
 import { sourceItemOf } from "./work-id.ts";
 
 /** A pull request that keeps new work on an issue from starting. */
@@ -17,9 +22,30 @@ export interface LinkedPull {
    * state may be out of date, and reading it again may free the issue. */
   readonly current: boolean;
   /** Set when the Hub does not know every issue that it closes: why it may
-   * close this one too, and when a read of the issue may tell. */
+   * close this one too. */
   readonly doubt?: ClosingDoubt;
+  /** Set when a read of the issue may free it: when that is due. */
   readonly issueDueAtMs?: number;
+}
+
+const samePull = (one: SourceTarget, other: SourceTarget) =>
+  one.partition === other.partition && one.target === other.target;
+
+/** A pull request that a read showed to close the issue, unless its list is
+ * not known whole, its last read failed and the issue's own list, newer than
+ * the doubt and than the read that showed the link, leaves it out. It may be
+ * closed, and never be readable again. */
+function unlessLeftOut(
+  tx: Queries,
+  pull: LinkedPull,
+  unread: readonly DoubtedPull[],
+): readonly LinkedPull[] {
+  const own = unread.find((other) => samePull(pull, other));
+  if (!own || !latestGap(tx, pull)?.open) return [pull];
+  const { doubt, listedAtMs, issueDueAtMs } = own;
+  return doubt || listedAtMs <= confirmedAt(tx, pull)
+    ? [{ ...pull, issueDueAtMs }]
+    : [];
 }
 
 /** The pull requests that keep new work on this issue from starting: each
@@ -28,7 +54,8 @@ export interface LinkedPull {
  * longer land. Only the forge's own closing references count; a link that a
  * person or a title states does not. A pull request whose list of them the Hub
  * could not read whole is in the way too, until the issue's own newer list
- * leaves it out. */
+ * leaves it out. That list also outweighs a link once the pull request itself
+ * can no longer be read. */
 export function linkedPullsInTheWay(
   tx: Queries,
   workId: string,
@@ -59,13 +86,17 @@ export function linkedPullsInTheWay(
       return [{ ...pull, number: Number(number) }];
     });
   const issue = { partition: ref.partition, target: ref.item };
-  const doubted = doubtedPulls(tx, issue).filter(
-    ({ partition, target }) =>
-      !linked.some(
-        (pull) => pull.partition === partition && pull.target === target,
-      ),
+  const unread = doubtedPulls(tx, issue);
+  const doubted = unread.flatMap(
+    ({ doubt, isDormant, listedAtMs: _, ...pull }) =>
+      doubt && !isDormant && !linked.some((other) => samePull(pull, other))
+        ? [{ ...pull, doubt, current: false }]
+        : [],
   );
-  return [...linked, ...doubted.map((pull) => ({ ...pull, current: false }))];
+  return [
+    ...linked.flatMap((pull) => unlessLeftOut(tx, pull, unread)),
+    ...doubted,
+  ];
 }
 
 /** Whether it is time to read the issue again, since its newer list may tell
