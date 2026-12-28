@@ -72,10 +72,30 @@ exits 2. Findings print as `file:line: [rule] problem` and `fix: remedy`
 lines, and under GitHub Actions also as annotations
 ([`lib/findings.ts`](../../../../lib/findings.ts)).
 
-Run these scripts from a pinned Jig checkout or vendor `lib/` (including
-`bounded-markdown.ts`, `cli.ts`, `files.ts`, `findings.ts`, `record.ts`)
-together with `plugin/shared/guards.ts` and `plugin/shared/outcome.ts`, as
-[M1's mappings](../../../M1-gates-enforcement-ladder/mappings.md) describes.
+## Vendoring
+
+Run these scripts from a pinned Jig checkout, or copy these files at the
+same relative paths (no `node_modules` needed; see
+[M1's mappings](../../../M1-gates-enforcement-ladder/mappings.md)):
+
+- `modules/M2-generated-artifact-freshness/reference/prose-facts/check-registered-facts.ts`
+- `modules/M2-generated-artifact-freshness/reference/prose-facts/lint-derivable-counts.ts` (imports `./check-registered-facts.ts`, so copy both together)
+- `modules/M2-generated-artifact-freshness/reference/prose-facts/check-stated-counts.ts`
+- `modules/M2-generated-artifact-freshness/reference/prose-facts/check-referenced-paths.ts`
+- `lib/bounded-markdown.ts`
+- `lib/bounded-shell.ts`
+- `lib/cli.ts`
+- `lib/files.ts`
+- `lib/findings.ts`
+- `lib/markdown-code.ts`
+- `lib/markdown-marks.ts`
+- `lib/markdown-refs.ts`
+- `lib/record.ts`
+- `lib/tree-root.ts`
+- `lib/vendor/js-yaml.mjs`
+- `lib/vendor/js-yaml.LICENSE` (license notice for `js-yaml.mjs`)
+- `plugin/shared/guards.ts`
+- `plugin/shared/outcome.ts`
 
 ## The registry
 
