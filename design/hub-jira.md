@@ -831,7 +831,7 @@ assumptions and carry no Jira risk.
 
 | Step | Needs a sign-in to build | Starts |
 | --- | --- | --- |
-| 4 | No: a fake Jira and a token file | Now |
+| 4 | No: a fake Jira and a token file | Built |
 | 5 | No: a fake authorization server. Its live proof needs Jig's own site, the account and its apps | Now |
 | 6, 7 | No: the fake Jira. Their live proof needs 5 | After 4, when a team on Jira has a start date |
 | 8 | No: the same fake authorization server. Its live proof needs a service account | On the first part of 5, before 9 |
@@ -845,14 +845,20 @@ with the 10 minutes, so the renewal's table above is tested row by row. For
 step 8 it also gives tokens for a client credential, answers introspection,
 refuses at each of the checks, names other scopes or none, and
 can lose an answer or give it late.
-Before the first team, a Jira Cloud site of Jig's own on the Free plan, with
+Before the first team, a Jira Cloud site of Jig's own, with
 one account made for the Hub, a read app and a write app for each of two
 dispatchers, proves what fakes cannot: the
 claim race, transitions, how soon history shows a write, how far search lags,
 that a used refresh token is accepted again within the 10 minutes, and that a
-callback on a private address is accepted. For the service account the site
-needs a paid plan or a trial of one, because the Free plan cannot restrict an
-account's rights. It then answers [what Atlassian's pages leave open](#what-only-a-live-site-answers), and
+callback on a private address is accepted. Jira's Free plan is enough for the
+read app only: on it everybody with access to Jira administers every project
+([Atlassian](https://support.atlassian.com/jira-cloud-administration/docs/what-is-the-free-jira-cloud-plan/)),
+no project role can be given, and the sign-in refuses a write app whose
+account administers a project. So the write apps, on this site and on a
+customer's, need a trial or a paid plan. For the service account the site
+likewise needs a trial or a paid plan, because the Free plan cannot restrict
+an account's rights. It then answers
+[what Atlassian's pages leave open](#what-only-a-live-site-answers), and
 the answers replace that table.
 
 ## Left out
