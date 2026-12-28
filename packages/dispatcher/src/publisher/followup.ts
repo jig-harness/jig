@@ -80,7 +80,7 @@ export const takenBy =
   ) =>
   async () => {
     if (!followup?.takenOver) return false;
-    const line = await forge.earlierLine(followup.prNumber);
+    const line = await forge.earlierLine(followup.prNumber, true);
     if (line.followupUnproven) throw new PublicationProblem("failed", UNPROVEN);
     return line.followedUp === true;
   };
