@@ -281,6 +281,28 @@ execution and remote changes to a team's pins or permissions would give
 discovery authority over working repositories. This proposal includes none
 of those features.
 
+## Considered: publishing over atproto
+
+[atproto](https://atproto.com/), the protocol behind Bluesky, stores each
+account's public records in a signed repository under a portable identity
+with a domain handle. Signatures cover
+[repository commits](https://atproto.com/specs/repository), so anyone can
+check the current commit against the account's identity document. After a
+key changes, checking older commits is not certain. That suits evaluations
+from independent contributors, including ones that disagree.
+
+As of 2026-12-28 the directory does not use it. A reviewed index in a
+repository needs no atproto accounts, host servers, record schemas or
+indexing service. Its [standardization](https://atproto.com/blog/atproto-roadmap-2027)
+has only a first draft proposed for adoption.
+
+Under [the plan](plan.md#later), public discovery depends on demonstrated
+demand, a curator and separate approval. Revisiting atproto would be its
+own decision. Publishing there would stay optional: the curator reviews
+listings, the maintainer decides inclusion, and the plugin never needs it
+at runtime. Private evidence stays out: repository contents are public,
+and withdrawal cannot recall copies others hold.
+
 ## Review
 
 On 2026-12-15 an independent Codex reviewer (`fresh_critique`) examined
