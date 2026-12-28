@@ -15,6 +15,7 @@ import { basename, posix } from "node:path";
 import { isMapping } from "../../../../../../plugin/shared/config-layers.ts";
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
 import {
+  facetInputs,
   facetsOf,
   parseTrackerConfig,
   type TrackerConfig,
@@ -22,13 +23,18 @@ import {
 import {
   type FacetEntries,
   type Facets,
+  type ResolvedFacet,
+  resolveFacets,
   usable,
 } from "../../../../../../plugin/shared/tracker/facets/config.ts";
 import {
   FACETS,
   type Facet,
 } from "../../../../../../plugin/shared/tracker/port.ts";
-import { fold } from "../../../../../../plugin/shared/tracker/facets/values.ts";
+import {
+  everyName,
+  fold,
+} from "../../../../../../plugin/shared/tracker/facets/values.ts";
 import { load } from "../../../../../../plugin/shared/yaml.ts";
 import {
   taxonomyAt,
@@ -139,19 +145,18 @@ function openPattern(value: unknown, prefix: string): RegExp | null {
 
 function parseGroups(groups: Record<string, unknown>[]) {
   const groupLabels = new Set<string>();
-  const groupedLabels = new Map<string, Set<string>>();
+  const byId = new Map<string, Set<string>>();
   for (const group of groups) {
-    const groupId = typeof group.id === "string" ? group.id.trim() : "";
-    if (groupId && groupedLabels.has(groupId))
-      unreadable(`duplicate group id '${groupId}'`);
-    const members = groupId ? new Set<string>() : null;
-    if (members) groupedLabels.set(groupId, members);
-    for (const id of ids(group.labels, "groups.labels")) {
-      groupLabels.add(id);
-      members?.add(id);
+    const id = typeof group.id === "string" ? group.id.trim() : "";
+    if (id && byId.has(id)) unreadable(`duplicate group id '${id}'`);
+    const members = id ? new Set<string>() : null;
+    if (members) byId.set(id, members);
+    for (const label of ids(group.labels, "groups.labels")) {
+      groupLabels.add(label);
+      members?.add(label);
     }
   }
-  return { groupLabels, groups: groupedLabels };
+  return { groupLabels, groups: byId };
 }
 
 function parseTaxonomy(root: string, path: string): Taxonomy {
@@ -207,89 +212,82 @@ function declared(label: string, taxonomy: Taxonomy): boolean {
   return slug !== "" && (category.open?.test(slug) ?? false);
 }
 
-/** String values from a single string or string list; other shapes yield none. */
-function stringValues(value: unknown): string[] {
-  if (typeof value === "string") return [value];
-  return Array.isArray(value)
-    ? value.filter((v): v is string => typeof v === "string")
-    : [];
-}
-
-/** Whether `label` is `<flag>:<facet>` for a declared flag (non-empty facet, no surrounding whitespace or second colon). */
-function isFlagFacet(label: string, flags: ReadonlySet<string>): boolean {
-  for (const flag of flags) {
-    if (!label.startsWith(`${flag}:`)) continue;
+const isFlagFacet = (label: string, flags: ReadonlySet<string>) =>
+  [...flags].some((flag) => {
+    if (!label.startsWith(`${flag}:`)) return false;
     const facet = label.slice(flag.length + 1);
-    if (facet !== "" && facet.trim() === facet && !facet.includes(":"))
-      return true;
-  }
-  return false;
+    return facet !== "" && facet.trim() === facet && !facet.includes(":");
+  });
+
+const isGroupPrefixed = (label: string, groups: Taxonomy["groups"]) =>
+  [...groups].some(
+    ([id, members]) =>
+      label.startsWith(`${id}:`) && members.has(label.slice(id.length + 1)),
+  );
+
+const explicitType = (t: TrackerConfig) =>
+  Boolean(t.facets.type?.labels || t.facets.type?.prefix);
+
+function jiraFieldLabels(slot: ResolvedFacet, tracker: TrackerConfig) {
+  const { field } = slot;
+  if (tracker.adapter !== "jira" || field === null) return [];
+  const prefix = Object.entries(tracker.jira.fieldLabels).find(
+    ([k]) => fold(k) === fold(field),
+  )?.[1];
+  if (prefix === undefined) return [];
+  return everyName(slot.map).flatMap(([, n]) =>
+    n.trim() ? [`${prefix}${n.trim()}`] : [],
+  );
 }
 
-/** Whether `label` is `<group>:<member>` for a declared group and one of its labels. */
-function isGroupPrefixed(
-  label: string,
-  groups: ReadonlyMap<string, ReadonlySet<string>>,
-): boolean {
-  for (const [id, members] of groups) {
-    if (label.startsWith(`${id}:`) && members.has(label.slice(id.length + 1)))
-      return true;
-  }
-  return false;
+/** Labels explicitly resolved by one facet store (label store or Jira field_labels). */
+function slotLabels(slot: Facets[Facet], tracker: TrackerConfig): string[] {
+  if (!usable(slot)) return [];
+  if (slot.store === "field") return jiraFieldLabels(slot, tracker);
+  if (slot.store !== "label" || slot.why === "default") return [];
+  if (slot.facet === "type" && !explicitType(tracker)) return [];
+  return (slot.labels ?? []).flatMap(([, ls]) => ls);
 }
 
-function addMappedTypeLabels(
-  labels: Record<string, unknown>,
-  types: ReadonlySet<string>,
-  out: Set<string>,
-): void {
-  const foldedTypes = new Set([...types].map(fold));
-  for (const [key, value] of Object.entries(labels)) {
-    if (!foldedTypes.has(fold(key))) continue;
-    for (const label of stringValues(value))
-      if (label !== "" && label.trim() === label) out.add(label);
-  }
-}
-
-/** Extra type labels declared by a `store: label` entry in `issue_tracker.facets.type`. */
-function typeFacetLabels(
+/** Folded labels the tracker resolves for types and configured facet stores. */
+function facetLabelsOf(
   config: Record<string, unknown>,
   taxonomy: Taxonomy,
+  path: string,
 ): Set<string> {
-  const entry = at(config, "issue_tracker.facets.type");
-  if (!isMapping(entry) || entry.store !== "label") return new Set();
-  const out = new Set<string>();
-  if (typeof entry.prefix === "string" && entry.prefix.trim() !== "")
-    for (const type of taxonomy.types) out.add(`${entry.prefix}${type}`);
-  if (isMapping(entry.labels))
-    addMappedTypeLabels(entry.labels, taxonomy.types, out);
+  const out = new Set([...taxonomy.types].map((t) => fold(`type:${t}`)));
+  try {
+    const tracker = parseTrackerConfig(config);
+    const size = taxonomy.groups.get("size");
+    const facets = resolveFacets(facetInputs(tracker), {
+      path,
+      types: [...taxonomy.types],
+      sizes: size ? [...size] : null,
+    });
+    for (const f of FACETS)
+      for (const label of slotLabels(facets[f], tracker)) out.add(fold(label));
+  } catch (err) {
+    swallow(err, "invalid tracker configuration declares no facet labels");
+  }
   return out;
 }
 
 /**
- * A label passes when the taxonomy defines it (a type, flag, group label or
- * closed category label), or when it is a qualified form of a defined label:
- * a facet `<flag>:<facet>` of a defined flag (with a non-empty facet, no
- * surrounding whitespace and no second colon), `type:<type>` for a defined
- * type, `<group>:<label>` for a label of that declared group, or a type label
- * explicitly declared by `issue_tracker.facets.type` (`store: label`).
- * Comparisons are case-sensitive, matching `declared`, `batch_sizes`, and
- * `validateLabels` so spelling drift is surfaced even where a consumer folds
- * case. A label carrying a category's prefix is that category's alone: it
- * passes only as one of its closed labels or, for an open category, as a slug
- * its pattern matches.
+ * A label passes when the taxonomy defines it, or (when no category claims its
+ * prefix and it has no surrounding whitespace) when the tracker resolves it as
+ * `type:<type>` or a configured facet store label, or when it is a full-prefix
+ * `<flag>:<facet>` or `<group>:<member>`.
  */
 function defined(
   label: string,
   taxonomy: Taxonomy,
-  typeLabels: ReadonlySet<string>,
+  facetLabels: ReadonlySet<string>,
 ): boolean {
   if (declared(label, taxonomy)) return true;
   if (taxonomy.categories.some((c) => label.startsWith(c.prefix))) return false;
-  if (typeLabels.has(label)) return true;
-  if (label.startsWith("type:") && taxonomy.types.has(label.slice(5)))
-    return true;
+  if (label.trim() !== label) return false;
   return (
+    facetLabels.has(label.toLowerCase()) ||
     isFlagFacet(label, taxonomy.flags) ||
     isGroupPrefixed(label, taxonomy.groups)
   );
@@ -297,7 +295,11 @@ function defined(
 
 /** The labels the repository's own file names in one field; defaults are not the repository's choice. */
 function configuredLabels(config: Record<string, unknown>, field: string) {
-  return stringValues(at(config, field));
+  const value = at(config, field);
+  if (typeof value === "string") return [value];
+  return Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === "string")
+    : [];
 }
 
 /** Every configuration field naming a role's labels. */
@@ -414,7 +416,7 @@ function labelFindings(
           },
         ]
       : [];
-  const typeLabels = typeFacetLabels(config, taxonomy);
+  const facetLabels = facetLabelsOf(config, taxonomy, path);
   const roleChecks = [
     ...[...SINGLE_ROLES, ...LIST_ROLES].flatMap(roleFields),
     ...typeFields(config),
@@ -422,7 +424,7 @@ function labelFindings(
     finding(
       field,
       configuredLabels(config, field).filter(
-        (label) => !defined(label, taxonomy, typeLabels),
+        (label) => !defined(label, taxonomy, facetLabels),
       ),
       "a label",
     ),

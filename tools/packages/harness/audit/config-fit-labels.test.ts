@@ -241,23 +241,6 @@ categories:
       ]);
     });
 
-    test("undeclared prefixes and empty flag facets warn in role labels", () => {
-      const { code, report } = fit({
-        ".config/jig.yaml":
-          'issue_tracker:\n  labels:\n    bug: ["bogus:bug", "hitl:", "unknown"]\n',
-        "label-taxonomy.yaml": taxonomy,
-      });
-      expect(code).toBe(0);
-      expect(report.findings.filter((f) => /taxonomy/.test(f.id))).toEqual([
-        {
-          id: "taxonomy:issue_tracker.labels.bug",
-          severity: "warning",
-          message:
-            "issue_tracker.labels.bug names bogus:bug, hitl:, unknown, which label-taxonomy.yaml does not define as a label",
-        },
-      ]);
-    });
-
     const grouped = `${taxonomy}groups:
   - id: size
     labels: [{id: small}, {id: medium}]
@@ -266,193 +249,179 @@ categories:
     prefix: "area:"
     labels: [{id: audit}]
 `;
-    const warn = (
-      field: string,
-      names: string,
-      path = "label-taxonomy.yaml",
-    ) => ({
-      id: `taxonomy:${field}`,
-      severity: "warning",
-      message: `${field} names ${names}, which ${path} does not define as a label`,
-    });
-
-    test("valid qualified role labels stay accepted in a taxonomy without categories", () => {
-      const { code, report } = fit({
-        ".config/jig.yaml": `issue_tracker:
-  labels:
-    epic: epic
-    hitl: hitl
-    bug: [bug, "type:bug"]
-    extractable_tails: [hitl, "hitl:legal"]
-`,
-        "label-taxonomy.yaml": taxonomy,
-      });
-      expect(code).toBe(0);
-      expect(taxonomyIds(report)).toEqual([]);
-    });
-
-    test("two colons in qualified role labels warn", () => {
-      const { code, report } = fit({
-        ".config/jig.yaml": `issue_tracker:
-  labels:
-    bug: ["type:type:bug", "bogus:type:bug", "size:size:small", "hitl:legal:eu", "hitl::", "bogus:area:audit"]
-`,
-        "label-taxonomy.yaml": grouped,
-      });
-      expect(code).toBe(0);
-      expect(report.findings.filter((f) => /taxonomy/.test(f.id))).toEqual([
-        warn(
-          "issue_tracker.labels.bug",
-          "type:type:bug, bogus:type:bug, size:size:small, hitl:legal:eu, hitl::, bogus:area:audit",
-        ),
-      ]);
-    });
-
-    test("spaces in prefix or around facet warn", () => {
-      const { code, report } = fit({
-        ".config/jig.yaml": `issue_tracker:
-  labels:
-    bug: ["hitl: ", "hitl: legal", "hitl:legal ", "type: bug", " type:bug", "bogus :bug"]
-`,
-        "label-taxonomy.yaml": taxonomy,
-      });
-      expect(code).toBe(0);
-      expect(report.findings.filter((f) => /taxonomy/.test(f.id))).toEqual([
-        warn(
-          "issue_tracker.labels.bug",
-          "hitl: , hitl: legal, hitl:legal , type: bug,  type:bug, bogus :bug",
-        ),
-      ]);
-    });
-
-    test("different case in qualified role labels warns", () => {
-      const { code, report } = fit({
-        ".config/jig.yaml": `issue_tracker:
-  labels:
-    bug: ["Type:bug", "HITL:legal", "Size:small", "size:Medium"]
-    extractable_tails: ["type:Bug"]
-`,
-        "label-taxonomy.yaml": grouped,
-      });
-      expect(code).toBe(0);
-      expect(report.findings.filter((f) => /taxonomy/.test(f.id))).toEqual([
-        warn(
-          "issue_tracker.labels.bug",
-          "Type:bug, HITL:legal, Size:small, size:Medium",
-        ),
-        warn("issue_tracker.labels.extractable_tails", "type:Bug"),
-      ]);
-    });
-
-    test("cross-family pairs warn across role labels, legacy fields, and issue_tracker.types", () => {
-      const { code, report } = fit({
-        ".config/jig.yaml": `issue_tracker:
-  labels:
-    bug: ["type:bug", "size:small", "type:epic", "type:small", "size:bug", "bogus:small"]
-  types:
-    feature: ["type:feature", "bogus:feature", "hitl:"]
-review:
-  taxonomy:
-    epic_label: "bogus:epic"
-    provenance_label: "hitl:"
-`,
-        "label-taxonomy.yaml": grouped,
-      });
-      expect(code).toBe(0);
-      expect(
-        report.findings.filter((f) => f.id.startsWith("taxonomy:")),
-      ).toEqual([
-        warn("review.taxonomy.epic_label", "bogus:epic"),
-        warn("review.taxonomy.provenance_label", "hitl:"),
-        warn(
-          "issue_tracker.labels.bug",
-          "type:epic, type:small, size:bug, bogus:small",
-        ),
-        warn("issue_tracker.types.feature", "bogus:feature, hitl:"),
-      ]);
-    });
-
-    test("colon-bearing flag and group ids accept their own qualified labels and reject empty or nested suffixes", () => {
-      const colonIds = `${taxonomy}  - id: "workflow:hitl"
+    const colonIds = `${taxonomy}  - id: "workflow:hitl"
     scope: shipping-item
 groups:
   - id: "team:ops"
-    labels: [{id: small}]
+    labels: [{id: small}, {id: "bare:member"}]
 `;
-      const { code, report } = fit({
-        ".config/jig.yaml": `issue_tracker:
-  labels:
-    hitl: "workflow:hitl"
-    extractable_tails: ["workflow:hitl:legal", "team:ops:small", "workflow:hitl:", "workflow:hitl:a:b", "team:ops:bug"]
-`,
-        "label-taxonomy.yaml": colonIds,
-      });
-      expect(code).toBe(0);
-      expect(report.findings.filter((f) => /taxonomy/.test(f.id))).toEqual([
-        warn(
-          "issue_tracker.labels.extractable_tails",
-          "workflow:hitl:, workflow:hitl:a:b, team:ops:bug",
-        ),
-      ]);
-    });
-
-    test("type labels configured by issue_tracker.facets.type label stores pass while undeclared labels still warn", () => {
-      const prefixed = fit({
-        ".config/jig.yaml": `issue_tracker:
-  facets:
-    type:
-      store: label
-      prefix: "kind:"
-  types:
-    bug: ["kind:bug", "kind:unknown", "bogus:bug"]
-    feature: ["kind:feature"]
-`,
-        "label-taxonomy.yaml": taxonomy,
-      });
-      expect(prefixed.code).toBe(0);
-      expect(
-        prefixed.report.findings.filter((f) => /taxonomy/.test(f.id)),
-      ).toEqual([warn("issue_tracker.types.bug", "kind:unknown, bogus:bug")]);
-
-      const mapped = fit({
-        ".config/jig.yaml": `issue_tracker:
-  facets:
-    type:
-      store: label
-      labels:
-        bug: defect
-  types:
-    bug: ["defect", "bogus:bug"]
-    feature: ["feature"]
-`,
-        "label-taxonomy.yaml": taxonomy,
-      });
-      expect(mapped.code).toBe(0);
-      expect(
-        mapped.report.findings.filter((f) => /taxonomy/.test(f.id)),
-      ).toEqual([warn("issue_tracker.types.bug", "bogus:bug")]);
-    });
-
-    test("duplicate group ids leave the taxonomy unchecked", () => {
-      const dupGroups = `${taxonomy}groups:
+    const dupGroups = `${taxonomy}groups:
   - id: size
     labels: [{id: small}]
   - id: size
     labels: [{id: large}]
 `;
-      const { code, report } = fit({
-        ".config/jig.yaml":
-          'issue_tracker:\n  labels:\n    bug: ["size:small", "size:large"]\n',
-        "label-taxonomy.yaml": dupGroups,
-      });
-      expect(code).toBe(0);
-      expect(report.findings.filter((f) => /taxonomy/.test(f.id))).toEqual([
-        expect.objectContaining({
-          id: "unchecked:label-taxonomy",
-          severity: "warning",
-        }),
-      ]);
+    const warn = (field: string, names: string) => ({
+      id: `taxonomy:${field}`,
+      severity: "warning",
+      message: `${field} names ${names}, which label-taxonomy.yaml does not define as a label`,
     });
+
+    const cases: Array<
+      [
+        string,
+        string,
+        { id: string; severity: string; message: string }[],
+        string?,
+        number?,
+      ]
+    > = [
+      [
+        "issue #5495: undeclared prefix and empty flag facet without categories",
+        'issue_tracker:\n  labels:\n    bug: ["bogus:bug", "hitl:", "unknown"]\n',
+        [warn("issue_tracker.labels.bug", "bogus:bug, hitl:, unknown")],
+      ],
+      [
+        "valid qualified labels stay accepted without categories",
+        'issue_tracker:\n  labels:\n    epic: epic\n    hitl: hitl\n    bug: [bug, "type:bug"]\n    extractable_tails: [hitl, "hitl:legal"]\n',
+        [],
+      ],
+      [
+        "empty or malformed flag facets, double colons, and spaces warn",
+        'issue_tracker:\n  labels:\n    bug: ["hitl: ", "type:type:bug", "bogus:type:bug", "size:size:small", "bogus:area:audit", "type: bug", " type:bug", "bogus :bug"]\n    extractable_tails: ["hitl:", "hitl::", "hitl: legal", "hitl:legal ", "hitl:legal:eu"]\n',
+        [
+          warn(
+            "issue_tracker.labels.bug",
+            "hitl: , type:type:bug, bogus:type:bug, size:size:small, bogus:area:audit, type: bug,  type:bug, bogus :bug",
+          ),
+          warn(
+            "issue_tracker.labels.extractable_tails",
+            "hitl:, hitl::, hitl: legal, hitl:legal , hitl:legal:eu",
+          ),
+        ],
+        grouped,
+      ],
+      [
+        "cross-family prefixes warn across role labels, legacy fields, and issue_tracker.types",
+        'issue_tracker:\n  labels:\n    bug: ["type:bug", "size:small", "type:epic", "type:small", "size:bug", "bogus:small"]\n  types:\n    feature: ["type:feature", "bogus:feature", "hitl:"]\nreview:\n  taxonomy:\n    epic_label: "bogus:epic"\n    provenance_label: "hitl:"\n',
+        [
+          warn("review.taxonomy.epic_label", "bogus:epic"),
+          warn("review.taxonomy.provenance_label", "hitl:"),
+          warn(
+            "issue_tracker.labels.bug",
+            "type:epic, type:small, size:bug, bogus:small",
+          ),
+          warn("issue_tracker.types.feature", "bogus:feature, hitl:"),
+        ],
+        grouped,
+      ],
+      [
+        "colon-bearing flag and group ids and colon-bearing members match full prefixes",
+        'issue_tracker:\n  labels:\n    hitl: "workflow:hitl"\n    extractable_tails: ["workflow:hitl:legal", "team:ops:small", "team:ops:bare:member", "workflow:hitl:", "workflow:hitl:a:b", "team:ops:bug"]\n',
+        [
+          warn(
+            "issue_tracker.labels.extractable_tails",
+            "workflow:hitl:, workflow:hitl:a:b, team:ops:bug",
+          ),
+        ],
+        colonIds,
+      ],
+      [
+        "Type:bug and type:Feature fold as types while flag and group prefixes stay exact",
+        'issue_tracker:\n  types:\n    bug: ["Type:bug"]\n    feature: ["type:Feature"]\n  labels:\n    bug: ["Type:bug"]\n    extractable_tails: ["HITL:legal", "size:Medium"]\n',
+        [
+          warn(
+            "issue_tracker.labels.extractable_tails",
+            "HITL:legal, size:Medium",
+          ),
+        ],
+        grouped,
+      ],
+      [
+        "type label store prefix accepts case-folded aliases and warns on undeclared labels",
+        'issue_tracker:\n  facets:\n    type: { store: label, prefix: "kind:" }\n  types:\n    bug: ["KIND:bug", "kind:unknown", "bogus:bug"]\n    feature: ["kind:feature"]\n',
+        [warn("issue_tracker.types.bug", "kind:unknown, bogus:bug")],
+      ],
+      [
+        "type label store map accepts upper-case keys, padded values, and alias lists",
+        'issue_tracker:\n  facets:\n    type: { store: label, labels: { BUG: [" kind:bug ", "alias:defect"] } }\n  types:\n    bug: ["kind:bug", "KIND:bug", "alias:defect", "bogus:bug"]\n    feature: ["feature"]\n',
+        [warn("issue_tracker.types.bug", "bogus:bug")],
+      ],
+      [
+        "shadowed type map key is ignored as the tracker resolves only the first key",
+        'issue_tracker:\n  facets:\n    type: { store: label, labels: { bug: "kind:bug", BUG: "bogus:defect" } }\n  types:\n    bug: ["kind:bug", "bogus:defect"]\n',
+        [warn("issue_tracker.types.bug", "bogus:defect")],
+      ],
+      [
+        "invalid type store naming both prefix and labels declares no aliases",
+        'issue_tracker:\n  facets:\n    type: { store: label, prefix: "kind:", labels: { bug: "bogus:defect" } }\n  types:\n    bug: ["bogus:defect"]\n',
+        [warn("issue_tracker.types.bug", "bogus:defect")],
+        taxonomy,
+        1,
+      ],
+      [
+        "native type store declares no label aliases",
+        'issue_tracker:\n  facets:\n    type: { store: native, values: { bug: "bogus:bug" } }\n  types:\n    bug: ["bogus:bug"]\n',
+        [warn("issue_tracker.types.bug", "bogus:bug")],
+      ],
+      [
+        "declared size and priority label stores pass case-insensitively",
+        'issue_tracker:\n  facets:\n    size: { store: label, prefix: "effort:" }\n    priority: { store: label, labels: { high: " urgency:high ", low: "urgency:low" } }\n  labels:\n    extractable_tails: ["effort:small", "EFFORT:medium", "urgency:high", "URGENCY:low", "effort:huge", "urgency:none"]\n',
+        [
+          warn(
+            "issue_tracker.labels.extractable_tails",
+            "effort:huge, urgency:none",
+          ),
+        ],
+        grouped,
+      ],
+      [
+        "GitHub priority_labels pass while undeclared priority prefixes warn",
+        'issue_tracker:\n  github:\n    priority_labels: { high: "urgency:high" }\n  labels:\n    extractable_tails: ["urgency:high", "URGENCY:missing"]\n',
+        [warn("issue_tracker.labels.extractable_tails", "URGENCY:missing")],
+        grouped,
+      ],
+      [
+        "Jira field_labels type store accepts resolved aliases and rejects bogus prefixes",
+        'issue_tracker:\n  adapter: jira\n  jira:\n    field_labels: { Kind: "kind:" }\n  types:\n    bug: ["kind:bug", "bogus:bug"]\n    feature: ["KIND:feature"]\n',
+        [warn("issue_tracker.types.bug", "bogus:bug")],
+      ],
+      [
+        "duplicate group ids leave the taxonomy unchecked",
+        'issue_tracker:\n  labels:\n    bug: ["size:small", "size:large"]\n',
+        [
+          {
+            id: "unchecked:label-taxonomy",
+            severity: "warning",
+            message:
+              "label-taxonomy.yaml could not be read as a label taxonomy: duplicate group id 'size'",
+          },
+        ],
+        dupGroups,
+      ],
+    ];
+
+    for (const [
+      name,
+      config,
+      expected,
+      labels = taxonomy,
+      expectedCode = 0,
+    ] of cases) {
+      const runFit = fit;
+      test(name, () => {
+        const { code, report } = runFit({
+          ".config/jig.yaml": config,
+          "label-taxonomy.yaml": labels,
+        });
+        expect(code).toBe(expectedCode);
+        expect(
+          report.findings.filter((f) =>
+            /^(?:taxonomy:|unchecked:label-taxonomy$)/.test(f.id),
+          ),
+        ).toEqual(expected);
+      });
+    }
   });
 });
 
