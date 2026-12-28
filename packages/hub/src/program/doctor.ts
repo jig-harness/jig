@@ -212,6 +212,38 @@ function frontOf({ frontViewers }: SignInReport): Finding {
       );
 }
 
+/** Whether company sign-in lets anybody in, without a name of theirs. A Hub that
+ * started without it is told to restart by its issuer already. */
+function peopleOf(
+  { groupGrants }: OidcSettings,
+  { issuer, letsIn }: SignInReport,
+): Finding[] {
+  if (issuer === null || !letsIn) return [];
+  const { groups, people: named } = letsIn;
+  if (groups || named)
+    return [
+      ok(
+        "people",
+        `Company sign-in has somebody to let in. Groups in groupGrants: ${groups}. People allowed by name: ${named}.`,
+      ),
+    ];
+  const [why, repair] = groupGrants.length
+    ? [
+        "the running Hub started without the groups that groupGrants has now",
+        "Restart the Hub",
+      ]
+    : [
+        "groupGrants is empty",
+        "Add a group to groupGrants and restart the Hub, or allow a person by oidc-subject",
+      ];
+  return [
+    warn(
+      "people",
+      `Company sign-in is on and lets nobody in: ${why}, and nobody is allowed by name. ${repair}.`,
+    ),
+  ];
+}
+
 const LACKS = {
   missing: "named no groups",
   malformed: "named groups in a form that the Hub does not read",
@@ -298,6 +330,7 @@ async function hubFindings(
   return [
     issuerOf(settings, report),
     frontOf(report),
+    ...peopleOf(settings, report),
     groupsOf(settings, report.groups),
   ];
 }

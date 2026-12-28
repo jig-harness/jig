@@ -28,7 +28,7 @@ import {
   readOwnerChoresState,
   renewOwnerChores,
   type OwnerChoresAdmin,
-} from "../hub-install/owner-chores.ts";
+} from "../hub-install/owner-chores-flow.ts";
 import { requiredPublisherRights } from "../hub-install/owner-rights.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import {

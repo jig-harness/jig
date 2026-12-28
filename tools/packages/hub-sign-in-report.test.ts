@@ -121,3 +121,44 @@ test("each sign-in is counted by what became of its groups, and each front grant
   scratch.advance(2 * MINUTE);
   expect(hub.admin.signIn().frontViewers).toEqual([terms.viewer]);
 }, 30_000);
+
+test("whom company sign-in lets in is counted without a name", async () => {
+  using scratch = enrollmentScratch();
+  const provider = await signInProvider();
+  let settings = {
+    ...provider.oidc(),
+    groupGrants: provider.oidc().groupGrants,
+  };
+  await using hub = await openWork(scratch, { oidc: () => settings });
+  const letsIn = () => hub.admin.signIn().letsIn;
+  const groups = settings.groupGrants.length;
+  expect(groups).toBeGreaterThan(0);
+  // The front's own viewer does not come in by the company's sign-in.
+  expect(letsIn()).toEqual({ groups, people: 0 });
+
+  const ada = { ...terms, viewer: "oidc-subject:ada" };
+  await hub.admin.allowViewer(ada);
+  await hub.admin.allowViewer({
+    ...terms,
+    viewer: "oidc-subject:brief",
+    lifetimeMs: MINUTE,
+  });
+  await hub.admin.revokeViewer({
+    viewer: "oidc-subject:ben",
+    actor: "operator",
+  });
+  expect(letsIn()).toEqual({ groups, people: 2 });
+  // Neither a grant that ended nor a revocation lets anybody in.
+  scratch.advance(2 * MINUTE);
+  expect(letsIn()).toEqual({ groups, people: 1 });
+
+  // Under another issuer the old name is nobody's, and an empty mapping opens nothing.
+  settings = { ...settings, issuer: NEXT, groupGrants: [] };
+  await hub.restart();
+  scratch.advance(MINUTE);
+  expect(letsIn()).toEqual({ groups: 0, people: 0 });
+  await hub.admin.allowViewer(ada);
+  expect(letsIn()).toEqual({ groups: 0, people: 1 });
+  await hub.admin.revokeViewer({ viewer: ada.viewer, actor: "operator" });
+  expect(letsIn()).toEqual({ groups: 0, people: 0 });
+}, 30_000);
