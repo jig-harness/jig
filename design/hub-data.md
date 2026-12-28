@@ -152,6 +152,9 @@ credit and these comparisons cannot establish causation.
 
 ## Seeing where the work went
 
+[Analytics, what came of the work](analytics.md) proposes to replace this
+section. Until its decisions are made, both are plans and neither is built.
+
 In **Health**, align daily charts of merges, oldest wait, metered spend
 by stage and confirmed defects. Shade gaps and show counts under each
 point. Plot spend by charge date. Separately, group changes by merge

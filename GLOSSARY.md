@@ -1122,6 +1122,14 @@ make, use the entry's term instead.
   kind that always conflicts more shows a higher share without any change in
   how each kind fares, so a comparison reweights each kind by the baseline's
   mix before it calls anything worse.
+- <a id="kept-row"></a>**Kept row** (planned) — the one record the *hub* keeps
+  of a run or of a finished change after its raw records are gone: what the
+  change was, what was in force, what it took and what came of it. It holds no
+  text and names no person. See [the analytics design](design/analytics.md#the-kept-row).
+- <a id="trial"></a>**Trial** (planned) — giving a new setting, such as another
+  model, to about every second item of a kind, dealt by chance, so that a
+  later difference can be put down to the setting. See
+  [the analytics design](design/analytics.md#did-it-help).
 - <a id="merge-replay"></a>**Merge replay** — merging the two parents of a past merge commit again,
   without a working tree (`git merge-tree`), to see what conflicted then and
   why. Jig's conflict report replays every merge in a range of time and gives
