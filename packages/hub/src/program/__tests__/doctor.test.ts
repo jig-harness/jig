@@ -174,11 +174,14 @@ test("company sign-in that lets nobody in is a warning that names nobody and say
     expect(await people({ report: { letsIn } })).toEqual({
       level: "ok",
       check: "people",
-      text: `Company sign-in has somebody to let in. Groups in groupGrants: ${letsIn.groups}. People allowed by name: ${letsIn.people}.`,
+      text: `Company sign-in can let people in. Groups in groupGrants: ${letsIn.groups}. People allowed by name: ${letsIn.people}. Whether a group has members, and is sent, shows only when one of them signs in.`,
     });
-  // A Hub of an earlier release does not say, and one that started without
-  // company sign-in is told to restart already.
-  expect(await people({ report: { letsIn: undefined } })).toBeUndefined();
+  expect(await people({ report: { letsIn: undefined } })).toEqual({
+    level: "warn",
+    check: "people",
+    text: "The running Hub is of an earlier release and does not say whether company sign-in lets anybody in. Restart it with this release.",
+  });
+  // One that started without company sign-in is told to restart already.
   expect(await people({ report: { ...none, issuer: null } })).toBeUndefined();
 });
 

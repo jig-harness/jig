@@ -212,19 +212,26 @@ function frontOf({ frontViewers }: SignInReport): Finding {
       );
 }
 
-/** Whether company sign-in lets anybody in, without a name of theirs. A Hub that
+/** Whether company sign-in can let anybody in, without a name of theirs. A Hub that
  * started without it is told to restart by its issuer already. */
 function peopleOf(
   { groupGrants }: OidcSettings,
   { issuer, letsIn }: SignInReport,
 ): Finding[] {
-  if (issuer === null || !letsIn) return [];
+  if (issuer === null) return [];
+  if (!letsIn)
+    return [
+      warn(
+        "people",
+        "The running Hub is of an earlier release and does not say whether company sign-in lets anybody in. Restart it with this release.",
+      ),
+    ];
   const { groups, people: named } = letsIn;
   if (groups || named)
     return [
       ok(
         "people",
-        `Company sign-in has somebody to let in. Groups in groupGrants: ${groups}. People allowed by name: ${named}.`,
+        `Company sign-in can let people in. Groups in groupGrants: ${groups}. People allowed by name: ${named}. Whether a group has members, and is sent, shows only when one of them signs in.`,
       ),
     ];
   const [why, repair] = groupGrants.length

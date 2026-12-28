@@ -202,6 +202,9 @@ async function main(): Promise<number> {
     USAGE,
   );
   if (!values.key) throw new HubInstallError(USAGE);
+  // Else the end would say that company sign-in is on, and nothing turned it on.
+  if (values["oidc-file"] === "")
+    throw new HubInstallError("--oidc-file names no file");
   if (process.platform !== "linux")
     throw new HubInstallError("The hub installer requires Linux");
   if (process.getuid?.() === 0)

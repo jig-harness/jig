@@ -75,8 +75,9 @@ should have only the front there, on one port. The check reads Serve's own
 status. It does not see a program that listens on the machine's address by
 itself.
 
-Before the first sign-in, only `groups` may say `warn`. When `people` does, the
-sign-in is on and lets nobody in: the line says what to do. Then let one person of
+Before the first sign-in, a `warn` at `groups` is expected. One at `people` is
+not: the sign-in is on and lets nobody in, or the running hub is older than this
+check, and the line says what to do. Then let one person of
 each group sign in, from their own device. Each must see their own repositories
 and no others, and you must still come in as before, without signing in.
 

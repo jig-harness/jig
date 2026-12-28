@@ -280,6 +280,19 @@ test("naming only the sign-in's file ends well, and says what is left", async ()
     expect(text).not.toContain(told);
 });
 
+test("an empty name of the sign-in's file is refused before anything else", () => {
+  const installer = join(import.meta.dir, "../hub-install/main.ts");
+  const { exitCode, stdout, stderr } = Bun.spawnSync(
+    [process.execPath, installer, "--key", "/none", "--oidc-file="],
+    { env: { ...process.env, HOME: dir } },
+  );
+  expect({ exitCode, stdout: stdout.toString() }).toEqual({
+    exitCode: 2,
+    stdout: "",
+  });
+  expect(stderr.toString()).toContain("--oidc-file names no file");
+});
+
 test.each<[what: string, values: MainOptions]>([
   ["nothing but the key", {}],
   ["a repository", { "oidc-file": "/f", repository: "acme/app" }],
