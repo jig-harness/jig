@@ -30,6 +30,7 @@ import {
 export const NEW_ACCOUNT = "7c20a2844c20165700ede99z";
 export const PROJECT_ID = "10000";
 export const TIMER = "jig-renew-jira@read.timer";
+type Client = "read" | "next" | "other";
 const COPY = "a".repeat(40);
 
 /** The installer's command as one file, with the folder of the test. */
@@ -96,7 +97,7 @@ function machineIn(cwd: string, driver: string, jira: Atlassian, url: string) {
     JSON.stringify({ active: [], running: before, bound: [] }),
   );
   const settings = (
-    client: "read" | "next" = "read",
+    client: Client = "read",
     changed: Readonly<Record<string, unknown>> = {},
   ): string => {
     const file = join(root, `${client}.json`);
@@ -127,7 +128,7 @@ function machineIn(cwd: string, driver: string, jira: Atlassian, url: string) {
       confirm = "yes",
     }: {
       as?: string;
-      client?: "read" | "next";
+      client?: Client;
       env?: Record<string, string>;
       confirm?: string;
     } = {},
@@ -228,7 +229,7 @@ function machineIn(cwd: string, driver: string, jira: Atlassian, url: string) {
           Object.entries(files()).some(
             ([name, text]) =>
               text.includes(secret) &&
-              !/^(?:sign-ins\/|(?:read|next)-secret$)/.test(name),
+              !/^(?:sign-ins\/|(?:read|next|other)-secret$)/.test(name),
           ),
       ),
   };

@@ -29,6 +29,8 @@ interface Machine {
   readonly bound: readonly string[];
   /** What the Hub says of a source that is bound, `served` unless named. */
   readonly state?: string;
+  /** Why the Hub does not end a binding now. */
+  readonly keeps?: string;
   readonly isDown?: boolean;
 }
 const file = join(root, "machine.json");
@@ -68,7 +70,7 @@ function systemctl(args: readonly string[]) {
 
 /** As the running Hub answers: it knows the sources that it started with. */
 function bindSource([verb, source = ""]: readonly string[]) {
-  const { running, bound, state = "served", isDown } = machine();
+  const { running, bound, state = "served", keeps, isDown } = machine();
   if (isDown) return failed("hub-unreachable");
   const known = Object.keys(JSON.parse(running).sources.jira?.projects ?? {});
   if (verb === "list")
@@ -81,7 +83,10 @@ function bindSource([verb, source = ""]: readonly string[]) {
         })),
       ),
     };
-  if (!known.includes(source)) return failed("not-found");
+  if (!known.includes(source)) return failed("not-found: no such project");
+  if (verb === "remove" && !bound.includes(source))
+    return failed(`not-bound: ${source} is not bound here`);
+  if (verb === "remove" && keeps) return failed(keeps);
   const others = bound.filter((one) => one !== source);
   change({ bound: verb === "bind" ? [...others, source] : others });
   return done;

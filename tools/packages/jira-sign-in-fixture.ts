@@ -27,10 +27,11 @@ export const PRELOAD = join(import.meta.dirname, "jira-sign-in-preload.ts");
 
 export type App = "read" | "write";
 /** The apps that Atlassian knows. `next` reads for another account. */
-type Client = App | "next";
+type Client = App | "next" | "other";
 const SCOPES = {
   read: ["read:jira-work", "read:jira-user"],
   next: ["read:jira-work", "read:jira-user"],
+  other: ["read:jira-work", "read:jira-user"],
   write: ["read:jira-work", "read:jira-user", "write:jira-work"],
 } as const;
 
@@ -66,6 +67,7 @@ export function atlassian() {
   const clients = {
     read: { id: "read-client", secret: planted("secret") },
     next: { id: "next-client", secret: planted("secret") },
+    other: { id: "other-client", secret: planted("secret") },
     write: { id: "write-client", secret: planted("secret") },
   };
   const state = {
@@ -140,7 +142,7 @@ export function atlassian() {
   async function token(body: Record<string, unknown>): Promise<Response> {
     await state.arrived();
     if (state.refuses) return state.refuses.clone();
-    const app = (["read", "write", "next"] as const).find(
+    const app = (["read", "write", "next", "other"] as const).find(
       (one) =>
         clients[one].id === body.client_id &&
         clients[one].secret === body.client_secret,

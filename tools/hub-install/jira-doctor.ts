@@ -2,7 +2,7 @@
 // settings of the sign-in and of the Hub agree, whether the files keep their
 // secrets, whether the renewal runs, and how the sign-in stands, with what to
 // do about each. It says nothing where Jira is not set up, and never a secret.
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isRecord } from "../../lib/record.ts";
@@ -15,6 +15,7 @@ import {
   NEW_CLIENT_SECRET,
   readClientSecret,
   recordedStatus,
+  signInFile,
   tokenFile,
 } from "../../packages/hub/src/program/jira-sign-in.ts";
 import { byCodeUnit } from "../../plugin/shared/code-unit-order.ts";
@@ -70,14 +71,36 @@ function settingsFinding(
     : finding("ok", "The settings of the sign-in and of the Hub agree.");
 }
 
+/** Whether a file is there that is not `owner`'s alone. One that is missing
+ * shows in how the sign-in stands. */
+function isExposed(file: string, owner: number): boolean {
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  return (
+    stat !== undefined &&
+    (!stat.isFile() || stat.uid !== owner || (stat.mode & 0o177) !== 0)
+  );
+}
+
 function filesFinding(signIn: JiraSignInConfig): Finding {
   assertFixed(folderOf(signIn));
   readClientSecret(signIn);
+  const root = process.getuid?.() ?? 0;
+  const exposed = [
+    ...(isExposed(signInFile(signIn), root) ? [signInFile(signIn)] : []),
+    ...(isExposed(tokenFile(signIn), signIn.reader) ? [tokenFile(signIn)] : []),
+  ];
+  if (exposed.length)
+    return fail(
+      `Not a file that its own account alone can read: ${exposed.join(", ")}. Somebody may have read it: remove the app under Connected apps in the Atlassian account, then run tools/hub-install/jira.ts off, then on.`,
+    );
   return existsSync(join(folderOf(signIn), NEW_CLIENT_SECRET))
     ? fail(
         "A change of the account was cut short. Run tools/hub-install/jira.ts change-account again.",
       )
-    : finding("ok", "The folder and the app's secret are root's alone.");
+    : finding(
+        "ok",
+        "The folder, the app's secret and the sign-in are root's alone, and the token is the Hub's.",
+      );
 }
 
 function timerFinding({ runner }: HubSourceRunner): Finding {

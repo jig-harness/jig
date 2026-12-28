@@ -4,7 +4,11 @@
 import { expect, test } from "bun:test";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { tokenDigestOf } from "@jig/protocol/token-file";
+import {
+  expectSpawnExit,
+  expectSpawnExitNot,
+} from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   type Machine,
   NEW_ACCOUNT,
@@ -68,12 +72,14 @@ async function killAtEachStep(
     const finished = await one.run(again, rest);
     expectSpawnExit(finished, 0);
     if (killed === "consent") {
-      // As the timer does: what the stop left of the new token goes.
-      expectSpawnExit(await one.run(["on"]), 0);
-      expect({ step, live: one.jira.isLive(one.token() ?? "") }).toEqual({
+      // The Hub has the token that came with the sign-in, and none that a stop
+      // left there.
+      const token = one.token() ?? "";
+      expect({
         step,
-        live: true,
-      });
+        live: one.jira.isLive(token),
+        digest: tokenDigestOf(token),
+      }).toEqual({ step, live: true, digest: one.signIn().tokenDigest });
     }
     expect({ step, files: comparable(one) }).toEqual({ step, files: end });
     const said = [stopped, finished].map((run) => run.stdout + run.stderr);
@@ -169,3 +175,112 @@ for (const killed of ["installer", "consent"] as const)
       );
     });
   }, 240_000);
+
+test("a third app after a change that was stopped leaves one account signed in", async () => {
+  await withJiraMachines(async (machine) => {
+    const change = (one: Machine) =>
+      [
+        ["change-account", one.settings("next"), HUB_ACCOUNT],
+        { as: NEW_ACCOUNT, client: "next" },
+      ] satisfies Parameters<Machine["run"]>;
+    await killAtEachStep(
+      machine,
+      on,
+      change,
+      expectOneAccount,
+      "installer",
+      async (one) => {
+        const held = one.signIn();
+        const third = await one.run(
+          ["change-account", one.settings("other"), HUB_ACCOUNT],
+          { as: NEW_ACCOUNT, client: "other" },
+        );
+        if (held.accountId === HUB_ACCOUNT) {
+          // Nobody had taken the change that was stopped.
+          expectSpawnExit(third, 0);
+          expect(one.signIn()).toMatchObject({
+            accountId: NEW_ACCOUNT,
+            clientId: "other-client",
+            earlierAccounts: [HUB_ACCOUNT],
+          });
+        } else {
+          expectSpawnExit(third, 2);
+          expect(one.signIn()).toEqual(held);
+          const [args, options] = change(one);
+          await one.run(args, options);
+          expect(one.signIn().clientId).toBe("next-client");
+        }
+        expectSpawnExit(await one.run(["on"]), 0);
+        expect(one.jira.isLive(one.token() ?? "")).toBe(true);
+        expect(one.leaked(third.stdout + third.stderr)).toEqual([]);
+      },
+    );
+  });
+}, 240_000);
+
+/** What the installer's folder still holds of the app or of an account. */
+const secretsLeft = (one: Machine) =>
+  Object.entries(one.files())
+    .filter(([name]) => name.startsWith("sign-ins/"))
+    .filter(([, text]) => /planted-/.test(text))
+    .map(([name]) => name);
+
+test("Jira is taken away with its settings lost after a stop, and not while a secret is left", async () => {
+  await withJiraMachines(async (machine) => {
+    const ends = { well: 0, told: 0 };
+    await killAtEachStep(
+      machine,
+      async () => undefined,
+      (one) => [["on", one.settings()]],
+      (one) =>
+        rmSync(join(one.layout.etcDir, "jira-read.json"), { force: true }),
+      "installer",
+      async (one) => {
+        const off = await one.run(["off"]);
+        const left = secretsLeft(one);
+        if (off.exitCode === 0) expect(left).toEqual([]);
+        else expect(off.stderr).toContain("-read is still here");
+        ends[off.exitCode === 0 ? "well" : "told"] += 1;
+        expect(one.leaked(off.stdout + off.stderr)).toEqual([]);
+      },
+    );
+    expect(ends.well).toBeGreaterThan(0);
+    expect(ends.told).toBeGreaterThan(0);
+  });
+}, 240_000);
+
+test("a disk that is full from any write on leaves no secret that off does not end or name", async () => {
+  await withJiraMachines(async (machine) => {
+    const empty = comparable(machine());
+    const full = (write: number) => ({
+      env: { JIG_TEST_FULL_FROM_WRITE: String(write) },
+    });
+    // Setting up: every write that fails, until one run needs no more writes.
+    let write = 1;
+    for (let isDone = false; !isDone; write += 1) {
+      const one = machine();
+      const ran = await one.run(["on", one.settings()], full(write));
+      isDone = ran.exitCode === 0;
+      if (!isDone) {
+        expectSignInFirst(one);
+        // Taking away on the disk that is still full.
+        const off = await one.run(["off"], full(1));
+        if (off.exitCode === 0) expect(secretsLeft(one)).toEqual([]);
+        expectSpawnExit(await one.run(["off"]), 0);
+        expect(comparable(one)).toEqual(empty);
+        expect(one.leaked(ran.stderr + off.stderr)).toEqual([]);
+      }
+      rmSync(one.root, { recursive: true });
+    }
+    expect(write).toBeGreaterThan(5);
+
+    // Taking away what stands, on a disk that takes nothing.
+    const one = machine();
+    await on(one);
+    const off = await one.run(["off"], full(1));
+    expectSpawnExitNot(off, 0);
+    expect(secretsLeft(one)).toEqual([]);
+    expectSpawnExit(await one.run(["off"]), 0);
+    expect(comparable(one)).toEqual(empty);
+  });
+}, 240_000);

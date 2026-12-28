@@ -190,22 +190,25 @@ sudo "$(bun -p process.execPath)" --no-env-file tools/hub-install/jira.ts \
 ```
 
 The hub reads on as the old account until the new one is taken, and after a
-change that was refused. After a stop, run the same command again: it takes no
-other account before that change is finished. Nothing claims a Jira issue yet, so
+change that was refused. After a stop, run the same command again: once the new
+account's sign-in is kept, it takes no other before that change is finished. Nothing claims a Jira issue yet, so
 nothing checks here that no claim is open. A sign-in of a write app is not
 changed by this.
 
 `off` stops the renewal, deletes the folder with its secrets, ends the bindings,
-takes Jira out of the hub's settings and restarts it. With the hub down it
-deletes the secrets, says what is left and fails: start the hub and run it again.
+takes Jira out of the hub's settings and restarts it. It ends a binding also
+while the hub does not serve it, as after a restore that nobody has confirmed.
+With the hub down, or when the hub keeps a binding because its work is still
+open, it deletes the secrets, says what is left and fails, and the hub's settings
+keep Jira: settle that, and run it again.
 It also fails, and says so, when a folder of a `read` app that no settings name,
 or a timer that somebody made by hand, is still there; it touches neither. It
 cannot end the consent: remove the app under *Connected apps* in the Atlassian
 account. Run `off` before you go back to an older release.
 
 `doctor.ts`, as above, adds `jira` lines where Jira is set up: whether the
-settings agree, the files are private and the renewal runs, and how the sign-in
-stands, with the site, the account, since when, and the command that helps.
+settings agree, the app's secret, the sign-in and the token are private, the
+renewal runs, and how the sign-in stands, with the site, the account, since when, and the command that helps.
 
 ## Owner's chores on an installed single-machine host
 

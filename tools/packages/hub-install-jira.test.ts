@@ -413,7 +413,10 @@ test("taking Jira away names what is left, and what is another's", async () => {
     const down = await set();
     editMachine(down, { isDown: true });
     const half = await down.run(["off"]);
-    expectRefused(half, "hub-unreachable. Start the Hub, then run off again");
+    expectRefused(
+      half,
+      "hub-unreachable. Settle what this names, start the Hub if it is down, then run off again",
+    );
     expect(existsSync(down.signIns)).toBe(false);
     expect(down.machine().active).toEqual([]);
     editMachine(down, { isDown: false });
@@ -462,6 +465,40 @@ test("taking Jira away names what is left, and what is another's", async () => {
     expect(
       JSON.parse(readFileSync(tuned.hubConfig, "utf8")).sources.breakers,
     ).toEqual([other]);
+  });
+}, 60_000);
+
+test("taking Jira away ends a binding that the Hub does not serve, or names it", async () => {
+  await withJiraMachines(async (machine) => {
+    // The Hub keeps the binding in each of these, and serves the project again
+    // once a person has confirmed it.
+    for (const state of ["restore-unconfirmed", "another-hub", "not-bound"]) {
+      const one = machine();
+      expectDone(await one.run(["on", one.settings()]));
+      editMachine(one, { state });
+      expectDone(await one.run(["off"]));
+      expect({ state, bound: one.machine().bound }).toEqual({
+        state,
+        bound: [],
+      });
+      expect(readFileSync(one.hubConfig, "utf8")).toBe(one.before);
+    }
+
+    const kept = machine();
+    expectDone(await kept.run(["on", kept.settings()]));
+    editMachine(kept, { state: "giving-back", keeps: "work-open: an offer" });
+    const settings = readFileSync(kept.hubConfig, "utf8");
+    const left = await kept.run(["off"]);
+    expectRefused(
+      left,
+      `the binding of the Jira project ${PROJECT_ID} may still be there`,
+    );
+    expect(left.stderr).toContain("work-open: an offer");
+    expect(readFileSync(kept.hubConfig, "utf8")).toBe(settings);
+    editMachine(kept, { keeps: undefined });
+    expectDone(await kept.run(["off"]));
+    expect(kept.machine().bound).toEqual([]);
+    expect(readFileSync(kept.hubConfig, "utf8")).toBe(kept.before);
   });
 }, 60_000);
 
@@ -588,6 +625,29 @@ test("doctor names each fault and what to do, and never a secret", async () => {
       says(
         (one) => chmodSync(join(one.folder, "client-secret"), 0o644),
         "its file client-secret is not private",
+      ),
+      ...["sign-in.json", "token"].map((name) =>
+        says(
+          (one) => chmodSync(join(one.folder, name), 0o640),
+          "fail jira: Not a file that its own account alone can read",
+          `-read/${name}. Somebody may have read it`,
+        ),
+      ),
+      says((one) => {
+        const moved = join(one.signIns, "token");
+        renameSync(join(one.folder, "token"), moved);
+        symlinkSync(moved, join(one.folder, "token"));
+      }, "-read/token. Somebody may have read it"),
+      says(
+        // The token belongs to the reader that the settings name.
+        (one) =>
+          edit(
+            join(one.layout.etcDir, "jira-read.json"),
+            ({ jira }: { jira: { reader: number } }) => {
+              jira.reader += 1;
+            },
+          ),
+        "-read/token. Somebody may have read it",
       ),
       says(
         (one) => chmodSync(one.folder, 0o777),

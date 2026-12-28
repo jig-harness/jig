@@ -396,15 +396,33 @@ function othersHere(hub: Installed): string[] {
     : folders;
 }
 
+/** End the binding, whatever state the Hub lists it in: it keeps one as well
+ * while it does not serve it. Gives the reason when the binding may be left. */
+function unbind(hub: Installed, projectId: string): string | undefined {
+  try {
+    changeHubBinding(hub, "remove", projectId);
+  } catch (error) {
+    const reason = inWords(error);
+    // The one refusal that says that there is nothing to end.
+    if (!/: not-bound: /.test(reason))
+      return `the binding of the Jira project ${projectId} may still be there: ${reason}`;
+  }
+  return undefined;
+}
+
 /** End the bindings, and have the Hub run without Jira. */
 async function leaveHub(hub: Installed): Promise<void> {
   const document = readJson(hub.paths.hubConfig);
   if (!isRecord(document) || !isRecord(document.sources)) return;
   const { jira } = document.sources;
-  if (isRecord(jira))
-    for (const projectId of Object.keys(Object(jira.projects) as Document))
-      if (bindingOf(hub, projectId) === "served")
-        changeHubBinding(hub, "remove", projectId);
+  if (isRecord(jira)) {
+    // After a stop of `on` the running Hub may not know the projects yet.
+    await replaceHubConfig(hub, document, DEFAULT_WAIT_MS);
+    const left = Object.keys(Object(jira.projects) as Document).flatMap(
+      (projectId) => unbind(hub, projectId) ?? [],
+    );
+    if (left.length) throw new HubInstallError(left.join("; "));
+  }
   await replaceHubConfig(hub, withoutJira(document), DEFAULT_WAIT_MS);
 }
 
@@ -425,7 +443,7 @@ export async function turnOff(options: JiraOptions): Promise<void> {
       removeStagingFilesIn([hub.layout.etcDir, hub.layout.systemdDir]);
     } catch (error) {
       left.unshift(
-        `The installer's renewal and the secrets that ${hub.signInConfig} names are gone, but the Hub has not let go of Jira: ${inWords(error)}. Start the Hub, then run off again`,
+        `The installer's renewal and the secrets that ${hub.signInConfig} names are gone, but the Hub has not let go of Jira: ${inWords(error)}. Settle what this names, start the Hub if it is down, then run off again`,
       );
     }
     if (left.length) throw new HubInstallError(left.join("\n"));
@@ -492,6 +510,14 @@ export async function changeAccount(
     }
     renameSync(hub.nextConfig, hub.signInConfig);
     syncDirectory(dirname(hub.signInConfig));
+    // A stop may have kept the new sign-in and left the old account's token.
+    const renewed = hub.runner(
+      hubCommand(hub, ["renew-tokens", hub.signInConfig]),
+    );
+    if (renewed.exitCode !== 0)
+      throw new HubInstallError(
+        "The new account is taken, and its token could not be renewed now. The renewal tries again every minute, and doctor.ts says how the sign-in stands",
+      );
   });
 }
 
