@@ -240,6 +240,139 @@ categories:
         "taxonomy:review.taxonomy.epic_label",
       ]);
     });
+
+    test("undeclared prefixes and empty flag facets warn in role labels", () => {
+      const { code, report } = fit({
+        ".config/jig.yaml":
+          'issue_tracker:\n  labels:\n    bug: ["bogus:bug", "hitl:", "unknown"]\n',
+        "label-taxonomy.yaml": taxonomy,
+      });
+      expect(code).toBe(0);
+      expect(report.findings.filter((f) => /taxonomy/.test(f.id))).toEqual([
+        {
+          id: "taxonomy:issue_tracker.labels.bug",
+          severity: "warning",
+          message:
+            "issue_tracker.labels.bug names bogus:bug, hitl:, unknown, which label-taxonomy.yaml does not define as a label",
+        },
+      ]);
+    });
+
+    test("qualified role labels reject undeclared prefixes, double colons, spaces, case mismatches, and cross-family pairs", () => {
+      const grouped = `${taxonomy}groups:
+  - id: size
+    labels: [{id: small}, {id: medium}]
+categories:
+  - id: area
+    prefix: "area:"
+    labels: [{id: audit}]
+`;
+      // 1. Valid qualified forms in a taxonomy without categories stay accepted.
+      const validNoCategories = fit({
+        ".config/jig.yaml": `issue_tracker:
+  labels:
+    epic: epic
+    hitl: hitl
+    bug: [bug, "type:bug"]
+    extractable_tails: [hitl, "hitl:legal"]
+`,
+        "label-taxonomy.yaml": taxonomy,
+      });
+      expect(validNoCategories.code).toBe(0);
+      expect(taxonomyIds(validNoCategories.report)).toEqual([]);
+
+      // 2. Two colons in qualified role labels warn.
+      const twoColons = fit({
+        ".config/jig.yaml": `issue_tracker:
+  labels:
+    bug: ["type:type:bug", "bogus:type:bug", "size:size:small", "hitl:legal:eu", "hitl::", "bogus:area:audit"]
+`,
+        "label-taxonomy.yaml": grouped,
+      });
+      expect(twoColons.code).toBe(0);
+      expect(
+        twoColons.report.findings.find(
+          (f) => f.id === "taxonomy:issue_tracker.labels.bug",
+        )?.message,
+      ).toBe(
+        "issue_tracker.labels.bug names type:type:bug, bogus:type:bug, size:size:small, hitl:legal:eu, hitl::, bogus:area:audit, which label-taxonomy.yaml does not define as a label",
+      );
+
+      // 3. Spaces in prefix or around facet warn.
+      const spaces = fit({
+        ".config/jig.yaml": `issue_tracker:
+  labels:
+    bug: ["hitl: ", "hitl: legal", "hitl:legal ", "type: bug", " type:bug", "bogus :bug"]
+`,
+        "label-taxonomy.yaml": taxonomy,
+      });
+      expect(spaces.code).toBe(0);
+      expect(
+        spaces.report.findings.find(
+          (f) => f.id === "taxonomy:issue_tracker.labels.bug",
+        )?.message,
+      ).toBe(
+        "issue_tracker.labels.bug names hitl: , hitl: legal, hitl:legal , type: bug,  type:bug, bogus :bug, which label-taxonomy.yaml does not define as a label",
+      );
+
+      // 4. Different case in prefix or value warns.
+      const wrongCase = fit({
+        ".config/jig.yaml": `issue_tracker:
+  labels:
+    bug: ["Type:bug", "HITL:legal", "Size:small", "size:Medium"]
+    extractable_tails: ["type:Bug"]
+`,
+        "label-taxonomy.yaml": grouped,
+      });
+      expect(wrongCase.code).toBe(0);
+      expect(
+        wrongCase.report.findings
+          .filter((f) => f.id.startsWith("taxonomy:"))
+          .map((f) => [f.id, f.message]),
+      ).toEqual([
+        [
+          "taxonomy:issue_tracker.labels.bug",
+          "issue_tracker.labels.bug names Type:bug, HITL:legal, Size:small, size:Medium, which label-taxonomy.yaml does not define as a label",
+        ],
+        [
+          "taxonomy:issue_tracker.labels.extractable_tails",
+          "issue_tracker.labels.extractable_tails names type:Bug, which label-taxonomy.yaml does not define as a label",
+        ],
+      ]);
+
+      // 5. Cross-family pairs warn while valid group-prefixed labels pass; issue_tracker.types and legacy fields share the same rule.
+      const crossFamily = fit({
+        ".config/jig.yaml": `issue_tracker:
+  labels:
+    bug: ["type:bug", "size:small", "type:epic", "type:small", "size:bug", "bogus:small"]
+  types:
+    feature: ["type:feature", "bogus:feature", "hitl:"]
+review:
+  taxonomy:
+    epic_label: "bogus:epic"
+`,
+        "label-taxonomy.yaml": grouped,
+      });
+      expect(crossFamily.code).toBe(0);
+      expect(
+        crossFamily.report.findings
+          .filter((f) => f.id.startsWith("taxonomy:"))
+          .map((f) => [f.id, f.message]),
+      ).toEqual([
+        [
+          "taxonomy:review.taxonomy.epic_label",
+          "review.taxonomy.epic_label names bogus:epic, which label-taxonomy.yaml does not define as a label",
+        ],
+        [
+          "taxonomy:issue_tracker.labels.bug",
+          "issue_tracker.labels.bug names type:epic, type:small, size:bug, bogus:small, which label-taxonomy.yaml does not define as a label",
+        ],
+        [
+          "taxonomy:issue_tracker.types.feature",
+          "issue_tracker.types.feature names bogus:feature, hitl:, which label-taxonomy.yaml does not define as a label",
+        ],
+      ]);
+    });
   });
 });
 

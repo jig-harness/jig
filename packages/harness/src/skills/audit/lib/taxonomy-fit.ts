@@ -68,6 +68,8 @@ interface Taxonomy {
   labels: Set<string>;
   /** The group labels alone: the only labels a size can be. */
   groupLabels: Set<string>;
+  /** Each declared group id to its own label ids. */
+  groups: Map<string, Set<string>>;
   /** The categories, each with its id, prefix, open pattern (`null` = closed), and whether it is field-only. */
   categories: {
     id: string;
@@ -142,11 +144,19 @@ function parseTaxonomy(root: string, path: string): Taxonomy {
   const categories = families(parsed, "categories");
   const labels = new Set<string>();
   const groupLabels = new Set<string>();
-  for (const group of groups)
+  const groupedLabels = new Map<string, Set<string>>();
+  for (const group of groups) {
+    const groupId = typeof group.id === "string" ? group.id.trim() : "";
+    const members = groupId
+      ? (groupedLabels.get(groupId) ?? new Set<string>())
+      : null;
+    if (members) groupedLabels.set(groupId, members);
     for (const id of ids(group.labels, "groups.labels")) {
       labels.add(id);
       groupLabels.add(id);
+      members?.add(id);
     }
+  }
   const prefixed: Taxonomy["categories"] = [];
   for (const category of categories) {
     const prefix = typeof category.prefix === "string" ? category.prefix : "";
@@ -169,6 +179,7 @@ function parseTaxonomy(root: string, path: string): Taxonomy {
     flags: ids(parsed.flags, "flags"),
     labels,
     groupLabels,
+    groups: groupedLabels,
     categories: prefixed,
     hasGroups: groups.length > 0,
   };
@@ -194,21 +205,25 @@ function declared(label: string, taxonomy: Taxonomy): boolean {
 
 /**
  * A label passes when the taxonomy defines it (a type, flag, group label or
- * closed category label), or when it is a prefixed form of a defined label:
- * a facet `<flag>:<facet>` of a defined flag, or a group-prefixed
- * `<group>:<label>` such as `type:bug`. A label carrying a category's prefix
- * is that category's alone: it passes only as one of its closed labels or,
- * for an open category, as a slug its pattern matches.
+ * closed category label), or when it is a qualified form of a defined label:
+ * a facet `<flag>:<facet>` of a defined flag (with a non-empty facet, no
+ * surrounding whitespace and no second colon), `type:<type>` for a defined
+ * type, or `<group>:<label>` for a label of that declared group. A label
+ * carrying a category's prefix is that category's alone: it passes only as
+ * one of its closed labels or, for an open category, as a slug its pattern
+ * matches.
  */
 function defined(label: string, taxonomy: Taxonomy): boolean {
   if (declared(label, taxonomy)) return true;
   if (taxonomy.categories.some((c) => label.startsWith(c.prefix))) return false;
   const colon = label.indexOf(":");
   if (colon <= 0) return false;
-  return (
-    taxonomy.flags.has(label.slice(0, colon)) ||
-    known(label.slice(colon + 1), taxonomy)
-  );
+  const prefix = label.slice(0, colon);
+  const suffix = label.slice(colon + 1);
+  if (suffix === "" || suffix.trim() !== suffix) return false;
+  if (taxonomy.flags.has(prefix) && !suffix.includes(":")) return true;
+  if (prefix === "type" && taxonomy.types.has(suffix)) return true;
+  return taxonomy.groups.get(prefix)?.has(suffix) ?? false;
 }
 
 /** The labels the repository's own file names in one field; defaults are not the repository's choice. */
@@ -399,6 +414,9 @@ function foldedTaxonomy(taxonomy: Taxonomy): Taxonomy {
     flags: folded(taxonomy.flags),
     labels: folded(taxonomy.labels),
     groupLabels: folded(taxonomy.groupLabels),
+    groups: new Map(
+      [...taxonomy.groups].map(([id, members]) => [fold(id), folded(members)]),
+    ),
     categories: taxonomy.categories.map((c) => ({
       ...c,
       prefix: c.prefix.toLowerCase(),
