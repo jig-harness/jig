@@ -905,7 +905,7 @@ export function feedOperations(
           db
             .all<{ target: string }>(
               sql`SELECT DISTINCT target FROM control_request
-                  WHERE p='work' AND action='hold' AND ${controlInForce(nowMs)}
+                  WHERE p='work' AND action='hold' AND ${controlInForce(nowMs, isForLists(lists))}
                     AND ((actor='hub' AND request_id LIKE 'refused:%')
                       OR (actor<>'hub' AND target LIKE 'pull:%'))`,
             )

@@ -113,6 +113,23 @@ for (const [name, kind, id, text = BROKEN] of [
     expect(() => hub.workItem(id, [SEEN.repositoryId])).toThrow();
   });
 
+test("a damaged hold on a pull request ends neither the Inbox nor the Work page", async () => {
+  using f = recoveryFixture();
+  seedAll(f);
+  f.db
+    .query(
+      "INSERT INTO control_request VALUES ('work','hold-71',?,'hold','person',1,?,NULL)",
+    )
+    .run(pullOf(71), BROKEN);
+  using hub = await open(f, { now: () => NOW });
+  const { items } = await reads(hub).page();
+  expect(items.map(({ workId }) => workId)).toContain(pullOf(73));
+  const candidates = await hub.readViewer(NOW, async (view) =>
+    view.inboxCandidateWorkIds([SEEN.repositoryId], NOW),
+  );
+  expect(candidates).toContain(pullOf(71));
+});
+
 test("a damaged write of an earlier attempt is told of and not lost", async () => {
   using f = recoveryFixture();
   seedAll(f);
